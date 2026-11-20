@@ -15,7 +15,7 @@
   },
   "converter": {
     "repository": "https://github.com/akiyan/midi2vgm",
-    "revision": "aacd6284bacd47dfc0dab4468d2663e9114b5de8",
+    "revision": "5e528d73d063b189428eea0261e7cf122dfd8678",
     "flags": [
       "--pcm-drums",
       "--atten=6"
