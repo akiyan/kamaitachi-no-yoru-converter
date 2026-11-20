@@ -99,6 +99,7 @@ python3 -m unittest discover -s tests
 - [効果音の合成](docs/sound-effects.md)
 - [固定ルート](docs/route.md)
 - [タイトルの血文字演出](docs/sfc-title-sequence.md)
+- [表示と演出](docs/runtime.md)
 - [進行セーブの形式](docs/save-format.md)
 - [実行確認](docs/verification.md)
 
