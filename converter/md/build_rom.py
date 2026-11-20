@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/md/engine'
@@ -37,7 +38,9 @@ def build(run, route, assets, demo=False, jobs=2, debug_overlay=True, title_art=
     work.mkdir(parents=True)
     subprocess.run(['rsync', '-a', *[f'--exclude={p}' for p in EXCLUDES], f'{ENGINE}/', f'{work}/'], check=True)
     (work / 'vendor').symlink_to(sgdk.parent.resolve())
-    env = dict(os.environ, TZ='Asia/Tokyo', PORT_IR=str(route.resolve(strict=True)),
+    # build.sh runs python3 from PATH; use this interpreter so its packages (numpy, Pillow) are found.
+    path = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get('PATH', '')])
+    env = dict(os.environ, PATH=path, TZ='Asia/Tokyo', PORT_IR=str(route.resolve(strict=True)),
                PORT_ASSETS=str(assets.resolve(strict=True)), PORT_TEST_PREFIX='0')
     for key in ('DEMO', 'DEBUG_OVERLAY', 'TFB_SPRITE', 'PORT_TITLE_ART', 'PORT_NO_TITLE'):
         env.pop(key, None)
