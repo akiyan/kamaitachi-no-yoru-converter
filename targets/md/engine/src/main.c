@@ -29,7 +29,8 @@
 //    - ↑: PAUSE / ↓: AUTO / START: デバッグ表示
 // ---------------------------------------------------------------------------
 
-#define PAL_TEXT  PAL0   // テキスト（白＝index15 / 影＝index14）。背景も index1..13 だけ使う。
+#define PAL_TEXT  PAL0   // テキスト（白＝index15 / 影＝index14 / 選んだ選択肢＝index13）。背景は index1..12 だけ使う。
+#define CHOICE_COLOR RGB24_TO_VDPCOLOR(0xDE7B9C)   // SFC の選択肢のピンク (222,123,156)
 #define BG_PAL_COUNT 4
 #define SNOW_PAL_FULL 16
 
@@ -207,6 +208,7 @@ static inline u16 fadeColorToBlack(u16 c, u16 step, u16 frames)
 static void setTextReservedColors(void)
 {
     PAL_setColor(0, RGB24_TO_VDPCOLOR(0x000000));                         // BG_A 透明/背景外
+    PAL_setColor((PAL_TEXT * 16) + 13, CHOICE_COLOR);                      // 選んだ選択肢
     PAL_setColor((PAL_TEXT * 16) + 14, RGB24_TO_VDPCOLOR(0x000000));       // textfb 影
     PAL_setColor((PAL_TEXT * 16) + 15, RGB24_TO_VDPCOLOR(0xFFFFFF));       // textfb/VDP text 白
 #ifndef PORT_SOURCE_GLYPHS
@@ -216,9 +218,9 @@ static void setTextReservedColors(void)
 
 static void setBackgroundPaletteInstant(u16 i)
 {
-    PAL_setColors(1, &back_pal[i][0][1], 13, DMA);      // PAL0 index1..13 は背景用
+    PAL_setColors(1, &back_pal[i][0][1], 12, DMA);      // PAL0 index1..12 は背景用
     PAL_setColors(16, back_pal[i][1], 48, DMA);         // PAL1..3 は全 index を背景用
-    setTextReservedColors();                            // PAL0 index0/14/15 は常に固定
+    setTextReservedColors();                            // PAL0 index0/13/14/15 は常に固定
 #ifdef PORT_SOURCE_GLYPHS
     setSnowReservedColors();
 #endif
@@ -228,7 +230,7 @@ static void setBackgroundPaletteBlack(void)
 {
     // SGDK の palette_black は 16 色。48 色まとめて読むと PAL2/PAL3 が配列外＝ゴミ色になり、
     // タイル読み込み中（表示 ON のまま）に背景へゴミが出る。各パレット 16 色ずつ黒で埋める。
-    PAL_setColors(1, palette_black, 13, DMA);    // PAL0 index1..13（0/14/15 は予約色）
+    PAL_setColors(1, palette_black, 12, DMA);    // PAL0 index1..12（0/13/14/15 は予約色）
     PAL_setColors(16, palette_black, 16, DMA);   // PAL1
     PAL_setColors(32, palette_black, 16, DMA);   // PAL2
     PAL_setColors(48, palette_black, 16, DMA);   // PAL3
@@ -313,11 +315,12 @@ static void bgFadeApply(void)
     if (gSnowActive && gFadeDir < 0)
         gSnowPalStep = ((fr - step) * SNOW_PAL_FULL) / fr;
 #endif
-    // PAL0: 0=黒(予約) / 1..13=背景フェード / 14=影(黒) / 15=白（固定）
+    // PAL0: 0=黒(予約) / 1..12=背景フェード / 13=選択肢 / 14=影(黒) / 15=白（固定）
     pal0[0]  = RGB24_TO_VDPCOLOR(0x000000);
-    for (u16 k = 0; k < 13; k++)
+    for (u16 k = 0; k < 12; k++)
         pal0[1 + k] = gSourceFade ? sourceFadeColor(back_pal[i][0][1 + k]) : (gFadeDir > 0) ? fadeColorFromBlack(back_pal[i][0][1 + k], step, fr)
                                      : fadeColorToBlack(back_pal[i][0][1 + k], step, fr);
+    pal0[13] = CHOICE_COLOR;
     pal0[14] = RGB24_TO_VDPCOLOR(0x000000);
     pal0[15] = RGB24_TO_VDPCOLOR(0xFFFFFF);
     // 雪（PAL0 index1..5）はフェードの減光段に合わせて上書き（setSnowReservedColors と同色）。
@@ -1617,7 +1620,7 @@ static void applySilSet(const u16 *want, u16 wantN)
     u8 silBase[BG_PAL_COUNT];                      // 各パレットの予約色先頭 index
     for (u16 g = 0; g < BG_PAL_COUNT; g++)
     {
-        silBase[g] = (u8)((g == 0) ? (14 - nsil) : (16 - nsil));
+        silBase[g] = (u8)((g == 0) ? (13 - nsil) : (16 - nsil));
         for (u16 i = 0; i < 16; i++)
         {
             u16 c = back_pal[curBg][g][i];
@@ -1772,17 +1775,6 @@ static u16 fadeFrames(u16 speed)
 
 #ifdef PORT_SFX_COUNT
 volatile u16 port_choice_active, port_choice_selected, port_choice_wait_frames;
-static volatile u16 portChoiceTint;
-static HINTERRUPT_CALLBACK portChoiceHInt(void)
-{
-    u16 y = GET_VCOUNTER;
-    u16 color = (y + 1 >= nvlChoiceTop && y + 1 < nvlChoiceBottom)
-        ? RGB24_TO_VDPCOLOR(0xEE88AA) : RGB24_TO_VDPCOLOR(0xFFFFFF);
-    if (color != portChoiceTint) {
-        PAL_setColor(15, color);
-        portChoiceTint = color;
-    }
-}
 
 volatile u16 port_sfx_started, port_sfx_failed, port_sfx_last;
 volatile u16 port_sfx_loop_armed, port_sfx_switch_queued, port_sfx_switch_delay;
@@ -2872,10 +2864,6 @@ int main(bool hardReset)
                     NVL_showFixedChoice(choice->options, choice->intro, choice->count, choice->selected,
                                         restoreChoice, portChoiceRevealFrame);
                     restoreChoice = FALSE;
-                    portChoiceTint = RGB24_TO_VDPCOLOR(0xFFFFFF);
-                    SYS_setHIntCallback(portChoiceHInt);
-                    VDP_setHIntCounter(0);
-                    VDP_setHInterrupt(TRUE);
                     port_choice_active = 1;
                     port_choice_selected = choice->selected;
                     u16 pj = JOY_readJoypad(JOY_1), elapsed = 0;
@@ -2884,9 +2872,7 @@ int main(bool hardReset)
                     port_choice_wait_frames = limit;
                     while (TRUE)
                     {
-                        SYS_disableInts();
                         updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE);
-                        SYS_enableInts();
                         doVBlankFrame();
                         u16 j = JOY_readJoypad(JOY_1), pressed = j & ~pj;
                         pj = j;
@@ -2896,9 +2882,7 @@ int main(bool hardReset)
                         choiceLastFrame = vtimer;
                         if (NVL_isAuto() && elapsed >= limit) break;
                     }
-                    VDP_setHInterrupt(FALSE);
-                    SYS_setHIntCallback(NULL);
-                    PAL_setColor(15, RGB24_TO_VDPCOLOR(0xFFFFFF));
+                    NVL_hideChoiceCursor();
                     port_choice_active = 0;
                     prevJoy = pj;
                     break;

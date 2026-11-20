@@ -549,7 +549,32 @@ void NVL_showSourceSegment(const char *page, bool clear)
 }
 
 #ifdef PORT_SOURCE_GLYPHS
-u16 nvlChoiceTop, nvlChoiceBottom;
+// Source cursor glyph and its position left of the A-E label (SFC x=7 for a label at x=16).
+#define CHOICE_CURSOR_CODE 0x85FB
+#define CHOICE_CURSOR_X    7
+
+static void revealChoiceOption(const char *option, bool (*glyph)(void))
+{
+    nvlPenX = 16;
+    nvlPos = option;
+    revealOne(); // Native A-E label at x=16; body and wrapped rows at x=32.
+    if (glyph) glyph();
+    nvlPenX = 32;
+    for (;;)
+    {
+        bool pending = sourcePending != 0;
+        u8 result = revealOne();
+        if (glyph && (result == RV_GLYPH || (result == RV_END && pending))) glyph();
+        if (result == RV_END) break;
+    }
+}
+
+static void (*choiceFrame)(bool typing);
+static bool choiceTypingFrame(void)
+{
+    choiceFrame(TRUE);
+    return TRUE;
+}
 
 void NVL_showFixedChoice(const char *const *options, const char *intro, u16 count, u16 selected,
                          bool restore, void (*nextFrame)(bool typing))
@@ -563,32 +588,38 @@ void NVL_showFixedChoice(const char *const *options, const char *intro, u16 coun
     }
     if (nvlPenX > NVL_X0) newLine(FALSE);
     nvlChoiceIndent = TRUE;
-    nvlChoiceTop = NVL_Y0;
-    nvlChoiceBottom = NVL_Y0 + 16;
+    choiceFrame = nextFrame;
+    s16 selectedY = NVL_Y0;
     for (u16 i = 0; i < count; i++)
     {
         if (i && nvlLineY <= sourceTextEndY) newLine(FALSE);
-        nvlPenX = 16;
-        if (i == selected) nvlChoiceTop = nvlLineY;
-        nvlPos = options[i];
-        revealOne(); // Native A-E label at x=16; body and wrapped rows at x=32.
-        nextFrame(TRUE);
-        nvlPenX = 32;
-        for (;;)
-        {
-            bool pending = sourcePending != 0;
-            u8 result = revealOne();
-            if (result == RV_GLYPH || (result == RV_END && pending)) nextFrame(TRUE);
-            if (result == RV_END) break;
-        }
-        if (i == selected) nvlChoiceBottom = sourceTextEndY + 16;
+        if (i == selected) selectedY = nvlLineY;
+        revealChoiceOption(options[i], choiceTypingFrame);
         // Source $00:986C inserts a 30-frame wait between options. The
         // input loop highlights the selected option on the third frame after the last glyph.
         u16 wait = i + 1 < count ? 30 : 2;
         while (wait--) nextFrame(FALSE);
     }
+    // Like the source, draw the selected option again in its reserved color
+    // and put the cursor left of its label. The layout repeats exactly, so
+    // only the glyph bodies change; restore the pen for the page that follows.
+    s16 lineY = nvlLineY, penX = nvlPenX, endX = sourceTextEndX, endY = sourceTextEndY;
+    bool hung = nvlHung, rightEdge = sourceRightEdge;
+    u16 lastCode = nvlLastCode;
+    nvlLineY = selectedY;
+    TFB_setInk(TFB_CHOICE_PAL_IDX);
+    revealChoiceOption(options[selected], 0);
+    TFB_setInk(TFB_GLYPH_PAL_IDX);
+    TFB_cursorGlyph(CHOICE_CURSOR_CODE, CHOICE_CURSOR_X, selectedY, TRUE);
+    nvlLineY = lineY; nvlPenX = penX; sourceTextEndX = endX; sourceTextEndY = endY;
+    nvlHung = hung; sourceRightEdge = rightEdge; nvlLastCode = lastCode;
     nvlChoiceIndent = FALSE;
     nvlState = ST_DONE;
+}
+
+void NVL_hideChoiceCursor(void)
+{
+    TFB_cursor(0, 0, 0, FALSE);
 }
 #endif
 
