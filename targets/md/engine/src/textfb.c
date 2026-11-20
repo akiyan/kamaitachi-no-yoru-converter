@@ -194,19 +194,28 @@ static inline void blendPix(s16 rx, s16 ry, u8 color)
     {
         u8 old = *b & 0x0F;
         if (color == TFB_GLYPH_PAL_IDX || old == 0)
-            *b = (*b & 0xF0) | color;
+            *b = (*b & 0xF0) | TFB_INK(color);
     }
     else
     {
         u8 old = *b & 0xF0;
         if (color == TFB_GLYPH_PAL_IDX || old == 0)
-            *b = (*b & 0x0F) | (color << 4);
+            *b = (*b & 0x0F) | (TFB_INK(color) << 4);
     }
+}
+
+// TRUE until something is drawn after the last full clear.
+static bool tfbBlank = TRUE;
+
+bool TFB_isBlank(void)
+{
+    return tfbBlank;
 }
 
 // 領域相対のタイル矩形 [tc0..tc1] x [tr0..tr1] を VRAM へ転送（行ごとに連続転送）
 static void uploadTiles(s16 tc0, s16 tr0, s16 tc1, s16 tr1)
 {
+    tfbBlank = FALSE;
     if (tc0 < 0) tc0 = 0;
     if (tr0 < 0) tr0 = 0;
     if (tc1 > TFB_WT - 1) tc1 = TFB_WT - 1;
@@ -277,6 +286,7 @@ void TFB_init(VDPPlane plane, u16 pal, u16 baseTile)
 void TFB_clear(void)
 {
     cursorSaved = FALSE;
+    tfbBlank = TRUE;
     u32 *p = (u32 *)tfbFb;
     for (u32 i = 0; i < (u32)TFB_TILES * 8; i++)
         p[i] = 0;

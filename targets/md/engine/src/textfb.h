@@ -67,6 +67,8 @@ void TFB_init(VDPPlane plane, u16 pal, u16 baseTile);
 
 /** 領域全体（VRAM + RAM ミラー）を透明（index0）でクリアする。 */
 void TFB_clear(void);
+/** 最後の全消去以降、何も描いていなければ TRUE。 */
+bool TFB_isBlank(void);
 void TFB_cursor(const u16 *icon, s16 px, s16 py, bool on);
 void TFB_cursorGlyph(u16 code, s16 px, s16 py, bool on);
 /** 以後のグリフの本体色を palette index で指定する（影は変えない）。既定は TFB_GLYPH_PAL_IDX。
