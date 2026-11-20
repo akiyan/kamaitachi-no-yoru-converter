@@ -65,8 +65,14 @@
 /** 初期化。plane の領域タイルマップを固定割り当てし、VRAM をクリアする。 */
 void TFB_init(VDPPlane plane, u16 pal, u16 baseTile);
 
-/** 領域全体（VRAM + RAM ミラー）を透明（index0）でクリアする。 */
+/** 領域全体を透明（index0）にする。RAMミラーの描いた範囲だけをすぐ消し、VRAMは TFB_service が数フレームに分けて送る。 */
 void TFB_clear(void);
+/** 全消去を待って完了させる（初期化用）。TFB_clear は RAM だけをすぐ消し、VRAM は TFB_service で数フレームに分けて消す。 */
+void TFB_clearNow(void);
+/** 毎フレーム呼ぶ。未転送の消去行を VRAM へ少しずつ送る。 */
+void TFB_service(void);
+/** 消去の転送が残っていれば TRUE。 */
+bool TFB_isClearing(void);
 /** 最後の全消去以降、何も描いていなければ TRUE。 */
 bool TFB_isBlank(void);
 void TFB_cursor(const u16 *icon, s16 px, s16 py, bool on);

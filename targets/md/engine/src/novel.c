@@ -644,6 +644,7 @@ void NVL_update(void)
     switch (nvlState)
     {
         case ST_TYPING:
+            if (TFB_isClearing()) break;  // 前のページを消し終えてから描く
             if (nvlPause > 0)             // 句読点の小休止中
             {
                 nvlPause--;
@@ -835,6 +836,8 @@ void NVL_fastForward(void)
         return;
     }
 
+    if (TFB_isClearing())
+        return;                    // 前のページを消し終えてから描く
     nvlPause = 0;                  // 句読点の小休止は無視して早送り
     u8 r;
     u8 n = 0;

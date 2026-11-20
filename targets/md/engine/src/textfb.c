@@ -207,6 +207,17 @@ static inline void blendPix(s16 rx, s16 ry, u8 color)
 // TRUE until something is drawn after the last full clear.
 static bool tfbBlank = TRUE;
 
+#ifndef TFB_SPRITE
+// A page clear empties the RAM mirror at once but leaves VRAM to
+// TFB_service(), which uploads the zeroed rows a few per frame. Waiting for a
+// 26 KB VRAM fill during active display stopped the game loop (and the snow)
+// for about six frames. Rows record the columns that VRAM may still show
+// (dirty) and the columns that still need the cleared mirror (pending).
+#define TFB_CLEAR_TILES_PER_FRAME 96
+static s16 tfbDirtyLo[TFB_HT], tfbDirtyHi[TFB_HT], tfbPendLo[TFB_HT], tfbPendHi[TFB_HT];
+static bool tfbClearing;
+#endif
+
 bool TFB_isBlank(void)
 {
     return tfbBlank;
@@ -231,14 +242,50 @@ static void uploadTiles(s16 tc0, s16 tr0, s16 tc1, s16 tr1)
             VDP_loadTileData((const u32 *)tfbFb[cell], tileIndexForCell(cell), 1, DMA_QUEUE);
         }
 #else
-    u16 n = tc1 - tc0 + 1;
     for (s16 tr = tr0; tr <= tr1; tr++)
     {
-        u16 cell = tr * TFB_WT + tc0;
-        VDP_loadTileData((const u32 *)tfbFb[cell], tileIndexForCell(cell), n, DMA_QUEUE);
+        // A row still waiting for its clear is uploaded whole from the mirror.
+        s16 lo = tc0, hi = tc1;
+        if (tfbPendLo[tr] <= tfbPendHi[tr])
+        {
+            if (tfbPendLo[tr] < lo) lo = tfbPendLo[tr];
+            if (tfbPendHi[tr] > hi) hi = tfbPendHi[tr];
+            tfbPendLo[tr] = TFB_WT; tfbPendHi[tr] = -1;
+        }
+        if (lo < tfbDirtyLo[tr]) tfbDirtyLo[tr] = lo;
+        if (hi > tfbDirtyHi[tr]) tfbDirtyHi[tr] = hi;
+        u16 cell = tr * TFB_WT + lo;
+        VDP_loadTileData((const u32 *)tfbFb[cell], tileIndexForCell(cell), hi - lo + 1, DMA_QUEUE);
     }
 #endif
 }
+
+#ifndef TFB_SPRITE
+bool TFB_isClearing(void)
+{
+    return tfbClearing;
+}
+
+void TFB_service(void)
+{
+    if (!tfbClearing) return;
+    u16 budget = TFB_CLEAR_TILES_PER_FRAME;
+    tfbClearing = FALSE;
+    for (u16 tr = 0; tr < TFB_HT; tr++)
+    {
+        if (tfbPendLo[tr] > tfbPendHi[tr]) continue;
+        u16 n = tfbPendHi[tr] - tfbPendLo[tr] + 1;
+        if (n > budget) { tfbClearing = TRUE; break; }
+        u16 cell = tr * TFB_WT + tfbPendLo[tr];
+        VDP_loadTileData((const u32 *)tfbFb[cell], tileIndexForCell(cell), n, DMA_QUEUE);
+        tfbPendLo[tr] = TFB_WT; tfbPendHi[tr] = -1;
+        budget -= n;
+    }
+}
+#else
+bool TFB_isClearing(void) { return FALSE; }
+void TFB_service(void) {}
+#endif
 
 #ifdef TFB_SPRITE
 void TFB_init(VDPPlane plane, u16 pal, u16 baseTile)
@@ -279,21 +326,56 @@ void TFB_init(VDPPlane plane, u16 pal, u16 baseTile)
         u16 attrBase = TILE_ATTR_FULL(pal, TRUE, FALSE, FALSE, tileIndexForCell(tr * TFB_WT));
         VDP_fillTileMapRectInc(plane, attrBase, TFB_RX, TFB_RY + tr, TFB_WT, 1);
     }
-    TFB_clear();
+    TFB_clearNow();
 }
 #endif
 
-void TFB_clear(void)
+static void clearMirror(void)
 {
     cursorSaved = FALSE;
     tfbBlank = TRUE;
-    u32 *p = (u32 *)tfbFb;
-    for (u32 i = 0; i < (u32)TFB_TILES * 8; i++)
-        p[i] = 0;
+    memsetU32((u32 *)tfbFb, 0, (u32)TFB_TILES * 8);
+}
+
+void TFB_clearNow(void)
+{
+    clearMirror();
     VDP_fillTileData(0, tfbBase, TFB_MAIN_TILES, TRUE);
     VDP_fillTileData(0, TFB_EXT_TILE_BASE, TFB_EXT_TILES, TRUE);
 #if TFB_TAIL_TILES
     VDP_fillTileData(0, TFB_TAIL_TILE_BASE, TFB_TAIL_TILES, TRUE);
+#endif
+#ifndef TFB_SPRITE
+    for (u16 tr = 0; tr < TFB_HT; tr++)
+    {
+        tfbDirtyLo[tr] = tfbPendLo[tr] = TFB_WT;
+        tfbDirtyHi[tr] = tfbPendHi[tr] = -1;
+    }
+    tfbClearing = FALSE;
+#endif
+}
+
+void TFB_clear(void)
+{
+#ifdef TFB_SPRITE
+    TFB_clearNow();
+#else
+    cursorSaved = FALSE;
+    tfbBlank = TRUE;
+    for (u16 tr = 0; tr < TFB_HT; tr++)
+    {
+        // Everything drawn since the last clear now waits for the zeroed mirror.
+        // Only those columns hold pixels, so only they are zeroed in RAM.
+        if (tfbDirtyLo[tr] <= tfbDirtyHi[tr])
+        {
+            memsetU32((u32 *)tfbFb[tr * TFB_WT + tfbDirtyLo[tr]], 0,
+                      (u32)(tfbDirtyHi[tr] - tfbDirtyLo[tr] + 1) * 8);
+            if (tfbDirtyLo[tr] < tfbPendLo[tr]) tfbPendLo[tr] = tfbDirtyLo[tr];
+            if (tfbDirtyHi[tr] > tfbPendHi[tr]) tfbPendHi[tr] = tfbDirtyHi[tr];
+            tfbClearing = TRUE;
+        }
+        tfbDirtyLo[tr] = TFB_WT; tfbDirtyHi[tr] = -1;
+    }
 #endif
 }
 
