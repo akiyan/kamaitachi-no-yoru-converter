@@ -161,7 +161,7 @@ runtime `fetch()`、HTTP serverは不要で、Samba共有上のHTMLを直接開�
 | 音声寿命分類 | [docs/scenario_audio_lifetime_v000.md](docs/scenario_audio_lifetime_v000.md) |
 | 背景形式 | [docs/background_format_v000.md](docs/background_format_v000.md) |
 | シルエット形式 | [docs/silhouette_format_v000.md](docs/silhouette_format_v000.md) |
-| 背景↔シルエット表 | [docs/scenario/background_silhouette_pairs_v000.md](docs/scenario/background_silhouette_pairs_v000.md) |
+| 背景↔シルエット表 | `docs/scenario/background_silhouette_pairs_v000.md`（`tools/analyze_background_silhouette_pairs.py` がローカルに生成） |
 | 音声形式 | [docs/audio_format_v000.md](docs/audio_format_v000.md) |
 | ROM音楽解析 | [docs/music_rom_extraction.md](docs/music_rom_extraction.md) |
 | HTML player仕様 | [player/README.md](player/README.md) |
