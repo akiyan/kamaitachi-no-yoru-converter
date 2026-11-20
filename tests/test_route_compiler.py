@@ -1,0 +1,274 @@
+import sys
+import unittest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'targets/md/engine/scripts'))
+import compile_port
+from port_route import extract, background_fade_arg
+
+
+class RouteCompiler(unittest.TestCase):
+    def test_snow_mode_persists_across_pages_and_clears_on_source_stop(self):
+        events = []
+        def add(op, address, **kwargs):
+            cursor = dict(bank=6, address=address, bit_buffer=1)
+            events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+
+        for address, effect in [(0x834C, 8), (0x8446, 0), (0xC080, 9),
+                                (0xC2B8, 0), (0xC6DA, 9), (0xC87E, 0), (0xD000, 11)]:
+            add('control', address, token=0x103A, arguments=[dict(value=effect)])
+            add('text', address + 1, text='x', glyph_codes=[1])
+            add('control', address + 2, token=0x1025)
+            add('text', address + 3, text='x', glyph_codes=[1])
+
+        pages, deferred, program, _ = extract(dict(names={}, events=events),
+            dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
+            compile_port.PUNCT, compile_port.key)
+        modes = [8, 0, 0x0609, 0, 0x2409, 0]
+        self.assertEqual([p['scene']['snow'] for p in pages], [mode for mode in modes for _ in range(2)] + [0])
+        start, stop = compile_port.OPS['SNOWSTART'], compile_port.OPS['SNOWSTOP']
+        self.assertEqual([(op, arg) for op, arg in zip(program[::2], program[1::2]) if op in (start, stop)],
+                         [(start if mode else stop, mode) for mode in modes])
+        self.assertEqual([e['token'] for e in deferred], [0x103A])
+
+    def test_background_fades_preserve_selector_and_async_mode(self):
+        for token in (0x1027, 0x1028, 0x1029, 0x102A):
+            arg = background_fade_arg(token, 90, 27)
+            self.assertTrue(arg & 0x4000)
+            self.assertEqual(bool(arg & 0x8000), token in (0x1029, 0x102A))
+            self.assertEqual(arg & 127, 91 if token == 0x1029 else 90)
+            self.assertEqual((arg >> 7) & 31, 27)
+        with self.assertRaises(ValueError): background_fade_arg(0x1029, 127, 31)
+        with self.assertRaises(ValueError): background_fade_arg(0x1027, 128, 31)
+
+    def test_choice_intro_preserves_the_source_controls_and_clear(self):
+        for trailing in (None, 0x100E, 0x1020, 0x1025):
+            address = 0x8000
+            def event(op, **kw):
+                nonlocal address
+                address += 1
+                return dict(node='test', event=dict(op=op, source_ready_cursor=dict(
+                    bank=1, address=address, bit_buffer=1), **kw))
+            events = [event('text', text='intro', glyph_codes=[1])]
+            if trailing is not None:
+                events.append(event('control', token=trailing, arguments=[dict(value=17)]))
+            events.append(event('choice', selected_option=0, options=[dict(option_index=0,
+                preview=[dict(op='text', glyph_codes=[2])])]))
+            route = dict(names=dict(protagonist='透', heroine='真理'), events=events)
+            pages, _, program, pcs = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+                compile_port.OPS, compile_port.PUNCT, compile_port.key)
+            preceding = ({0x1020: 'WAIT', 0x1025: 'CLEAR'}).get(trailing, 'TEXT')
+            self.assertEqual(program[pcs[-1] - 2], compile_port.OPS[preceding])
+            if trailing == 0x1020:
+                self.assertEqual(program[pcs[-1] - 1], 17)
+            self.assertEqual(pages[-1]['choice_intro_runs'], [] if trailing == 0x1025 else [[1]] + (['\x01'] if trailing == 0x100E else []))
+
+    def test_effect_order_hidden_text_continuation_and_endpoint(self):
+        events = []
+        def add(op, **kwargs):
+            events.append(dict(node='fixture', event=dict(op=op,
+                source_ready_cursor=dict(bank=1, address=0x8000+len(events), bit_buffer=1), **kwargs)))
+        add('text', text='a', glyph_codes=[41])
+        add('control', token=0x1028, arguments=[dict(value=100)])
+        add('control', token=0x1027, arguments=[dict(value=100), dict(value=2)])
+        add('text', text='b', glyph_codes=[42])
+        add('control', token=0x1025)
+        add('control', token=0x1024)
+        add('text', text='hidden', glyph_codes=[99])
+        add('control', token=0x1025)
+        add('text', text='c', glyph_codes=[43])
+        route = dict(names=dict(protagonist='透', heroine='真理'), events=events)
+        backgrounds = dict(resources=[dict(sfc_id=1, md_id=0), dict(sfc_id=2, md_id=1)])
+        pages, deferred, program, pcs = extract(route, backgrounds, compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        self.assertEqual([p['runs'] for p in pages], [[[41]], [[42]], [[43]]])
+        self.assertEqual([p['scene']['bg'] for p in pages], [0, 1, 1])
+        self.assertEqual([program[pc] for pc in pcs], [8, 19, 8])
+        self.assertEqual(program[-2:], [23, 0])
+        self.assertEqual(deferred, [])
+
+    def test_silhouette_preload_animation_clear_and_resume_scene(self):
+        events = []
+        def cmd(t, *args):
+            events.append(dict(node='test', event=dict(op='control', token=t,
+                arguments=[dict(value=v) for v in args],
+                source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+        def text():
+            events.append(dict(node='test', event=dict(op='text',text='x',glyph_codes=[1],
+                source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+        cmd(0x1028, 122); cmd(0x1032, 1); cmd(0x1027, 122, 1); text()
+        cmd(0x1025); cmd(0x102E, 80, 1); text()
+        cmd(0x1025); cmd(0x102B, 80, 2); text()
+        cmd(0x1025); cmd(0x1027, 122, 1); text()
+        sil = dict(resources=[dict(sfc_id=257,steps=[dict(md_id=4,duration=2),dict(md_id=5,duration=3)]),
+                              dict(sfc_id=2,steps=[dict(md_id=6,duration=2)])])
+        result = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+                         compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+        pages,deferred,program,pcs=result
+        self.assertEqual([p['scene']['silhouettes'] for p in pages], [[5],[],[6],[]])
+        pairs=list(zip(program[::2],program[1::2]))
+        self.assertEqual(pairs[4:11],[(0,0),(10,4),(1,background_fade_arg(0x1027,122,31)),(10,4),(7,2),(10,5),(7,3)])
+        self.assertIn((11,5),pairs)
+        self.assertEqual(deferred,[])
+
+    def test_audio_stop_targets_current_sound_and_resume_state(self):
+        events=[]
+        for index,(token,args) in enumerate([(0x1041,[42]),(0x1042,[0]),(0x1044,[10,42]),(0x1043,[30,0])]):
+            cursor=dict(bank=1,address=0x8000+index*2,bit_buffer=1)
+            events.append(dict(node='test',event=dict(op='control',token=token,arguments=[dict(value=a) for a in args],source_ready_cursor=cursor)))
+            events.append(dict(node='test',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor={**cursor,'address':cursor['address']+1})))
+        pages,deferred,program,pcs=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+            compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=dict(bgm={'42':3,'0':7},tempo={'42':128,'0':130}))
+        self.assertEqual([p['scene']['bgm'] for p in pages],[3,3,65535,7])
+        self.assertEqual(deferred,[])
+        pairs=list(zip(program[::2],program[1::2]))
+        self.assertNotIn((5,60),pairs)
+        self.assertIn((25,240),pairs);self.assertIn((24,79),pairs)
+
+    def test_bgm_scalar_control_is_emitted_and_saved(self):
+        events=[]
+        for i,(token,args) in enumerate([(0x1041,[1]),(0x1047,[33,8]),(0x1047,[33,1])]):
+            events.append(dict(node='fixture',event=dict(op='control',token=token,
+                arguments=[dict(value=a) for a in args],source_ready_cursor=dict(bank=1,address=0x8000+i,bit_buffer=1))))
+        events.append(dict(node='fixture',event=dict(op='text',glyph_codes=[1],text='x',
+            source_ready_cursor=dict(bank=1,address=0x8010,bit_buffer=1))))
+        audio=dict(bgm={'1':4,'8':11},tempo={'1':80,'8':110},
+            volume_controls={'33':dict(kind='ramp',rate=-20,target=56)})
+        pages,deferred,program,_=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+            compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        pairs=list(zip(program[::2],program[1::2]))
+        self.assertEqual(pairs.count((compile_port.OPS['PORT_BGM_TARGET'],56)),1)
+        self.assertIn((compile_port.OPS['PORT_BGM_RAMP'],192),pairs)
+        self.assertEqual(pages[0]['scene']['bgm_level'],56)
+        self.assertEqual(deferred,[])
+
+    def test_selector_replaces_loop_with_finite_release(self):
+        events=[]
+        controls = [(0x1041,[147]), (0x1047,[2,147]), (0x1047,[1,147]),
+                    (0x1047,[8,147]), (0x1046,[147]), (0x1042,[147])]
+        for i,(token,args) in enumerate(controls):
+            cursor=dict(bank=1,address=0x9000+i*2,bit_buffer=1)
+            events.append(dict(node='test',event=dict(op='control',token=token,arguments=[dict(value=a) for a in args],source_ready_cursor=cursor)))
+            events.append(dict(node='test',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor={**cursor,'address':cursor['address']+1})))
+        audio=dict(bgm={},sfx=[dict(logical_id=147,md_id=0,loop=True,controls={'1':1,'2':0,'8':2}),
+            dict(logical_id=1000,md_id=1,loop=True),dict(logical_id=1001,md_id=2,loop=False)])
+        pages,deferred,program,_=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        self.assertEqual([p['scene']['ambience'] for p in pages],[0,0,1,65535,65535,65535])
+        pairs=list(zip(program[::2],program[1::2]))
+        self.assertEqual([arg for op,arg in pairs if op == compile_port.OPS['PORT_SFX_PLAY']], [0,1,2])
+        self.assertIn((compile_port.OPS['PORT_SFX_WAIT'],2),pairs)
+        self.assertIn((compile_port.OPS['PORT_SFX_STOP'],2),pairs)
+        self.assertEqual(deferred,[])
+
+    def test_ambience_replacement_and_targeted_stop(self):
+        events=[]
+        controls=[(0x1041,[80]),(0x1041,[81]),(0x1042,[80]),(0x1041,[82]),(0x1044,[30,81])]
+        for i,(token,args) in enumerate(controls):
+            cursor=dict(bank=1,address=0x9000+i*2,bit_buffer=1)
+            events.append(dict(node='test',event=dict(op='control',token=token,arguments=[dict(value=a) for a in args],source_ready_cursor=cursor)))
+            events.append(dict(node='test',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor={**cursor,'address':cursor['address']+1})))
+        audio=dict(bgm={},sfx=[dict(logical_id=80,md_id=0,loop=True),dict(logical_id=81,md_id=1,loop=True),dict(logical_id=82,md_id=2,loop=False)])
+        pages,deferred,program,pcs=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+             compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        self.assertEqual([p['scene']['ambience'] for p in pages],[0,1,1,1,65535])
+        self.assertEqual(deferred,[])
+        self.assertEqual(sum(o==26 for o in program[::2]),3)
+
+    def test_source_fade_rate_and_yield_duration(self):
+        from port_route import music_fade_frames
+        self.assertEqual(music_fade_frames(10,128),240)
+        self.assertEqual(music_fade_frames(127,60),10)
+        with self.assertRaises(ValueError):music_fade_frames(0,60)
+        def e(t,values):return dict(node='test',event=dict(op='control',token=t,arguments=[dict(value=v) for v in values],source_ready_cursor=dict(bank=1,address=0x8000,bit_buffer=1)))
+        events=[e(0x1000,[3]),e(0x101A,[169]),e(0x103A,[17]),e(0x103A,[1])]
+        events.append(dict(node='test',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x8001,bit_buffer=1))))
+        pages,deferred,program,_=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        self.assertEqual(pages[0]['scene']['text_y'],168)
+        self.assertEqual(pages[0]['scene']['palette_mode'],1)
+        self.assertIn((7,30),list(zip(program[::2],program[1::2])))
+        self.assertEqual(deferred,[])
+
+    def test_vertical_stretch_keeps_effect_before_following_fade(self):
+        cursor=dict(bank=1,address=0x8000,bit_buffer=1)
+        events=[dict(node='test',event=dict(op='control',token=t,
+            arguments=[dict(value=v)],source_ready_cursor=cursor))
+            for t,v in [(0x103A,6),(0x1028,127)]]
+        _,deferred,program,_=extract(dict(names={},events=events),
+            dict(resources=[dict(sfc_id=1,md_id=0)]),
+            compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        ops=program[::2]
+        self.assertLess(ops.index(compile_port.OPS['PORT_STRETCH']),ops.index(compile_port.OPS['FADEOUT']))
+        self.assertEqual(deferred,[])
+
+    def test_fixed_choice_retains_options_without_executing_their_effects(self):
+        c=dict(bank=1,address=0x9000,bit_buffer=1)
+        preview=[dict(op='text',text='fixture',glyph_codes=[1,2]),dict(op='control',token=0x1058)]
+        route=dict(names={},events=[dict(node='fixture',event=dict(op='choice',token=0x1054,
+            source_ready_cursor=c,selected_option=1,
+            options=[dict(option_index=i,preview=preview) for i in range(2)]))])
+        pages,deferred,program,pcs=extract(route,dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        self.assertEqual(pages[0]['choice_selected'],1)
+        self.assertEqual(pages[0]['choice_options'][1],[[0x68f],[1,2],'。\n'])
+        self.assertEqual(program[pcs[0]:pcs[0]+4],[compile_port.OPS['PORT_CHOICE'],0,compile_port.OPS['CLEAR'],0])
+        self.assertEqual(deferred,[])
+
+    def test_source_choice_starts_a_new_page_and_keeps_breaks_at_effects(self):
+        events=[]
+        def add(op, **kw):
+            events.append(dict(node='fixture',event=dict(op=op,source_ready_cursor=dict(bank=1,address=0x9000+len(events),bit_buffer=1),**kw)))
+        add('text',text='a',glyph_codes=[1])
+        add('control',token=0x1058,arguments=[])
+        add('control',token=0x1000,arguments=[dict(value=1)])
+        add('text',text='b',glyph_codes=[2])
+        add('choice',token=0x1054)
+        add('text',text='c',glyph_codes=[3])
+        add('control',token=0x100D,arguments=[])
+        add('control',token=0x100E,arguments=[])
+        pages,_,_,_=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        self.assertEqual([p['continuation'] for p in pages],[False,True,False])
+        self.assertEqual(pages[0]['runs'][-1],'。\n')
+        self.assertEqual(pages[2]['runs'][-2:],['\x0b','\x01'])
+
+    def test_multiple_people_survive_add_remove_and_animation(self):
+        events=[]
+        def cmd(t,*args):
+            events.append(dict(event=dict(op='control',token=t,arguments=[dict(value=v) for v in args],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+        def text():
+            events.append(dict(event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+        cmd(0x1028,122);cmd(0x1031,35);cmd(0x1032,227);cmd(0x1027,122,7);text()
+        cmd(0x102D,80,229);text();cmd(0x102E,80,229);text()
+        cmd(0x102E,80,227);cmd(0x102D,80,228);text()
+        sil=dict(resources=[dict(sfc_id=raw,steps=[dict(md_id=m,duration=2) for m in masks]) for raw,masks in [(35,[1]),(483,[2]),(485,[3,4]),(484,[5])]])
+        pages,_,program,_=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0),dict(sfc_id=7,md_id=1)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+        self.assertEqual([p['scene']['silhouettes'] for p in pages],[[1,2],[1,2,4],[1,2],[1,5]])
+        self.assertIn((compile_port.OPS['SILHOUETTE'], 1|0x4000),list(zip(program[::2],program[1::2])))
+
+    def test_source_allocation_rejects_crowd_overlay_and_reuses_freed_blocks(self):
+        events=[]
+        def cmd(token,*args):
+            events.append(dict(event=dict(op='control',token=token,arguments=[dict(value=v) for v in args])))
+        def text():
+            events.append(dict(event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+        cmd(0x1031,57);text()
+        cmd(0x102C,80,249);cmd(0x102B,80,248);text()
+        cmd(0x1034,57);cmd(0x1031,248);text()
+        sil=dict(resources=[dict(sfc_id=n,allocation_slots=slots,steps=[dict(md_id=n,duration=2)]) for n,slots in [(57,3),(249,3),(248,4)]])
+        pages,_,_,_=extract(dict(names={},events=events),dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+        self.assertEqual([p['scene']['silhouettes'] for p in pages],[[57],[57],[248]])
+
+    def test_finite_sound_marker_barrier_keeps_command_order(self):
+        def event(token, *args):
+            return dict(node='fixture', event=dict(op='control', token=token,
+                arguments=[dict(value=x) for x in args],
+                source_ready_cursor=dict(bank=1,address=0x8000+token,bit_buffer=1)))
+        route=dict(names={},events=[event(0x1041,35),
+            dict(node='fixture',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x9000,bit_buffer=1))),
+            event(0x1046,35),event(0x1025)])
+        audio=dict(bgm={},sfx=[dict(logical_id=35,md_id=0,loop=False)])
+        _,deferred,program,_=extract(route,dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        pairs=list(zip(program[::2],program[1::2]))
+        self.assertLess(pairs.index((26,0)),pairs.index((31,0)))
+        self.assertLess(pairs.index((31,0)),pairs.index((compile_port.OPS['CLEAR'],0)))
+        self.assertEqual(deferred,[])
+        audio['sfx'][0]['loop']=True
+        _,pending,program,_=extract(route,dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        self.assertEqual([e['token'] for e in pending],[0x1046])
+        self.assertNotIn(31,program[::2])

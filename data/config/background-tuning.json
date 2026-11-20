@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "defaults": {"darken": 1.0, "resampling": "dither", "palette": "auto"},
+  "backgrounds": {
+    "1": {"name": "bg_ski", "flatramp": 5, "flat_thr": 7.0},
+    "74": {"name": "bg_ski_cloudy", "gain": 1.6, "neutralize": "cool"},
+    "2": {"name": "bg_pension", "resampling": "nearest", "palette": "off"},
+    "3": {"name": "bg_car"},
+    "6": {"name": "bg_front_angle"},
+    "7": {"name": "bg_front_side"},
+    "9": {"name": "bg_sofa"},
+    "11": {"name": "bg_entrance"},
+    "12": {"name": "bg_stairs"},
+    "15": {"name": "bg_front"},
+    "17": {"name": "bg_lobby_window"},
+    "22": {"name": "bg_dining_table"},
+    "23": {"name": "bg_dining_drawing"},
+    "56": {"palette": "off"}
+  }
+}

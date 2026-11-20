@@ -1,0 +1,304 @@
+{
+  "format": "kamaitachi-fixed-route",
+  "version": 1,
+  "id": "early-solution",
+  "source_sha1": "4c8f357bd86f9ed909d6a89afb0dbe74913fb333",
+  "root": "n_05_fe32_0096",
+  "initial_persistent_flags": [],
+  "initial_working_flags": [],
+  "names": {
+    "protagonist": "透",
+    "heroine": "真理"
+  },
+  "choices": [
+    {
+      "node": "n_06_81e4_005b",
+      "cursor": {
+        "bank": 6,
+        "address": 33920,
+        "bit_buffer": 24173
+      },
+      "option": 0,
+      "target": "n_06_84a2_14e5"
+    },
+    {
+      "node": "n_06_8506_0003",
+      "cursor": {
+        "bank": 6,
+        "address": 34580,
+        "bit_buffer": 18
+      },
+      "option": 1,
+      "target": "n_08_a7fc_0001"
+    },
+    {
+      "node": "n_06_8974_1655",
+      "cursor": {
+        "bank": 6,
+        "address": 36204,
+        "bit_buffer": 15981
+      },
+      "option": 1,
+      "target": "n_08_ab38_0117"
+    },
+    {
+      "node": "n_08_ab38_0117",
+      "cursor": {
+        "bank": 8,
+        "address": 43888,
+        "bit_buffer": 237
+      },
+      "option": 0,
+      "target": "n_08_ac08_b50f"
+    },
+    {
+      "node": "n_08_ac08_b50f",
+      "cursor": {
+        "bank": 8,
+        "address": 44330,
+        "bit_buffer": 12173
+      },
+      "option": 0,
+      "target": "n_08_addc_7b3a"
+    },
+    {
+      "node": "n_08_addc_7b3a",
+      "cursor": {
+        "bank": 8,
+        "address": 44566,
+        "bit_buffer": 10
+      },
+      "option": 0,
+      "target": "n_08_af3c_0002"
+    },
+    {
+      "node": "n_06_949e_01b4",
+      "cursor": {
+        "bank": 6,
+        "address": 38956,
+        "bit_buffer": 18
+      },
+      "option": 0,
+      "target": "n_06_983c_0074"
+    },
+    {
+      "node": "n_06_98ca_09be",
+      "cursor": {
+        "bank": 6,
+        "address": 40284,
+        "bit_buffer": 29
+      },
+      "option": 0,
+      "target": "n_06_9d68_06b4"
+    },
+    {
+      "node": "n_06_9dc0_0015",
+      "cursor": {
+        "bank": 6,
+        "address": 41760,
+        "bit_buffer": 29
+      },
+      "option": 0,
+      "target": "n_06_a32c_0e17"
+    },
+    {
+      "node": "n_06_a32c_0e17",
+      "cursor": {
+        "bank": 6,
+        "address": 41920,
+        "bit_buffer": 8077
+      },
+      "option": 0,
+      "target": "n_06_a3ca_0003"
+    },
+    {
+      "node": "n_06_a41c_0015",
+      "cursor": {
+        "bank": 6,
+        "address": 42580,
+        "bit_buffer": 56
+      },
+      "option": 0,
+      "target": "n_06_a664_01b4"
+    },
+    {
+      "node": "n_06_a68a_0d0f",
+      "cursor": {
+        "bank": 6,
+        "address": 43842,
+        "bit_buffer": 1
+      },
+      "option": 0,
+      "target": "n_06_ab4e_0034"
+    },
+    {
+      "node": "n_06_ab96_01e5",
+      "cursor": {
+        "bank": 6,
+        "address": 44852,
+        "bit_buffer": 914
+      },
+      "option": 2,
+      "target": "n_09_896c_0001"
+    },
+    {
+      "node": "n_06_af8c_0ce5",
+      "cursor": {
+        "bank": 6,
+        "address": 45668,
+        "bit_buffer": 2
+      },
+      "option": 0,
+      "target": "n_06_b274_0006"
+    },
+    {
+      "node": "n_06_bade_1534",
+      "cursor": {
+        "bank": 6,
+        "address": 52936,
+        "bit_buffer": 36461
+      },
+      "option": 0,
+      "target": "n_08_c41c_7ead"
+    },
+    {
+      "node": "n_06_d52a_9434",
+      "cursor": {
+        "bank": 6,
+        "address": 55046,
+        "bit_buffer": 28557
+      },
+      "option": 0,
+      "target": "n_09_9558_00a9"
+    },
+    {
+      "node": "n_09_9558_00a9",
+      "cursor": {
+        "bank": 9,
+        "address": 38382,
+        "bit_buffer": 920
+      },
+      "option": 0,
+      "target": "n_09_95fe_0024"
+    },
+    {
+      "node": "n_09_95fe_0024",
+      "cursor": {
+        "bank": 9,
+        "address": 38604,
+        "bit_buffer": 88
+      },
+      "option": 2,
+      "target": "n_09_96dc_0009"
+    },
+    {
+      "node": "n_09_982c_04c7",
+      "cursor": {
+        "bank": 9,
+        "address": 38968,
+        "bit_buffer": 29592
+      },
+      "option": 2,
+      "target": "n_09_9bce_0018"
+    },
+    {
+      "node": "n_0e_e6ca_0058",
+      "cursor": {
+        "bank": 14,
+        "address": 59098,
+        "bit_buffer": 15
+      },
+      "option": 1,
+      "target": "n_0e_ee9a_3297"
+    },
+    {
+      "node": "n_0a_9cc6_00b4",
+      "cursor": {
+        "bank": 10,
+        "address": 41210,
+        "bit_buffer": 397
+      },
+      "option": 1,
+      "target": "n_0a_a106_0abe"
+    },
+    {
+      "node": "n_0a_a106_0abe",
+      "cursor": {
+        "bank": 10,
+        "address": 43478,
+        "bit_buffer": 13
+      },
+      "option": 0,
+      "target": "n_0a_ab5c_0014"
+    },
+    {
+      "node": "n_0a_ab7c_0014",
+      "cursor": {
+        "bank": 10,
+        "address": 44494,
+        "bit_buffer": 29
+      },
+      "option": 1,
+      "target": "n_0a_b19a_018e"
+    }
+  ],
+  "endpoint": {
+    "node": "n_0a_b19a_018e",
+    "cursor": {
+      "bank": 10,
+      "address": 46628,
+      "bit_buffer": 23
+    },
+    "token": 4133
+  },
+  "expected_nodes": [
+    "n_05_fe32_0096",
+    "n_05_fe6c_0054",
+    "n_05_ff2c_03f4",
+    "n_06_8112_000c",
+    "n_06_81e4_005b",
+    "n_06_84a2_14e5",
+    "n_06_84c8_0001",
+    "n_06_8506_0003",
+    "n_08_a7fc_0001",
+    "n_06_8974_1655",
+    "n_08_ab38_0117",
+    "n_08_ac08_b50f",
+    "n_08_addc_7b3a",
+    "n_08_af3c_0002",
+    "n_08_b170_0006",
+    "n_06_9488_0103",
+    "n_06_949e_01b4",
+    "n_06_983c_0074",
+    "n_06_98ca_09be",
+    "n_06_9d68_06b4",
+    "n_06_9dc0_0015",
+    "n_06_a32c_0e17",
+    "n_06_a3ca_0003",
+    "n_06_a3ee_0003",
+    "n_06_a41c_0015",
+    "n_06_a664_01b4",
+    "n_06_a68a_0d0f",
+    "n_06_ab4e_0034",
+    "n_06_ab96_01e5",
+    "n_09_896c_0001",
+    "n_06_af8c_0ce5",
+    "n_06_b274_0006",
+    "n_06_b35e_1eb4",
+    "n_06_bade_1534",
+    "n_08_c41c_7ead",
+    "n_06_d52a_9434",
+    "n_09_9558_00a9",
+    "n_09_95fe_0024",
+    "n_09_96dc_0009",
+    "n_09_982c_04c7",
+    "n_09_9bce_0018",
+    "n_0e_e6ca_0058",
+    "n_0e_ee9a_3297",
+    "n_0a_9cc6_00b4",
+    "n_0a_a106_0abe",
+    "n_0a_ab5c_0014",
+    "n_0a_ab7c_0014",
+    "n_0a_b19a_018e"
+  ]
+}

@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Build the Mega Drive ROM from a resolved route and converted assets."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[2]
+ENGINE = ROOT / 'targets/md/engine'
+# Generated or machine-local engine paths are never copied into a build workspace.
+EXCLUDES = ['.git', '/vendor', '/out/', '/build/', '/assets/', '/res/*.bin', '/res/port_bgm/',
+            '/res/sfx.res', '/src/port_title/', '/src/back_img.*', '/src/silhouette_img.*',
+            '/src/script.h', '/src/title_img.*']
+
+
+def source_state():
+    """Record the converter revision used for a build."""
+    def git(*args):
+        return subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, text=True).stdout.strip()
+    return dict(head=git('rev-parse', 'HEAD') or None, status=git('status', '--porcelain=v1'))
+
+
+def build(run, route, assets, demo=False, jobs=2, debug_overlay=True, title_art=None, title=True):
+    """Compile the SGDK engine in a fresh workspace below ``run``."""
+    sgdk = ENGINE / 'vendor/sgdk'
+    if not (sgdk / 'makefile.gen').is_file():
+        raise ValueError('SGDK is missing; run targets/md/engine/scripts/setup-sgdk-linux.sh first')
+    for name in ('font/ui-glyphs.json', 'audio.json', 'manifest.json', 'silhouettes.json'):
+        if not (assets / name).is_file():
+            raise ValueError(f'Converted assets are incomplete: {name}')
+    if 'bgm_files' not in json.loads((assets / 'audio.json').read_text()):
+        raise ValueError('Link prepared music before building')
+    work = run / 'workspace'
+    work.mkdir(parents=True)
+    subprocess.run(['rsync', '-a', *[f'--exclude={p}' for p in EXCLUDES], f'{ENGINE}/', f'{work}/'], check=True)
+    (work / 'vendor').symlink_to(sgdk.parent.resolve())
+    env = dict(os.environ, TZ='Asia/Tokyo', PORT_IR=str(route.resolve(strict=True)),
+               PORT_ASSETS=str(assets.resolve(strict=True)), PORT_TEST_PREFIX='0')
+    for key in ('DEMO', 'DEBUG_OVERLAY', 'TFB_SPRITE', 'PORT_TITLE_ART', 'PORT_NO_TITLE'):
+        env.pop(key, None)
+    if demo:
+        env.update(DEMO='1', DEBUG_OVERLAY='1' if debug_overlay else '0')
+    if title_art is not None:
+        env['PORT_TITLE_ART'] = str(title_art.resolve(strict=True))
+    if not title:
+        env['PORT_NO_TITLE'] = '1'
+    with (run / 'md-build.log').open('w') as log:
+        subprocess.run(['bash', './build.sh', f'-j{jobs}'], cwd=work, env=env, stdout=log,
+                       stderr=subprocess.STDOUT, check=True)
+    rom = run / 'rom.bin'
+    shutil.copy2(work / 'out/rom.bin', rom)
+    shutil.copy2(work / 'out/symbol.txt', run / 'symbols.txt')
+    shutil.copy2(work / 'out/port-source-map.json', run / 'port-source-map.json')
+    # SGDK places code and C constants before _etext, then binary resources.
+    # SRAM transactions require the code to stay below the 2 MiB SRAM window.
+    symbols = {}
+    for line in (run / 'symbols.txt').read_text().splitlines():
+        fields = line.split()
+        if len(fields) >= 3:
+            symbols[fields[2]] = int(fields[0], 16)
+    if symbols.get('_etext', 0x200000) >= 0x200000:
+        raise RuntimeError('Code/C constants overlap the SRAM window')
+    if rom.stat().st_size > 0x400000:
+        raise RuntimeError('ROM exceeds the unmapped 4 MiB cartridge window')
+    witness = symbols.get('port_compiled_font_bytes')
+    if witness is None:
+        raise RuntimeError('Missing compiled resource-size witness')
+    compiled = int.from_bytes(rom.read_bytes()[witness:witness + 4], 'big')
+    if compiled != symbols.get('font12_4bpp_size'):
+        raise RuntimeError('C compilation used a stale resource header')
+    return dict(rom=str(rom), bytes=rom.stat().st_size, sha256=hashlib.sha256(rom.read_bytes()).hexdigest(),
+                demo=demo, debug_overlay=bool(demo and debug_overlay), title=title,
+                route_sha256=hashlib.sha256(route.read_bytes()).hexdigest(), source=source_state())
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('route', type=Path)
+    parser.add_argument('assets', type=Path)
+    parser.add_argument('output', type=Path, help='new directory for the build')
+    parser.add_argument('--demo', action='store_true', help='start in AUTO mode for recordings')
+    parser.add_argument('--debug-overlay', action='store_true')
+    parser.add_argument('--jobs', type=int, default=2)
+    parser.add_argument('--title-art', type=Path)
+    parser.add_argument('--no-title', action='store_true')
+    args = parser.parse_args()
+    if args.output.exists():
+        parser.error('Use a new output directory')
+    print(json.dumps(build(args.output, args.route, args.assets, args.demo, args.jobs, args.debug_overlay,
+                           args.title_art, not args.no_title), indent=2))

@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Convert a user-supplied SFC ROM into a fixed-route ROM for a target console.
+
+Only the Mega Drive target exists today. Every asset except music is decoded
+from the SFC ROM. Music is arranged from the fan-made MIDI files named in
+data/audio/early-solution-music.json, with PCM drums taken from the SFC ROM.
+"""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import sys
+
+ROOT = Path(__file__).resolve().parent
+sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/md')]
+
+from prepare_source import prepare  # noqa: E402
+from render_route_sfx import record  # noqa: E402
+from build_route_backgrounds import build as backgrounds  # noqa: E402
+from build_title import build as title_screen  # noqa: E402
+from build_route_silhouettes import build as silhouettes  # noqa: E402
+from build_route_sfx import build as sound_effects  # noqa: E402
+from link_route_music import link  # noqa: E402
+from prepare_music import DEFAULT_CONVERTER, prepare as prepare_music  # noqa: E402
+from build_rom import build as build_md, source_state  # noqa: E402
+
+TARGETS = ('md',)
+
+
+def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=None, title_art=None, title=True,
+            midi2vgm=DEFAULT_CONVERTER, download_cache=None):
+    if target not in TARGETS:
+        raise ValueError(f'Unsupported target: {target}')
+    if output.exists():
+        raise ValueError('Use a new output directory; existing results are preserved')
+    if music is not None and not (music / 'manifest.json').is_file():
+        raise ValueError(f'Prepared music manifest is missing: {music}')
+    source = output / 'source'
+    # prepare validates the ROM before creating directories.
+    prepare(rom, source, ROOT / 'decoder')
+    report = dict(status='running', target=target, source=source_state())
+    try:
+        if music is None:
+            # Fetch the mapped fan-made MIDI files and convert them with ROM drums.
+            music = output / 'music'
+            prepare_music(music, midi2vgm, cache=download_cache, rom=(source / 'original.smc').read_bytes())
+        route = source / 'route/route.json'
+        assets = output / 'assets'
+        backgrounds(route, source, assets, background_art)
+        if title:
+            title_screen(source, assets / 'title')
+        silhouettes(route, source, assets)
+        record(source, ROOT / 'data/audio/early-solution-sfx.json')
+        sound_effects(route, ROOT / 'data/audio/early-solution-music.json', source, assets)
+        font = assets / 'font'
+        font.mkdir()
+        for name in ('kamaitachi_rom_font.bdf', 'kamaitachi_font_metadata.json'):
+            shutil.copy2(source / 'out/gfx/font' / name, font / name)
+        shutil.copy2(ROOT / 'data/routes/ui-glyphs.json', font / 'ui-glyphs.json')
+        link(assets, music)
+        report['result'] = build_md(output / 'build', route, assets, demo, jobs, title_art=title_art if title else None,
+                                    title=title)
+        report['status'] = 'passed'
+    except BaseException as exc:
+        report.update(status='failed', error=str(exc))
+        raise
+    finally:
+        (output / 'conversion.json').write_text(json.dumps(report, indent=2) + '\n')
+    return report
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('rom', type=Path)
+    p.add_argument('output', type=Path)
+    p.add_argument('--target', choices=TARGETS, default='md')
+    p.add_argument('--music', type=Path, help='already prepared music (default: fetch and convert the mapped MIDI)')
+    p.add_argument('--midi2vgm', type=Path, default=DEFAULT_CONVERTER, help='midi2vgm scripts/genvgm.py')
+    p.add_argument('--download-cache', type=Path, help='reuse downloaded MIDI archives (default: OUTPUT/music/downloads)')
+    p.add_argument('--demo', action='store_true', help='start in AUTO mode, for recordings')
+    p.add_argument('--jobs', type=int, default=2)
+    p.add_argument('--background-art', type=Path, help='Optional user-provided tuned background directory')
+    p.add_argument('--title-art', type=Path, help='Optional user-created artwork replacing the converted title')
+    p.add_argument('--no-title', action='store_true', help='Start at the menu without the converted title')
+    a = p.parse_args()
+    if a.jobs < 1: p.error('--jobs must be positive')
+    if a.title_art and a.no_title: p.error('--title-art cannot be combined with --no-title')
+    result = convert(a.rom.resolve(), a.music.resolve() if a.music else None, a.output.resolve(), a.target, a.demo,
+                     a.jobs, a.background_art, a.title_art, not a.no_title, a.midi2vgm.resolve(),
+                     a.download_cache.resolve() if a.download_cache else None)
+    print(json.dumps(result['result'], indent=2))

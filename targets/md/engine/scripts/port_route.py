@@ -1,0 +1,342 @@
+"""Lower a resolved route to text/background commands; retain unsupported effects explicitly."""
+from copy import deepcopy
+
+
+# Starting wind phases measured during the two outdoor blizzard scenes.
+SNOW_WIND_PHASES = {(6, 0xC080): 6, (6, 0xC6DA): 36}
+
+
+def music_fade_frames(rate, tempo):
+    if not 1 <= rate <= 127 or tempo <= 0: raise ValueError("Invalid source fade rate/tempo")
+    steps = 8 if rate == 127 else 4096 / rate
+    return max(2, min(65535, round(steps * 60 / (0.8 * tempo))))
+
+
+
+def background_fade_arg(token, selector, maximum):
+    # Source $01:8030 table equals floor(32768/(1+6*(127-selector))).
+    # $1029 increments the selector and returns before completion; $102A
+    # keeps the selector and requests the asynchronous fade-out variant.
+    if token == 0x1029: selector += 1
+    if not 0 <= selector <= 127 or not 0 <= maximum <= 31:
+        raise ValueError('Invalid source background fade parameter')
+    return 0x4000 | (0x8000 if token in (0x1029, 0x102A) else 0) | maximum << 7 | selector
+
+
+def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=None):
+    current_effects = {}
+    mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources']}
+    fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
+    fade_luma_max = {e['md_id']: e.get('source_fade_luma_max', fade_max[e['md_id']]) for e in backgrounds['resources']}
+    music = {int(k): v for k,v in (audio or {}).get('bgm', {}).items()}
+    sound_effects = {e["logical_id"]: e for e in (audio or {}).get("sfx", [])}
+    effects_by_id = {effect['md_id']: effect for effect in sound_effects.values()}
+    active_ambience = None
+    active_sound = None
+    if (silhouettes or {}).get('format') == 'kamaitachi-md-silhouettes':
+        if silhouettes.get('version', 0) < 2 or any('allocation_slots' not in r for r in silhouettes['resources']):
+            raise ValueError('Stale silhouette allocation metadata: rebuild source assets')
+    sil_map = {e['sfc_id']: e for e in (silhouettes or {}).get('resources', [])}
+    pending_sil, black, active_controls = [], False, {}
+    overlay_fade_max = 0
+    picture_effect = None
+    palette_full = False
+    silhouette_slots = [None] * 4
+    pages, deferred, program, pcs = [], [], [], []
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0)
+    program.extend([ops['BG'], scene['bg'], ops['CUT'], 0])
+    if not audio: program.extend([ops['BGM'], 3])
+    text, runs, sources = '', [], []
+    screen_runs = []
+    hidden, fresh, quote, suppress = False, True, 0, False
+
+    def emit(op, arg=0):
+        program.extend([ops[op], arg])
+
+    def flush():
+        nonlocal text, runs, sources, fresh
+        if sources and runs:
+            if runs:
+                screen_runs.extend(deepcopy(runs))
+                pcs.append(len(program))
+                pages.append(dict(key=key(sources[0]['cursor']), text=text, runs=runs,
+                                  source=sources, scene=deepcopy(scene), continuation=not fresh))
+                emit('TEXT' if fresh else 'TEXTCONT', len(pages)-1)
+                fresh = False
+                scene["text_y"] = 0xFFFF
+        text, runs, sources = '', [], []
+
+    def sync_silhouettes():
+        # Every loaded control owns its current animation frame. Recompose the
+        # complete set atomically; a new person must not erase other controls.
+        frames = list(dict.fromkeys(active_controls.values()))
+        if len(frames) > 6: raise ValueError('Source scene exceeds six simultaneous MD masks')
+        if frames:
+            for i, frame in enumerate(frames):
+                emit('SILHOUETTE', frame | (0x8000 if i else 0) | (0x4000 if i + 1 < len(frames) else 0))
+        else:
+            for frame in scene['silhouettes']: emit('UNSILHOUETTE', frame)
+        scene['silhouettes'] = frames
+
+    def allocate_sil(raw_id):
+        # Original $02:82DB rejects duplicate loads; $02:8322 requires a
+        # contiguous run in four graphics blocks. A failed load keeps the old
+        # display, even when a preceding free names an absent resource.
+        if raw_id in silhouette_slots:
+            return False
+        count = sil_map[raw_id].get('allocation_slots', 1)
+        if not 1 <= count <= 4:
+            raise ValueError('Invalid source silhouette allocation')
+        for start in range(5-count):
+            if all(v is None for v in silhouette_slots[start:start+count]):
+                silhouette_slots[start:start+count] = [raw_id]*count
+                return True
+        return False
+
+    def show_sil(raw_id, first_only=False):
+        steps = sil_map[raw_id]['steps']
+        for step in steps[:1] if first_only else steps:
+            active_controls[raw_id] = step['md_id']
+            sync_silhouettes()
+            if len(steps) > 1 and not first_only: emit('WAIT', step['duration'])
+
+    for item in route['events']:
+        event = item['event']
+        op = event['op']
+        if op == 'choice':
+            flush()
+            options = event.get('options', [])
+            # The name-entry dispatch has no textual alternatives ($103B/33).
+            # Its empty previews must not be replaced by invented menu labels.
+            if options and all(o.get('preview') for o in options):
+                choice_runs = []
+                for option in options:
+                    # Native A-E glyphs, source table $01:AC41.
+                    rr = [[(0x678, 0x68F, 0x6A0, 0x6A1, 0x690)[option['option_index']]]]
+                    option_quote, option_suppress = 0, False
+                    for part in option['preview']:
+                        token = part.get('token')
+                        if part['op'] == 'text': rr.append(part['glyph_codes'])
+                        elif token in punctuation:
+                            if token == 0x1059: option_quote &= ~1
+                            if token == 0x105A: option_quote &= ~2
+                            if token == 0x1060: option_quote |= 1
+                            if token == 0x1061: option_quote |= 2
+                            value = punctuation[token]
+                            if not option_suppress:
+                                if token == 0x1058: value += '\n' if not option_quote else '\x0b'
+                                elif not option_quote and token in (0x1059, 0x105C, 0x105D): value += '\n'
+                                elif not option_quote and token == 0x105A: value += '\x0b'
+                            if token not in (0x105E, 0x105F): option_suppress = False
+                            rr.append(value)
+                        elif token == 0x100E: rr.append('\x01')
+                        elif token in (0x1002, 0x1003): option_suppress = True
+                        elif token in (0x101B, 0x101C): rr.append(route['names']['protagonist' if token == 0x101B else 'heroine'])
+                    choice_runs.append(rr)
+                pcs.append(len(program))
+                pages.append(dict(key=key(event['source_ready_cursor']), text='', runs=[],
+                                  source=[dict(cursor=event['source_ready_cursor'])], scene=deepcopy(scene),
+                                  continuation=False, choice_options=choice_runs, choice_intro_runs=deepcopy(screen_runs),
+                                  choice_selected=event['selected_option']))
+                emit('PORT_CHOICE', len(pages)-1)
+            elif options:
+                deferred.append(dict(node=item['node'], token=event['token'], name='NAME_ENTRY_DISPATCH', cursor=event['source_ready_cursor']))
+            fresh = True; screen_runs.clear(); emit('CLEAR')
+            continue
+        if op in ('jump', 'conditional_jump'): continue
+        if op == 'text':
+            if not hidden:
+                text += event['text']
+                runs.append(event['glyph_codes'])
+                sources.append(dict(cursor=event['source_ready_cursor'], glyph_codes=event['glyph_codes']))
+            continue
+        token = event['token']
+        if token == 0x1024:
+            flush(); hidden = True
+            continue
+        if token == 0x1025:
+            flush(); hidden = False; fresh = True; screen_runs.clear()
+            emit('CLEAR')
+            continue
+        if hidden: continue
+        if token == 0x103A:
+            effect = event['arguments'][0]['value']
+            if effect == 48:
+                picture_effect = effect
+                palette_full = True
+            elif effect == 0:
+                if picture_effect == 48:
+                    flush(); emit('PORT_BLANK'); black = True
+                picture_effect = None
+            # Overlay driver $03:DDF8 selects palette rows 0 and 8 as well as
+            # the BG rows. The retained row-0 colors reach component 27;
+            # confirmed at the $01:D2EC input in both dark-BG transitions.
+            if effect in (8, 9, 37): overlay_fade_max = 27
+            elif effect in (0, 36): overlay_fade_max = 0
+        chars = None
+        if token in (0x101B, 0x101C):
+            chars = route['names']['protagonist' if token == 0x101B else 'heroine']
+        elif token in punctuation:
+            if token == 0x1059: quote &= ~1
+            if token == 0x105A: quote &= ~2
+            if token == 0x1060: quote |= 1
+            if token == 0x1061: quote |= 2
+            chars = punctuation[token]
+            if not suppress:
+                if token == 0x1058: chars += '\n' if not quote else '\x0b'
+                elif not quote and token in (0x1059, 0x105C, 0x105D): chars += '\n'
+                elif not quote and token == 0x105A: chars += '\x0b'
+            if token not in (0x105E, 0x105F): suppress = False
+        elif token == 0x100E:
+            chars = '\x01'
+        elif token in (0x1002, 0x1003): suppress = True
+        elif token in (0x1027, 0x1029):
+            flush()
+            scene['palette_mode'] = 0
+            palette_full = False
+            scene['bg'] = mapping[event['arguments'][1]['value']]
+            emit('BG', scene['bg'])
+            scene['silhouettes'] = []; active_controls.clear()
+            if not pending_sil: silhouette_slots[:] = [None]*4
+            for raw in pending_sil: active_controls[raw] = sil_map[raw]['steps'][0]['md_id']
+            if pending_sil: sync_silhouettes()
+            emit('FADEIN', background_fade_arg(token, event['arguments'][0]['value'], max(fade_max[scene['bg']], overlay_fade_max))); black = False
+            for raw in pending_sil:
+                if len(sil_map[raw]['steps']) > 1: show_sil(raw)
+            pending_sil = []
+        elif token in (0x1028, 0x102A):
+            flush(); emit('FADEOUT', background_fade_arg(token, event['arguments'][0]['value'], max(0, (fade_luma_max if scene['palette_mode'] else fade_max)[scene['bg']] - (0 if palette_full else 1)))); black = True
+            silhouette_slots[:] = [None]*4
+            overlay_fade_max = 0
+        elif token in (0x1000, 0x1020, 0x1021):
+            flush()
+            frames = event['arguments'][0]['value'] * (10 if token == 0x1000 else 1)
+            if frames > 65535: raise ValueError('Delay exceeds u16 frames')
+            emit('WAIT', frames)
+        elif token == 0x101A:
+            flush(); scene['text_y'] = event['arguments'][0]['value'] & 0xF8
+            emit('PORT_CURY', scene['text_y'])
+        elif token == 0x103A and event['arguments'][0]['value'] == 6:
+            flush(); emit('PORT_STRETCH'); black = True
+        elif token == 0x103A and event['arguments'][0]['value'] == 17:
+            flush(); emit('PORT_FLASH')
+        elif token == 0x103A and event['arguments'][0]['value'] == 1:
+            flush(); emit('PORT_LUMA'); scene['palette_mode'] = 1
+        elif token == 0x103A and effect in (8, 9):
+            flush()
+            cursor = event['source_ready_cursor']
+            phase = SNOW_WIND_PHASES.get((cursor['bank'], cursor['address']), 0)
+            scene['snow'] = effect | (phase << 8)
+            emit('SNOWSTART', scene['snow'])
+        elif token == 0x103A and effect == 0 and scene['snow']:
+            flush()
+            scene['snow'] = 0
+            emit('SNOWSTOP')
+        elif token == 0x103A and event['arguments'][0]['value'] in (22, 34, 69, 30):
+            flush(); emit('FADEOUT', 1 if event['arguments'][0]['value'] == 69 else 0); black = True
+            silhouette_slots[:] = [None]*4
+        elif audio and token in (0x1041, 0x1042, 0x1043, 0x1044) and event['arguments'][-1]['value'] in music:
+            flush()
+            raw_id = event['arguments'][-1]['value']
+            if token in (0x1041, 0x1043):
+                if scene['ambience_layer'] != 0xFFFF:
+                    raise ValueError('Layered ambience requires the music PCM slot to be free')
+                scene['bgm'] = music[raw_id]; scene['bgm_level'] = 128; active_sound = raw_id
+                emit('BGM', scene['bgm'])
+                if token == 0x1043: emit('BGMFADEIN_FRAMES', music_fade_frames(event['arguments'][0]['value'], audio['tempo'][str(raw_id)]))
+            elif active_sound == raw_id:
+                emit('BGMSTOP' if token == 0x1042 else 'BGMFADEOUT_FRAMES', 0 if token == 0x1042 else music_fade_frames(event['arguments'][0]['value'], audio['tempo'][str(raw_id)]))
+                scene['bgm'] = 0xFFFF; active_sound = None
+        elif audio and token == 0x1047 and event['arguments'][1]['value'] in music and str(event['arguments'][0]['value']) in audio.get('volume_controls', {}):
+            flush()
+            raw_id = event['arguments'][1]['value']
+            control = audio['volume_controls'][str(event['arguments'][0]['value'])]
+            if raw_id == active_sound:
+                target = control['target']
+                if not 0 <= target <= 128: raise ValueError('Unsupported source volume scalar')
+                scene['bgm_level'] = target
+                if control['kind'] == 'level': emit('PORT_BGM_LEVEL', target)
+                else:
+                    emit('PORT_BGM_TARGET', target)
+                    emit('PORT_BGM_RAMP', music_fade_frames(abs(control['rate']), audio['tempo'][str(raw_id)]))
+        elif token == 0x1047 and event['arguments'][1]['value'] in sound_effects and str(event['arguments'][0]['value']) in sound_effects[event['arguments'][1]['value']].get('controls', {}):
+            flush()
+            raw_id=event['arguments'][1]['value']
+            if active_ambience == raw_id:
+                effect_id=sound_effects[raw_id]['controls'][str(event['arguments'][0]['value'])]
+                if effect_id == current_effects.get(raw_id):
+                    continue
+                effect=effects_by_id[effect_id]
+                # Same ambience channel: an ending phrase replaces the loop.
+                emit('PORT_SFX_PLAY',effect_id)
+                current_effects[raw_id]=effect_id
+                scene['ambience']=effect_id if effect['loop'] else 0xFFFF
+                if not effect['loop']:active_ambience=None
+        elif token in (0x1041, 0x1042, 0x1043, 0x1044) and event['arguments'][-1]['value'] in sound_effects:
+            flush()
+            raw_id = event['arguments'][-1]['value']; effect = sound_effects[raw_id]
+            cursor = event['source_ready_cursor'].get('lorom', '')
+            if token in (0x1041, 0x1043):
+                layer_here = effect.get('layer_start_cursor') == cursor
+                emit('PORT_SFX_PLAY', effect['md_id'] | (0x8000 if layer_here else 0))
+                current_effects[raw_id]=effect['md_id']
+                if effect.get('ambience_layer') or layer_here:
+                    if scene['bgm'] != 0xFFFF:
+                        raise ValueError('Layered ambience requires the music PCM slot to be free')
+                    scene['ambience_layer'] = effect['md_id']
+                elif effect['loop']:
+                    scene['ambience'] = effect['md_id']; active_ambience = raw_id
+            else:
+                release = effect.get('fade_release', {})
+                if token == 0x1044 and cursor == release.get('cursor'):
+                    emit('PORT_SFX_PLAY', release['md_id'])
+                else:
+                    emit('PORT_SFX_STOP', current_effects.get(raw_id,effect['md_id']))
+                if active_ambience == raw_id:
+                    scene['ambience'] = 0xFFFF; active_ambience = None
+                if scene['ambience_layer'] == effect['md_id']:
+                    scene['ambience_layer'] = 0xFFFF
+        elif token == 0x1046 and event['arguments'][0]['value'] in sound_effects:
+            raw_id = event['arguments'][0]['value']
+            effect_id = current_effects.get(raw_id, sound_effects[raw_id]['md_id'])
+            # A finite selector release can own the marker even when the base loops.
+            if not effects_by_id[effect_id]['loop']:
+                flush()
+                emit('PORT_SFX_WAIT', effect_id)
+            else:
+                deferred.append(dict(node=item['node'], cursor=event['source_ready_cursor'],
+                                     token=token, name=event.get('name'), arguments=event['arguments']))
+        elif sil_map and 0x102B <= token <= 0x1036:
+            flush()
+            args = [a['value'] for a in event['arguments']]
+            if token >= 0x1031:
+                raw_id = args[0] + ((token-0x1031) % 3)*256
+                load = token <= 0x1033
+            else:
+                raw_id = args[1] + ((token-0x102B)//2)*256
+                load = token % 2 == 1
+            if load:
+                if not allocate_sil(raw_id): continue
+                if black:
+                    if raw_id not in pending_sil: pending_sil.append(raw_id)
+                else: show_sil(raw_id)
+            else:
+                silhouette_slots[:] = [None if v == raw_id else v for v in silhouette_slots]
+                if raw_id in pending_sil: pending_sil.remove(raw_id)
+                if raw_id in active_controls:
+                    del active_controls[raw_id]
+                    sync_silhouettes()
+        elif token == 0x100D:
+            chars = '\x0b'
+        elif token not in (0x1016, 0x1022, 0x1023):
+            deferred.append(dict(node=item['node'], cursor=event['source_ready_cursor'], token=token,
+                                 name=event.get('name'), arguments=event.get('arguments', [])))
+        if chars is not None:
+            text += chars; runs.append(chars)
+            sources.append(dict(cursor=event['source_ready_cursor'], control=token))
+    flush()
+    emit('END')
+    ids = [tuple(p['key']) for p in pages]
+    if len(ids) != len(set(ids)): raise ValueError('Duplicate route resume key')
+    if len(program) >= 65536: raise ValueError('Program exceeds u16 word PC')
+    return pages, deferred, program, pcs

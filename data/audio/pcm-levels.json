@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "gain_db": 9.0,
+  "peak_ceiling": 0.8,
+  "basis": "2026-11-18: stock XGM2/BlastEM PCM playback median -14.50 dB; 15 source-versus-MIDI BGM excerpts median -5.58 dB. Compensate their approximately 9 dB balance difference before quantization; reduce gain for peaks, without clipping or compressing envelopes."
+}

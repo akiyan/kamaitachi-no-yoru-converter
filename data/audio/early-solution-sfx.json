@@ -1,0 +1,513 @@
+{
+  "version": 1,
+  "source_sha1": "4c8f357bd86f9ed909d6a89afb0dbe74913fb333",
+  "sounds": [
+    {
+      "logical_id": 35,
+      "sequence_id": 35,
+      "loop": false,
+      "half": false,
+      "marker_min_frames": 213,
+      "timing_evidence": "MesenCE 2.2.1 unmodified ROM: play frame 15456, marker return 15669; A pulses every 12 frames."
+    },
+    {
+      "logical_id": 58,
+      "sequence_id": 58,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 65,
+      "sequence_id": 65,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "Unmodified ROM in MesenCE: one key-on, then an 8-second SPC pitch sweep. Keep the attack and a complete sweep from the existing WAV.",
+      "fade_release": {
+        "cursor": "$06:C036",
+        "frames": 69,
+        "phase_frames": [
+          0,
+          205,
+          285,
+          365,
+          445,
+          1578
+        ]
+      },
+      "loop_window": {
+        "start_frame": 90977,
+        "end_frame": 444157,
+        "max_cycles": 1,
+        "max_bytes": 73728,
+        "crossfade_frames": 1323,
+        "preserve_intro": true,
+        "fade_intro": true
+      }
+    },
+    {
+      "logical_id": 68,
+      "sequence_id": 68,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "The existing trimmed and sustained reference recordings both show a full phrase around 9.768 seconds.",
+      "loop_window": {
+        "start_frame": 0,
+        "end_frame": 430759,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      }
+    },
+    {
+      "logical_id": 73,
+      "sequence_id": 72,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 74,
+      "sequence_id": 73,
+      "loop": true,
+      "half": true,
+      "loop_window": {
+        "start_frame": 90532,
+        "end_frame": 170881,
+        "max_cycles": 1,
+        "crossfade_frames": 2866,
+        "preserve_intro": true
+      }
+    },
+    {
+      "logical_id": 75,
+      "sequence_id": 74,
+      "loop": true,
+      "half": true,
+      "loop_window": {
+        "start_frame": 87301,
+        "end_frame": 163326,
+        "max_cycles": 1,
+        "crossfade_frames": 2866,
+        "preserve_intro": true
+      }
+    },
+    {
+      "logical_id": 76,
+      "sequence_id": 75,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 81,
+      "sequence_id": 80,
+      "loop": true,
+      "half": true,
+      "loop_window": {
+        "start_frame": 87094,
+        "end_frame": 174278,
+        "max_cycles": 1,
+        "crossfade_frames": 2866,
+        "preserve_intro": true
+      }
+    },
+    {
+      "logical_id": 82,
+      "sequence_id": 81,
+      "loop": true,
+      "half": true,
+      "fade_release": {
+        "cursor": "$06:BE9C",
+        "frames": 128,
+        "slot": 0,
+        "phase_frames": [
+          1556,
+          1798
+        ]
+      },
+      "loop_window": {
+        "start_frame": 0,
+        "end_frame": 354123,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      }
+    },
+    {
+      "logical_id": 84,
+      "sequence_id": 83,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 87,
+      "sequence_id": 83,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 88,
+      "sequence_id": 83,
+      "loop": false,
+      "half": false,
+      "marker_frames": [
+        143,
+        195,
+        248,
+        300,
+        353,
+        405,
+        458,
+        510
+      ],
+      "marker_reference": "Unmodified source early-solution route: SPC E1 notifications relative to scenario play; see docs/pcm-control.md"
+    },
+    {
+      "logical_id": 89,
+      "sequence_id": 84,
+      "loop": true,
+      "half": true,
+      "layer_start_cursor": "$06:BCE0",
+      "fade_release": {
+        "cursor": "$06:BE98",
+        "frames": 252,
+        "phase_frames": [
+          1556,
+          1647
+        ]
+      },
+      "loop_window": {
+        "start_frame": 475,
+        "end_frame": 132610,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      }
+    },
+    {
+      "logical_id": 90,
+      "sequence_id": 85,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 94,
+      "sequence_id": 89,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 95,
+      "sequence_id": 90,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 100,
+      "sequence_id": 93,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 103,
+      "sequence_id": 95,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 105,
+      "sequence_id": 97,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 106,
+      "sequence_id": 98,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 107,
+      "sequence_id": 99,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 111,
+      "sequence_id": 101,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 112,
+      "sequence_id": 102,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 116,
+      "sequence_id": 105,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 118,
+      "sequence_id": 107,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 123,
+      "sequence_id": 112,
+      "loop": true,
+      "half": true,
+      "loop_window": {
+        "start_frame": 301,
+        "end_frame": 132437,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      }
+    },
+    {
+      "logical_id": 125,
+      "sequence_id": 113,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 126,
+      "sequence_id": 114,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 127,
+      "sequence_id": 115,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 132,
+      "sequence_id": 118,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 135,
+      "sequence_id": 119,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 142,
+      "sequence_id": 122,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 143,
+      "sequence_id": 123,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 144,
+      "sequence_id": 124,
+      "loop": true,
+      "half": true,
+      "controls": {
+        "9": {
+          "loop": false,
+          "trim_start_samples": 133828,
+          "switch_period_16": 120,
+          "switch_points_16": [
+            4384
+          ],
+          "switch_first_frames": 335,
+          "marker_min_frames": 61,
+          "render_delay_cycles": 1402289,
+          "render_deferred_cycles": 0
+        }
+      },
+      "loop_window": {
+        "start_frame": 204220,
+        "end_frame": 221338,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": true
+      }
+    },
+    {
+      "logical_id": 146,
+      "sequence_id": 124,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 147,
+      "sequence_id": 125,
+      "loop": true,
+      "half": true,
+      "controls": {
+        "1": {
+          "loop": true,
+          "loop_window": {
+            "start_frame": 198843,
+            "end_frame": 212018,
+            "max_cycles": 3,
+            "crossfade_frames": 0,
+            "preserve_intro": true,
+            "intro_start_frame": 32577
+          },
+          "switch_delay_frames": 58,
+          "switch_period_16": 5513,
+          "switch_points_16": [
+            1755,
+            2122,
+            4515,
+            5711
+          ],
+          "render_delay_cycles": 2082321,
+          "render_deferred_cycles": 128946
+        },
+        "8": {
+          "loop": false,
+          "render_delay_cycles": 2082321,
+          "render_deferred_cycles": 128946
+        },
+        "9": {
+          "loop": false,
+          "render_delay_cycles": 2082321,
+          "render_deferred_cycles": 128946
+        }
+      },
+      "loop_window": {
+        "start_frame": 14479,
+        "end_frame": 106335,
+        "max_cycles": 1,
+        "crossfade_frames": 1631,
+        "preserve_intro": true
+      }
+    },
+    {
+      "logical_id": 149,
+      "sequence_id": 127,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "SPC record 127 keys on once. Preserve both pitch rises and the descent, then repeat only the measured steady BRR period.",
+      "fade_release": {
+        "cursor": "$06:81EC",
+        "frames": 256,
+        "slot": 0,
+        "phase_frames": [
+          129
+        ]
+      },
+      "controls": {
+        "1": {
+          "loop": true,
+          "continue_base": true
+        }
+      },
+      "loop_window": {
+        "start_frame": 126914,
+        "end_frame": 139914,
+        "max_cycles": 3,
+        "crossfade_frames": 0,
+        "preserve_intro": true
+      }
+    },
+    {
+      "logical_id": 163,
+      "sequence_id": 138,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 164,
+      "sequence_id": 139,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 165,
+      "sequence_id": 140,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 181,
+      "sequence_id": 151,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 183,
+      "sequence_id": 153,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 188,
+      "sequence_id": 158,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 189,
+      "sequence_id": 159,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 190,
+      "sequence_id": 160,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 197,
+      "sequence_id": 167,
+      "loop": true,
+      "half": true,
+      "loop_window": {
+        "start_frame": 18457,
+        "end_frame": 194478,
+        "max_cycles": 1,
+        "crossfade_frames": 400,
+        "preserve_intro": true
+      },
+      "ambience_layer": true
+    },
+    {
+      "logical_id": 199,
+      "sequence_id": 169,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 200,
+      "sequence_id": 170,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 206,
+      "sequence_id": 176,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 208,
+      "sequence_id": 178,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 216,
+      "sequence_id": 185,
+      "loop": false,
+      "half": false
+    }
+  ],
+  "timeline": "Loop windows and trims refer to the ROM-rendered WAVs: 44.1 kHz with 35 ms of leading silence for sounds, the 32 040 Hz DSP rate from the control command for selector transitions."
+}
