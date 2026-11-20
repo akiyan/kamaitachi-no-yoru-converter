@@ -24,7 +24,7 @@ def source_state():
     return dict(head=git('rev-parse', 'HEAD') or None, status=git('status', '--porcelain=v1'))
 
 
-def build(run, route, assets, demo=False, jobs=2, debug_overlay=True, title_art=None, title=True):
+def build(run, route, assets, demo=False, jobs=2, debug_overlay=False, title_art=None, title=True):
     """Compile the SGDK engine in a fresh workspace below ``run``."""
     sgdk = ENGINE / 'vendor/sgdk'
     if not (sgdk / 'makefile.gen').is_file():
