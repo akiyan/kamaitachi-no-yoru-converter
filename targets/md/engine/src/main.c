@@ -542,15 +542,6 @@ static bool gBgPreloaded = FALSE;    // BG 後の SILHOUETTE が次背景を「�
                                      // 続く FADEIN/CUT はタイル再読込せずパレットだけ出す（焼き込みを保つ）。
 static u16 pendingBg = 0;            // BG 命令で指定した次の背景（FADEIN/CUT で表示）。execAsyncOp も参照
 static bool bgLoaded = FALSE;        // 背景タイルを VRAM に載せ済みか（同一背景の再ロード回避用）
-static u16 curPageNum = 0;           // 現在のページ番号（1 起点, デバッグ表示用）
-static const char *curLabel = "";    // 現在のラベル名（デバッグ表示用。LABEL 命令で更新）
-static u16 curLabelIndex = 0xFFFF;   // 現在の LABEL index（左右ジャンプ用）
-// デバッグ表示は 2 状態を START でトグル: 0=OFF / 1=情報（ページ/ラベル/曲番号、右詰め）
-#define DBG_OFF   0
-#define DBG_INFO  1
-static u8 debugMode = DBG_OFF;
-// 簡易プロファイラ: 区間の所要走査線(≈488cyc/line @NTSC)。デバッグ表示 ON 時に本文/雪の負荷を出す。
-static u16 gProfText = 0, gProfSnow = 0, gProfSnowAct = 0;
 static bool sfxAdvanceBlocked = FALSE;
 static bool sfxUseCh3 = TRUE;
 #define SFX_CHAIN_FLAG 0x8000
@@ -1171,11 +1162,7 @@ static void snowTick(bool force60)
 #endif
     snowLoadFrame(gSnowFrame);
 #ifdef TFB_SPRITE
-    {
-        u32 _pa = getSubTick();
-        snowComputeActive();          // 差替セル算出のみ（適用は VBlank コールバック snowVBlankApply）
-        gProfSnowAct = (u16)(getSubTick() - _pa);            // ゲームループ側の所要 subtick(1280/frame)＝算出のみで軽い
-    }
+    snowComputeActive();          // 差替セル算出のみ（適用は VBlank コールバック snowVBlankApply）
     snowWindTick();                   // 風のうねり（per-row 水平ラスタ＋基本ベクトルを毎フレーム更新）
     lsnowSetSprites();
     VDP_updateSprites(TFB_SPR_COUNT + LSNOW_COUNT, DMA_QUEUE);
@@ -1186,9 +1173,6 @@ static void snowTick(bool force60)
 }
 #endif
 
-static u32 debugUsedMask[2];
-static void debugDrawText(const char *s, u16 x, u16 row, u16 maxX);
-static void drawDebugOverlay(void);
 
 static void resetRuntimeState(void)
 {
@@ -1210,10 +1194,6 @@ static void resetRuntimeState(void)
     curBg = 0;
     pendingBg = 0;
     bgLoaded = FALSE;
-    curPageNum = 0;
-    curLabel = "";
-    curLabelIndex = 0xFFFF;
-    debugMode = DBG_OFF;
     sfxAdvanceBlocked = FALSE;
     sfxUseCh3 = TRUE;
     sfxQueueHead = 0;
@@ -1221,385 +1201,38 @@ static void resetRuntimeState(void)
 #ifndef PORT_SOURCE_GLYPHS
     gSnowFrame = 0;
 #endif
-    debugUsedMask[0] = 0;
-    debugUsedMask[1] = 0;
 }
 
-static void debugMarkCell(u16 row, u16 x)
-{
-    if (row < 2 && x < BACK_W)
-        debugUsedMask[row] |= 1UL << x;
-}
 
-static void restoreDebugCell(u16 row, u16 x)
-{
-    u16 cy = (BACK_H - 2) + row;
-    u16 word = back_map[curBg][cy * BACK_W + x];
-    u16 li = word & 0x07FF;
-    const u32 *src = (const u32 *)(back_tiles + (u32)(back_tileoffset[curBg] + li) * 32);
-    VDP_setTileMapXY(BG_B, (word & 0xF800) | (TILE_USER_INDEX + li), x, cy);
-    VDP_loadTileData(src, TILE_USER_INDEX + li, 1, CPU);
-}
 
-static void restoreDebugRowMaps(void)
-{
-    VDP_setTileMapDataRectEx(BG_B, &back_map[curBg][(BACK_H - 2) * BACK_W], TILE_USER_INDEX,
-                             0, BACK_H - 2, BACK_W, 2, BACK_W, CPU);
-}
 
-static void setDebugCellMap(u16 row, u16 x)
-{
-    u16 cy = (BACK_H - 2) + row;
-    u16 li = back_map[curBg][cy * BACK_W + x] & 0x07FF;
-    debugMarkCell(row, x);
-    VDP_setTileMapXY(BG_B, TILE_ATTR_FULL(PAL_TEXT, FALSE, FALSE, FALSE, TILE_USER_INDEX + li), x, cy);
-}
 
-static void debugDrawPaletteBarCell(u16 x, u16 pal, u16 offset)
-{
-    u16 cy = BACK_H - 1;
-    u16 li = back_map[curBg][cy * BACK_W + x] & 0x07FF;
-    u32 tile[8];
-    u32 row = 0;
-    for (u16 px = 0; px < 8; px++)
-        row |= (u32)(offset + px) << (28 - px * 4);
-    for (u16 y = 0; y < 8; y++)
-        tile[y] = row;
-    debugMarkCell(1, x);
-    VDP_setTileMapXY(BG_B, TILE_ATTR_FULL(pal, FALSE, FALSE, FALSE, TILE_USER_INDEX + li), x, cy);
-    VDP_loadTileData(tile, TILE_USER_INDEX + li, 1, CPU);
-}
 
-static void setDebugPaletteBars(void)
-{
-    debugDrawText("PL0", 18, 1, 21);
-    for (u16 g = 0; g < BG_PAL_COUNT; g++)
-    {
-        if (g > 0)
-        {
-            char n[2] = {(char)('0' + g), 0};
-            u16 tx = 20 + g * 3;
-            debugDrawText(n, tx, 1, tx + 1);
-        }
-        u16 x = 21 + g * 3;
-        debugDrawPaletteBarCell(x, g, 0);
-        debugDrawPaletteBarCell(x + 1, g, 8);
-    }
-}
 
-static void restoreDebugRowTiles(void)
-{
-    for (u16 ry = 0; ry < 2; ry++)
-        for (u16 x = 0; x < BACK_W; x++)
-        {
-            u16 cy = (BACK_H - 2) + ry;
-            u16 li = back_map[curBg][cy * BACK_W + x] & 0x07FF;
-            const u32 *src = (const u32 *)(back_tiles + (u32)(back_tileoffset[curBg] + li) * 32);
-            VDP_loadTileData(src, TILE_USER_INDEX + li, 1, CPU);
-        }
-}
 
-static void restoreDebugUnusedCells(void)
-{
-    for (u16 row = 0; row < 2; row++)
-        for (u16 x = 0; x < BACK_W; x++)
-            if ((debugUsedMask[row] & (1UL << x)) == 0)
-                restoreDebugCell(row, x);
-}
 
-static bool debugGlyphPixel(char c, u16 gx, u16 gy)
-{
-    u8 uc = (u8)c;
-    if (uc < 32 || uc > 127)
-        uc = '?';
-    const u32 *tiles = debug_font8.tiles;
-    u32 row = tiles[((u16)uc - 32) * 8 + gy];
-    return ((row >> (28 - gx * 4)) & 0xF) != 0;
-}
 
-static void debugMakeCharTile(char c, u32 out[8])
-{
-    for (u16 gy = 0; gy < 8; gy++)
-    {
-        u32 row = 0;
-        for (u16 gx = 0; gx < 8; gx++)
-            if (debugGlyphPixel(c, gx, gy))
-                row |= (u32)TFB_GLYPH_PAL_IDX << (28 - gx * 4);
-        out[gy] = row;
-    }
-}
 
-static void debugDrawChar(char c, u16 x, u16 row)
-{
-    u16 cy = (BACK_H - 2) + row;
-    u16 li = back_map[curBg][cy * BACK_W + x] & 0x07FF;
-    u32 tile[8];
-    debugMakeCharTile(c, tile);
-    setDebugCellMap(row, x);
-    VDP_loadTileData(tile, TILE_USER_INDEX + li, 1, CPU);
-}
 
-static void debugDrawText(const char *s, u16 x, u16 row, u16 maxX)
-{
-    while (*s && x < maxX)
-    {
-        if (*s != ' ')
-            debugDrawChar(*s, x, row);
-        x++;
-        s++;
-    }
-}
 
-static u16 debugStrLen(const char *s)
-{
-    u16 n = 0;
-    while (*s++) n++;
-    return n;
-}
 
-static const char *bgmNumLabel(u16 id)
-{
-    // id は MIDI prefix 番号そのもの。2 桁表示（停止中は "--"）。
-    static char buf[3];
-    if (id == 0xFFFF)
-        return "--";
-    buf[0] = (char)('0' + (id / 10) % 10);
-    buf[1] = (char)('0' + id % 10);
-    buf[2] = 0;
-    return buf;
-}
 
-static u16 labelJumpTarget(bool forward)
-{
-    if (NVL_LABEL_COUNT == 0)
-        return 0;
-    if (curLabelIndex >= NVL_LABEL_COUNT)
-        return 0;
-    if (forward)
-    {
-        if (curLabelIndex + 1 < NVL_LABEL_COUNT)
-            return curLabelIndex + 1;
-        return 0;
-    }
-    if (curLabelIndex > 0)
-        return curLabelIndex - 1;
-    return 0;
-}
 
-// LABEL ジャンプ時、飛び先 pc までを前方走査して「その時点で鳴っているべき BGM／雪」を求めて適用する。
-// LABEL 移動で BGM・雪が反映されない問題への対処。ONTYPED（本文:命令）に埋め込まれた BGM/SNOW も対象。
-// BGMFADE/BGMSTOP で止まっていたら再生しない（停止へ切り替えるだけ）。雪は最後の SNOWSTART/SNOWSTOP に従う。
-static void applyContextForPc(u16 targetPc)
-{
-    s16  bgmId = -1;          // 最後に指定された BGM の id。-1=未指定
-    bool bgmStopped = FALSE;  // 最後の BGM 系命令が停止（BGMSTOP/BGMFADE）か
-    s16  snow = -1;           // 1=SNOWSTART / 0=SNOWSTOP / -1=未指定
-    u16  pc = 0;
-    while (pc + 1 < (u16)NVL_PROG_LEN && pc < targetPc)
-    {
-        u16 op = NVL_PROG[pc], arg = NVL_PROG[pc + 1];
-        u16 n = 1;                                   // この命令が占める (op,arg) ペア数
-        if (op == NVL_OP_ONTYPED) n = 1 + arg;       // ONTYPED 本体 + 埋め込み arg 個
-        // 本体＋埋め込み命令を順に評価（埋め込みは本文タイプ時に発火＝この pc までに実行済み）
-        for (u16 k = 0; k < n; k++)
-        {
-            u16 eop = NVL_PROG[pc + 2 * k], earg = NVL_PROG[pc + 2 * k + 1];
-            if (k == 0 && op == NVL_OP_ONTYPED) continue;   // ONTYPED 本体自体は無視
-            switch (eop)
-            {
-                case NVL_OP_BGM:       bgmId = (s16)earg; bgmStopped = FALSE; break;
-#ifdef PORT_BGM_CASES
-                case NVL_OP_BGMFADEIN_FRAMES: break;
-                case NVL_OP_BGMFADEOUT_FRAMES: bgmStopped = TRUE; break;
-#endif
-        case NVL_OP_BGMSTOP:
-                case NVL_OP_BGMFADE:   bgmStopped = TRUE; break;
-                case NVL_OP_SNOWSTART: snow = earg ? (s16)earg : 1; break;
-                case NVL_OP_SNOWSTOP:  snow = 0; break;
-                default: break;
-            }
-        }
-        pc += 2 * n;
-    }
-    // BGM: 停止していたら再生しない（切替＝停止だけ行う）。それ以外は最後の曲を再生。
-    if (bgmStopped)        { XGM2_stop(); curBgmId = 0xFFFF; }
-    else if (bgmId >= 0)   { playBgm((u16)bgmId); }
-    // 雪: 最後の指定に従う（未指定なら停止）。
-    if (snow > 0) snowStart((u16)snow); else snowStop();
-}
 
-static void prepareLabelJump(u16 label, u16 *pc)
-{
-    if (label >= NVL_LABEL_COUNT)
-        label = 0;
-    *pc = NVL_LABEL_PC[label];
-    curLabelIndex = label;
-    curLabel = NVL_LABEL_NAMES[label];
-    TFB_clear();
-    gFadeActive = FALSE;
-    sfxAdvanceBlocked = FALSE;
-    NVL_setAdvanceBlocked(FALSE);
-    applyContextForPc(*pc);     // 飛び先の BGM／雪を遡って反映
-    drawDebugOverlay();
-}
 
-static void clearDebugOverlay(void)
-{
-#ifdef PORT_SOURCE_GLYPHS
-    // Source text occupies the bottom rows; the background has no debug overlay to restore.
-    return;
-#endif
-    if (bgLoaded)
-    {
-        restoreDebugRowMaps();
-        restoreDebugRowTiles();
-    }
-}
 
-static void drawDebugOverlay(void)
-{
-#ifdef PORT_SOURCE_GLYPHS
-    // Source text occupies the bottom rows; inspect diagnostics through RAM.
-    return;
-#endif
-    char line[80];
-    if (debugMode == DBG_OFF || !bgLoaded)
-        return;
 
-    debugUsedMask[0] = 0;
-    debugUsedMask[1] = 0;
 
-    // 曲番号テキストは画面右端まで右詰めする。
-    u16 textRight = BACK_W;
-    sprintf(line, "P:%02u/%02u M:%s", curPageNum, (u16)NVL_PAGE_COUNT, bgmNumLabel(curBgmId));
-    u16 tx = textRight - debugStrLen(line);
-    sprintf(line, "%s %s", curLabel, NVL_isAuto() ? "AUTO" : "");
-    debugDrawText(line, 0, 0, tx);
 
-    sprintf(line, "P:%02u/%02u M:%s", curPageNum, (u16)NVL_PAGE_COUNT, bgmNumLabel(curBgmId));
-    debugDrawText(line, tx, 0, textRight);
 
-    // プロファイル: 本文/雪(内アクティブ)/CPU% を row1 左に表示（走査線=約488cyc@NTSC, 1frame≈262line）
-    // T=本文処理, S=snowTick全体, A=中粒アクティブ差替(Sの内数), C=SGDK CPU負荷%
-    sprintf(line, "T%u S%u A%u C%u", gProfText, gProfSnow, gProfSnowAct, SYS_getCPULoad());
-    debugDrawText(line, 0, 1, 18);
-    setDebugPaletteBars();
-    restoreDebugUnusedCells();
-}
 
-// ---- C ボタン: LABEL 選択メニュー ----
-// 黒背景に LABEL 一覧（焼き込まず BG_B を黒塗り）。▶ カーソルを上下で動かし A で決定、B/C で戻る。
-// 上左右は textfb と同じマージン、最下 2 行（デバッグ領域）には重ねない。あふれはページング。
-// 表示中は BGM／ストーリーを一時停止。退出時に背景を復元する。
-#define MENU_FONT_BASE  TILE_USER_INDEX           // 背景タイル領域を一時流用（退出時 setBackgroundInstant で復元）
-#define MENU_BLACK_TILE (MENU_FONT_BASE + 95)
-#define MENU_ARROW_TILE (MENU_FONT_BASE + 96)
-#define MENU_TOP    2                             // 上マージン（textfb と同じ 16px = 2 タイル）
-#define MENU_LEFT   2                             // 左マージン（▶ カーソル列）
-#define MENU_TXT    4                             // ラベル文字の開始列
-#define MENU_RIGHT  (BACK_W - 2)                  // 右マージン（左右対称）
-#define MENU_BOTTOM (BACK_H - 3)                  // 下端（最下 2 行はデバッグ領域に重ねない）
-#define MENU_ROWS   (MENU_BOTTOM - MENU_TOP + 1)
 
-static void menuLoadFont(void)
-{
-    u32 tile[8];
-    for (u16 c = 32; c <= 126; c++)               // ASCII 95 字を専用タイルへ（debug フォント）
-    {
-        debugMakeCharTile((char)c, tile);
-        VDP_loadTileData(tile, MENU_FONT_BASE + (c - 32), 1, CPU);
-    }
-    for (u16 y = 0; y < 8; y++) tile[y] = 0;       // 黒タイル（全 index0）
-    VDP_loadTileData(tile, MENU_BLACK_TILE, 1, CPU);
-    static const u8 arrow[8] = {0x00, 0x40, 0x60, 0x70, 0x70, 0x60, 0x40, 0x00};  // ▶（右向き三角）
-    for (u16 y = 0; y < 8; y++)
-    {
-        u32 row = 0;
-        for (u16 x = 0; x < 8; x++)
-            if (arrow[y] & (0x80 >> x)) row |= (u32)TFB_GLYPH_PAL_IDX << (28 - x * 4);
-        tile[y] = row;
-    }
-    VDP_loadTileData(tile, MENU_ARROW_TILE, 1, CPU);
-}
-
-static void menuCell(u16 x, u16 y, u16 tileIdx)
-{
-    VDP_setTileMapXY(BG_B, TILE_ATTR_FULL(PAL_TEXT, TRUE, FALSE, FALSE, tileIdx), x, y);
-}
-
-static void menuDrawText(const char *s, u16 x, u16 y, u16 maxX)
-{
-    while (*s && x < maxX)
-    {
-        char c = *s++;
-        menuCell(x, y, (c >= 32 && c <= 126) ? (u16)(MENU_FONT_BASE + (c - 32)) : MENU_BLACK_TILE);
-        x++;
-    }
-}
-
-static void menuRender(u16 sel, u16 page)
-{
-    VDP_fillTileMapRect(BG_B, TILE_ATTR_FULL(PAL_TEXT, TRUE, FALSE, FALSE, MENU_BLACK_TILE), 0, 0, BACK_W, BACK_H);
-    u16 first = page * MENU_ROWS;
-    for (u16 i = 0; i < MENU_ROWS; i++)
-    {
-        u16 li = first + i;
-        if (li >= NVL_LABEL_COUNT) break;
-        u16 y = MENU_TOP + i;
-        if (li == sel) menuCell(MENU_LEFT, y, MENU_ARROW_TILE);
-        menuDrawText(NVL_LABEL_NAMES[li], MENU_TXT, y, MENU_RIGHT);
-    }
-}
-
-// LABEL 選択メニューを開く。選んだ label index を返す（B/C キャンセルは 0xFFFF）。
-static u16 labelMenu(void)
-{
-    if (NVL_LABEL_COUNT == 0) return 0xFFFF;
-    XGM2_pause();                                 // 表示中は音楽一時停止（PAUSE 兼用）
-    gSnowPlaneValid = FALSE;                      // 雪表示を退避＝LABEL 確定時に snowStart が再適用する
-#ifdef TFB_SPRITE
-    VDP_fillTileMapRect(BG_A, 0, 0, 0, 32, 32);   // 雪(BG_A)を一時退避（LABEL 確定時に再適用される）
-#else
-    hideSnowSprites();
-#endif
-    TFB_clear();                                  // 本文（スプライト格子/BG_A）を消す
-    menuLoadFont();
-
-    u16 sel = (curLabelIndex < NVL_LABEL_COUNT) ? curLabelIndex : 0;
-    u16 page = sel / MENU_ROWS, lastPage = 0xFFFF, lastSel = 0xFFFF;
-    u16 prevJoy = JOY_readJoypad(JOY_1);
-    u16 result = 0xFFFF;
-    while (TRUE)
-    {
-        if (page != lastPage) { menuRender(sel, page); lastPage = page; lastSel = sel; }
-        else if (sel != lastSel)
-        {
-            u16 first = page * MENU_ROWS;
-            menuCell(MENU_LEFT, MENU_TOP + (lastSel - first), MENU_BLACK_TILE);
-            menuCell(MENU_LEFT, MENU_TOP + (sel - first), MENU_ARROW_TILE);
-            lastSel = sel;
-        }
-        SYS_doVBlankProcess();
-        u16 joy = JOY_readJoypad(JOY_1);
-        u16 pr = joy & ~prevJoy;
-        prevJoy = joy;
-        if (pr & BUTTON_UP)   sel = (sel == 0) ? (u16)(NVL_LABEL_COUNT - 1) : (u16)(sel - 1);
-        if (pr & BUTTON_DOWN) sel = (u16)((sel + 1) % NVL_LABEL_COUNT);
-        page = sel / MENU_ROWS;
-        if (pr & BUTTON_A) { result = sel; break; }
-        if (pr & (BUTTON_B | BUTTON_C)) { result = 0xFFFF; break; }
-    }
-    setBackgroundInstant(curBg);                  // 背景タイル／マップ／パレットを復元
-    XGM2_resume();
-    if (debugMode != DBG_OFF) drawDebugOverlay();
-    return result;
-}
 
 // シルエット焼き込み（CPU 合成・単色シルエット）。_S 背景（各パレットに nsil 色を予約・タイル
 // 重複除去なし）の各セルの背景タイルを ROM(back_tiles) から読み、マスクが立つ画素を予約色で上書きして
 // VRAM の同じタイルへ転送する。新規タイルを確保しないので VRAM 増分はゼロ。焼き込み色は「合成先の
-// 背景画素の輝度」で予約色（暗→明）から選ぶ（PAL0 は index14/15 を textfb 用に固定するため
-// index(14-nsil)..13、PAL1..3 は末尾 nsil 個）。
+// 背景画素の輝度」で予約色（暗→明）から選ぶ（PAL0 は index13..15 を本文用に固定するため
+// index(13-nsil)..12、PAL1..3 は末尾 nsil 個）。
 #if SIL_COUNT > 0
 // アクティブ集合を want[] へ差し替えて 1 パス合成焼き込み。
 //   走査集合 = 旧 gActive ∪ want（重複排除）。各セルをラスタ順に 1 回だけ転送する:
@@ -2220,7 +1853,7 @@ static void execAsyncOp(u16 op, u16 arg)
             gBgPreloaded = FALSE;
             configureSourceFade(arg);
             if (!(arg & 0x8000)) bgFadeRun();
-            drawDebugOverlay(); break;
+            break;
         case NVL_OP_CUT:
             if (gBgPreloaded && pendingBg == curBg)
                 { setBackgroundPaletteInstant(curBg); gFadeActive = FALSE; }   // 焼き込み済みを即表示
@@ -2228,7 +1861,7 @@ static void execAsyncOp(u16 op, u16 arg)
                 { setBackgroundInstant(pendingBg); curBg = pendingBg; bgLoaded = TRUE; gActiveN = 0; }
             gBgPreloaded = FALSE;
             gScreenBlack = FALSE;
-            drawDebugOverlay(); break;
+            break;
         case NVL_OP_FADEOUT:
             if (gFadeActive) bgFadeRun();
             bgFadeStartOut(curBg, fadeFrames(arg & 0x7FFF));
@@ -2251,7 +1884,7 @@ static void execAsyncOp(u16 op, u16 arg)
         }
 #endif
         case NVL_OP_CLEAR:        TFB_clear(); break;
-        case NVL_OP_BGM:          playBgm(arg); drawDebugOverlay(); break;
+        case NVL_OP_BGM:          playBgm(arg); break;
 #ifdef PORT_BGM_CASES
         case NVL_OP_PORT_BGM_LEVEL: port_bgm_fade_active = 0; portBgmSetLevel(arg); break;
         case NVL_OP_PORT_BGM_TARGET: portBgmTarget = arg; break;
@@ -2263,7 +1896,7 @@ static void execAsyncOp(u16 op, u16 arg)
 #ifdef PORT_BGM_CASES
             port_bgm_fade_active = 0;
 #endif
-            XGM2_stop(); curBgmId = 0xFFFF; drawDebugOverlay(); break;
+            XGM2_stop(); curBgmId = 0xFFFF; break;
         case NVL_OP_BGMFADE:      XGM2_fadeOutAndStop(fadeFrames(arg)); curBgmId = 0xFFFF; break;
         case NVL_OP_SILHOUETTE:   burnSilhouette(arg); break;
         case NVL_OP_UNSILHOUETTE: unburnSilhouette(arg); break;
@@ -2777,9 +2410,6 @@ int main(bool hardReset)
 #ifdef DEMO
     NVL_setAuto(TRUE);       // 録画用 DEMO ビルドは起動時から AUTO 送り ON
 #endif
-#ifdef DEBUG_OVERLAY
-    debugMode = DBG_INFO;   // ビルド時に初期デバッグ表示 ON（既定 OFF）
-#endif
 
 #ifndef TFB_SPRITE
     hideSnowSprites();       // TFB_SPRITE 時は text がスプライト 0..47 を使うので潰さない（雪未併用）
@@ -2918,31 +2548,20 @@ int main(bool hardReset)
                     else
                         NVL_showPage(NVL_PAGES[arg]);
 #endif
-                    curPageNum = arg + 1;
-                    drawDebugOverlay();
                     showing = TRUE;
                     break;
                 case NVL_OP_TEXTCONT:
 #ifdef NVL_PORT_SAVE
                     port_display_page = arg;
 #endif
-                    curPageNum = arg + 1;
 #ifdef NVL_PORT_SAVE
                     NVL_showSourceSegment(NVL_PAGES[arg], FALSE);
 #else
                     NVL_showPageContinue(NVL_PAGES[arg]);
 #endif
-                    drawDebugOverlay();
                     showing = TRUE;
                     break;
-                case NVL_OP_LABEL:
-                    if (arg < NVL_LABEL_COUNT)
-                    {
-                        curLabelIndex = arg;
-                        curLabel = NVL_LABEL_NAMES[arg];
-                    }
-                    drawDebugOverlay();
-                    break;
+                case NVL_OP_LABEL: break;
                 case NVL_OP_ONTYPED: pc += 2 * arg; break;   // 通常は TEXT 後に処理。単独到達時はスキップ
                 case NVL_OP_GOTO: pc = arg; break;
 #ifdef NVL_OP_END
@@ -2987,35 +2606,12 @@ int main(bool hardReset)
             u16 pressed = joy & ~prevJoy;   // 立ち上がりエッジのみ
             prevJoy = joy;
             updateSfxAdvanceBlock();
-            // START: デバッグ表示の ON/OFF トグル。textfb 下端に背景へ重ねて描く（既定 OFF）。
-            if (pressed & BUTTON_START)
-            {
-                debugMode = (debugMode == DBG_OFF) ? DBG_INFO : DBG_OFF;
-                if (debugMode != DBG_OFF) drawDebugOverlay(); else clearDebugOverlay();
-            }
-            // C: LABEL 選択メニュー（黒背景・上下選択・A 決定 / B,C 戻る）。表示中は BGM/ストーリー一時停止。
-            if (pressed & BUTTON_C)
-            {
-                u16 chosen = labelMenu();
-                if (chosen != 0xFFFF) { prepareLabelJump(chosen, &pc); prevJoy = JOY_readJoypad(JOY_1); break; }
-                // キャンセル: メニューで本文を消したので現在ページを再表示してから続行。
-                if (curPageNum >= 1) { NVL_showPage(NVL_PAGES[curPageNum - 1]); showing = TRUE; }
-                prevJoy = JOY_readJoypad(JOY_1);
-                continue;
-            }
-            if (pressed & (BUTTON_LEFT | BUTTON_RIGHT))
-            {
-                prepareLabelJump(labelJumpTarget((pressed & BUTTON_RIGHT) != 0), &pc);
-                break;
-            }
-            // 上下操作は廃止（旧 PAUSE/AUTO トグル）。一時停止は LABEL メニュー表示が兼ねる。
             // AUTO は DEMO ビルド専用（起動時 ON）でプレイ中の切替は無し。
             bool typingBeforeUpdate = !NVL_isFullyTyped();
             bgFadeTick();           // 非同期フェード（":" 連結）をタイプライタと並行して進める
 
             // B 押しっぱなし＝高速送り（毎フレーム数グリフずつ。一括描画で DMA があふれて
             // 文字が取りこぼされるのを防ぎ、速度も抑える）。それ以外は通常のエッジ入力で 1 回ずつ。
-            u32 _pv0 = getSubTick();                        // プロファイル: 本文処理の開始 subtick
             if (joy & BUTTON_B)
                 NVL_fastForward();
             else
@@ -3034,20 +2630,8 @@ int main(bool hardReset)
             if (NVL_isPageDone() && pc + 1 < NVL_PROG_LEN && NVL_PROG[pc] == NVL_OP_PORT_CHOICE)
                 break;
 #endif
-            u32 _pv1 = getSubTick();
             // 本文描画の DMA より後に雪 SAT 転送を積み、タイプ中でも雪を止めない。
             snowTick(typingBeforeUpdate);
-            u32 _pv2 = getSubTick();
-            gProfText = (u16)(_pv1 - _pv0);                 // 本文(タイプ+合成+アップロード)の所要 subtick
-            gProfSnow = (u16)(_pv2 - _pv1);                 // snowTick 全体の所要 subtick(1280/frame)
-#ifndef PORT_SOURCE_GLYPHS
-            if (debugMode != DBG_OFF && bgLoaded)           // タイプ中もプロファイルを毎フレーム更新表示
-            {
-                char pl[40];
-                sprintf(pl, "T%u S%u A%u C%u", gProfText, gProfSnow, gProfSnowAct, SYS_getCPULoad());
-                debugDrawText(pl, 0, 1, 18);
-            }
-#endif
             doVBlankFrame();
 #ifdef NVL_PORT_SAVE
             port_frame_checkpoint();

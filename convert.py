@@ -28,7 +28,7 @@ TARGETS = ('md',)
 
 
 def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=None, title_art=None, title=True,
-            midi2vgm=DEFAULT_CONVERTER, download_cache=None, debug_overlay=False):
+            midi2vgm=DEFAULT_CONVERTER, download_cache=None):
     if target not in TARGETS:
         raise ValueError(f'Unsupported target: {target}')
     if output.exists():
@@ -58,7 +58,7 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
             shutil.copy2(source / 'out/gfx/font' / name, font / name)
         shutil.copy2(ROOT / 'data/routes/ui-glyphs.json', font / 'ui-glyphs.json')
         link(assets, music)
-        report['result'] = build_md(output / 'build', route, assets, demo, jobs, debug_overlay,
+        report['result'] = build_md(output / 'build', route, assets, demo, jobs,
                                     title_art=title_art if title else None, title=title)
         report['status'] = 'passed'
     except BaseException as exc:
@@ -78,7 +78,6 @@ if __name__ == '__main__':
     p.add_argument('--midi2vgm', type=Path, default=DEFAULT_CONVERTER, help='midi2vgm scripts/genvgm.py')
     p.add_argument('--download-cache', type=Path, help='reuse downloaded MIDI archives (default: OUTPUT/music/downloads)')
     p.add_argument('--demo', action='store_true', help='start in AUTO mode, for recordings')
-    p.add_argument('--debug-overlay', action='store_true', help='show the page/debug overlay in a --demo build')
     p.add_argument('--jobs', type=int, default=2)
     p.add_argument('--background-art', type=Path, help='Optional user-provided tuned background directory')
     p.add_argument('--title-art', type=Path, help='Optional user-created artwork replacing the converted title')
@@ -88,5 +87,5 @@ if __name__ == '__main__':
     if a.title_art and a.no_title: p.error('--title-art cannot be combined with --no-title')
     result = convert(a.rom.resolve(), a.music.resolve() if a.music else None, a.output.resolve(), a.target, a.demo,
                      a.jobs, a.background_art, a.title_art, not a.no_title, a.midi2vgm.resolve(),
-                     a.download_cache.resolve() if a.download_cache else None, a.debug_overlay)
+                     a.download_cache.resolve() if a.download_cache else None)
     print(json.dumps(result['result'], indent=2))
