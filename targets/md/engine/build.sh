@@ -107,12 +107,6 @@ if [ "${DEMO:-0}" = "1" ]; then
   touch src/main.c
   echo "DEMO build: AUTO 送りを起動時 ON にします"
 fi
-# DEBUG_OVERLAY=1 で起動時から初期デバッグ表示 ON（既定 OFF）。主にデモ録画で使う。DEMO とは独立。
-if [ "${DEBUG_OVERLAY:-0}" = "1" ]; then
-  EXTRA="${EXTRA} -DDEBUG_OVERLAY"
-  touch src/main.c
-  echo "DEBUG_OVERLAY build: 初期デバッグ表示を起動時 ON にします"
-fi
 # TFB_SPRITE=1 で textfb をスプライト格子で描画（実験中。既定は BG_A 面描画）。
 if [ "${TFB_SPRITE:-0}" = "1" ]; then
   EXTRA="${EXTRA} -DTFB_SPRITE"
