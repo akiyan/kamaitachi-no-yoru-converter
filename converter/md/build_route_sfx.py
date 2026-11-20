@@ -232,7 +232,7 @@ def build(route_path,music_path,decode,output):
     music['sfx_limitations']=['Sustained renders without loop points may use a fixed-length excerpt',
         'One ambience and one transient PCM slot; later ambience replaces earlier ambience',
         'Mapped PCM fades use finite release tails with sampled phases; other fades may stop immediately',
-        'Unmapped selectors remain deferred']
+        'Unmapped selectors remain deferred; musical sound 68 retains a complete 384-tick phrase']
     (output/'audio.json').write_text(json.dumps(music,indent=2)+'\n')
     print(f'{len(ids)} logical SFX, {len(entries)} playback entries, {sum({e["file"]:e["bytes"] for e in entries}.values())} PCM bytes')
 

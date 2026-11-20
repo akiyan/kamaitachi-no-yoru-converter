@@ -45,6 +45,20 @@
       }
     },
     {
+      "logical_id": 68,
+      "sequence_id": 68,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "The existing trimmed and sustained reference recordings both show a full phrase around 9.768 seconds.",
+      "loop_window": {
+        "start_frame": 0,
+        "end_frame": 430759,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      }
+    },
+    {
       "logical_id": 73,
       "sequence_id": 72,
       "loop": false,
