@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/md/engine'
 # Generated or machine-local engine paths are never copied into a build workspace.
 EXCLUDES = ['.git', '/vendor', '/out/', '/build/', '/assets/', '/res/*.bin', '/res/port_bgm/',
-            '/res/sfx.res', '/src/port_title/', '/src/back_img.*', '/src/silhouette_img.*',
+            '/res/sfx.res', '/src/port_title/', '/src/back_img.*', '/src/effect_img.*', '/src/silhouette_img.*',
             '/src/script.h', '/src/title_img.*']
 
 

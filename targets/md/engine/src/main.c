@@ -1,6 +1,7 @@
 #include <genesis.h>
 #include "resources.h"
 #include "back_img.h"
+#include "effect_img.h"
 #include "textfb.h"
 #include "novel.h"
 #include "script.h"
@@ -119,8 +120,39 @@ static inline void snowTick(bool force60) { (void)force60; }
 static void snowTick(bool force60);
 #endif
 
+#if PORT_CURTAIN_BG != 0xFFFF
+// Picture effect $30 ($03:D2D3): the guest-room curtains flap by replacing the
+// tiles of their cells. Like the source table at $03:D575, each entry waits
+// delay + 1 frames and then shows a cel: 0/1 left, 3/4 right, 2/5 blank.
+// The background is loaded with one VRAM tile per cell, so cell c is tile
+// TILE_USER_INDEX + c and the swap needs no extra VRAM.
+static bool gCurtainActive;
+static u16 gCurtainFrames, gCurtainEntry;
+static void curtainShow(u16 side, u16 state)
+{
+    u16 offset = 0;
+    for (u16 r = 0; r < curtain_run_count[side]; r++)
+    {
+        u16 first = curtain_run_first[side][r], count = curtain_run_len[side][r];
+        VDP_loadTileData(&curtain_tiles[side][state][offset * 8], TILE_USER_INDEX + first, count, DMA_QUEUE);
+        offset += count;
+    }
+}
+static void curtainTick(void)
+{
+    if (!gCurtainActive || ++gCurtainFrames <= curtain_script[gCurtainEntry][0]) return;
+    gCurtainFrames = 0;
+    u16 cel = curtain_script[gCurtainEntry][1];
+    if (++gCurtainEntry >= CURTAIN_SCRIPT_LEN) gCurtainEntry = 0;
+    curtainShow(cel >= 3, cel % 3 == 2 ? 0 : cel % 3 + 1);
+}
+#endif
+
 static void doVBlankFrame(void)
 {
+#if PORT_CURTAIN_BG != 0xFFFF
+    curtainTick();
+#endif
 #ifdef PORT_SOURCE_GLYPHS
     portSnowTick();
 #endif
@@ -402,26 +434,29 @@ static void waitAnyButton(void)
 }
 #endif
 
-// 背景タイル/マップを VRAM へ転送する。
-// 転送のあいだ表示をオフにし、VDP が VRAM の帯域を使えるようにする。
+// 背景タイル/マップを VRAM へ転送する。背景パレットを黒にしてから読み込むので、途中の状態は見えない。
+// 本文も雪も出ていなければ、転送のあいだ表示をオフにして VRAM の帯域を使い切る。
+// 本文や雪が出ているときは表示を保つ（オフにすると本文が一瞬消えてちらつく）。
 // タイルの一括 DMA は Z80 の ROM 読み出しを妨げるため、CPU で書き込む。
-// 安全性: ここを呼ぶのは FADEIN/CUT/SILHOUETTE で、いずれも直前に CLEAR でテキスト（BG_A）を消し、
-//   背景も黒予定。よって全画面ブランクしても画面は黒のままで、テキストのちらつきは出ない。
-// 自己完結: 入口で表示オフ→転送→**出口で必ず表示を再 ON**する（背景パレットは黒のまま戻す）。
-//   再 ON を呼び側に委ねると、SILHOUETTE 経由ロード（burnSilhouette）の後に表示が消えたまま残り、
-//   以降のシーンが黒画面になる不具合が出るため、ここで閉じる。
+// 表示をオフにした場合は出口で必ず再 ON する（背景パレットは黒のまま戻す）。
 static void loadBackgroundTilesHidden(u16 i)
 {
-    VDP_setEnable(FALSE);          // 表示オフ＝VRAM 全帯域。以後の DMA/CPU 書き込みが最速
+    bool blank = TFB_isBlank() && !gSnowActive;
+    if (blank) VDP_setEnable(FALSE);   // 表示オフ＝VRAM 全帯域。以後の DMA/CPU 書き込みが最速
     setBackgroundPaletteBlack();   // 黒で戻す（FADEIN は黒から溶明、CUT/SILHOUETTE はこの後実色へ）
     // 旧タイルマップを空タイル(0)へクリア（旧 PAL0 セルが新タイルの index15＝予約白を拾う一瞬を防ぐ）。
     // 32x32 plane 全体を戻す（Exodus の巻き戻り行対策）。
     VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);
     const u32 *src = (const u32 *)(back_tiles + (u32)back_tileoffset[i] * 32);
 #ifdef BACK_PACKED_TILES
+#if PORT_CURTAIN_BG != 0xFFFF
+    gCurtainActive = FALSE;
+    if (back_nsil[i] || i == PORT_CURTAIN_BG)
+#else
     if (back_nsil[i])
+#endif
     {
-        // Each cell needs its own VRAM pattern for in-place silhouette writes.
+        // Each cell needs its own VRAM pattern for in-place silhouette or curtain writes.
         // Keep the shared source patterns in ROM and expand one row at a time.
         u32 tiles[BACK_W * 8];
         u16 map[BACK_W];
@@ -447,14 +482,17 @@ static void loadBackgroundTilesHidden(u16 i)
         VDP_setTileMapDataRectEx(BG_B, back_map[i], TILE_USER_INDEX,
                                  BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H, BACK_W, CPU);
     }
-    VDP_setEnable(TRUE);           // 出口で必ず再 ON（背景は黒）。呼び側が最終パレットを確定させる
+    if (blank) VDP_setEnable(TRUE);   // 背景は黒。呼び側が最終パレットを確定させる
+#if PORT_CURTAIN_BG != 0xFFFF
+    if (i == PORT_CURTAIN_BG) { gCurtainFrames = 0; gCurtainEntry = 0; gCurtainActive = TRUE; }
+#endif
 }
 
 // フェードイン開始（黒からタイルを隠して読み込み、溶明をステップ駆動で開始）。
 static void bgFadeStartIn(u16 i, u16 frames)
 {
     gSourceFade = FALSE;
-    loadBackgroundTilesHidden(i);     // 表示オフ→転送→再ON（背景は黒）。ここから FADEIN で溶明する
+    loadBackgroundTilesHidden(i);     // 黒のまま転送。ここから FADEIN で溶明する
     gFadeBg = i; gFadeStep = 0; gFadeFrames = frames; gFadeDir = 1; gFadeActive = TRUE;
 }
 // フェードアウト開始（現在背景を黒へ）。
@@ -467,7 +505,7 @@ static void bgFadeStartOut(u16 i, u16 frames)
 // 瞬時切替（CUT）。黒にしてタイル差し替え（見えない）→ 一気に実パレットへ。テキストは消えない。
 static void setBackgroundInstant(u16 i)
 {
-    loadBackgroundTilesHidden(i);     // 表示オフ→転送→再ON（背景は黒）
+    loadBackgroundTilesHidden(i);     // 黒のまま転送
     setBackgroundPaletteInstant(i);   // 実パレットへ＝瞬時切替
     gFadeActive = FALSE;
 }

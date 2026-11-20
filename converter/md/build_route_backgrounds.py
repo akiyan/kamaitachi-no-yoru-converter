@@ -32,6 +32,83 @@ def silhouette_backgrounds(route):
     return required
 
 
+def curtain_backgrounds(route):
+    """Backgrounds shown while picture effect $30 (flapping curtains) runs."""
+    shown, current = set(), None
+    for item in route['events']:
+        e = item['event']; t = e.get('token', 0)
+        if t in (0x1027, 0x1029): current = e['arguments'][1]['value']
+        elif t == 0x103A and e['arguments'][0]['value'] == 48 and current is not None: shown.add(current)
+    return shown
+
+
+def curtain_sources(decode, rom, picture_path, output):
+    """Room picture with the $30 overlay: the base image and one image per cel state.
+
+    Returns (base path, [(state image path, cells)] in side-major, state order
+    [blank, first cel, second cel], {side: cells}, script)."""
+    if str(decode / 'tools') not in sys.path: sys.path.insert(0, str(decode / 'tools'))
+    import numpy as np
+    import picture_effect_30 as effect
+    data = effect.load(rom)
+    picture = np.asarray(Image.open(picture_path).convert('RGB'))
+    output.mkdir(parents=True, exist_ok=True)
+    def save(name, left, right):
+        path = output / f'{name}.png'
+        Image.fromarray(effect.composite(picture, data, left, right)).save(path)
+        return path
+    base = save('base', 0, 3)
+    sides = {side: effect.cells(data, side) for side in ('left', 'right')}
+    states = {'left': [(None, 3), (0, 3), (1, 3)], 'right': [(0, None), (0, 3), (0, 4)]}
+    variants = [(save(f'{side}-{index}', *cels), sides[side])
+                for side in ('left', 'right') for index, cels in enumerate(states[side])]
+    return base, variants, sides, data['script']
+
+
+def curtain_files(md_id, sides, variant_tiles, script):
+    """effect_img.h/.c for the runtime: per-side runs of cells and their tiles."""
+    header = ['#ifndef _EFFECT_IMG_H_', '#define _EFFECT_IMG_H_', '#include <genesis.h>',
+              f'#define PORT_CURTAIN_BG {md_id if md_id is not None else 0xFFFF}']
+    if md_id is None:
+        return '\n'.join(header + ['#endif']) + '\n', '#include "effect_img.h"\n'
+    runs = {}
+    for side, cells in sides.items():
+        side_runs = []
+        for cell in sorted(cells):
+            if side_runs and side_runs[-1][0] + side_runs[-1][1] == cell: side_runs[-1][1] += 1
+            else: side_runs.append([cell, 1])
+        runs[side] = side_runs
+    max_cells = max(len(c) for c in sides.values())
+    max_runs = max(len(r) for r in runs.values())
+    header += [f'#define CURTAIN_MAX_CELLS {max_cells}', f'#define CURTAIN_MAX_RUNS {max_runs}',
+               f'#define CURTAIN_SCRIPT_LEN {len(script)}',
+               'extern const u16 curtain_run_count[2], curtain_run_first[2][CURTAIN_MAX_RUNS], curtain_run_len[2][CURTAIN_MAX_RUNS];',
+               'extern const u32 curtain_tiles[2][3][CURTAIN_MAX_CELLS * 8];',
+               'extern const u8 curtain_script[CURTAIN_SCRIPT_LEN][2];', '#endif']
+    def numbers(values): return '{' + ','.join(str(v) for v in values) + '}'
+    def padded(values, size):
+        values = list(values)
+        return numbers(values + [0] * (size - len(values)))
+    order = ('left', 'right')
+    tiles = []
+    for side_index, side in enumerate(order):
+        states = []
+        for state in range(3):
+            words = []
+            for cell in sorted(sides[side]):
+                data = variant_tiles[side_index * 3 + state][cell]
+                words += [int.from_bytes(data[i:i + 4], 'big') for i in range(0, 32, 4)]
+            states.append(padded(words, max_cells * 8))
+        tiles.append('{' + ','.join(states) + '}')
+    body = ['#include "effect_img.h"',
+            f'const u16 curtain_run_count[2] = {numbers(len(runs[s]) for s in order)};',
+            'const u16 curtain_run_first[2][CURTAIN_MAX_RUNS] = {' + ','.join(padded((r[0] for r in runs[s]), max_runs) for s in order) + '};',
+            'const u16 curtain_run_len[2][CURTAIN_MAX_RUNS] = {' + ','.join(padded((r[1] for r in runs[s]), max_runs) for s in order) + '};',
+            'const u32 curtain_tiles[2][3][CURTAIN_MAX_CELLS * 8] = {' + ','.join(tiles) + '};',
+            'const u8 curtain_script[CURTAIN_SCRIPT_LEN][2] = {' + ','.join(numbers(pair) for pair in script) + '};']
+    return '\n'.join(header) + '\n', '\n'.join(body) + '\n'
+
+
 def conversion_settings(profile, raw_id, needs_silhouette):
     settings = dict(profile['defaults'], **profile['backgrounds'].get(str(raw_id), {}))
     settings['darken'] *= settings.pop('gain', 1.0)
@@ -47,6 +124,9 @@ def build(route_path, decode, output, background_art=None):
     transition_timing = json.loads((ROOT / 'data/config/background-transition-timing.json').read_text())
     tuning = json.loads((ROOT / 'data/config/background-tuning.json').read_text())
     needs_silhouette = silhouette_backgrounds(route)
+    curtains = curtain_backgrounds(route)
+    if len(curtains) > 1: raise ValueError(f'Picture effect $30 shown on several backgrounds: {sorted(curtains)}')
+    curtain_md_id, curtain_data = None, None
     ids = sorted({e['event']['arguments'][1]['value'] for e in route['events']
                   if e['event'].get('token') in (0x1027, 0x1029)})
     spec = importlib.util.spec_from_file_location('genback', ENGINE / 'scripts/genback.py')
@@ -83,26 +163,45 @@ def build(route_path, decode, output, background_art=None):
                 if candidate.is_file():
                     source, source_kind = candidate, 'user-art'
                     break
+        variants = None
+        if raw_id in curtains:
+            # Picture effect $30: quantize the curtain overlay with the room and
+            # every cel state of the moving cells with the same palettes.
+            source, variants, sides, script = curtain_sources(decode, rom, source, output / f'effect-{raw_id:03d}')
         source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
         cache = output / f'cache-{raw_id:03d}.json'
         sil_colors = gen.SIL_PAL3 if settings['silhouette_colors'] else None
         params = dict(version=2, converter_sha256=hashlib.sha256((ENGINE / 'scripts/genback.py').read_bytes()).hexdigest(), source_sha256=source_sha, settings=settings, silhouette_rgb=sil_colors)
+        if variants:
+            params['variants'] = [hashlib.sha256(path.read_bytes()).hexdigest() for path, _ in variants]
         cached = json.loads(cache.read_text()) if cache.exists() else None
+        variant_tiles = None
         if cached and cached['params'] == json.loads(json.dumps(params)):
             tiles = bytes.fromhex(cached['tiles'])
             tilemap, palette = cached['tilemap'], cached['palette']
+            if variants:
+                variant_tiles = [{int(k): bytes.fromhex(v) for k, v in item.items()} for item in cached['variant_tiles']]
         else:
             candidates = []
             pal0 = settings['palette']
             for use_pal0 in ((False,) if pal0 == 'off' else (True,) if pal0 == 'on' else (False, True)):
                 kwargs = {k: settings[k] for k in ('resampling', 'flatramp', 'flat_thr', 'ramp_lam', 'ramp_sat', 'neutralize') if k in settings}
-                tb, tm, pal = gen.process(str(source), settings['darken'], sil_colors=sil_colors, use_pal0=use_pal0, **kwargs)
+                if variants:
+                    tb, tm, pal, vt = gen.process(str(source), settings['darken'], sil_colors=sil_colors, use_pal0=use_pal0,
+                                                  variants=[(str(path), cells) for path, cells in variants], **kwargs)
+                else:
+                    tb, tm, pal = gen.process(str(source), settings['darken'], sil_colors=sil_colors, use_pal0=use_pal0, **kwargs)
+                    vt = None
                 unique, total = gen.bg_palette_unique(pal, len(sil_colors or []), use_pal0)
-                candidates.append((unique, not use_pal0, tb, tm, pal))
-            _, _, tiles, tilemap, palette = max(candidates, key=lambda c: c[:2])
+                candidates.append((unique, not use_pal0, tb, tm, pal, vt))
+            _, _, tiles, tilemap, palette, variant_tiles = max(candidates, key=lambda c: c[:2])
             tilemap = [int(v) for v in tilemap]
             palette = [[int(v) for v in row] for row in palette]
-            cache.write_text(json.dumps(dict(params=params, tiles=tiles.hex(), tilemap=tilemap, palette=palette)))
+            record = dict(params=params, tiles=tiles.hex(), tilemap=tilemap, palette=palette)
+            if variant_tiles: record['variant_tiles'] = [{str(k): v.hex() for k, v in item.items()} for item in variant_tiles]
+            cache.write_text(json.dumps(record))
+        if variants:
+            curtain_md_id, curtain_data = len(entries), (sides, variant_tiles, script)
         # Keep all cell attributes, including flip bits, independent of the shared ROM pattern.
         indices = [word & TILE_INDEX_MASK for word in tilemap]
         tiles, indices = gen.dedup_tiles(tiles, indices)
@@ -125,7 +224,8 @@ def build(route_path, decode, output, background_art=None):
                 pixels.append(tuple(((word>>shift)&7)*255//7 for shift in (1,5,9)))
         preview = Image.new('RGB', (256,224));preview.putdata(pixels)
         preview.save(previews / f'background-{raw_id:03d}.png')
-        vram_tiles = BACKGROUND_CELLS if settings['silhouette_colors'] else tile_count
+        # Silhouette ink and the curtain animation rewrite cells in place, so each cell gets its own VRAM tile.
+        vram_tiles = BACKGROUND_CELLS if settings['silhouette_colors'] or variants else tile_count
         entries.append(dict(source_load_frames=transition_timing['backgrounds'].get(str(raw_id), 14), source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, sfc_id=raw_id, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
         print(f'BG {raw_id:03d}: {len(tiles)} bytes', flush=True)
     if len(blob)//32 > 65535: raise ValueError('Tile offsets exceed u16; change resource ABI first')
@@ -146,6 +246,9 @@ def build(route_path, decode, output, background_art=None):
              'const u16 back_pal[BACK_IMAGES][4][16] = {'+','.join('{'+','.join(numbers(r) for r in p)+'}' for p in pals)+'};',
              'const u16 back_map[BACK_IMAGES][BACK_W * BACK_H] = {'+','.join(numbers(m) for m in maps)+'};']
     (output / 'back_img.c').write_text('\n'.join(lines)+'\n')
+    effect_h, effect_c = curtain_files(curtain_md_id, *(curtain_data or ({}, None, None)))
+    (output / 'effect_img.h').write_text(effect_h)
+    (output / 'effect_img.c').write_text(effect_c)
     (output / 'manifest.json').write_text(json.dumps(dict(format='kamaitachi-md-backgrounds', version=3,
         tuning=tuning, route=route['route'], tiles_bytes=len(blob), resources=entries), indent=2)+'\n')
 

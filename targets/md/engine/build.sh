@@ -19,7 +19,7 @@ if [ -z "${PORT_IR:-}" ] || [ -z "${PORT_ASSETS:-}" ]; then
   echo "error: PORT_IR and PORT_ASSETS are required; run convert.py instead." >&2
   exit 1
 fi
-for f in manifest.json back_tiles.bin back_img.c back_img.h silhouettes.json silhouette_img.c silhouette_img.h \
+for f in manifest.json back_tiles.bin back_img.c back_img.h effect_img.c effect_img.h silhouettes.json silhouette_img.c silhouette_img.h \
          font/kamaitachi_rom_font.bdf font/kamaitachi_font_metadata.json font/ui-glyphs.json; do
   if [ ! -f "${PORT_ASSETS}/${f}" ]; then
     echo "error: converted asset is missing: ${PORT_ASSETS}/${f}" >&2
@@ -34,6 +34,8 @@ cp "${PORT_ASSETS}/font/ui-glyphs.json" assets/font/charmap/kamaitachi_charmap_f
 cp "${PORT_ASSETS}/back_tiles.bin" res/back_tiles.bin
 cp "${PORT_ASSETS}/back_img.c" src/back_img.c
 cp "${PORT_ASSETS}/back_img.h" src/back_img.h
+cp "${PORT_ASSETS}/effect_img.c" src/effect_img.c
+cp "${PORT_ASSETS}/effect_img.h" src/effect_img.h
 cp "${PORT_ASSETS}/silhouette_img.c" src/silhouette_img.c
 cp "${PORT_ASSETS}/silhouette_img.h" src/silhouette_img.h
 

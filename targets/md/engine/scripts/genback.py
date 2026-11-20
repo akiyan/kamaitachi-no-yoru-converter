@@ -650,7 +650,7 @@ def neutralize_pal(pal, cool_only):
 
 
 def process(path, darken, sky=0, sil_colors=None, use_pal0=True, resampling="dither",
-            flatramp=0, flat_thr=7.0, ramp_lam=8.0, ramp_sat=40.0, neutralize="off"):
+            flatramp=0, flat_thr=7.0, ramp_lam=8.0, ramp_sat=40.0, neutralize="off", variants=None):
     """1 画像 → (タイルバイト列, map[768], pals[4][16])。
     sky は旧実装の空ランプ固定用パラメータで、現在は使わない。
     sil_colors: シルエット用 _S 素材では各パレットから予約色数ぶん背景色を減らす。
@@ -662,9 +662,14 @@ def process(path, darken, sky=0, sil_colors=None, use_pal0=True, resampling="dit
     neutralize: 'off'（既定）/ 'cool'（青み B>R の近無彩色だけ灰化＝緑/黄/暖色は温存）/
                 'all'（近無彩色すべて灰化）。曇り空・雪面のシアン斑点（=パレットごとに色味の違う
                 ブロックノイズ）を消す。flatramp と併用可（共有ランプ色にも適用）。
-    CPU 焼き込みで各セルの VRAM タイルを書き換えるため、通常背景も含めて全セルを固有タイルにする。"""
-    img = Image.open(path).convert("RGB").resize((W, H), Image.LANCZOS)
-    arr = (np.asarray(img, dtype=np.float32) * darken).clip(0, 255).astype(np.uint8)
+    CPU 焼き込みで各セルの VRAM タイルを書き換えるため、通常背景も含めて全セルを固有タイルにする。
+    variants: [(画像パス, [セル番号...]), ...] を渡すと、各画像の指定セルを本画像と同じ
+              パレット・パレット割当・ディザで変換し、4 番目の戻り値 [{セル: タイル}, ...] として返す。
+              タイルを差し替えるアニメーション（同じセルの別の絵）に使う。"""
+    def load_rgb(source):
+        img = Image.open(source).convert("RGB").resize((W, H), Image.LANCZOS)
+        return (np.asarray(img, dtype=np.float32) * darken).clip(0, 255).astype(np.uint8)
+    arr = load_rgb(path)
     tiles = arr.reshape(TH, 8, TW, 8, 3).transpose(0, 2, 1, 3, 4).reshape(TH * TW, 64, 3)
     ntile = tiles.shape[0]
 
@@ -692,13 +697,17 @@ def process(path, darken, sky=0, sil_colors=None, use_pal0=True, resampling="dit
         if neutralize != "off":
             pals = [neutralize_pal(p, neutralize == "cool") for p in pals]
         # 旧来: パレット精緻化もディザもせず、各画素を最近傍色へ割り当てる。
+        def encode(source, t):
+            g = int(grp[t])
+            blk = source.reshape(TH, 8, TW, 8, 3).transpose(0, 2, 1, 3, 4).reshape(TH * TW, 64, 3)[t]
+            idx = nearest(blk, pals[g])[0] + 1
+            return bytes(((idx[r * 8 + 2 * j] << 4) | idx[r * 8 + 2 * j + 1])
+                         for r in range(8) for j in range(4))
+        prepare = lambda image: image
         for t in range(ntile):
             g = int(grp[t])
-            idx = nearest(tiles[t], pals[g])[0] + 1
-            tb = bytes(((idx[r * 8 + 2 * j] << 4) | idx[r * 8 + 2 * j + 1])
-                       for r in range(8) for j in range(4))
             li = len(order)
-            order.append(tb)
+            order.append(encode(arr, t))
             bmap[t] = ((g + pal_offset) << 13) | li
     else:
         # v3-fine: 適応彩度パレットへ精緻化し、最近傍2色を順序ディザ＋疎所ランダムで内分する。
@@ -716,8 +725,7 @@ def process(path, darken, sky=0, sil_colors=None, use_pal0=True, resampling="dit
         mh, mw = BAYER32.shape
         bthr = np.tile(BAYER32, (H // mh + 1, W // mw + 1))[:H, :W]
         rfield = np.random.RandomState(DITHER_SEED).rand(H, W)
-        arrf = arr.astype(np.float64)
-        for t in range(ntile):
+        def encode(arrf, t):
             ty, tx = divmod(t, TW)
             g = int(grp[t])
             if ramp is not None and flat[t]:
@@ -741,14 +749,23 @@ def process(path, darken, sky=0, sil_colors=None, use_pal0=True, resampling="dit
             thr = (1 - a) * base + a * rnd
             sel = np.where(tproj > thr, i1, i0)   # 採用パレット index（0始まり）
             idx = (sel + ibase + 1).astype(np.int32)   # VDP パレット index（1..ncol）
-            tb = bytes(((int(idx[r * 8 + 2 * j]) << 4) | int(idx[r * 8 + 2 * j + 1]))
-                       for r in range(8) for j in range(4))
+            return bytes(((int(idx[r * 8 + 2 * j]) << 4) | int(idx[r * 8 + 2 * j + 1]))
+                         for r in range(8) for j in range(4))
+        prepare = lambda image: image.astype(np.float64)
+        arrf = prepare(arr)
+        for t in range(ntile):
             li = len(order)
-            order.append(tb)
-            bmap[t] = ((g + pal_offset) << 13) | li
+            order.append(encode(arrf, t))
+            bmap[t] = ((int(grp[t]) + pal_offset) << 13) | li
 
     palrows = build_palrows(pals, ncols, sil_colors, pal_offset)
-    return b"".join(order), bmap, palrows
+    if variants is None:
+        return b"".join(order), bmap, palrows
+    variant_tiles = []
+    for source, cells in variants:
+        image = prepare(load_rgb(source))
+        variant_tiles.append({int(t): encode(image, int(t)) for t in cells})
+    return b"".join(order), bmap, palrows, variant_tiles
 
 
 def img_name(im):
