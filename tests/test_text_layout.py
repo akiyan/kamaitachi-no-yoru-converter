@@ -27,6 +27,7 @@ void TFB_cursor(const u16 *r,s16 x,s16 y,bool on) { if(on) {cx=x;cy=y;} }
 void TFB_cursorGlyph(u16 code,s16 x,s16 y,bool on) { if(on) {cx=x;cy=y;cursorCode=code;} }
 void TFB_init(VDPPlane p,u16 pal,u16 base) {}
 void TFB_clear(void) { clears++; }
+bool TFB_isClearing(void) { return false; }
 void TFB_clearRect(s16 x,s16 y,u16 w,u16 h) {}
 void TFB_blitMono(const u16 *r,u8 n,s16 x,s16 y,bool b) {}
 u8 TFB_glyphWidth(u8 l,u8 t) { static const u8 widths[]={11,11,11,10,9,12,11,9,9,10,12,9,9,10,8,9,10,9,8,9};

@@ -222,6 +222,7 @@ static void doVBlankFrame(void)
 #if PORT_CURTAIN_BG != 0xFFFF
     curtainTick();
 #endif
+    TFB_service();
 #ifdef PORT_SOURCE_GLYPHS
     portSnowTick();
 #endif
