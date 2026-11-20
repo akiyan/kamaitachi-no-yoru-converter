@@ -20,7 +20,8 @@ MIDIは [かまいたちの夜MIDIの部屋](https://kamamidi.otogirisou.com/) �
 [data/audio/early-solution-music.json](../data/audio/early-solution-music.json) が、変換を確実に
 再現するための対応表です。
 
-- `songs`: 配布元の曲番号ごとに、アーカイブのURLとSHA-256、収録ファイル名とSHA-256
+- `songs`: 曲番号ごとに、アーカイブのURLとSHA-256、収録ファイル名とSHA-256。
+  配布元の「サントラ未収録曲・MEなど」の表の曲は100＋番号（`kamaex01` は101）にする
 - `bgm`: 原典のBGM制御番号（論理ID）から曲番号への対応
 - `tempo`: 原典の場面に合わせるテンポの補正
 - `converter`: midi2vgmのリポジトリ、検証したrevision、変換オプション
@@ -64,6 +65,15 @@ midi2vgmへ `--drum-samples=DIR` で渡します。ベロシティ、同時打�
 midi2vgmの通常のPCMドラムと同じ処理です。FluidSynthやSoundFontは使いません。
 
 ドラムのないFM/PSGの部分は、SoundFontでドラムを作っていた以前の変換とコマンド列が一致します。
+
+## 効果音の枠で鳴る曲
+
+原典には、BGMと同じsequence表（`$00`〜`$46`）の曲を効果音の命令で鳴らす場面がある。
+食堂のコートの客の場面の論理ID 68は、BGM 45を `$1044` で消してから `$1043` でフェードインし、
+終わると45へ戻す。sequence 68の旋律（低音の4音型と5秒ごとの持続音）は配布元の
+「似つかわしくない客」と音程が一致するため、効果音のPCMではなくBGMとして変換する（tempo 52）。
+同じ範囲の論理ID 35（和音1つ）は、配布元の「こんや、12じ、だれかがしぬ」と同じ和音だが、
+原典の効果音のままにする。
 
 ## BGMの切り替え
 
