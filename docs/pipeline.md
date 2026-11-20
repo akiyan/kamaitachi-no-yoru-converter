@@ -1,0 +1,63 @@
+# 変換の流れ
+
+`convert.py ROM OUTPUT` は利用者のSFC ROMを入力にし、早期解決ルートのメガドライブ用ROMを
+`OUTPUT/build/` に生成します。音楽以外はすべて、その場でROMから取り出します。
+事前に抽出したデータ、録音、エミュレーターの実行には依存しません。
+
+```sh
+python3 convert.py /path/to/original.smc out/conversion-001 --download-cache out/midi-cache
+```
+
+## 入力の確認
+
+ROMは3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333` の版に対応します。
+512 byteのコピーヘッダは取り除いて扱います。未対応のROMは出力ディレクトリを作る前に拒否します。
+既存の出力ディレクトリは上書きしません。
+
+## 段階
+
+| 段階 | 処理 | 主なコード |
+|---|---|---|
+| 1. 解析 | `decoder/` のツールを `OUTPUT/source/` へ写し、シナリオIR、フォント、背景、人物をROMから取り出す。固定ルートの選択を照合し、通過するイベントを並べる | `converter/common/prepare_source.py`、`converter/common/extract_route.py` |
+| 2. 音楽 | 対応表のMIDIアーカイブを取得・照合し、ROMのドラムでVGMへ変換する | `converter/md/prepare_music.py` |
+| 3. 背景 | 39背景をMDのタイル・パレットへ変換する | `converter/md/build_route_backgrounds.py` |
+| 4. タイトル | 血文字演出のタイルと段階ごとのパレットを作る | `converter/md/build_title.py` |
+| 5. 人物 | OAMのシルエットをMDのマスクへ変換する | `converter/md/build_route_silhouettes.py` |
+| 6. 効果音 | ROMのサウンドドライバをPythonのSPC700/S-DSPで動かして合成し、MDのPCMへ変換する | `converter/common/render_route_sfx.py`、`converter/md/build_route_sfx.py` |
+| 7. フォント | 原典の字形をそのまま使い、UI用の字形を加える | `targets/md/engine/scripts/port_font.py` |
+| 8. ビルド | ルートIRをランタイムのデータへ変換し、SGDKでROMを作る | `converter/md/build_rom.py`、`targets/md/engine/build.sh` |
+
+段階1の後に音楽を準備するのは、ネットワークやmidi2vgmの問題を時間のかかる変換より先に
+見つけるためです。段階6の合成結果は `OUTPUT/source/out/audio/route-renders.json` に
+レンダラーのハッシュ付きで記録し、同じ出力ディレクトリ内では再利用します。
+
+## 手作業のデータ
+
+`data/` にはROMから自動では決められない選択と調整だけを置きます。ROM由来の本文や素材は置きません。
+
+| ファイル | 内容 |
+|---|---|
+| `data/routes/early-solution.json` | 固定ルートの選択（原典のcursor、選択番号、target、終点） |
+| `data/routes/ui-glyphs.json` | UIで使う字形の文字コード |
+| `data/audio/early-solution-music.json` | BGM制御番号とMIDIアーカイブの対応表、ドラムの割り当て |
+| `data/audio/early-solution-sfx.json` | 効果音のループ位置、選択音の切り替え時刻 |
+| `data/audio/pcm-levels.json` | 効果音とBGMの音量の釣り合い |
+| `data/config/` | 背景の量子化とフェード時間の調整値 |
+
+## 出力
+
+| パス | 内容 |
+|---|---|
+| `source/` | ROMの複製、解析ツールの複製、抽出した中間データ、ルートIR |
+| `music/` | 取得したアーカイブ、MIDI、VGM、ドラム波形、`manifest.json` |
+| `assets/` | MD用の背景・人物・タイトル・効果音・フォント |
+| `build/` | 生成ROMとビルド記録（ROMのサイズ、使用したソースの状態） |
+| `conversion.json` | 段階の成否、対象機種、エラー |
+
+生成物はROMやMIDI由来の内容を含むため、公開物に含めないでください。
+
+## 機種の追加
+
+機種に依存しない処理は `converter/common/` にあります。ゲームギアなど次の対象では、
+`converter/<target>/` に素材変換、`targets/<target>/` にランタイムを置き、`convert.py` の
+`TARGETS` に加えます。

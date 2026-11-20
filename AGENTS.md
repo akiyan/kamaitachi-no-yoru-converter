@@ -1,0 +1,41 @@
+# AGENTS.md
+
+SFC版『かまいたちの夜』のROMから他機種向けROMを作る変換環境です。概要は
+[README.md](README.md)、処理の流れは [docs/pipeline.md](docs/pipeline.md) を読んでください。
+`CLAUDE.md` はこのファイルの別名です。
+
+## 公開前提の制約
+
+- 最終的に公開リポジトリにする。ROM、ROMから取り出した本文・画像・音声・フォント、
+  生成ROM、SRAM、MIDI/VGM、録画・録音をcommitしない。`.gitignore` の除外を緩めない。
+- 本文を文書・テスト・コードに書くのは、検証や説明のための短い引用に限る。
+  テストは合成データで書き、ROMが必要な確認はローカルの出力で行う。
+- 外部への連絡やROMの送信は、利用者が依頼した場合に限る。
+
+## 変換の方針
+
+- ビルドはSFC ROMだけから素材を作る。音楽以外に、事前に抽出したデータや録音を前提にしない。
+- 変換パイプラインでエミュレーターを実行しない。効果音は `decoder/tools/` のSPC700/S-DSPで
+  ROMのサウンドドライバを動かして合成する。録音・録画・Xvfbを依存に加えない。
+- BGMは `data/audio/early-solution-music.json` の対応表に従い、
+  [かまいたちの夜MIDIの部屋](https://kamamidi.otogirisou.com/) のアーカイブを取得して
+  SHA-256で照合する。表にないMIDIを探して使う処理を加えない。
+- MIDIのドラムはROMの打楽器サンプルから作り、midi2vgmの `--drum-samples` で渡す。
+  midi2vgmは `vendor/midi2vgm` のcheckoutを使い、検証したrevisionを対応表に記録する。
+- 対象は早期解決ルート（美樹本を見破り追加の犠牲者が出ない結末）を分岐選択なしで完走するROM。
+  田中は犯人が使う名で、美樹本と同一人物。
+- 機種に依存しない処理は `converter/common/`、機種固有の処理は `converter/<target>/` と
+  `targets/<target>/` に置く。次の対象はゲームギア。
+
+## 実行確認
+
+- 生成ROMの実行確認は [BlastEMのフォーク](https://github.com/akiyan/blastem)（`akiyan` ブランチ）を前提にする。
+  エミュレーター本体にタイトル固有の知識を入れない。
+- 変更後は `python3 -m unittest discover -s tests` を実行する。変換やランタイムに触れた場合は
+  ROMから一括変換して、ビルドが通ることと実行結果を確認する。
+
+## 作業
+
+- 検証できた変更は小さな単位でcommitし、pushする。無関係な変更を混ぜない。
+- 出力ディレクトリやバージョン付きの試行には `v001` やタイムスタンプを使い、`final` などの名前を避ける。
+- `decoder/` は解析の経緯を含む。解析の引継ぎは [decoder/AGENTS.md](decoder/AGENTS.md) を参照する。
