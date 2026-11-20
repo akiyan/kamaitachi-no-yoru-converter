@@ -1,0 +1,88 @@
+#ifndef _TEXTFB_H_
+#define _TEXTFB_H_
+
+#include <genesis.h>
+
+// ---------------------------------------------------------------------------
+//  タイル・フレームバッファ式テキスト描画（12x12 東雲フォント用）
+//
+//  VDP は 8x8 タイル単位だが、12px フォントは 8px 格子に乗らない。そこで本文域ぶんの
+//  8x8 タイルを VRAM に固定確保し、そこへ glyph を「任意ピクセル位置」で CPU 合成
+//  （ソフト blit）し、変化したタイルだけ VRAM 転送する。これにより 12px・任意位置・
+//  影/太字つきの描画ができる。VRAM 消費は領域のタイル数で固定（文字数に依存しない）。
+//
+//  グリフ素材: res/font12_4bpp.bin（東雲 12dot, scripts/genfont12_4bpp.py 生成, パブリックドメイン）。
+// ---------------------------------------------------------------------------
+
+// テキスト領域（画面タイル座標, H32 = 32x28 タイル）。背景写真の上に重ねる。
+//   先頭行 NVL_Y0=16(y16=タイル行2) に領域上端を一致させる。旧構成は y8 から確保し
+//   先頭タイル行(y8..15)が常に空だった＝29 tile のデッドスペース。これを除去して詰めた。
+//   通常連続領域は 20 行ぶん使い、追加 4 行は 32x32 plane 配置の空き(0xD000)へ逃がす。
+#ifdef PORT_SOURCE_GLYPHS
+// SFC cursor starts at (13,13); ninth row starts at y197.
+// 31x26 cells cover x8..255/y8..215, including hanging punctuation.
+#ifdef TFB_SPRITE
+#error "Source layout uses the BG text plane"
+#endif
+#define TFB_RX 1
+#define TFB_RY 1
+#define TFB_WT 31
+#define TFB_MAIN_HT 20
+#define TFB_EXT_HT 4
+#define TFB_TAIL_HT 3
+#define TFB_TAIL_TILE_BASE 1920 // 0xF000, above SAT and scroll tables
+#else
+#define TFB_RX   2    // 領域左上 X（タイル）= x16
+#define TFB_RY   2    // 領域左上 Y（タイル）= y16（先頭行 NVL_Y0 に一致。旧 y8 の空行を除去）
+#define TFB_WT  29    // 領域の幅（タイル）= 232px（x16..247）
+#define TFB_MAIN_HT 20 // 通常連続 VRAM 領域の高さ（行2..21）
+#define TFB_EXT_HT  4  // 0xD000 空き領域へ置く追加行（9 行目表示のため 2→4）
+#define TFB_TAIL_HT 0
+#endif
+#define TFB_HT (TFB_MAIN_HT + TFB_EXT_HT + TFB_TAIL_HT)
+#define TFB_MAIN_TILES (TFB_WT * TFB_MAIN_HT)
+#define TFB_EXT_TILES (TFB_WT * TFB_EXT_HT)
+#define TFB_TAIL_TILES (TFB_WT * TFB_TAIL_HT)
+#define TFB_TILES (TFB_WT * TFB_HT)
+#define TFB_EXT_TILE_BASE 1664
+
+#ifdef TFB_SPRITE
+// スプライト格子描画（実験）: 領域(29x24 tile)を 8列×6行=48 スプライトで覆う。
+//   列0..6 = 32px(4tile)幅 / 列7 = 8px(1tile)幅、各行 32px(4tile)高（29=7*4+1, 24=6*4）。
+//   VRAM はバンド(4tile高)単位。バンド0..4 は連続領域(tfbBase)、バンド5 は 0xD000(EXT)へ。
+//   タイルはスプライトブロック順（列優先, 高さ4）で並べ、合成側は行優先ミラーから写像アップロード。
+#define TFB_SPR_COLS  8
+#define TFB_SPR_ROWS  (TFB_HT / 4)                   // 6
+#define TFB_SPR_BASE  0                              // 雪未使用時。SAT エントリ 0..47 を使う
+#define TFB_SPR_COUNT (TFB_SPR_COLS * TFB_SPR_ROWS)  // 48
+#endif
+
+// パレット index（main.c で色を設定すること）
+#define TFB_GLYPH_PAL_IDX  15   // グリフ色（白）
+#define TFB_SHADOW_PAL_IDX 14   // 影色（黒）
+
+/** 初期化。plane の領域タイルマップを固定割り当てし、VRAM をクリアする。 */
+void TFB_init(VDPPlane plane, u16 pal, u16 baseTile);
+
+/** 領域全体（VRAM + RAM ミラー）を透明（index0）でクリアする。 */
+void TFB_clear(void);
+void TFB_cursor(const u16 *icon, s16 px, s16 py, bool on);
+void TFB_cursorGlyph(u16 code, s16 px, s16 py, bool on);
+
+/** 全角 1 文字を画面ピクセル (px,py) を左上として合成描画する（影つき）。
+ *  bold=TRUE で太字。範囲外画素はクリップ。触れたタイルのみ VRAM 転送。 */
+void TFB_blitGlyph(u8 lead, u8 trail, s16 px, s16 py, bool bold);
+
+/** 可変幅描画用: グリフのインク幅（px）を返す（未収録は 0）。
+ *  送り幅は呼び出し側で字間（NVL_CHAR_GAP）を足す。 */
+u8 TFB_glyphWidth(u8 lead, u8 trail);
+u8 TFB_glyphLayoutClass(u8 lead, u8 trail);
+
+/** 画面ピクセル矩形を透明（index0）でクリアする（カーソル消灯などに使用）。 */
+void TFB_clearRect(s16 px, s16 py, u16 w, u16 h);
+
+/** 12bit 幅・n 行の 1bpp ビットマップ（bit11=左端）を影つきで合成描画する。
+ *  フォントに無い独自アイコン（カーソル等）の描画に使う。 */
+void TFB_blitMono(const u16 *rows, u8 n, s16 px, s16 py, bool bold);
+
+#endif // _TEXTFB_H_

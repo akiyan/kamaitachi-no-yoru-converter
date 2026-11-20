@@ -1,0 +1,250 @@
+{
+  "format": "kamaitachi-midi-mapping",
+  "version": 2,
+  "source": {
+    "name": "かまいたちの夜MIDIの部屋",
+    "url": "https://kamamidi.otogirisou.com/",
+    "checked": "2026-11-20",
+    "terms": [
+      "MIDIデータを使用される際は、事後で構いませんのでBBSやメールにてご報告下さい。",
+      "使用目的に合わせたデータの改編等はご自由にどうぞ。",
+      "MIDIデータのみの二次配布は禁止とします。",
+      "楽曲の著作権はチュンソフトに準じます。"
+    ],
+    "policy": "変換時に配布元から取得してSHA-256で照合する。MIDIデータはリポジトリへ同梱しない。"
+  },
+  "converter": {
+    "repository": "https://github.com/akiyan/midi2vgm",
+    "revision": "aacd6284bacd47dfc0dab4468d2663e9114b5de8",
+    "flags": [
+      "--pcm-drums",
+      "--atten=6"
+    ],
+    "drum_option": "--drum-samples"
+  },
+  "drums": {
+    "35": {
+      "sample": 3,
+      "pitch": 1995,
+      "name": "bass drum"
+    },
+    "37": {
+      "sample": 35,
+      "pitch": 4115,
+      "name": "side stick"
+    },
+    "40": {
+      "sample": 6,
+      "pitch": 4115,
+      "name": "snare"
+    },
+    "41": {
+      "sample": 4,
+      "pitch": 1075,
+      "name": "tom"
+    },
+    "42": {
+      "sample": 5,
+      "pitch": 4115,
+      "name": "closed hi-hat"
+    },
+    "43": {
+      "sample": 4,
+      "pitch": 1207,
+      "name": "tom"
+    },
+    "45": {
+      "sample": 4,
+      "pitch": 1355,
+      "name": "tom"
+    },
+    "46": {
+      "sample": 14,
+      "pitch": 4115,
+      "name": "open hi-hat"
+    },
+    "47": {
+      "sample": 4,
+      "pitch": 1521,
+      "name": "tom"
+    },
+    "48": {
+      "sample": 4,
+      "pitch": 1611,
+      "name": "tom"
+    },
+    "54": {
+      "sample": 17,
+      "pitch": 4139,
+      "name": "tambourine"
+    },
+    "75": {
+      "sample": 33,
+      "pitch": 4115,
+      "name": "claves"
+    }
+  },
+  "method": "ROM note intervals and original-WAV pitch-class time series compared with the fan-made MIDI",
+  "limitations": [
+    "MIDI arrangements differ from original instrumentation",
+    "logical 62 uses the full suspicion arrangement instead of an isolated stem",
+    "logical 27 selector timing is not yet reproduced"
+  ],
+  "songs": {
+    "1": {
+      "title": "かまいたちの夜",
+      "version": "1.06",
+      "archive": "https://kamamidi.otogirisou.com/kama01-106.lzh",
+      "archive_sha256": "e63776772d948857c6dffa150a5c6fd5619538a4c8c157f23b64652b312cef72",
+      "member": "kama01-kamaitachinoyoru-1.06.mid",
+      "midi_sha256": "b07c4b3357dc5226a748625b3ff385250405bb476cded3bf73a3f2276e096768"
+    },
+    "3": {
+      "title": "ゲレンデの恋人たち",
+      "version": "1.09",
+      "archive": "https://kamamidi.otogirisou.com/kama03-109.lzh",
+      "archive_sha256": "1491081a5e30b0d4a98ebaa64c1f77a6c4a228b37641c27fdae4dd07909e7416",
+      "member": "kama03-gelandenokoibitotachi-1.09.mid",
+      "midi_sha256": "d8e7f40349868e6c164a302e9f34265d35c94b74bf4b70b9cf2a9c4a70c14029"
+    },
+    "4": {
+      "title": "花のOL三人組",
+      "version": "1.08",
+      "archive": "https://kamamidi.otogirisou.com/kama04-108.lzh",
+      "archive_sha256": "538c9903eef039345ed99d24a823e80cf824589cd5dec9fef834ef2c5f04729a",
+      "member": "kama04-OL-1.08.mid",
+      "midi_sha256": "241abe4870f8bf35ec964a4f63e3a7aae0a5c8ea528fba15684aefd45ff1e979"
+    },
+    "5": {
+      "title": "わしが香山や！～男の大往生～",
+      "version": "1.08",
+      "archive": "https://kamamidi.otogirisou.com/kama05-108.lzh",
+      "archive_sha256": "f0012d4fe72a9318849ce97644cd6cfd95d91ca1a830b8d4b8d91ed7fe5c70be",
+      "member": "kama05-washigakayamaya!-1.08.mid",
+      "midi_sha256": "6389f1f21bdfe2779a7a74016417d87629b66c03ef97659eba8ba78c1cb3ed20"
+    },
+    "7": {
+      "title": "ペンション・シュプール",
+      "version": "1.08",
+      "archive": "https://kamamidi.otogirisou.com/kama06-108.lzh",
+      "archive_sha256": "fd4d8d8271203481fbf8b1ae1e6940a8287a3137cb2f53cb9d2be56decdd8a79",
+      "member": "kama06-pensionspur-1.08.mid",
+      "midi_sha256": "2336143dcea7822372741babe9d4f3fbd602df1b81480fbe3281e9b13864d0a1"
+    },
+    "9": {
+      "title": "遅れてきた客 美樹本",
+      "version": "1.06",
+      "archive": "https://kamamidi.otogirisou.com/kama08-106.lzh",
+      "archive_sha256": "e20fd21bb0f651da16ddc0e82c2e7ad3736742ee9496e34ea32123136e9b8242",
+      "member": "kama08-mikimoto-1.06.mid",
+      "midi_sha256": "cd34c114d27b486a97c12c6e7873006cabda8f51735d9c9001d9374dc4d05c95"
+    },
+    "10": {
+      "title": "悪夢",
+      "version": "1.06",
+      "archive": "https://kamamidi.otogirisou.com/kama09-106.lzh",
+      "archive_sha256": "5717bef485a9702f4db703af7d98da7ac4f5222ea0734fde2e0cb4627e3fd8ce",
+      "member": "kama09-akumu-1.06.mid",
+      "midi_sha256": "4c126165304cf423502f97ccc46bca594ba5f0946a259bd54fe7b3f62b53bebc"
+    },
+    "11": {
+      "title": "うろつく殺人犯",
+      "version": "1.07",
+      "archive": "https://kamamidi.otogirisou.com/kama10-107.lzh",
+      "archive_sha256": "39869de70c6ce4bffb0d77276fbcfb7ce795f4b21a19ef1e8d71ea39cc35c88d",
+      "member": "kama10-urotsukusatujinhan-1.07.mid",
+      "midi_sha256": "5d0f3a1045d965e798e16055612c1e98b5f2e8d7791065742cc166a0d3a4cd29"
+    },
+    "12": {
+      "title": "変な場面",
+      "version": "1.07",
+      "archive": "https://kamamidi.otogirisou.com/kama11-107.lzh",
+      "archive_sha256": "8d22953ac6b7f88cfeb38cd09c3d93c1f347beb16335a523c7fe451650f5419b",
+      "member": "kama11-hennabamen-1.07.mid",
+      "midi_sha256": "f3ca0a111f327eeee06815391255852fc39e91a2e6df2933db83ed204193f10b"
+    },
+    "14": {
+      "title": "疑心暗鬼",
+      "version": "1.05",
+      "archive": "https://kamamidi.otogirisou.com/kama13-105.lzh",
+      "archive_sha256": "5560348599067595d2be5762e6becef976ac1458bbccee4e4351c6dd83499d6b",
+      "member": "kama13-gishinanki-1.05.mid",
+      "midi_sha256": "ed524b8ae613f6a9ec163cae9c4e8ab9f503aebcd03bfdad56fe8e360ae95938"
+    },
+    "17": {
+      "title": "ひとつの推理",
+      "version": "1.06",
+      "archive": "https://kamamidi.otogirisou.com/kama14-106.lzh",
+      "archive_sha256": "00d7813732eba477830454b53bae6da461c7151332c09d75c90ff34a1bee9cda",
+      "member": "kama14-hitotsunosuiri-1.06.mid",
+      "midi_sha256": "bd6d7d51df8055db80bded2c818925c11f3b80407c584578aaa75b38510cfc02"
+    },
+    "20": {
+      "title": "俊夫の怒り",
+      "version": "1.07",
+      "archive": "https://kamamidi.otogirisou.com/kama16-107.lzh",
+      "archive_sha256": "65bfc728f3669845f96db7c0e26b2718f6ba54f01f1be0d413378b2ca42676f7",
+      "member": "kama16-toshionoikari-1.07.mid",
+      "midi_sha256": "fabe2fab56f41b70940d7ec6d2a88e538d0abe1abaa359409d5a886c2470038a"
+    },
+    "23": {
+      "title": "混乱",
+      "version": "1.03",
+      "archive": "https://kamamidi.otogirisou.com/kama19-103.lzh",
+      "archive_sha256": "feb33c38fcdbe7de8cc87a76764bd74dd153dcf13b1e50f6daedce2e82bbbe80",
+      "member": "kama19-konran-1.03.mid",
+      "midi_sha256": "de6ebcc1acf4a82c37aca0dfe5eecf19f606fe7c3c23ce16b51503a469068688"
+    },
+    "29": {
+      "title": "琥珀色の三日月",
+      "version": "1.05",
+      "archive": "https://kamamidi.otogirisou.com/kama25-105.lzh",
+      "archive_sha256": "d47a7306bda8a70508c27597a30e820e9b836f7e304e71e03f6cc9f27c223aad",
+      "member": "kama25-kohakuironomikazuki-1.05.mid",
+      "midi_sha256": "0cd2b4d692dd6368beb900bd4031886fa79cd794d2f957ca647cee68a25b0d88"
+    },
+    "42": {
+      "title": "すてきな宝物",
+      "version": "1.14",
+      "archive": "https://kamamidi.otogirisou.com/kama38-114.lzh",
+      "archive_sha256": "9414c0583418bfb71f702ae9c28724010c7caf4eae7d3f3d13e9597a0c40f644",
+      "member": "kama38-sutekina(Full)-1.14.mid",
+      "midi_sha256": "6aaf8d7a9a93fdaf6da03813d650d407ab885dd8163e4f44289aaf2662858193"
+    }
+  },
+  "bgm": {
+    "0": 7,
+    "1": 4,
+    "3": 5,
+    "5": 10,
+    "7": 17,
+    "8": 11,
+    "10": 12,
+    "11": 23,
+    "27": 42,
+    "42": 3,
+    "43": 9,
+    "45": 29,
+    "48": 1,
+    "51": 20,
+    "62": 14
+  },
+  "tempo": {
+    "0": 130,
+    "1": 80,
+    "3": 80,
+    "5": 120,
+    "7": 115,
+    "8": 110,
+    "10": 105,
+    "11": 120,
+    "27": 80,
+    "42": 128,
+    "43": 78,
+    "45": 108,
+    "48": 156,
+    "51": 110,
+    "62": 60
+  },
+  "drums_notes": "GM drum notes used by the mapped MIDI files, rendered from one-shot samples in the SFC sample table with their own envelopes. Pitches are the values the SFC music keys these samples with: kick 3, snare 6, hi-hats 5/14 and tambourine 17 from the route BGM; tom sample 4 follows its semitone tuning (1355 = note 45); side stick and claves have no SFC counterpart in these songs and use the short percussion samples 35 (sequence 29) and 33 (sequences 24/25)."
+}

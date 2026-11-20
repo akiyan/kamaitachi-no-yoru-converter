@@ -1,0 +1,77 @@
+import copy
+import sys
+import unittest
+from pathlib import Path
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'converter/common'), str(Path(__file__).resolve().parents[1] / 'converter/md')]
+from extract_route import resolve
+
+
+def event(op, index, **kwargs):
+    return dict(op=op, source_ready_cursor=dict(bank=1, address=index, bit_buffer=1), **kwargs)
+
+
+class RouteTests(unittest.TestCase):
+    def setUp(self):
+        self.ir = dict(format='kamaitachi-sfc-scenario-ir', version=0, source=dict(rom_sha1='fixture'), edges=[], nodes=[
+            dict(id='start', events=[event('control', 1, token=0x1022, arguments=[dict(value=4)]),
+                event('conditional_jump', 2, token=0x1012, condition_value=4, true_target=dict(target_node_id='choice')),
+                event('jump', 3, target=dict(target_node_id='bad'))]),
+            dict(id='choice', events=[event('conditional_jump', 4, token=0x1010, condition_value=4,
+                                         true_target=dict(target_node_id='bad')),
+                event('choice', 5, header_values=[9], options=[dict(option_index=0, target=dict(target_node_id='bad')),
+                                                              dict(option_index=1, target=dict(target_node_id='end'))])]),
+            dict(id='end', events=[event('control', 6, token=0x1025, arguments=[]),
+                                   event('jump', 7, target=dict(target_node_id='bad'))]),
+            dict(id='bad', events=[]),
+        ])
+        self.profile = dict(format='kamaitachi-fixed-route', version=1, id='test', source_sha1='fixture', root='start',
+            names={}, initial_persistent_flags=[], initial_working_flags=[],
+            choices=[dict(node='choice', cursor=dict(bank=1, address=5, bit_buffer=1), option=1, target='end')],
+            endpoint=dict(node='end', cursor=dict(bank=1, address=6, bit_buffer=1), token=0x1025),
+            expected_nodes=['start', 'choice', 'end'])
+
+    def test_flag_spaces_condition_fallthrough_and_endpoint(self):
+        result = resolve(self.ir, self.profile)
+        self.assertEqual(result['nodes'], ['start', 'choice', 'end'])
+        self.assertEqual([e['event']['source_ready_cursor']['address'] for e in result['events']], [1, 2, 4, 5, 6])
+        self.assertEqual(result['final_state']['route_fields'], {9: 2})
+        self.assertEqual(result['final_state']['persistent'], [])
+        self.assertEqual(result['final_state']['working'], [4])
+
+    def test_choice_preview_keeps_glyphs_and_skips_hidden_effects(self):
+        from extract_route import choice_preview
+        nodes={'a':dict(events=[event('control',1,token=0x1041),
+            event('control',2,token=0x1024),event('text',3,text='hidden',glyph_codes=[99]),
+            event('control',4,token=0x1025),event('text',5,text='shown',glyph_codes=[7,8]),
+            event('control',6,token=0x101B),event('control',7,token=0x1058),
+            event('control',8,token=0x1015),event('text',9,text='later',glyph_codes=[9])])}
+        preview=choice_preview(nodes,{},'a',set(),set())
+        self.assertEqual([e.get('token') for e in preview],[None,0x101B,0x1058])
+        self.assertEqual(preview[0]['glyph_codes'],[7,8])
+
+    def test_missing_and_stale_policy_rejected(self):
+        for mutation in ('remove', 'target', 'endpoint', 'revision', 'path'):
+            p = copy.deepcopy(self.profile)
+            if mutation == 'remove': p['choices'] = []
+            elif mutation == 'target': p['choices'][0]['target'] = 'bad'
+            elif mutation == 'endpoint': p['endpoint']['token'] = 0
+            elif mutation == 'revision': p['source_sha1'] = 'other'
+            else: p['expected_nodes'] = []
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError): resolve(self.ir, p)
+
+    def test_loop_rejected(self):
+        self.ir['nodes'][2]['events'] = [event('jump', 7, target=dict(target_node_id='choice'))]
+        with self.assertRaisesRegex(ValueError, 'loop'):
+            resolve(self.ir, self.profile)
+
+    def test_clear_and_inverted_condition(self):
+        self.ir['nodes'][0]['events'][0]['token'] = 0x1023
+        self.ir['nodes'][0]['events'][1]['token'] = 0x1013
+        self.profile['initial_working_flags'] = [4]
+        result = resolve(self.ir, self.profile)
+        self.assertEqual(result['final_state']['working'], [])
+
+    def test_unexpected_ending_rejected(self):
+        self.ir['nodes'][0]['events'][0] = event('control', 1, token=0x103B, arguments=[dict(value=36)])
+        with self.assertRaisesRegex(ValueError, 'Unexpected ending'):
+            resolve(self.ir, self.profile)

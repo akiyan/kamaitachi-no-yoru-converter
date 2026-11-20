@@ -1,0 +1,584 @@
+#include <genesis.h>
+#include "textfb.h"
+#include "resources.h"     // const u8 font12_4bpp[]（東雲 12dot 影込み 4bpp グリフ blob）
+
+// グリフ blob のインデックス方式（scripts/genfont12_4bpp.py と一致）
+//   lead 0x81..0x9F -> 0..30, 0xE0..0xFC -> 31..59
+//   trail 0x40-0x7E -> 0..62, 0x80-0xFC -> 63..187
+//   index = leadIdx*188 + trailIdx
+//   ただし ROM に載る font12_4bpp[] は本シナリオが使う字だけを詰めた blob
+//   上記 index → 詰めた位置の変換は font12_idx[]（u16）が持つ。
+#define FONT12_STRIDE         188
+#ifdef PORT_SOURCE_GLYPHS
+const u32 port_compiled_font_bytes = sizeof(font12_4bpp);
+#define FONT12_FRAG_W         16
+#define FONT12_FRAG_H         16
+#define FONT12_FRAG_ROW_BYTES 8
+#define FONT12_GLYPH_BYTES    FONT12_FRAG_BYTES
+#else
+#define FONT12_FRAG_W         14
+#define FONT12_FRAG_H         14    // かまいたち 13 行グリフ + 右下シャドウ 1px
+#define FONT12_FRAG_ROW_BYTES 7
+#define FONT12_GLYPH_BYTES    (FONT12_FRAG_BYTES * 2)
+#endif
+#define FONT12_FRAG_BYTES     (FONT12_FRAG_ROW_BYTES * FONT12_FRAG_H)
+#define FONT12_SLOT_ABSENT    0xFFFF   // font12_idx[] の「未収録」（subsetfont.py と一致）
+#define TFB_PX_W              (TFB_WT * 8)
+#define TFB_PX_H              (TFB_HT * 8)
+
+#ifndef TFB_SPRITE
+static VDPPlane tfbPlane;
+#endif
+static u16 tfbBase;                       // 領域先頭 VRAM タイル
+static u8  tfbFb[TFB_TILES][32];          // 4bpp タイルの RAM ミラー（行優先: cell = row*TFB_WT + col）
+
+static u8 cursorUnder[16][3][4];       // At most three tile rows across the 16px cursor.
+static s16 cursorX, cursorY;
+static bool cursorSaved;
+
+#define NIB_END 0xFF
+static const u8 nibbleBits[16][5] = {
+    { NIB_END },
+    { 3, NIB_END },
+    { 2, NIB_END },
+    { 2, 3, NIB_END },
+    { 1, NIB_END },
+    { 1, 3, NIB_END },
+    { 1, 2, NIB_END },
+    { 1, 2, 3, NIB_END },
+    { 0, NIB_END },
+    { 0, 3, NIB_END },
+    { 0, 2, NIB_END },
+    { 0, 2, 3, NIB_END },
+    { 0, 1, NIB_END },
+    { 0, 1, 3, NIB_END },
+    { 0, 1, 2, NIB_END },
+    { 0, 1, 2, 3, NIB_END },
+};
+
+static inline s16 fontLeadIdx(u8 lead)
+{
+    if (lead >= 0x81 && lead <= 0x9F)
+        return lead - 0x81;
+    if (lead >= 0xE0 && lead <= 0xFC)
+        return 31 + (lead - 0xE0);
+    return -1;
+}
+
+static inline s16 fontTrailIdx(u8 trail)
+{
+    if (trail >= 0x40 && trail <= 0x7E)
+        return trail - 0x40;
+    if (trail >= 0x80 && trail <= 0xFC)
+        return (trail - 0x80) + 63;
+    return -1;
+}
+
+#ifdef TFB_SPRITE
+// 行優先ミラーの cell(=row*TFB_WT+col) を、スプライトブロック順 VRAM タイルへ写像。
+//   バンド sr=row/4（0..4=連続領域 tfbBase, 5=0xD000 EXT）。バンド内 = sc*16（列7のみ 4tile 幅）。
+//   スプライト内タイル = lc*4 + lr（列優先・高さ4）。
+static inline u16 tileIndexForCell(u16 cell)
+{
+    u16 col = cell % TFB_WT, row = cell / TFB_WT;
+    u16 sr = row >> 2, lr = row & 3;
+    u16 sc = col >> 2, lc = col & 3;
+    u16 mainBands = TFB_MAIN_HT >> 2;                 // 5
+    u16 bandBase = (sr < mainBands)
+                       ? (u16)(tfbBase + sr * (TFB_WT * 4))
+                       : (u16)(TFB_EXT_TILE_BASE + (sr - mainBands) * (TFB_WT * 4));
+    return bandBase + sc * 16 + lc * 4 + lr;
+}
+#else
+static inline u16 tileIndexForCell(u16 cell)
+{
+    if (cell < TFB_MAIN_TILES)
+        return tfbBase + cell;
+#if TFB_TAIL_TILES
+    if (cell >= TFB_MAIN_TILES + TFB_EXT_TILES)
+        return TFB_TAIL_TILE_BASE + cell - TFB_MAIN_TILES - TFB_EXT_TILES;
+#endif
+    return TFB_EXT_TILE_BASE + (cell - TFB_MAIN_TILES);
+}
+#endif
+
+// SJIS 全角 → glyph 先頭ポインタ（範囲外/未収録は NULL）
+//   font12_4bpp[] は本シナリオが使う字だけを詰めた blob（scripts/subsetfont.py が生成）なので、
+//   密インデックスをそのまま掛け算せず font12_idx[] で「詰めた位置」へ引き直してから参照する。
+static const u8 *glyphPtr(u8 lead, u8 trail)
+{
+    s16 li = fontLeadIdx(lead);
+    s16 ti = fontTrailIdx(trail);
+    if (li < 0 || ti < 0)
+        return NULL;
+    u32 idx = (u32)li * FONT12_STRIDE + (u16)ti;
+    if (idx >= sizeof(font12_idx) / 2)
+        return NULL;
+    u16 slot = ((const u16 *)font12_idx)[idx];
+    if (slot == FONT12_SLOT_ABSENT)
+        return NULL;
+    u32 base = (u32)slot * FONT12_GLYPH_BYTES;
+    if (base + FONT12_GLYPH_BYTES > sizeof(font12_4bpp))
+        return NULL;
+    return &font12_4bpp[base];
+}
+
+#ifdef PORT_SOURCE_GLYPHS
+static void sourceBoldGlyph(const u8 *normal, u8 *bold)
+{
+    // Overlay a copy shifted right by one pixel. OR preserves the palette
+    // priority for these glyphs: blank is 0, shadow is 14, and ink is 15.
+    for (u16 row = 0; row < FONT12_FRAG_H; row++) {
+        u8 previous = 0;
+        for (u16 column = 0; column < FONT12_FRAG_ROW_BYTES; column++) {
+            u8 pair = *normal++;
+            *bold++ = pair | (previous << 4) | (pair >> 4);
+            previous = pair & 0x0F;
+        }
+    }
+}
+#endif
+
+// 領域相対ピクセル (rx,ry) に色 index を打つ（範囲外はクリップ）
+static inline void setPix(s16 rx, s16 ry, u8 color)
+{
+    if (rx < 0 || ry < 0 || rx >= TFB_PX_W || ry >= TFB_PX_H)
+        return;
+    u8 *t = tfbFb[(ry >> 3) * TFB_WT + (rx >> 3)];
+    u8 *b = &t[(ry & 7) * 4 + ((rx & 7) >> 1)];
+    if (rx & 1) *b = (*b & 0xF0) | color;
+    else        *b = (*b & 0x0F) | (color << 4);
+}
+
+static inline void setPixFast(u16 cellRow, u8 rowOff, s16 rx, u8 color)
+{
+    u8 *b = &tfbFb[cellRow + (rx >> 3)][rowOff + ((rx & 7) >> 1)];
+    if (rx & 1) *b = (*b & 0xF0) | color;
+    else        *b = (*b & 0x0F) | (color << 4);
+}
+
+// 空き画素（index0）のときだけ色を打つ。縁取りが既存グリフ（白）や既存縁を上書きしないため。
+static inline void setPixIfEmpty(s16 rx, s16 ry, u8 color)
+{
+    if (rx < 0 || ry < 0 || rx >= TFB_PX_W || ry >= TFB_PX_H)
+        return;
+    u8 *t = tfbFb[(ry >> 3) * TFB_WT + (rx >> 3)];
+    u8 *b = &t[(ry & 7) * 4 + ((rx & 7) >> 1)];
+    if (rx & 1) { if ((*b & 0x0F) == 0) *b = (*b & 0xF0) | color; }
+    else        { if ((*b & 0xF0) == 0) *b = (*b & 0x0F) | (color << 4); }
+}
+
+static inline void setPixIfEmptyFast(u16 cellRow, u8 rowOff, s16 rx, u8 color)
+{
+    u8 *b = &tfbFb[cellRow + (rx >> 3)][rowOff + ((rx & 7) >> 1)];
+    if (rx & 1) { if ((*b & 0x0F) == 0) *b = (*b & 0xF0) | color; }
+    else        { if ((*b & 0xF0) == 0) *b = (*b & 0x0F) | (color << 4); }
+}
+
+static inline void blendPix(s16 rx, s16 ry, u8 color)
+{
+    if (rx < 0 || ry < 0 || rx >= TFB_PX_W || ry >= TFB_PX_H)
+        return;
+    u8 *t = tfbFb[(ry >> 3) * TFB_WT + (rx >> 3)];
+    u8 *b = &t[(ry & 7) * 4 + ((rx & 7) >> 1)];
+    if (rx & 1)
+    {
+        u8 old = *b & 0x0F;
+        if (color == TFB_GLYPH_PAL_IDX || old == 0)
+            *b = (*b & 0xF0) | color;
+    }
+    else
+    {
+        u8 old = *b & 0xF0;
+        if (color == TFB_GLYPH_PAL_IDX || old == 0)
+            *b = (*b & 0x0F) | (color << 4);
+    }
+}
+
+// 領域相対のタイル矩形 [tc0..tc1] x [tr0..tr1] を VRAM へ転送（行ごとに連続転送）
+static void uploadTiles(s16 tc0, s16 tr0, s16 tc1, s16 tr1)
+{
+    if (tc0 < 0) tc0 = 0;
+    if (tr0 < 0) tr0 = 0;
+    if (tc1 > TFB_WT - 1) tc1 = TFB_WT - 1;
+    if (tr1 > TFB_HT - 1) tr1 = TFB_HT - 1;
+    if (tc1 < tc0 || tr1 < tr0)
+        return;
+#ifdef TFB_SPRITE
+    // スプライトブロック順 VRAM は行方向に連続しないので 1 タイルずつ転送（触れた矩形は小さい）。
+    for (s16 tr = tr0; tr <= tr1; tr++)
+        for (s16 tc = tc0; tc <= tc1; tc++)
+        {
+            u16 cell = tr * TFB_WT + tc;
+            VDP_loadTileData((const u32 *)tfbFb[cell], tileIndexForCell(cell), 1, DMA_QUEUE);
+        }
+#else
+    u16 n = tc1 - tc0 + 1;
+    for (s16 tr = tr0; tr <= tr1; tr++)
+    {
+        u16 cell = tr * TFB_WT + tc0;
+        VDP_loadTileData((const u32 *)tfbFb[cell], tileIndexForCell(cell), n, DMA_QUEUE);
+    }
+#endif
+}
+
+#ifdef TFB_SPRITE
+void TFB_init(VDPPlane plane, u16 pal, u16 baseTile)
+{
+    (void)plane;                                     // スプライト格子では BG プレーンを使わない
+    tfbBase = baseTile;
+
+    // 48 スプライトの格子を SAT へ固定配置（位置・タイル参照は不変。以後は参照タイルの中身だけ更新）。
+    u16 mainBands = TFB_MAIN_HT >> 2;
+    for (u16 sr = 0; sr < TFB_SPR_ROWS; sr++)
+    {
+        u16 bandBase = (sr < mainBands)
+                           ? (u16)(tfbBase + sr * (TFB_WT * 4))
+                           : (u16)(TFB_EXT_TILE_BASE + (sr - mainBands) * (TFB_WT * 4));
+        for (u16 sc = 0; sc < TFB_SPR_COLS; sc++)
+        {
+            u16 idx  = TFB_SPR_BASE + sr * TFB_SPR_COLS + sc;
+            u16 wt   = (sc < TFB_SPR_COLS - 1) ? 4 : 1;   // 最終列のみ 8px(1tile)幅
+            u16 tile = bandBase + sc * 16;
+            u8  link = (idx == TFB_SPR_BASE + TFB_SPR_COUNT - 1) ? 0 : (u8)(idx + 1);
+            VDP_setSpriteFull(idx, (s16)(TFB_RX * 8 + sc * 32), (s16)(TFB_RY * 8 + sr * 32),
+                              SPRITE_SIZE(wt, 4),
+                              TILE_ATTR_FULL(pal, TRUE, FALSE, FALSE, tile), link);
+        }
+    }
+    VDP_updateSprites(TFB_SPR_COUNT, DMA_QUEUE);
+    TFB_clear();
+}
+#else
+void TFB_init(VDPPlane plane, u16 pal, u16 baseTile)
+{
+    tfbPlane = plane;
+    tfbBase = baseTile;
+
+    // 領域のネームテーブルを固定割り当て（各セルが専用 VRAM タイルを指す）
+    for (u16 tr = 0; tr < TFB_HT; tr++)
+    {
+        u16 attrBase = TILE_ATTR_FULL(pal, TRUE, FALSE, FALSE, tileIndexForCell(tr * TFB_WT));
+        VDP_fillTileMapRectInc(plane, attrBase, TFB_RX, TFB_RY + tr, TFB_WT, 1);
+    }
+    TFB_clear();
+}
+#endif
+
+void TFB_clear(void)
+{
+    cursorSaved = FALSE;
+    u32 *p = (u32 *)tfbFb;
+    for (u32 i = 0; i < (u32)TFB_TILES * 8; i++)
+        p[i] = 0;
+    VDP_fillTileData(0, tfbBase, TFB_MAIN_TILES, TRUE);
+    VDP_fillTileData(0, TFB_EXT_TILE_BASE, TFB_EXT_TILES, TRUE);
+#if TFB_TAIL_TILES
+    VDP_fillTileData(0, TFB_TAIL_TILE_BASE, TFB_TAIL_TILES, TRUE);
+#endif
+}
+
+// 12bit 幅・n 行の 1bpp ビットマップ（bit11=左端）を右下寄りシャドウつきで合成描画する。
+static void blitRows(const u16 *rows, u8 n, s16 px, s16 py, bool bold)
+{
+    s16 ox = px - TFB_RX * 8;
+    s16 oy = py - TFB_RY * 8;
+    bool fast = (ox >= 0 && oy >= 0 && ox + 13 < TFB_PX_W && oy + n < TFB_PX_H);
+
+    // 右・下・右下の黒シャドウを打ってから白を置く。空行と0ビットは走査しない。
+    if (fast)
+    {
+        for (u8 gy = 0; gy < n; gy++)
+        {
+            u16 row = rows[gy];
+            if (!row)
+                continue;
+
+            s16 y0 = oy + gy;
+            s16 y1 = y0 + 1;
+            u16 cellRow0 = (y0 >> 3) * TFB_WT;
+            u16 cellRow1 = (y1 >> 3) * TFB_WT;
+            u8 rowOff0 = (y0 & 7) * 4;
+            u8 rowOff1 = (y1 & 7) * 4;
+
+            for (u8 chunk = 0; chunk < 3; chunk++)
+            {
+                u8 nib = (row >> (8 - (chunk << 2))) & 0x0F;
+                if (!nib)
+                    continue;
+
+                const u8 *bits = nibbleBits[nib];
+                u8 base = chunk << 2;
+                u8 bit;
+                while ((bit = *bits++) != NIB_END)
+                {
+                    s16 x = ox + base + bit;
+                    setPixIfEmptyFast(cellRow0, rowOff0, x + 1, TFB_SHADOW_PAL_IDX);
+                    setPixIfEmptyFast(cellRow1, rowOff1, x,     TFB_SHADOW_PAL_IDX);
+                    setPixIfEmptyFast(cellRow1, rowOff1, x + 1, TFB_SHADOW_PAL_IDX);
+                    if (bold)
+                    {
+                        setPixIfEmptyFast(cellRow0, rowOff0, x + 2, TFB_SHADOW_PAL_IDX);
+                        setPixIfEmptyFast(cellRow1, rowOff1, x + 1, TFB_SHADOW_PAL_IDX);
+                        setPixIfEmptyFast(cellRow1, rowOff1, x + 2, TFB_SHADOW_PAL_IDX);
+                    }
+                    setPixFast(cellRow0, rowOff0, x, TFB_GLYPH_PAL_IDX);
+                    if (bold) setPixFast(cellRow0, rowOff0, x + 1, TFB_GLYPH_PAL_IDX);
+                }
+            }
+        }
+    }
+    else
+    {
+        for (u8 gy = 0; gy < n; gy++)
+        {
+            u16 row = rows[gy];
+            if (!row)
+                continue;
+
+            for (u8 chunk = 0; chunk < 3; chunk++)
+            {
+                u8 nib = (row >> (8 - (chunk << 2))) & 0x0F;
+                if (!nib)
+                    continue;
+
+                const u8 *bits = nibbleBits[nib];
+                u8 base = chunk << 2;
+                u8 bit;
+                while ((bit = *bits++) != NIB_END)
+                {
+                    s16 gx = base + bit;
+                    setPixIfEmpty(ox + gx + 1, oy + gy,     TFB_SHADOW_PAL_IDX);
+                    setPixIfEmpty(ox + gx,     oy + gy + 1, TFB_SHADOW_PAL_IDX);
+                    setPixIfEmpty(ox + gx + 1, oy + gy + 1, TFB_SHADOW_PAL_IDX);
+                    if (bold)
+                    {
+                        setPixIfEmpty(ox + gx + 2, oy + gy,     TFB_SHADOW_PAL_IDX);
+                        setPixIfEmpty(ox + gx + 1, oy + gy + 1, TFB_SHADOW_PAL_IDX);
+                        setPixIfEmpty(ox + gx + 2, oy + gy + 1, TFB_SHADOW_PAL_IDX);
+                    }
+                    setPix(ox + gx, oy + gy, TFB_GLYPH_PAL_IDX);
+                    if (bold) setPix(ox + gx + 1, oy + gy, TFB_GLYPH_PAL_IDX);
+                }
+            }
+        }
+    }
+
+    // シャドウは右下へ1px広がる。
+    uploadTiles(ox >> 3, oy >> 3, (ox + 13) >> 3, (oy + n + 1) >> 3);
+}
+
+static void blitGlyph4bpp(const u8 *frag, s16 px, s16 py)
+{
+    s16 ox = px - TFB_RX * 8;
+    s16 oy = py - TFB_RY * 8;
+    bool fast = (ox >= 0 && oy >= 0 &&
+                 ox + FONT12_FRAG_W <= TFB_PX_W &&
+                 oy + FONT12_FRAG_H <= TFB_PX_H);
+
+    if (fast)
+    {
+        // 走査ポインタ方式: 4bpp ミラー tfbFb[cell][32] は「同じ tile 内で +1 byte、
+        // tile 境界で +29 byte(=32-3)」で歩ける。per-nibble の cell*32+base 再計算
+        // （旧実装で 1 グリフ ~500subtick の主因）を排し、pair 単位で load/store 1 回に畳む。
+        // ox の偶奇は 1 グリフで固定なのでループ外で 1 回だけ分岐する。
+        const u16 tileCol0 = (u16)(ox >> 3);
+        const u8  intra0   = (u8)((ox & 7) >> 1);
+        if (!(ox & 1))
+        {
+            // 偶数 ox: pair の 2 画素は同一 byte（hi=上ニブル, lo=下ニブル）
+            for (u8 gy = 0; gy < FONT12_FRAG_H; gy++)
+            {
+                s16 y = oy + gy;
+                u8 *p = tfbFb[(u16)(y >> 3) * TFB_WT + tileCol0] + (y & 7) * 4 + intra0;
+                u8  intra = intra0;
+                const u8 *src = &frag[gy * FONT12_FRAG_ROW_BYTES];
+                for (u8 xb = 0; xb < FONT12_FRAG_ROW_BYTES; xb++)
+                {
+                    u8 pair = src[xb];
+                    if (pair)
+                    {
+                        u8 hi = pair >> 4, lo = pair & 0x0F;
+                        u8 v = *p;
+                        if (hi && (hi == 15 || (v & 0xF0) == 0)) v = (v & 0x0F) | (hi << 4);
+                        if (lo && (lo == 15 || (v & 0x0F) == 0)) v = (v & 0xF0) | lo;
+                        *p = v;
+                    }
+                    if (intra == 3) { intra = 0; p += 29; } else { intra++; p += 1; }
+                }
+            }
+        }
+        else
+        {
+            // 奇数 ox: pair の第1画素(x,奇)=byte p の下ニブル, 第2画素(x+1,偶)=次 byte pn の上ニブル
+            for (u8 gy = 0; gy < FONT12_FRAG_H; gy++)
+            {
+                s16 y = oy + gy;
+                u8 *p = tfbFb[(u16)(y >> 3) * TFB_WT + tileCol0] + (y & 7) * 4 + intra0;
+                u8  intra = intra0;
+                const u8 *src = &frag[gy * FONT12_FRAG_ROW_BYTES];
+                for (u8 xb = 0; xb < FONT12_FRAG_ROW_BYTES; xb++)
+                {
+                    u8 pair = src[xb];
+                    u8 *pn = (intra == 3) ? p + 29 : p + 1;
+                    if (pair)
+                    {
+                        u8 hi = pair >> 4, lo = pair & 0x0F;
+                        if (hi && (hi == 15 || (*p  & 0x0F) == 0)) *p  = (*p  & 0xF0) | hi;
+                        if (lo && (lo == 15 || (*pn & 0xF0) == 0)) *pn = (*pn & 0x0F) | (lo << 4);
+                    }
+                    p = pn;
+                    intra = (intra == 3) ? 0 : intra + 1;
+                }
+            }
+        }
+    }
+    else
+    {
+        for (u8 gy = 0; gy < FONT12_FRAG_H; gy++)
+        {
+            const u8 *src = &frag[gy * FONT12_FRAG_ROW_BYTES];
+            for (u8 xb = 0; xb < FONT12_FRAG_ROW_BYTES; xb++)
+            {
+                u8 pair = src[xb];
+                if (!pair)
+                    continue;
+                u8 hi = pair >> 4;
+                u8 lo = pair & 0x0F;
+                s16 x = ox + (xb << 1);
+                s16 y = oy + gy;
+                if (hi) blendPix(x,     y, hi);
+                if (lo) blendPix(x + 1, y, lo);
+            }
+        }
+    }
+
+    uploadTiles(ox >> 3, oy >> 3,
+                (ox + FONT12_FRAG_W - 1) >> 3,
+                (oy + FONT12_FRAG_H - 1) >> 3);
+}
+
+void TFB_blitGlyph(u8 lead, u8 trail, s16 px, s16 py, bool bold)
+{
+    const u8 *g = glyphPtr(lead, trail);
+    if (!g)
+        return;                              // 未収録は空白（呼び出し側が桁送り）
+
+    if (bold) {
+#ifdef PORT_SOURCE_GLYPHS
+        u8 boldGlyph[FONT12_FRAG_BYTES];
+        sourceBoldGlyph(g, boldGlyph);
+        blitGlyph4bpp(boldGlyph, px, py);
+        return;
+#else
+        g += FONT12_FRAG_BYTES;
+#endif
+    }
+    blitGlyph4bpp(g, px, py);
+}
+
+// 可変幅: グリフのインク幅（px）。font12_w[] は genfont_kamaitachi.py が出力（1 byte/index）。
+u8 TFB_glyphWidth(u8 lead, u8 trail)
+{
+    s16 li = fontLeadIdx(lead);
+    s16 ti = fontTrailIdx(trail);
+    if (li < 0 || ti < 0)
+        return 0;
+    u32 idx = (u32)li * FONT12_STRIDE + (u16)ti;
+    if (idx >= sizeof(font12_w))
+        return 0;
+#ifdef PORT_SOURCE_GLYPHS
+    return font12_w[idx] & 0x3F;
+#else
+    return font12_w[idx];
+#endif
+}
+
+void TFB_blitMono(const u16 *rows, u8 n, s16 px, s16 py, bool bold)
+{
+    blitRows(rows, n, px, py, bold);
+}
+
+u8 TFB_glyphLayoutClass(u8 lead, u8 trail)
+{
+#ifdef PORT_SOURCE_GLYPHS
+    s16 li = fontLeadIdx(lead), ti = fontTrailIdx(trail);
+    if (li >= 0 && ti >= 0) {
+        u16 idx = (u16)li * FONT12_STRIDE + (u16)ti;
+        return idx < sizeof(font12_w) ? font12_w[idx] >> 6 : 0;
+    }
+#endif
+    return 2;
+}
+
+void TFB_clearRect(s16 px, s16 py, u16 w, u16 h)
+{
+    s16 ox = px - TFB_RX * 8;
+    s16 oy = py - TFB_RY * 8;
+    for (u16 j = 0; j < h; j++)
+        for (u16 i = 0; i < w; i++)
+            setPix(ox + i, oy + j, 0);
+    uploadTiles(ox >> 3, oy >> 3, (ox + w) >> 3, (oy + h) >> 3);
+}
+
+static void cursorCopyUnderlay(bool restore)
+{
+    s16 left = cursorX < 0 ? 0 : cursorX;
+    s16 top = cursorY < 0 ? 0 : cursorY;
+    s16 right = cursorX + 16 > TFB_PX_W ? TFB_PX_W : cursorX + 16;
+    s16 bottom = cursorY + 16 > TFB_PX_H ? TFB_PX_H : cursorY + 16;
+    if (left >= right || top >= bottom) return;
+
+    u16 firstTile = left >> 3;
+    u16 tileCount = ((right - 1) >> 3) - firstTile + 1;
+    u8 mask[3][4] = {{0}};
+    if (restore)
+        for (u16 px = left - firstTile * 8; px < right - firstTile * 8; px++)
+            mask[px >> 3][(px & 7) >> 1] |= (px & 1) ? 0x0F : 0xF0;
+
+    for (u16 row = top; row < bottom; row++)
+    {
+        u16 firstCell = (row >> 3) * TFB_WT + firstTile;
+        u16 rowOffset = (row & 7) * 4;
+        for (u16 tile = 0; tile < tileCount; tile++)
+        {
+            u8 *pixels = tfbFb[firstCell + tile] + rowOffset;
+            u8 *saved = cursorUnder[row - top][tile];
+            if (restore)
+            {
+                for (u16 byte = 0; byte < 4; byte++)
+                {
+                    u8 covered = mask[tile][byte];
+                    pixels[byte] = (pixels[byte] & ~covered) | (saved[byte] & covered);
+                }
+            }
+            else
+                for (u16 byte = 0; byte < 4; byte++) saved[byte] = pixels[byte];
+        }
+    }
+}
+
+// Preserve the text and shadows beneath the cursor. Keep pixels outside its
+// rectangle intact even when they share a tile byte with the cursor.
+void TFB_cursor(const u16 *icon, s16 px, s16 py, bool on)
+{
+    if (cursorSaved)
+    {
+        cursorCopyUnderlay(TRUE);
+        uploadTiles(cursorX >> 3, cursorY >> 3, (cursorX + 15) >> 3, (cursorY + 15) >> 3);
+        cursorSaved = FALSE;
+    }
+    if (!on) return;
+    cursorX = px - TFB_RX * 8;
+    cursorY = py - TFB_RY * 8;
+    cursorCopyUnderlay(FALSE);
+    cursorSaved = TRUE;
+    if (icon) TFB_blitMono(icon, 12, px, py, FALSE);
+}
+
+// ROM glyphs include their original shape and shadow; preserve the same underlay.
+void TFB_cursorGlyph(u16 code, s16 px, s16 py, bool on)
+{
+    TFB_cursor(0, px, py, on);
+    if (on) TFB_blitGlyph(code >> 8, code & 255, px, py, FALSE);
+}

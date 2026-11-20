@@ -1,0 +1,127 @@
+"""Preserve ROM glyph identity while using the existing two-byte renderer transport."""
+import json
+import struct
+from pathlib import Path
+
+PUNCTUATION = '　。、，．・：；？！ー―…」』）「『（っゃゅょぁぃぅぇぉ'
+SLOTS = 60 * 188
+# Fixed transport slots consumed by TFB_cursorGlyph; raw ROM identities.
+CURSOR_GLYPHS = {0x85FB: 0x06F4, 0x85FC: 0x06E4}
+
+# Layout classes from revision 1.0, DBR=$01 table $BBB3 ($00:A33C).
+# 1: opening punctuation deferred at right edge; 0: hanging punctuation.
+SOURCE_OPEN = {0x6EB, 0x6DB, 0x6ED, 0x6EF}
+SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
+
+def layout_width(raw, width):
+    category = 1 if raw in SOURCE_OPEN else 0 if raw in SOURCE_CLOSE else 2
+    return width | (category << 6)
+
+
+
+def index(code):
+    lead, trail = code >> 8, code & 255
+    li = lead - 0x81 if lead <= 0x9F else 31 + lead - 0xE0
+    ti = trail - 0x40 if trail <= 0x7E else 63 + trail - 0x80
+    if not (0 <= li < 60 and 0 <= ti < 188 and trail != 0x7F):
+        raise ValueError('Invalid renderer transport code')
+    return li * 188 + ti
+
+
+def transport(slot):
+    li, ti = divmod(slot, 188)
+    lead = 0x81 + li if li < 31 else 0xE0 + li - 31
+    return (lead << 8) | (0x40 + ti if ti < 63 else 0x80 + ti - 63)
+
+
+def bdf_rows(path):
+    glyphs, code, rows = {}, None, None
+    for line in path.read_text().splitlines():
+        if line.startswith('ENCODING '): code = int(line.split()[1])
+        elif line == 'BITMAP': rows = []
+        elif line == 'ENDCHAR':
+            if len(rows) != 16: raise ValueError('Expected 16 BDF rows')
+            glyphs[code] = rows
+            rows = None
+        elif rows is not None: rows.append(int(line, 16))
+    return glyphs
+
+
+def render(rows, bold):
+    # BDF is bottom-aligned. Move the full maximum 14-row glyph to rows 0..13.
+    if any(rows[:2]): raise ValueError('Glyph exceeds the supported 14-row source box')
+    if any(row & 3 for row in rows[2:]): raise ValueError('Glyph exceeds the bold and shadow box')
+    ink = set()
+    for y, row in enumerate(rows[2:]):
+        for x in range(16):
+            if row & (1 << (15-x)):
+                ink.add((x, y))
+                if bold: ink.add((x+1, y))
+    shadow = {(x+dx, y+dy) for x, y in ink for dx, dy in ((1, 0), (0, 1), (1, 1))}
+    pixels = [15 if (x, y) in ink else 14 if (x, y) in shadow else 0 for y in range(16) for x in range(16)]
+    return bytes((pixels[i] << 4) | pixels[i+1] for i in range(0, 256, 2))
+
+
+class SourceFont:
+    def __init__(self, root, synthetic):
+        assets = root / 'assets/font'
+        self.rows = bdf_rows(assets / 'kamaitachi_rom_font.bdf')
+        self.meta = {g['code']: g for g in json.loads((assets / 'kamaitachi_font_metadata.json').read_text())}
+        self.rows[0] = [0] * 16
+        self.meta[0] = dict(width=8)
+        cm = {c: int(v, 16) for c, v in json.loads((assets / 'charmap/kamaitachi_charmap_full.json').read_text()).items()}
+        cm['　'] = 0
+        synthetic = set(synthetic.replace('\n', '')) | {c for c in PUNCTUATION if c in cm}
+        missing = synthetic - set(cm)
+        if missing: raise ValueError(f'Missing source UI glyph mapping: {sorted(missing)}')
+        self.ui = {int.from_bytes(c.encode('shift_jis'), 'big'): cm[c] for c in synthetic}
+        self.ui.update({code: raw for code, raw in CURSOR_GLYPHS.items() if raw in self.rows})
+        self.reserved = set(self.ui)
+        self.mapping = {0: 0x8140}
+        # Keep the punctuation/small-kana transport codes recognized by novel.c.
+        for char in PUNCTUATION:
+            if char in cm:
+                self.mapping[cm[char]] = int.from_bytes(char.encode('shift_jis'), 'big')
+        slot = 7 * 188
+        for raw in sorted(self.rows):
+            if raw in self.mapping: continue
+            while transport(slot) in self.reserved: slot += 1
+            if slot >= 31 * 188: raise ValueError('Transport space exhausted')
+            self.mapping[raw] = transport(slot)
+            slot += 1
+        self.used = set()
+        self.root = root
+
+    def encode_runs(self, runs):
+        result = bytearray()
+        for run in runs:
+            if isinstance(run, str): result.extend(run.encode('shift_jis'))
+            else:
+                for raw in run:
+                    if raw not in self.mapping: raise ValueError(f'Missing original glyph {raw}')
+                    self.used.add(raw)
+                    result.extend(self.mapping[raw].to_bytes(2, 'big'))
+        return '"' + ''.join(f'\\x{b:02x}' for b in result) + '"'
+
+    def write(self, output):
+        glyphs, widths = {}, bytearray(SLOTS)
+        for code, raw in sorted(self.ui.items()):
+            idx = index(code)
+            glyphs[idx] = render(self.rows[raw], False)
+            widths[idx] = layout_width(raw, self.meta[raw]['width'])
+        for raw in sorted(self.used):
+            idx = index(self.mapping[raw])
+            glyphs[idx] = render(self.rows[raw], False)
+            widths[idx] = layout_width(raw, self.meta[raw]['width'])
+        blob = bytearray()
+        # Omit the unused tail. Keep gaps between the assigned transport slots.
+        slots = max(glyphs) + 1
+        indices = [0xFFFF] * slots
+        for slot, (idx, data) in enumerate(sorted(glyphs.items())):
+            indices[idx] = slot
+            blob.extend(data)
+        (output / 'font12_4bpp.bin').write_bytes(blob)
+        (output / 'font12_idx.bin').write_bytes(struct.pack(f'>{slots}H', *indices))
+        (output / 'font12_w.bin').write_bytes(widths[:slots])
+        return dict(original_glyphs=len(self.used), font_bytes=len(blob), transport='renderer-two-byte-slots',
+                    original_to_transport={str(g):self.mapping[g] for g in sorted(self.used)})

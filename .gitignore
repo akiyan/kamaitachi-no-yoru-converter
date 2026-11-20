@@ -1,0 +1,45 @@
+# Inputs and outputs that are ROM-derived or user-selected. Never commit them.
+*.smc
+*.sfc
+*.srm
+*.sram
+*.state
+*.mid
+*.midi
+*.vgm
+*.wav
+*.mp3
+*.mp4
+*.apng
+/.local/
+/out/
+/inputs/
+
+# Machine-local tools and checkouts.
+/vendor/
+.venv/
+__pycache__/
+*.pyc
+
+# Mega Drive engine: SGDK checkout and files generated during a build.
+/targets/md/engine/vendor
+/targets/md/engine/out/
+/targets/md/engine/build/
+/targets/md/engine/assets/
+/targets/md/engine/res/*.bin
+/targets/md/engine/res/port_bgm/
+/targets/md/engine/res/sfx.res
+/targets/md/engine/src/script.h
+/targets/md/engine/src/back_img.*
+/targets/md/engine/src/silhouette_img.*
+/targets/md/engine/src/port_title/
+
+# Decoder workspace: ROM, analysis output and third-party references stay local.
+/decoder/original.smc
+/decoder/*.ram
+/decoder/out/
+/decoder/refs/
+/decoder/sources/
+/decoder/docs/scenario/
+/decoder/player/node_modules/
+/decoder/player/dist/

@@ -1,0 +1,3074 @@
+#include <genesis.h>
+#include "resources.h"
+#include "back_img.h"
+#include "textfb.h"
+#include "novel.h"
+#include "script.h"
+#include "silhouette_img.h"
+#include "fade_lut.h"
+#if !NVL_SKIP_TITLE && defined(PORT_TITLE)
+// Only the conversion pipeline's title is played; legacy story builds skip it.
+#define PORT_PLAY_TITLE 1
+#include "port_title/title_img.h"
+#endif
+#if !NVL_SKIP_INTRO
+#include "intro_img.h"
+#endif
+
+// ---------------------------------------------------------------------------
+//  GenesisNovel — SGDK サウンドノベル・ベースシステム
+//
+//  H32（256x224）モード。背景写真の上に、12x12 東雲フォントを
+//  タイルフレームバッファ（textfb）でソフト描画し、テキストエンジン（novel.c）で
+//  タイプライタ・文字送り・段落停止＋点滅カーソル・ページングを行う。
+//
+//  操作: A / B / ↑ / ↓ / START
+//    - タイプライタ中  : 残りを一気に表示（文字送り）
+//    - 段落停止（■点滅）: 次の段落へ
+//    - ページ末（▼点滅）: 次のページへ
+//    - ↑: PAUSE / ↓: AUTO / START: デバッグ表示
+// ---------------------------------------------------------------------------
+
+#define PAL_TEXT  PAL0   // テキスト（白＝index15 / 影＝index14）。背景も index1..13 だけ使う。
+#define BG_PAL_COUNT 4
+#define SNOW_PAL_FULL 16
+
+static bool gSnowActive = FALSE;
+static bool gSnowPlaneValid = FALSE;   // 雪の表示(BG_A敷設/スプライト)が現在有効か。GOTO 等での再適用を冪等化
+static bool gScreenBlack = FALSE;
+#ifndef PORT_SOURCE_GLYPHS
+static u16 gSnowPalStep = SNOW_PAL_FULL;
+// 不規則加速の状態（通常1x/高速2x をフレーム飛ばしで切替）。遠景+中粒 と 前景(大粒) で位相独立。
+static u16 gSnowSpeedTimer = 300;              // 遠景+中粒
+static u8  gSnowSpeed = 1;
+static u32 gSnowSpeedRng = 0x9E3779B9u;
+static u16 gLSnowSpeedTimer = 180;             // 前景(大粒)。初期タイマ/seed を変えて位相をずらす
+static u8  gLSnowSpeed = 1;
+static u32 gLSnowSpeedRng = 0x85EBCA6Bu;
+// うねりの基本ベクトル: -7〜+7px を 2〜4 秒固定で不規則に切替（横殴り⇄落ち着き）。他のうねりに加算。
+static s16 gBaseWindTarget = 0;                // 目標(px)
+static s16 gBaseWindCur16  = 0;                // 現在値(1/16px, 目標へランプ)
+static u16 gBaseWindTimer  = 0;
+static u32 gBaseWindRng     = 0xC2B2AE35u;
+#endif
+static u8 gFrame8 = 0;
+
+static inline u16 fadeColorFromBlack(u16 c, u16 step, u16 frames);
+
+#ifdef PORT_BGM_CASES
+// Source scalar is 0..128. Durations describe a full-scale ramp; interrupted
+// ramps retain their current scalar and the same rate, not a fresh full duration.
+volatile u16 port_bgm_fade_active, port_bgm_fade_frames, port_bgm_fade_elapsed;
+volatile u16 portBgmLevel = 128;
+static volatile u16 portBgmFrom, portBgmTo;
+static u16 portBgmTarget;
+static volatile u32 portBgmFadeStarted;
+static volatile bool portBgmStopAtEnd;
+static void portBgmSetLevel(u16 level)
+{
+    portBgmLevel = level;
+    u16 percent = ((u32)level * 100 + 64) / 128;
+    XGM2_setFMVolume(percent); XGM2_setPSGVolume(percent);
+}
+static void portBgmRamp(u16 fullFrames, u16 target, bool stop)
+{
+    port_bgm_fade_active = 0;
+    portBgmFrom = portBgmLevel;
+    portBgmTo = target;
+    portBgmStopAtEnd = stop;
+    u16 distance = target > portBgmFrom ? target-portBgmFrom : portBgmFrom-target;
+    port_bgm_fade_frames = ((u32)fullFrames * distance + 127) / 128;
+    if (!port_bgm_fade_frames) port_bgm_fade_frames = 1;
+    port_bgm_fade_elapsed = 0;
+    portBgmFadeStarted = vtimer;
+    port_bgm_fade_active = 1;
+}
+static void portBgmFade(u16 frames, bool fadeIn)
+{
+    port_bgm_fade_active = 0;
+    if (fadeIn) portBgmSetLevel(0);
+    portBgmRamp(frames, fadeIn ? 128 : 0, !fadeIn);
+}
+static void portBgmFadeTick(void)
+{
+    if (!port_bgm_fade_active || Z80_isBusTaken()) return;
+    // Let the Z80 see its short V-int pulse before temporarily taking its bus.
+    while (GET_VCOUNTER >= 224 && GET_VCOUNTER < 226) {}
+    u32 elapsed = vtimer - portBgmFadeStarted;
+    if (elapsed > port_bgm_fade_frames) elapsed = port_bgm_fade_frames;
+    port_bgm_fade_elapsed = elapsed;
+    u16 level = ((u32)portBgmFrom * (port_bgm_fade_frames - elapsed) +
+                 (u32)portBgmTo * elapsed) / port_bgm_fade_frames;
+    if (level != portBgmLevel) portBgmSetLevel(level);
+    if (elapsed == port_bgm_fade_frames) {
+        port_bgm_fade_active = 0;
+        if (portBgmStopAtEnd) XGM2_stop();
+    }
+}
+#endif
+
+#ifdef PORT_SFX_COUNT
+static void portServiceSfx(void);
+#endif
+#ifdef PORT_SOURCE_GLYPHS
+static void portSnowTick(void);
+// The source renderer queues its animation once in doVBlankFrame.
+static inline void snowTick(bool force60) { (void)force60; }
+#else
+static void snowTick(bool force60);
+#endif
+
+static void doVBlankFrame(void)
+{
+#ifdef PORT_SOURCE_GLYPHS
+    portSnowTick();
+#endif
+    gFrame8++;
+    SYS_doVBlankProcess();
+#ifdef PORT_SFX_COUNT
+    portServiceSfx();
+#endif
+}
+
+#ifdef PORT_SOURCE_GLYPHS
+static u16 portSnowMode;
+enum {
+    PORT_SNOW_DIM = RGB24_TO_VDPCOLOR(0x606060),
+    PORT_SNOW_MID = RGB24_TO_VDPCOLOR(0x808080),
+    PORT_SNOW_BRIGHT = RGB24_TO_VDPCOLOR(0xC0C0C0)
+};
+static const u16 portSnowColors[] = {
+    PORT_SNOW_DIM, PORT_SNOW_MID, PORT_SNOW_BRIGHT
+};
+static const u16 portSnowHeavyColors[] = {
+    [0] = PORT_SNOW_DIM, [2] = PORT_SNOW_MID, [6] = PORT_SNOW_BRIGHT
+};
+
+static bool portSnowIsHeavy(void) { return (portSnowMode & 0xFF) == 9; }
+
+static void setSnowReservedColors(void)
+{
+    if (!gSnowActive || gScreenBlack) return;
+    if (portSnowIsHeavy())
+        PAL_setColors(1, portSnowHeavyColors, sizeof(portSnowHeavyColors) / sizeof(portSnowHeavyColors[0]), DMA_QUEUE);
+    else
+        PAL_setColors(1, portSnowColors, sizeof(portSnowColors) / sizeof(portSnowColors[0]), DMA_QUEUE);
+}
+#else
+// 遠景雪の 3 色（PAL0 index1..3, 暗め。最大でも中）。gensnow.py の index1..3 と対応。
+#define SNOW_COL1 0x404A58   // 遠景 暗
+#define SNOW_COL2 0x606A78   // 遠景 中
+#define SNOW_COL3 0xB0BCD0   // 遠景 中明（最大）
+#define SNOW_COL4 0x96B9EB   // 中近景(MIDDLESNOW) "+"の腕
+#define SNOW_COL5 0xD2E6FF   // 中近景(MIDDLESNOW) "+"の中心（明）
+#define SNOW_COL6 0xE8F0FF   // 近景(大粒) の色（最明。TFB_SPRITE 時のみ使用）
+static void setSnowReservedColors(void)
+{
+    if (!gSnowActive)
+        return;
+    PAL_setColor((PAL_TEXT * 16) + 1, fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL1), gSnowPalStep, SNOW_PAL_FULL));
+    PAL_setColor((PAL_TEXT * 16) + 2, fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL2), gSnowPalStep, SNOW_PAL_FULL));
+    PAL_setColor((PAL_TEXT * 16) + 3, fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL3), gSnowPalStep, SNOW_PAL_FULL));
+    PAL_setColor((PAL_TEXT * 16) + 4, fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL4), gSnowPalStep, SNOW_PAL_FULL));
+    PAL_setColor((PAL_TEXT * 16) + 5, fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL5), gSnowPalStep, SNOW_PAL_FULL));
+    PAL_setColor((PAL_TEXT * 16) + 6, fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL6), gSnowPalStep, SNOW_PAL_FULL));
+}
+#endif
+
+// ページごとの背景 index は script.h の NVL_PAGE_BG[] が持つ（シーン＝1 背景＝1〜2 ページ）。
+
+// 背景はシナリオごとの BACK_W/BACK_H で上端から描く。SFC シナリオは 256x224 全面。
+#define BG_MARGIN_X  0
+#define BG_MARGIN_Y  0
+
+// 背景フェードの長さ（片道のフレーム数）。NTSC 60fps で 24 ≒ 0.4 秒。
+#define FADE_FRAMES 12             // 通常フェード（≒0.2秒）。以前の 24 から 2 倍速に
+#define FAST_FADE_FRAMES 6         // 「速い」フェード（≒0.1秒）。FADEIN/FADEOUT FAST 用
+#define SLOW_FADE_FRAMES 45        // 「少しゆっくり」フェード（≒0.75秒）。最後のゆっくり FADEOUT SLOW 用
+#define VERY_SLOW_FADE_FRAMES 90   // 「とてもゆっくり」フェード（≒1.5秒）
+
+// フェード色計算。MD は RGB 各 3bit ＝ 8 段しかなく、テンポラルディザも S/H も実機でちらつくため
+// 使わない。代わりに案C＋A を offline で焼いた fade_lut（src/fade_lut.c, 背景非依存）を参照する:
+//   ・案C: MD の DAC が概ね線形光なので、値スケールをガンマ（t^2.2）で配り知覚を均等化（暗端を細かく）。
+//   ・案A: 各レベルで「色差（YCbCr クロマ重め）の最近傍」を選び、低輝度でも色相を保つ（灰へ崩れにくい）。
+// エンジンは step/frames からレベル L を求めて LUT を引くだけ＝CPU 軽・ちらつき無し・VRAM 0。
+static inline u16 fadeColorFromBlack(u16 c, u16 step, u16 frames)
+{
+    u16 L = (step * (FADE_LUT_LEVELS - 1) + (frames >> 1)) / frames;   // 0..N-1（四捨五入）
+    u16 idx = ((c >> 1) & 7) | (((c >> 5) & 7) << 3) | (((c >> 9) & 7) << 6);
+    return fade_lut[L][idx];
+}
+
+static inline u16 fadeColorToBlack(u16 c, u16 step, u16 frames)
+{
+    return fadeColorFromBlack(c, frames - step, frames);
+}
+
+static void setTextReservedColors(void)
+{
+    PAL_setColor(0, RGB24_TO_VDPCOLOR(0x000000));                         // BG_A 透明/背景外
+    PAL_setColor((PAL_TEXT * 16) + 14, RGB24_TO_VDPCOLOR(0x000000));       // textfb 影
+    PAL_setColor((PAL_TEXT * 16) + 15, RGB24_TO_VDPCOLOR(0xFFFFFF));       // textfb/VDP text 白
+#ifndef PORT_SOURCE_GLYPHS
+    setSnowReservedColors();
+#endif
+}
+
+static void setBackgroundPaletteInstant(u16 i)
+{
+    PAL_setColors(1, &back_pal[i][0][1], 13, DMA);      // PAL0 index1..13 は背景用
+    PAL_setColors(16, back_pal[i][1], 48, DMA);         // PAL1..3 は全 index を背景用
+    setTextReservedColors();                            // PAL0 index0/14/15 は常に固定
+#ifdef PORT_SOURCE_GLYPHS
+    setSnowReservedColors();
+#endif
+}
+
+static void setBackgroundPaletteBlack(void)
+{
+    // SGDK の palette_black は 16 色。48 色まとめて読むと PAL2/PAL3 が配列外＝ゴミ色になり、
+    // タイル読み込み中（表示 ON のまま）に背景へゴミが出る。各パレット 16 色ずつ黒で埋める。
+    PAL_setColors(1, palette_black, 13, DMA);    // PAL0 index1..13（0/14/15 は予約色）
+    PAL_setColors(16, palette_black, 16, DMA);   // PAL1
+    PAL_setColors(32, palette_black, 16, DMA);   // PAL2
+    PAL_setColors(48, palette_black, 16, DMA);   // PAL3
+    setTextReservedColors();
+}
+
+// 背景フェードはステップ駆動。非同期（":" 連結）時はテキストのタイプライタと並行して
+// 1 フレームずつ進める。同期時はその場で完了まで回す。
+static bool gFadeActive = FALSE;
+static u16  gFadeBg = 0;                  // フェード対象の背景 index
+static u16  gFadeStep = 0;                // 現在ステップ（0..gFadeFrames）
+static u16  gFadeFrames = FADE_FRAMES;
+static s16  gFadeDir = 1;                 // +1=黒から表示(IN) / -1=黒へ(OUT)
+static bool gPortLuma = FALSE;
+volatile u16 port_bgfade_events, port_bgfade_arg, port_bgfade_frames;
+static bool gSourceFade = FALSE;
+static u32 gSourceBgIssuedAt, gSourceFadeReadyAt;
+static u16 gSourceFadeDelta, gSourceFadeMaximum;
+
+static void configureSourceFade(u16 arg)
+{
+    gSourceFade = (arg & 0x4000) != 0;
+    if (!gSourceFade) return;
+    port_bgfade_arg = arg;
+    if (gFadeDir < 0 && gScreenBlack) {
+        port_bgfade_frames = 0;
+        port_bgfade_events++;
+        gFadeActive = FALSE;
+        return;
+    }
+#ifdef NVL_PORT_SAVE
+    gSourceFadeReadyAt = gFadeDir > 0 ? gSourceBgIssuedAt + PORT_BG_LOAD_FRAMES[gFadeBg] : vtimer + 4;
+#else
+    gSourceFadeReadyAt = vtimer;
+#endif
+    gSourceFadeDelta = 32768UL / (1 + 6 * (127 - (arg & 127)));
+    gSourceFadeMaximum = ((arg >> 7) & 31) << 10;
+    // Source applies the first delta immediately. IN ends after crossing zero;
+    // OUT ends upon reaching the maximum component of the source palette.
+    u16 count = gFadeDir > 0 ? gSourceFadeMaximum / gSourceFadeDelta + 1
+        : (gSourceFadeMaximum + gSourceFadeDelta - 1) / gSourceFadeDelta;
+    gFadeFrames = count ? count - 1 : 0;
+    port_bgfade_frames = count ? count : 1;
+    port_bgfade_events++;
+}
+
+static u16 sourceFadeColor(u16 color)
+{
+    u32 elapsed = (u32)(gFadeStep + 1) * gSourceFadeDelta;
+    s32 threshold = gFadeDir > 0 ? (s32)gSourceFadeMaximum - elapsed : elapsed;
+    if (threshold < 0) threshold = 0;
+    // Keep the tuned MD palette, but subtract the source threshold instead
+    // of multiplying every channel by the same brightness ratio.
+    u16 loss = ((u32)threshold * 7 + 15872) / 31744;
+    u16 result = 0;
+    for (u16 shift = 1; shift <= 9; shift += 4) {
+        u16 component = (color >> shift) & 7;
+        result |= (component > loss ? component - loss : 0) << shift;
+    }
+    if (gFadeDir < 0 && gFadeStep >= gFadeFrames) return 0;
+    return result;
+}
+/* Screen-black state is declared beside the fade state above. */         // FADEOUT 完了で TRUE / 背景表示(FADEIN/CUT)で FALSE。
+                                          // RESTART(AUTO) で二重 FADEOUT のちらつきを避けるのに使う。
+
+static u16 portGray(u16 color)
+{
+    u16 gray = (((color >> 1) & 7) * 77 + ((color >> 5) & 7) * 150 + ((color >> 9) & 7) * 29 + 128) >> 8;
+    return (gray << 1) | (gray << 5) | (gray << 9);
+}
+
+// 現在ステップのパレットを適用（VBlank は呼び側）。
+// CRAM 更新はすべて DMA_QUEUE で積み、呼び側の SYS_doVBlankProcess() が VBlank 中に転送する。
+// （以前は即時 DMA／PAL_setColor をアクティブ表示の先頭で行い、画面上部の走査線に色ドットの
+//   ちらつきが出ていた＝CRAM 書き込みの VBlank 違反）。static バッファは flush 時まで生存させる。
+static void bgFadeApply(void)
+{
+    static u16 pal0[16];
+    static u16 pal123[48];
+    u16 i = gFadeBg, step = gFadeStep, fr = gFadeFrames ? gFadeFrames : 1;
+#ifndef PORT_SOURCE_GLYPHS
+    if (gSnowActive && gFadeDir < 0)
+        gSnowPalStep = ((fr - step) * SNOW_PAL_FULL) / fr;
+#endif
+    // PAL0: 0=黒(予約) / 1..13=背景フェード / 14=影(黒) / 15=白（固定）
+    pal0[0]  = RGB24_TO_VDPCOLOR(0x000000);
+    for (u16 k = 0; k < 13; k++)
+        pal0[1 + k] = gSourceFade ? sourceFadeColor(back_pal[i][0][1 + k]) : (gFadeDir > 0) ? fadeColorFromBlack(back_pal[i][0][1 + k], step, fr)
+                                     : fadeColorToBlack(back_pal[i][0][1 + k], step, fr);
+    pal0[14] = RGB24_TO_VDPCOLOR(0x000000);
+    pal0[15] = RGB24_TO_VDPCOLOR(0xFFFFFF);
+    // 雪（PAL0 index1..5）はフェードの減光段に合わせて上書き（setSnowReservedColors と同色）。
+    if (gSnowActive)
+    {
+#ifdef PORT_SOURCE_GLYPHS
+        u16 visible = gFadeFrames ? (gFadeDir > 0 ? step : fr - step) : (gFadeDir > 0 ? fr : 0);
+        bool heavy = portSnowIsHeavy();
+        for (u16 k = 0; k < sizeof(portSnowColors) / sizeof(portSnowColors[0]); k++) {
+            u16 index = heavy ? (1 << (k + 1)) - 1 : k + 1;
+            pal0[index] = fadeColorFromBlack(portSnowColors[k], visible, fr);
+        }
+#else
+        pal0[1] = fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL1), gSnowPalStep, SNOW_PAL_FULL);
+        pal0[2] = fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL2), gSnowPalStep, SNOW_PAL_FULL);
+        pal0[3] = fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL3), gSnowPalStep, SNOW_PAL_FULL);
+        pal0[4] = fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL4), gSnowPalStep, SNOW_PAL_FULL);
+        pal0[5] = fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL5), gSnowPalStep, SNOW_PAL_FULL);
+        pal0[6] = fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL6), gSnowPalStep, SNOW_PAL_FULL);
+#endif
+    }
+    for (u16 p = 1; p < BG_PAL_COUNT; p++)
+        for (u16 k = 0; k < 16; k++)
+            pal123[(p - 1) * 16 + k] = gSourceFade ? sourceFadeColor(back_pal[i][p][k]) : (gFadeDir > 0)
+                ? fadeColorFromBlack(back_pal[i][p][k], step, fr)
+                : fadeColorToBlack(back_pal[i][p][k], step, fr);
+    if (gPortLuma)
+    {
+        for (u16 k = 0; k < 16; k++) pal0[k] = portGray(pal0[k]);
+        for (u16 k = 0; k < 48; k++) pal123[k] = portGray(pal123[k]);
+    }
+    PAL_setColors(0,  pal0,   16, DMA_QUEUE);
+    PAL_setColors(16, pal123, 48, DMA_QUEUE);
+}
+
+// 進行中フェードを 1 フレーム適用。完了で gFadeActive=FALSE。
+static void bgFadeTick(void)
+{
+    if (!gFadeActive) return;
+    if (gSourceFade && vtimer < gSourceFadeReadyAt) return;
+    bgFadeApply();
+    if (gFadeStep >= gFadeFrames)
+    {
+        gFadeActive = FALSE; gScreenBlack = (gFadeDir < 0); return;
+    }
+    gFadeStep++;
+}
+
+static void updateSfxAdvanceBlock(void);
+
+static void novelFastForwardYield(void)
+{
+    if (!gSnowActive && !gFadeActive)
+        return;
+    updateSfxAdvanceBlock();
+    bgFadeTick();
+    snowTick(TRUE);
+    doVBlankFrame();
+}
+
+// 同期フェード: 完了まで毎フレーム回す。
+static void bgFadeRun(void)
+{
+    while (gFadeActive) { bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
+}
+
+#ifdef DEMO
+// いずれかのボタンが押される（立ち上がり）まで待つ。DEMO 末尾ループ点で使う。
+static void waitAnyButton(void)
+{
+    u16 prev = JOY_readJoypad(JOY_1);
+    while (TRUE)
+    {
+        bgFadeTick(); snowTick(FALSE); doVBlankFrame();
+        u16 joy = JOY_readJoypad(JOY_1);
+        if (joy & ~prev) return;
+        prev = joy;
+    }
+}
+#endif
+
+// 背景タイル/マップを VRAM へ転送する。
+// 転送のあいだ表示をオフにし、VDP が VRAM の帯域を使えるようにする。
+// タイルの一括 DMA は Z80 の ROM 読み出しを妨げるため、CPU で書き込む。
+// 安全性: ここを呼ぶのは FADEIN/CUT/SILHOUETTE で、いずれも直前に CLEAR でテキスト（BG_A）を消し、
+//   背景も黒予定。よって全画面ブランクしても画面は黒のままで、テキストのちらつきは出ない。
+// 自己完結: 入口で表示オフ→転送→**出口で必ず表示を再 ON**する（背景パレットは黒のまま戻す）。
+//   再 ON を呼び側に委ねると、SILHOUETTE 経由ロード（burnSilhouette）の後に表示が消えたまま残り、
+//   以降のシーンが黒画面になる不具合が出るため、ここで閉じる。
+static void loadBackgroundTilesHidden(u16 i)
+{
+    VDP_setEnable(FALSE);          // 表示オフ＝VRAM 全帯域。以後の DMA/CPU 書き込みが最速
+    setBackgroundPaletteBlack();   // 黒で戻す（FADEIN は黒から溶明、CUT/SILHOUETTE はこの後実色へ）
+    // 旧タイルマップを空タイル(0)へクリア（旧 PAL0 セルが新タイルの index15＝予約白を拾う一瞬を防ぐ）。
+    // 32x32 plane 全体を戻す（Exodus の巻き戻り行対策）。
+    VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);
+    const u32 *src = (const u32 *)(back_tiles + (u32)back_tileoffset[i] * 32);
+#ifdef BACK_PACKED_TILES
+    if (back_nsil[i])
+    {
+        // Each cell needs its own VRAM pattern for in-place silhouette writes.
+        // Keep the shared source patterns in ROM and expand one row at a time.
+        u32 tiles[BACK_W * 8];
+        u16 map[BACK_W];
+        for (u16 y = 0; y < BACK_H; y++)
+        {
+            u16 first = y * BACK_W;
+            for (u16 x = 0; x < BACK_W; x++)
+            {
+                u16 word = back_map[i][first + x];
+                const u32 *pattern = src + (word & 0x07FF) * 8;
+                for (u16 row = 0; row < 8; row++) tiles[x * 8 + row] = pattern[row];
+                map[x] = (word & 0xF800) | (first + x);
+            }
+            VDP_loadTileData(tiles, TILE_USER_INDEX + first, BACK_W, CPU);
+            VDP_setTileMapDataRectEx(BG_B, map, TILE_USER_INDEX,
+                                     BG_MARGIN_X, BG_MARGIN_Y + y, BACK_W, 1, BACK_W, CPU);
+        }
+    }
+    else
+#endif
+    {
+        VDP_loadTileData(src, TILE_USER_INDEX, back_numtiles[i], CPU);
+        VDP_setTileMapDataRectEx(BG_B, back_map[i], TILE_USER_INDEX,
+                                 BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H, BACK_W, CPU);
+    }
+    VDP_setEnable(TRUE);           // 出口で必ず再 ON（背景は黒）。呼び側が最終パレットを確定させる
+}
+
+// フェードイン開始（黒からタイルを隠して読み込み、溶明をステップ駆動で開始）。
+static void bgFadeStartIn(u16 i, u16 frames)
+{
+    gSourceFade = FALSE;
+    loadBackgroundTilesHidden(i);     // 表示オフ→転送→再ON（背景は黒）。ここから FADEIN で溶明する
+    gFadeBg = i; gFadeStep = 0; gFadeFrames = frames; gFadeDir = 1; gFadeActive = TRUE;
+}
+// フェードアウト開始（現在背景を黒へ）。
+static void bgFadeStartOut(u16 i, u16 frames)
+{
+    gSourceFade = FALSE;
+    gFadeBg = i; gFadeStep = 0; gFadeFrames = frames; gFadeDir = -1; gFadeActive = TRUE;
+}
+
+// 瞬時切替（CUT）。黒にしてタイル差し替え（見えない）→ 一気に実パレットへ。テキストは消えない。
+static void setBackgroundInstant(u16 i)
+{
+    loadBackgroundTilesHidden(i);     // 表示オフ→転送→再ON（背景は黒）
+    setBackgroundPaletteInstant(i);   // 実パレットへ＝瞬時切替
+    gFadeActive = FALSE;
+}
+
+// BGM は MIDI 由来の FM+PSG 曲を XGM2 ドライバでシーンに応じてループ再生する。
+//   各曲は vendor/midi2vgm/scripts/genvgm.py が MIDI→VGM(FM+PSG) 化し、rescomp(XGM2) で変換。
+//   FM6/PCM ドラム等の音作りは genvgm の変換時調整（adjustments.txt）で行い、エンジンは曲 id だけ扱う。
+//   XGM2 は FM/PSG の音量フェード（XGM2_fadeOut/fadeIn）に対応。ループは setLoopNumber(-1)。
+//   BGM の id は MIDI ファイルの prefix 番号そのもの（gennovel.py が "BGM 07"/"BGM 名前" を
+//   prefix→id に解決）。resources.res は bgmNN（NN=prefix）で定義。シナリオ間で id 体系を共有する。
+static const u8 *bgmTrackById(u16 id)
+{
+    switch (id)
+    {
+#ifdef PORT_BGM_CASES
+        PORT_BGM_CASES
+        default: return bgm03;
+#else
+        case 1:  return bgm01;   // タイトル
+        case 2:  return bgm02;   // 導入
+        case 3:  return bgm03;   // 到着（ゲレンデ）
+        case 4:  return bgm04;   // はしゃぐ
+        case 5:  return bgm05;   // 大往生
+        case 7:  return bgm07;   // 夕食・朝（ペンション）
+        case 9:  return bgm09;   // 遅れてきた客
+        case 10: return bgm10;   // 夜・悪夢
+        case 12: return bgm12;   // 夜・変な場面
+        case 14: return bgm14;   // 夜・疑心暗鬼
+        case 17: return bgm17;   // ノート・ひとつの推理
+        case 22: return bgm22;   // 夜・解決
+        case 28: return bgm28;   // 遠い日の幻影
+        case 29: return bgm29;   // 琥珀色の三日月
+        default: return bgm07;   // 既定（ペンション）
+#endif
+    }
+}
+
+static u16 curBgmId = 0xFFFF;
+static void playBgm(u16 id)
+{
+    if (id == curBgmId)
+        return;                     // 同じ曲 → 継続
+#ifdef PORT_BGM_CASES
+    // A replaced song must not inherit the previous fade stop action.
+    port_bgm_fade_active = 0;
+    portBgmLevel = 128;
+#endif
+    curBgmId = id;
+    XGM2_setFMVolume(100);          // フェードアウトで下げた音量を最大へ戻す
+    XGM2_setPSGVolume(100);
+    XGM2_play(bgmTrackById(id));
+}
+
+// ---- デバッグ表示（START で ON/OFF） ----
+//   BG_B の最下部 2 行を PAL0 の黒地/白文字タイルへ丸ごと差し替える。
+//   背景は全セル固有タイルなので、OFF 時は ROM から元タイルを戻せる。
+static u16 curBg = 0;                // 現在の背景 index（デバッグ表示用）
+// 現在焼き込み中のシルエット「集合」。SILHOUETTE で差し替え、SL +（ADD）で追加重ね合わせ。
+//   再合成は旧集合∪新集合を 1 パスで描く（旧のみセルは元背景へ／重なりは合成。ちらつかない）。
+//   背景を表示し直す（FADEIN/CUT）と焼き込みは消えるので集合を空にする。
+#define SIL_MAX_ACTIVE 6
+#define SIL_ADD_FLAG   0x8000        // arg ビット: 追加重ね合わせ（差し替えない）
+#define SIL_DEFER_FLAG 0x4000        // arg ビット: まだ合成しない（同一指定の後続あり）。最後の 1 つで一括適用
+#define SIL_ID_MASK    0x3FFF
+static u16 gActiveSil[SIL_MAX_ACTIVE];
+static u16 gActiveN = 0;
+// 複数シルエットを 1 回の合成にまとめるための保留集合（"SL a b" や "BG bg a b" を 1 パスで適用）。
+static u16 gWantSil[SIL_MAX_ACTIVE];
+static u16 gWantN = 0;
+static bool gWantInit = FALSE;
+static bool gBgPreloaded = FALSE;    // BG 後の SILHOUETTE が次背景を「隠して読み込み＋焼き込み」済み。
+                                     // 続く FADEIN/CUT はタイル再読込せずパレットだけ出す（焼き込みを保つ）。
+static u16 pendingBg = 0;            // BG 命令で指定した次の背景（FADEIN/CUT で表示）。execAsyncOp も参照
+static bool bgLoaded = FALSE;        // 背景タイルを VRAM に載せ済みか（同一背景の再ロード回避用）
+static u16 curPageNum = 0;           // 現在のページ番号（1 起点, デバッグ表示用）
+static const char *curLabel = "";    // 現在のラベル名（デバッグ表示用。LABEL 命令で更新）
+static u16 curLabelIndex = 0xFFFF;   // 現在の LABEL index（左右ジャンプ用）
+// デバッグ表示は 2 状態を START でトグル: 0=OFF / 1=情報（ページ/ラベル/曲番号、右詰め）
+#define DBG_OFF   0
+#define DBG_INFO  1
+static u8 debugMode = DBG_OFF;
+// 簡易プロファイラ: 区間の所要走査線(≈488cyc/line @NTSC)。デバッグ表示 ON 時に本文/雪の負荷を出す。
+static u16 gProfText = 0, gProfSnow = 0, gProfSnowAct = 0;
+static bool sfxAdvanceBlocked = FALSE;
+static bool sfxUseCh3 = TRUE;
+#define SFX_CHAIN_FLAG 0x8000
+#define SFX_QUEUE_MAX 16
+static u16 sfxQueue[SFX_QUEUE_MAX];
+static u8 sfxQueueHead = 0;
+static u8 sfxQueueCount = 0;
+#ifdef PORT_SOURCE_GLYPHS
+enum {
+    PORT_SNOW_COLS = 8,
+    PORT_SNOW_ROWS = 7,
+    PORT_SNOW_PATTERN_COLS = 3,
+    PORT_SNOW_WIDTH = PORT_SNOW_PATTERN_COLS * 32,
+    PORT_SNOW_HEIGHT = 64,
+    PORT_SNOW_BLOCK_TILES = 16,
+    PORT_SNOW_FRAME_TILES = PORT_SNOW_PATTERN_COLS * 2 * PORT_SNOW_BLOCK_TILES,
+    PORT_SNOW_WINDOW_TILE = 0xC800 / 32,
+    PORT_SNOW_WINDOW_TILES = 64,
+    PORT_SNOW_TAIL_TILE = TFB_TAIL_TILE_BASE + TFB_TAIL_TILES,
+    PORT_SNOW_TAIL_TILES = PORT_SNOW_FRAME_TILES - PORT_SNOW_WINDOW_TILES
+};
+_Static_assert(PORT_SNOW_WINDOW_TILE + PORT_SNOW_WINDOW_TILES <= TFB_EXT_TILE_BASE,
+               "Snow exceeds the disabled H32 Window plane");
+_Static_assert(PORT_SNOW_TAIL_TILE + PORT_SNOW_TAIL_TILES <= 0x10000 / 32,
+               "Snow exceeds the space after the text tiles");
+_Static_assert(PORT_SNOW_COLS * PORT_SNOW_ROWS <= 64 && PORT_SNOW_COLS * 32 == 256,
+               "Snow exceeds the H32 sprite limits");
+
+typedef struct { u16 phase; s8 x, y; } PortSnowWind;
+
+// Representative near-flake velocities measured in the two SFC clips.
+// Interpolate the strength between observations, sampling it every 32 frames.
+static const PortSnowWind portSnowWind[] = {
+    {5, -5, 3}, {6, -6, 3}, {10, -7, 3}, {15, -5, 3}, {18, -2, 3}, {20, -2, 2},
+    {21, 2, 1}, {23, 3, 3}, {25, 5, 4}, {29, 5, 5}, {32, 3, 4}, {36, 6, 4},
+    {39, 3, 4}, {41, 5, 5}, {43, 3, 3}, {44, -2, 3}, {47, -6, 4}, {48, -6, 2},
+    {50, -5, 2}, {54, -4, 3}, {56, -7, 3}, {59, -5, 3}
+};
+
+static u16 portSnowPattern, portSnowFrameCount, portSnowWindStep;
+static u32 portSnowFrame;
+static u32 portSnowWindAge;
+static u16 portSnowNearX, portSnowNearY, portSnowFarX, portSnowFarY;
+static PortSnowWind portSnowNearWind, portSnowFarWind;
+static u32 portSnowTiles[PORT_SNOW_FRAME_TILES * 8];
+
+static PortSnowWind portSnowWindAt(u16 phase)
+{
+    const PortSnowWind *current = portSnowWind;
+    if (phase <= current->phase) return *current;
+    for (u16 i = 1; i < sizeof(portSnowWind) / sizeof(portSnowWind[0]); i++, current++) {
+        const PortSnowWind *next = current + 1;
+        if (phase < next->phase) {
+            s16 offset = phase - current->phase;
+            s16 length = next->phase - current->phase;
+            return (PortSnowWind){ phase,
+                current->x + ((next->x - current->x) * offset) / length,
+                current->y + ((next->y - current->y) * offset) / length };
+        }
+    }
+    return *current;
+}
+
+static u16 portSnowShiftX(s16 x)
+{
+    if (x < 0) return x + PORT_SNOW_WIDTH;
+    if (x >= PORT_SNOW_WIDTH) return x - PORT_SNOW_WIDTH;
+    return x;
+}
+
+static void portSnowAdvanceWind(u32 elapsed)
+{
+    portSnowWindAge += elapsed;
+    u32 step = portSnowWindAge >> 5;
+    u16 last = portSnowWind[sizeof(portSnowWind) / sizeof(portSnowWind[0]) - 1].phase + 1;
+    u16 phase = step < last ? step : last;
+    if (phase != portSnowWindStep) {
+        portSnowWindStep = phase;
+        portSnowNearWind = portSnowWindAt(phase);
+        portSnowFarWind = portSnowWindAt(phase ? phase - 1 : 0);
+        portSnowFarWind.x = (portSnowFarWind.x * 3) / 4;
+        if (portSnowFarWind.y > 1) portSnowFarWind.y--;
+    }
+    portSnowNearX = portSnowShiftX(portSnowNearX + portSnowNearWind.x);
+    portSnowNearY = (portSnowNearY + portSnowNearWind.y) & (PORT_SNOW_HEIGHT - 1);
+    portSnowFarX = portSnowShiftX(portSnowFarX + portSnowFarWind.x);
+    portSnowFarY = (portSnowFarY + portSnowFarWind.y) & (PORT_SNOW_HEIGHT - 1);
+}
+
+static inline const u8 *portSnowDrawRun(const u8 *points, const u16 *columns, const u16 *rows, u8 ink)
+{
+    u16 remaining = *points++;
+    if (!remaining) return points;
+    --remaining;
+    u16 x, y, address;
+    // Each ROM pair contains doubled Y and X indices. The two tables have
+    // already wrapped after the layer's offset and mapped to a VRAM byte.
+    // Keep offsets in 68000 word indices throughout the per-pixel loop.
+    __asm__ volatile (
+        "moveq #0,%[x]\n\t"
+        "moveq #0,%[y]\n\t"
+        "1: move.b (%[points])+,%[y]\n\t"
+        "move.b (%[points])+,%[x]\n\t"
+        "move.w (%[columns],%[x].w),%[address]\n\t"
+        "add.w (%[rows],%[y].w),%[address]\n\t"
+        "or.b %[ink],(%[tiles],%[address].w)\n\t"
+        "dbra %[remaining],1b"
+        : [points] "+&a" (points), [remaining] "+&d" (remaining), [x] "=&d" (x), [y] "=&d" (y), [address] "=&d" (address)
+        : [columns] "a" (columns), [rows] "a" (rows), [tiles] "a" (portSnowTiles),
+          [ink] "d" (ink)
+        : "cc", "memory");
+    return points;
+}
+
+static const u8 *portSnowDrawLayer(const u8 *points, const u16 *columns, const u16 *rows, u16 scrollX, u8 shade)
+{
+    // Translating by an odd number swaps the even and odd pixel nibbles.
+    u8 high = shade << 4;
+    bool odd = (scrollX & 1) != 0;
+    points = portSnowDrawRun(points, columns, rows, odd ? shade : high);
+    return portSnowDrawRun(points, columns, rows, odd ? high : shade);
+}
+
+static void portSnowLoadFrame(void)
+{
+    // Sprite patterns are laid out in row-major blocks of 32×32 pixels.
+    // The Window is disabled, so the first four blocks can use its VRAM.
+    const u32 *tiles;
+    if (portSnowIsHeavy()) {
+        const u16 *columns = (const u16 *)port_snow_heavy;
+        const u16 *rows = columns + PORT_SNOW_WIDTH * 2;
+        const u8 *points = (const u8 *)(rows + PORT_SNOW_HEIGHT * 2)
+            + (u32)portSnowPattern * PORT_SNOW_HEAVY_FRAME_BYTES;
+        memsetU32(portSnowTiles, 0, PORT_SNOW_FRAME_TILES * 8);
+        // Palette indices 1, 3 and 7 preserve the brightest overlapping grain with OR.
+        for (u8 shade = 1; shade <= 7; shade = (shade << 1) | 1) {
+            points = portSnowDrawLayer(points, columns + portSnowFarX, rows + portSnowFarY, portSnowFarX, shade);
+            points = portSnowDrawLayer(points, columns + portSnowNearX, rows + portSnowNearY, portSnowNearX, shade);
+        }
+        // The next frame's composition runs after the previous VBlank queue has flushed.
+        tiles = portSnowTiles;
+    } else {
+        tiles = (const u32 *)(port_snow_light + (u32)portSnowPattern * PORT_SNOW_FRAME_TILES * 32);
+    }
+    VDP_loadTileData(tiles, PORT_SNOW_WINDOW_TILE, PORT_SNOW_WINDOW_TILES, DMA_QUEUE);
+    VDP_loadTileData(tiles + PORT_SNOW_WINDOW_TILES * 8, PORT_SNOW_TAIL_TILE, PORT_SNOW_TAIL_TILES, DMA_QUEUE);
+}
+
+static void portSnowShowSprites(void)
+{
+    for (u16 row = 0; row < PORT_SNOW_ROWS; row++)
+        for (u16 col = 0; col < PORT_SNOW_COLS; col++) {
+            u16 block = (row & 1) * PORT_SNOW_PATTERN_COLS + col % PORT_SNOW_PATTERN_COLS;
+            u16 offset = block * PORT_SNOW_BLOCK_TILES;
+            u16 tile = offset < PORT_SNOW_WINDOW_TILES ? PORT_SNOW_WINDOW_TILE + offset
+                : PORT_SNOW_TAIL_TILE + offset - PORT_SNOW_WINDOW_TILES;
+            u16 sprite = row * PORT_SNOW_COLS + col;
+            u16 link = sprite + 1 == PORT_SNOW_COLS * PORT_SNOW_ROWS ? 0 : sprite + 1;
+            VDP_setSpriteFull(sprite, col * 32, row * 32, SPRITE_SIZE(4, 4),
+                TILE_ATTR_FULL(PAL_TEXT, FALSE, FALSE, FALSE, tile), link);
+        }
+    VDP_updateSprites(PORT_SNOW_COLS * PORT_SNOW_ROWS, DMA_QUEUE);
+    gSnowPlaneValid = TRUE;
+}
+
+static void hideSnowSprites(void)
+{
+    VDP_setSpriteFull(0, 0, 240, SPRITE_SIZE(1, 1), 0, 0);
+    VDP_updateSprites(1, DMA_QUEUE);
+}
+
+static void snowStart(u16 mode)
+{
+    if (gSnowActive && gSnowPlaneValid && portSnowMode == mode) return;
+    bool heavy = (mode & 0xFF) == 9;
+    gSnowActive = TRUE;
+    portSnowMode = mode;
+    portSnowFrameCount = heavy ? PORT_SNOW_HEAVY_FRAMES : PORT_SNOW_LIGHT_FRAMES;
+    portSnowPattern = 0;
+    if (heavy) {
+        u16 phase = mode >> 8;
+        // The original replay entered the two wind steps partway through.
+        portSnowWindAge = phase * 32 + (phase == 36 ? 27 : 10);
+        portSnowWindStep = 0xFFFF;
+        portSnowNearX = portSnowNearY = portSnowFarX = portSnowFarY = 0;
+    }
+    portSnowFrame = vtimer;
+    NVL_setFastForwardFrameBudget(2);
+    portSnowLoadFrame();
+    if (!gSnowPlaneValid) portSnowShowSprites();
+    setSnowReservedColors();
+}
+
+static void snowStop(void)
+{
+    if (!gSnowActive) return;
+    gSnowActive = gSnowPlaneValid = FALSE;
+    portSnowMode = 0;
+    NVL_setFastForwardFrameBudget(4);
+    hideSnowSprites();
+}
+
+static void portSnowTick(void)
+{
+    if (!gSnowActive || portSnowFrame == vtimer) return;
+    u32 elapsed = gSnowPlaneValid ? vtimer - portSnowFrame : 1;
+    portSnowFrame = vtimer;
+    if (++portSnowPattern == portSnowFrameCount) portSnowPattern = 0;
+    if (portSnowIsHeavy()) portSnowAdvanceWind(elapsed);
+    portSnowLoadFrame();
+    if (!gSnowPlaneValid) portSnowShowSprites();
+}
+#else
+// 遠景ベース雪（アクティブブロックスライド方式）。64x64 パターンを 32x32 スプライト 8x7=56 枚で
+// 敷き詰め、パターン(64タイル)を毎フレーム ROM(snow_tiles) から DMA 差し替えしてアニメする。
+// BG_B 背景（低優先度）より前・textfb（BG_A 高優先度）より後ろ＝低優先度スプライト、PAL0 index1..3。
+// MIDDLESNOW(中近景): 追加スプライトを置くと、遠景 8x32=256px/走査線が H32 の 1 走査線スプライト
+//   画素上限(256px)を使い切っているため描画されない。そこで「中粒がいる 32x32 セルの遠景スプライトの
+//   参照タイルだけを パターンM(遠景+"+") へ差し替える」。全中粒は同位相(同じサブセル offset)なので M は
+//   1 種(64タイル)で足り、毎フレーム遠景と M を両方 DMA する（遠景64 + M64 = 128 タイル/フレーム）。
+// パターンのタイルは bg_pension 圧縮で空いた背景タイル領域の上端 128 枚を再利用（雪は pension シーン限定）。
+#define SNOW_NF 128                                     // アニメコマ数（gensnow.py / res/snow_tiles.bin と一致）
+#define SNOW_PAT_TILES 64                               // 1 コマ = 64 タイル（64x64=8x8）
+#define SNOW_PAT_BASE (TILE_USER_INDEX + BACK_MAXTILES - SNOW_PAT_TILES)        // 遠景パターン 上端64枚
+#define MID_PAT_BASE  (SNOW_PAT_BASE - SNOW_PAT_TILES)                          // パターンM その下64枚
+#define SNOW_SPR_COLS 8
+#define SNOW_SPR_ROWS 7
+#define SNOW_SPR_COUNT (SNOW_SPR_COLS * SNOW_SPR_ROWS)  // 56 枚（追加スプライト無し＝走査線画素欠け無し）
+#define MID_COUNT 8                                     // MIDDLESNOW の粒数（=同時アクティブセル数）
+
+#if (TILE_USER_INDEX + BACK_MAXTILES + TFB_MAIN_TILES) > 1536
+#error "VRAM tile budget exceeded before BG name tables"
+#endif
+
+#if (TFB_EXT_TILE_BASE + TFB_EXT_TILES) > 1792
+#error "textfb extension exceeds 0xD000..0xDFFF free VRAM area"
+#endif
+
+#if (SNOW_PAT_BASE + SNOW_PAT_TILES) > (TILE_USER_INDEX + BACK_MAXTILES)
+#error "snow pattern exceeds background tile region"
+#endif
+
+static u16 gSnowFrame = 0;
+
+// f コマ目の遠景パターンと M(遠景+"+") を各 64 タイル DMA（計128＝4096B, DMA 上限7200B内）。
+// 以前は TFB_SPRITE 時に M を「参照分のみ個別 DMA」して DMA を節約したが、その個別 DMA setup が
+// snowUpdateActive で ~140 subtick も CPU を食っていた（DMA より CPU が律速）。DMA に余裕があるので
+// full-M の 1 発 DMA に戻す方が全体は速い（docs/perf-budget.md）。
+static void snowLoadFrame(u16 f)
+{
+    const u32 *src  = (const u32 *)(snow_tiles     + (u32)f * SNOW_PAT_TILES * 32);
+    const u32 *srcm = (const u32 *)(snow_mid_tiles + (u32)f * SNOW_PAT_TILES * 32);
+    VDP_loadTileData(src,  SNOW_PAT_BASE, SNOW_PAT_TILES, DMA_QUEUE);
+    VDP_loadTileData(srcm, MID_PAT_BASE,  SNOW_PAT_TILES, DMA_QUEUE);
+}
+
+#ifndef TFB_SPRITE
+// 雪スプライト（遠景56）を全て画面外へ（非表示）。
+static void hideSnowSprites(void)
+{
+    for (u16 i = 0; i < SNOW_SPR_COUNT; i++)
+        VDP_setSpriteFull(i, 0, 240, SPRITE_SIZE(1, 1), 0,
+                          (i == SNOW_SPR_COUNT - 1) ? 0 : (u8)(i + 1));
+    VDP_updateSprites(SNOW_SPR_COUNT, DMA_QUEUE);
+}
+#endif
+
+// --- MIDDLESNOW: 追加スプライト無し。中粒がいるセルの参照タイルを M(遠景+"+")へ差し替える ---
+#define MID_FP 4                                            // 位置 1/16px
+#define MID_VX (-24)                                        // -1.5 px/frame
+#define MID_VY (40)                                         // +2.5 px/frame（遠景の左+0.5＝直下寄り）
+static s16 gMidX[MID_COUNT], gMidY[MID_COUNT];
+// 初期位置(px)。全て &31==16（＝同位相：全粒が同じサブセル offset）。1ブロック以上離して分散。
+static const s16 MID_INIT[MID_COUNT][2] = {
+    {16,16},{144,48},{80,112},{208,80},{48,176},{176,144},{112,208},{240,112}
+};
+
+static void snowMidTick(void)                               // 中粒位置更新（1/16px, 落下(-1.5,+2.5)・wrap）
+{
+    for (u16 i = 0; i < MID_COUNT; i++)
+    {
+        gMidX[i] += MID_VX; if (gMidX[i] < 0)               gMidX[i] += (256 << MID_FP);
+        gMidY[i] += MID_VY; if (gMidY[i] >= (224 << MID_FP)) gMidY[i] -= (224 << MID_FP);
+    }
+}
+
+#ifdef TFB_SPRITE
+// ---- 雪を BG_A 面で描画（本文がスプライトへ移り BG_A が空くため）----
+// BG_A のタイルマップに 64x64 パターンを敷き詰め、遠景/M のパターンtile を毎フレーム DMA でアニメ。
+// 追加スプライトゼロ。レイヤ: 本文スプライト(高prio) > 雪 BG_A(低prio, A-over-B) > 背景 BG_B(低prio)。
+#define SNOW_MAP_W 32
+#define SNOW_MAP_H 28
+#define SNOW_ACT_MAX (MID_COUNT * 4)
+static u16 gSnowActCells[SNOW_ACT_MAX];   // 直近フレームで M にしたセル (row<<8 | col)＝VBlank で遠景へ戻す対象
+static u16 gSnowActN = 0;
+// ゲームループで算出した「今フレームの M 差替セル」（VBlank コールバックが適用）。中心1セル/粒＝最大 MID_COUNT。
+static u16 gSnowNewCol[MID_COUNT], gSnowNewRow[MID_COUNT], gSnowNewTile[MID_COUNT], gSnowNewN = 0;
+
+// BG_A の (col,row) が指す遠景/M パターンtile。8x8 tile のパターンが 4x4 に敷き詰まる。
+static inline u16 snowPatTile(u16 base, u16 col, u16 row)
+{
+    u16 tx = col & 7, ty = row & 7;
+    u16 quad = (tx >> 2) + ((ty >> 2) << 1);       // 0..3（gensnow の象限順 sc + sr*2）
+    return base + quad * 16 + (tx & 3) * 4 + (ty & 3);
+}
+
+// BG_A 全面に遠景パターンtileを敷く。属性は決定的なので RAM に 1 回だけ組み、以後は 1 回の DMA で流す
+// （旧: 896 回の個別 VDP_setTileMapXY＝表示中書き込みで固まっていた）。
+static u16  gSnowMapBuf[SNOW_MAP_H * SNOW_MAP_W];
+static bool gSnowMapBuilt = FALSE;
+static void snowFillPlaneA(void)
+{
+    if (!gSnowMapBuilt)
+    {
+        for (u16 row = 0; row < SNOW_MAP_H; row++)
+            for (u16 col = 0; col < SNOW_MAP_W; col++)
+                gSnowMapBuf[row * SNOW_MAP_W + col] =
+                    TILE_ATTR_FULL(PAL_TEXT, FALSE, FALSE, FALSE, snowPatTile(SNOW_PAT_BASE, col, row));
+        gSnowMapBuilt = TRUE;
+    }
+    VDP_setTileMapDataRect(BG_A, gSnowMapBuf, 0, 0, SNOW_MAP_W, SNOW_MAP_H, SNOW_MAP_W, DMA);
+    gSnowActN = 0;
+}
+
+// 遠景雪の横ベクトルに変化: BG_A に per-tile-row(8px) 水平スクロール表を敷く（HBLANK IRQ 不要=VDP の
+// ラインスクロール表）。縦落下(DMA)はそのまま、横だけ per-row で変化させる。BG_B は常に 0（背景は歪ませない）。
+// 風のうねり版: 毎フレーム「縦に進む蛇行(traveling wave)」＋「ゆっくりした全体オフセット(gust)」で更新する。
+#define SNOW_HS_ROWS    28       // per-tile-row の水平スクロール表（H32 = 28 行）
+#define SNOW_HS_ROWSTEP 16       // 1 行あたりの sin 位相進み(256=一周)。16 → 縦周期 16 行 = 128px
+#define WEAVE_AMP       3        // 蛇行(per-row)の振幅(px)
+#define GUST_AMP        5        // 風のうねり(全体オフセット)の振幅(px)
+static s16  gSnowHScroll[SNOW_HS_ROWS];
+static s16  gZeroHScroll[SNOW_HS_ROWS];
+static s16  gSin[256];           // sinFix16 を 256 分割（一周）
+static bool gSnowHScrollBuilt = FALSE;
+static u16  gWindPhase = 0, gGustPhase = 0;
+static void snowBuildHScroll(void)
+{
+    if (gSnowHScrollBuilt) return;
+    for (u16 i = 0; i < 256; i++) gSin[i] = sinFix16((u16)(i * 4));   // i*4: 0..1020 ≈ 一周
+    for (u16 r = 0; r < SNOW_HS_ROWS; r++) gZeroHScroll[r] = 0;
+    gSnowHScrollBuilt = TRUE;
+}
+// 毎フレーム: 進む蛇行(traveling) + 遅い全体うねり(gust) を BG_A に適用。
+static void snowWindTick(void)
+{
+    gWindPhase += 2;                             // 蛇行の縦移動速度
+    gGustPhase += 1;                             // うねりはゆっくり（>>1 で周期 ~512f≒8.5s）
+    s16 gust = (s16)(((s32)gSin[(gGustPhase >> 1) & 255] * GUST_AMP) >> FIX16_FRAC_BITS);
+    gust += (s16)(gBaseWindCur16 >> 4);          // 基本ベクトル(±7px, 2〜4秒固定)を加算
+    for (u16 r = 0; r < SNOW_HS_ROWS; r++)
+    {
+        u16 idx = (u16)((r * SNOW_HS_ROWSTEP) + gWindPhase) & 255;
+        gSnowHScroll[r] = (s16)(((s32)gSin[idx] * WEAVE_AMP) >> FIX16_FRAC_BITS) + gust;
+    }
+    VDP_setHorizontalScrollTile(BG_A, 0, gSnowHScroll, SNOW_HS_ROWS, DMA);
+}
+static void snowApplyHScroll(bool on)   // 雪 OFF 時: BG_A を 0 に戻す（背景/導入を歪ませない）
+{
+    snowBuildHScroll();
+    if (!on) VDP_setHorizontalScrollTile(BG_A, 0, gZeroHScroll, SNOW_HS_ROWS, DMA);
+}
+
+// ゲームループ側: 中粒(中心1セル/粒)の差替セルを「算出」だけする（VDP 直書きはしない）。
+//   straddle は廃止（同位相の全粒が同時に straddle して 8→32 に周期スパイクしていたのを常に 8 に固定。
+//   "+"が 8px 境界を跨ぐ 1 フレームだけ端が僅かに欠けるが軽微）。適用は snowVBlankApply が VBlank 中に行う。
+static void snowComputeActive(void)
+{
+    gSnowNewN = 0;
+    for (u16 i = 0; i < MID_COUNT; i++)
+    {
+        u16 col = (u16)((gMidX[i] >> MID_FP) >> 3) & 31;             // 中心セル (px>>3)
+        u16 row = (u16)((gMidY[i] >> MID_FP) >> 3);                  // 中心セル (py>>3), 0..27
+        gSnowNewCol[gSnowNewN]  = col;
+        gSnowNewRow[gSnowNewN]  = row;
+        gSnowNewTile[gSnowNewN] = snowPatTile(MID_PAT_BASE, col, row);
+        gSnowNewN++;
+    }
+}
+
+// VBlank コールバック: 前フレームのセルを遠景へ戻し、今フレームのセルを M へ。VBlank 中は VDP が空くので
+//   直書きが速い（アクティブ表示中の VRAM FIFO ストールを回避＝本文タイプ時の処理落ち対策。docs/perf-budget.md）。
+//   SYS_setVBlankCallback で登録され、DMA flush 等の後に呼ばれる（VDP アクセス安全）。
+static void snowVBlankApply(void)
+{
+    if (!gSnowActive || !gSnowPlaneValid)   // menu 退避中(gSnowPlaneValid=FALSE)等は BG_A に書かない
+        return;
+    for (u16 k = 0; k < gSnowActN; k++)                             // 前フレームのセルを遠景へ戻す
+    {
+        u16 col = gSnowActCells[k] & 0xFF, row = gSnowActCells[k] >> 8;
+        VDP_setTileMapXY(BG_A, TILE_ATTR_FULL(PAL_TEXT, FALSE, FALSE, FALSE,
+                         snowPatTile(SNOW_PAT_BASE, col, row)), col, row);
+    }
+    gSnowActN = 0;
+    for (u16 k = 0; k < gSnowNewN; k++)                             // 今フレームのセルを M へ（＋次回 revert 用に記録）
+    {
+        u16 col = gSnowNewCol[k], row = gSnowNewRow[k];
+        VDP_setTileMapXY(BG_A, TILE_ATTR_FULL(PAL_TEXT, FALSE, FALSE, FALSE, gSnowNewTile[k]), col, row);
+        gSnowActCells[gSnowActN++] = (u16)((row << 8) | col);
+    }
+}
+
+// ---- 近景の大粒雪（8x8 スプライト 16 個。不規則落下。本文スプライト48の後ろ＝indices 48..63）----
+#define LSNOW_COUNT     16
+#define LSNOW_SPR_BASE  TFB_SPR_COUNT                       // 48（本文の直後）
+#define LSNOW_TILE      (TFB_EXT_TILE_BASE + TFB_EXT_TILES) // 0xD000 ギャップの空き先頭(1780)
+#if (LSNOW_TILE) >= 1792
+#error "large-snow tile exceeds 0xD000..0xDFFF"
+#endif
+static s16 gLx[LSNOW_COUNT], gLy[LSNOW_COUNT];    // 位置 1/16px
+static s16 gLvx[LSNOW_COUNT], gLvy[LSNOW_COUNT];  // 揺れ速度 / 落下速度(1/16px)
+static s16 gLvxb[LSNOW_COUNT];                    // 基本横ドリフト(1/16px)。遠景と同角 = -0.8*vy
+static u32 gLseed[LSNOW_COUNT];
+
+static void loadLSnowTile(void)                  // 5x5 ダイヤ(◆)を 8x8 の1タイルへ
+{
+    // 中心からのマンハッタン距離でグラデーション: 0=index6(最明) / 1=index5 / 2=index4
+    u32 t[8]; for (u16 i = 0; i < 8; i++) t[i] = 0;
+    #define LPX(x,y,c) t[y] |= ((u32)(c)) << ((7 - (x)) * 4)
+    LPX(4,2,4);
+    LPX(3,3,4); LPX(4,3,5); LPX(5,3,4);
+    LPX(2,4,4); LPX(3,4,5); LPX(4,4,6); LPX(5,4,5); LPX(6,4,4);
+    LPX(3,5,4); LPX(4,5,5); LPX(5,5,4);
+    LPX(4,6,4);
+    #undef LPX
+    VDP_loadTileData(t, LSNOW_TILE, 1, DMA);
+}
+
+static void lsnowInit(void)                      // 位置/速度/seed を疑似分散で初期化
+{
+    for (u16 i = 0; i < LSNOW_COUNT; i++)
+    {
+        gLx[i]  = (s16)(((i * 79 + 13) & 255) << MID_FP);
+        gLy[i]  = (s16)(((i * 53 + 7) % 224) << MID_FP);
+        gLvx[i] = 0;
+        gLvy[i] = (s16)(40 + ((i * 37) & 31));   // 40..71 = 2.5..4.4 px/f（粒ごとに違う）
+        gLvxb[i] = (s16)(-(gLvy[i] * 4) / 5);    // 基本横ドリフト = -0.8*vy（遠景 -2:+2.5 と同角）
+        gLseed[i] = 0x1234u + i * 2654435761u;
+    }
+}
+
+static void lsnowTick(void)                      // x=速度ランダムウォーク+減衰(揺れ), y=時々失速(停止感)
+{
+    for (u16 i = 0; i < LSNOW_COUNT; i++)
+    {
+        gLseed[i] = gLseed[i] * 1103515245u + 12345u;
+        u32 r = gLseed[i];
+        gLvx[i] += (s16)((r >> 22) & 7) - 3;     // -3..+4 の nudge
+        if (gLvx[i] >  48) gLvx[i] =  48;         // ±3px 上限
+        if (gLvx[i] < -48) gLvx[i] = -48;
+        gLvx[i] -= gLvx[i] >> 3;                  // 平均回帰(減衰)→揺れ
+        s16 vxb = gLvxb[i], vy = gLvy[i];
+        if (((r >> 12) & 15) == 0) { vxb >>= 2; vy >>= 2; }   // 約1/16で一瞬失速(x,y 両方=角度保持)
+        gLx[i] += vxb + gLvx[i];                  // 基本ドリフト(遠景と同角) + 揺れ
+        gLy[i] += vy;
+        if (gLx[i] < 0) gLx[i] += (256 << MID_FP); else if (gLx[i] >= (256 << MID_FP)) gLx[i] -= (256 << MID_FP);
+        if (gLy[i] >= (224 << MID_FP)) gLy[i] -= (224 << MID_FP);
+    }
+}
+
+static void lsnowSetSprites(void)                // sprites 48..63 を現在位置へ（◆中心(4,4)合わせで -4）
+{
+    for (u16 i = 0; i < LSNOW_COUNT; i++)
+    {
+        u16 s = LSNOW_SPR_BASE + i;
+        u8 link = (i == LSNOW_COUNT - 1) ? 0 : (u8)(s + 1);   // 末尾→0(終端)
+        VDP_setSpriteFull(s, (s16)((gLx[i] >> MID_FP) - 4), (s16)((gLy[i] >> MID_FP) - 4),
+                          SPRITE_SIZE(1, 1), TILE_ATTR_FULL(PAL_TEXT, FALSE, FALSE, FALSE, LSNOW_TILE), link);
+    }
+}
+
+static void lsnowHide(void)                      // sprites 48..63 を画面外へ
+{
+    for (u16 i = 0; i < LSNOW_COUNT; i++)
+    {
+        u16 s = LSNOW_SPR_BASE + i;
+        u8 link = (i == LSNOW_COUNT - 1) ? 0 : (u8)(s + 1);
+        VDP_setSpriteFull(s, 0, 240, SPRITE_SIZE(1, 1), 0, link);
+    }
+}
+#else
+// 遠景グリッド 56 枚を（再）構築。中粒のいる 32x32 セルだけ参照タイルを M(遠景+"+")へ差し替える。
+static void snowBuildGrid(void)
+{
+    u8 active[SNOW_SPR_COUNT];
+    for (u16 i = 0; i < SNOW_SPR_COUNT; i++) active[i] = 0;
+    for (u16 i = 0; i < MID_COUNT; i++)                     // 中粒中心のセルをアクティブに
+    {
+        u16 col = (u16)(gMidX[i] >> (MID_FP + 5)) & 7;      // px>>5 = /32、0..7
+        u16 row = (u16)(gMidY[i] >> (MID_FP + 5));          // 0..6
+        if (row < SNOW_SPR_ROWS) active[row * SNOW_SPR_COLS + col] = 1;
+    }
+    for (u16 i = 0; i < SNOW_SPR_COUNT; i++)
+    {
+        u16 scol = i % SNOW_SPR_COLS, srow = i / SNOW_SPR_COLS;
+        u16 quad = (scol & 1) + ((srow & 1) << 1);          // 0..3
+        u16 tile = (active[i] ? MID_PAT_BASE : SNOW_PAT_BASE) + quad * 16;
+        u8 link = (i == SNOW_SPR_COUNT - 1) ? 0 : (u8)(i + 1);
+        VDP_setSpriteFull(i, (s16)(scol * 32), (s16)(srow * 32), SPRITE_SIZE(4, 4),
+                          TILE_ATTR_FULL(PAL_TEXT, FALSE, FALSE, FALSE, tile), link);
+    }
+}
+#endif
+
+static void snowStart(u16 mode)
+{
+    (void)mode;
+    // 冪等化: 既に稼働中で表示も有効（GOTO/LABEL の再適用）なら何もしない＝粒位置も維持し固まらない。
+    if (gSnowActive && gSnowPlaneValid)
+        return;
+
+    bool fresh = !gSnowActive;            // 初回 or snowStop からの再開のみ粒/フレームを初期化（menu 復帰は維持）
+    gSnowActive = TRUE;
+    gSnowPalStep = SNOW_PAL_FULL;
+    if (fresh)
+    {
+        gSnowFrame = 0;
+        gSnowSpeed = 1; gSnowSpeedTimer = 300;   // 遠景+中粒: 通常から開始
+        gLSnowSpeed = 1; gLSnowSpeedTimer = 180; // 前景(大粒): 位相をずらして開始
+        gBaseWindTarget = 0; gBaseWindCur16 = 0; gBaseWindTimer = 0;   // 基本ベクトル初期化
+        for (u16 i = 0; i < MID_COUNT; i++)
+        {
+            gMidX[i] = (s16)(MID_INIT[i][0] << MID_FP);
+            gMidY[i] = (s16)(MID_INIT[i][1] << MID_FP);
+        }
+    }
+    snowLoadFrame(gSnowFrame);
+#ifdef TFB_SPRITE
+    snowFillPlaneA();
+    if (fresh) { gWindPhase = 0; gGustPhase = 0; }
+    snowWindTick();                   // BG_A に per-row 蛇行＋うねりを適用（以後 snowTick が毎フレーム更新）
+    gSnowActN = 0;
+    snowComputeActive();              // 差替セルを算出（適用は VBlank コールバック）
+    SYS_setVBlankCallback(snowVBlankApply);   // 中粒差替を VBlank 中に行う＝アクティブ表示中の直書きを避ける
+    loadLSnowTile();
+    if (fresh) lsnowInit();
+    lsnowSetSprites();
+    VDP_setSpriteLink(TFB_SPR_COUNT - 1, TFB_SPR_COUNT);        // 本文末尾(47)→大粒先頭(48) へ連結
+    VDP_updateSprites(TFB_SPR_COUNT + LSNOW_COUNT, DMA_QUEUE);  // 本文48+大粒16=64 をアップロード
+#else
+    snowBuildGrid();
+    VDP_updateSprites(SNOW_SPR_COUNT, DMA_QUEUE);
+#endif
+    setSnowReservedColors();
+    gSnowPlaneValid = TRUE;
+}
+
+static void snowStop(void)
+{
+    if (!gSnowActive)
+        return;
+    gSnowActive = FALSE;
+    gSnowPlaneValid = FALSE;
+#ifdef TFB_SPRITE
+    SYS_setVBlankCallback(NULL);                        // 中粒差替の VBlank コールバックを解除
+    VDP_fillTileMapRect(BG_A, 0, 0, 0, 32, 32);         // 雪面(BG_A)を透明クリア
+    snowApplyHScroll(FALSE);                            // BG_A の蛇行を 0 へ（背景/導入を歪ませない）
+    gSnowActN = 0;
+    lsnowHide();
+    VDP_setSpriteLink(TFB_SPR_COUNT - 1, 0);            // 本文末尾リンクを終端(0)へ戻す
+    VDP_updateSprites(TFB_SPR_COUNT + LSNOW_COUNT, DMA_QUEUE);
+#else
+    hideSnowSprites();
+#endif
+    for (u16 k = 1; k <= 6; k++)                         // 雪色(index1..6)を黒へ（背景は PAL0 未使用）
+        PAL_setColor((PAL_TEXT * 16) + k, 0);
+    gSnowPalStep = SNOW_PAL_FULL;
+}
+
+// 不規則加速: 通常(1x)を 4〜7 秒、時々 高速(2x)を 1〜2 秒。フレーム飛ばしで落下ベクトルを速く見せる。
+static void speedCycle(u8 *speed, u16 *timer, u32 *rng)
+{
+    if (*timer) { (*timer)--; return; }
+    *rng = *rng * 1103515245u + 12345u;
+    u16 r = (u16)(*rng >> 16);
+    if (*speed == 1) { *speed = 2; *timer = (u16)(60  + (r % 61));  }  // 高速 1〜2秒(60〜120f)
+    else             { *speed = 1; *timer = (u16)(240 + (r % 181)); }  // 通常 4〜7秒(240〜420f)
+}
+// うねりの基本ベクトル: 2〜4秒ごとに -7〜+7px の目標へ切替、現在値をランプで寄せる（時間中はほぼ固定）。
+static void baseWindTick(void)
+{
+    if (gBaseWindTimer == 0)
+    {
+        gBaseWindRng = gBaseWindRng * 1103515245u + 12345u;
+        gBaseWindTarget = (s16)(((gBaseWindRng >> 16) % 15)) - 7;      // -7..+7
+        gBaseWindTimer  = (u16)(120 + ((gBaseWindRng >> 8) % 121));    // 2〜4秒(120〜240f)
+    }
+    gBaseWindTimer--;
+    s16 tgt = (s16)(gBaseWindTarget << 4);                            // 1/16px
+    if      (gBaseWindCur16 < tgt) { gBaseWindCur16 += 8; if (gBaseWindCur16 > tgt) gBaseWindCur16 = tgt; }
+    else if (gBaseWindCur16 > tgt) { gBaseWindCur16 -= 8; if (gBaseWindCur16 < tgt) gBaseWindCur16 = tgt; }
+}
+
+// 毎フレーム: 遠景+M の 128 タイル DMA 差し替え＋中粒位置更新＋アクティブセル反映。
+// 加速時は落下（gSnowFrame・中粒・大粒）を spd 段進めるが、DMA/描画は最後の1回だけ＝フレーム飛ばし。
+static void snowTick(bool force60)
+{
+    (void)force60;
+    if (!gSnowActive)
+        return;
+    speedCycle(&gSnowSpeed, &gSnowSpeedTimer, &gSnowSpeedRng);      // 遠景+中粒の加速
+    u8 spdF = gSnowSpeed;
+#ifdef TFB_SPRITE
+    baseWindTick();
+    speedCycle(&gLSnowSpeed, &gLSnowSpeedTimer, &gLSnowSpeedRng);   // 前景(大粒)の加速（位相独立）
+    u8 spdN = gLSnowSpeed;
+    if (gBaseWindTarget > 0) { spdF = 1; spdN = 1; }               // 右(＋=落ち着き)ベクトル中は加速しない
+#endif
+    for (u8 s = 0; s < spdF; s++)                                   // 遠景+中粒を spdF 段
+    {
+        if (++gSnowFrame >= SNOW_NF)
+            gSnowFrame = 0;
+        snowMidTick();
+    }
+#ifdef TFB_SPRITE
+    for (u8 s = 0; s < spdN; s++)                                   // 前景(大粒)を spdN 段（位相独立）
+        lsnowTick();
+#endif
+    snowLoadFrame(gSnowFrame);
+#ifdef TFB_SPRITE
+    {
+        u32 _pa = getSubTick();
+        snowComputeActive();          // 差替セル算出のみ（適用は VBlank コールバック snowVBlankApply）
+        gProfSnowAct = (u16)(getSubTick() - _pa);            // ゲームループ側の所要 subtick(1280/frame)＝算出のみで軽い
+    }
+    snowWindTick();                   // 風のうねり（per-row 水平ラスタ＋基本ベクトルを毎フレーム更新）
+    lsnowSetSprites();
+    VDP_updateSprites(TFB_SPR_COUNT + LSNOW_COUNT, DMA_QUEUE);
+#else
+    snowBuildGrid();
+    VDP_updateSprites(SNOW_SPR_COUNT, DMA_QUEUE);
+#endif
+}
+#endif
+
+static u32 debugUsedMask[2];
+static void debugDrawText(const char *s, u16 x, u16 row, u16 maxX);
+static void drawDebugOverlay(void);
+
+static void resetRuntimeState(void)
+{
+    gSnowActive = FALSE;
+    gSnowPlaneValid = FALSE;
+#ifdef PORT_SOURCE_GLYPHS
+    NVL_setFastForwardFrameBudget(4);
+#else
+    gSnowPalStep = SNOW_PAL_FULL;
+#endif
+    gFrame8 = 0;
+    gFadeActive = FALSE;
+    gFadeBg = 0;
+    gFadeStep = 0;
+    gFadeFrames = FADE_FRAMES;
+    gFadeDir = 1;
+    gScreenBlack = FALSE;
+    curBgmId = 0xFFFF;
+    curBg = 0;
+    pendingBg = 0;
+    bgLoaded = FALSE;
+    curPageNum = 0;
+    curLabel = "";
+    curLabelIndex = 0xFFFF;
+    debugMode = DBG_OFF;
+    sfxAdvanceBlocked = FALSE;
+    sfxUseCh3 = TRUE;
+    sfxQueueHead = 0;
+    sfxQueueCount = 0;
+#ifndef PORT_SOURCE_GLYPHS
+    gSnowFrame = 0;
+#endif
+    debugUsedMask[0] = 0;
+    debugUsedMask[1] = 0;
+}
+
+static void debugMarkCell(u16 row, u16 x)
+{
+    if (row < 2 && x < BACK_W)
+        debugUsedMask[row] |= 1UL << x;
+}
+
+static void restoreDebugCell(u16 row, u16 x)
+{
+    u16 cy = (BACK_H - 2) + row;
+    u16 word = back_map[curBg][cy * BACK_W + x];
+    u16 li = word & 0x07FF;
+    const u32 *src = (const u32 *)(back_tiles + (u32)(back_tileoffset[curBg] + li) * 32);
+    VDP_setTileMapXY(BG_B, (word & 0xF800) | (TILE_USER_INDEX + li), x, cy);
+    VDP_loadTileData(src, TILE_USER_INDEX + li, 1, CPU);
+}
+
+static void restoreDebugRowMaps(void)
+{
+    VDP_setTileMapDataRectEx(BG_B, &back_map[curBg][(BACK_H - 2) * BACK_W], TILE_USER_INDEX,
+                             0, BACK_H - 2, BACK_W, 2, BACK_W, CPU);
+}
+
+static void setDebugCellMap(u16 row, u16 x)
+{
+    u16 cy = (BACK_H - 2) + row;
+    u16 li = back_map[curBg][cy * BACK_W + x] & 0x07FF;
+    debugMarkCell(row, x);
+    VDP_setTileMapXY(BG_B, TILE_ATTR_FULL(PAL_TEXT, FALSE, FALSE, FALSE, TILE_USER_INDEX + li), x, cy);
+}
+
+static void debugDrawPaletteBarCell(u16 x, u16 pal, u16 offset)
+{
+    u16 cy = BACK_H - 1;
+    u16 li = back_map[curBg][cy * BACK_W + x] & 0x07FF;
+    u32 tile[8];
+    u32 row = 0;
+    for (u16 px = 0; px < 8; px++)
+        row |= (u32)(offset + px) << (28 - px * 4);
+    for (u16 y = 0; y < 8; y++)
+        tile[y] = row;
+    debugMarkCell(1, x);
+    VDP_setTileMapXY(BG_B, TILE_ATTR_FULL(pal, FALSE, FALSE, FALSE, TILE_USER_INDEX + li), x, cy);
+    VDP_loadTileData(tile, TILE_USER_INDEX + li, 1, CPU);
+}
+
+static void setDebugPaletteBars(void)
+{
+    debugDrawText("PL0", 18, 1, 21);
+    for (u16 g = 0; g < BG_PAL_COUNT; g++)
+    {
+        if (g > 0)
+        {
+            char n[2] = {(char)('0' + g), 0};
+            u16 tx = 20 + g * 3;
+            debugDrawText(n, tx, 1, tx + 1);
+        }
+        u16 x = 21 + g * 3;
+        debugDrawPaletteBarCell(x, g, 0);
+        debugDrawPaletteBarCell(x + 1, g, 8);
+    }
+}
+
+static void restoreDebugRowTiles(void)
+{
+    for (u16 ry = 0; ry < 2; ry++)
+        for (u16 x = 0; x < BACK_W; x++)
+        {
+            u16 cy = (BACK_H - 2) + ry;
+            u16 li = back_map[curBg][cy * BACK_W + x] & 0x07FF;
+            const u32 *src = (const u32 *)(back_tiles + (u32)(back_tileoffset[curBg] + li) * 32);
+            VDP_loadTileData(src, TILE_USER_INDEX + li, 1, CPU);
+        }
+}
+
+static void restoreDebugUnusedCells(void)
+{
+    for (u16 row = 0; row < 2; row++)
+        for (u16 x = 0; x < BACK_W; x++)
+            if ((debugUsedMask[row] & (1UL << x)) == 0)
+                restoreDebugCell(row, x);
+}
+
+static bool debugGlyphPixel(char c, u16 gx, u16 gy)
+{
+    u8 uc = (u8)c;
+    if (uc < 32 || uc > 127)
+        uc = '?';
+    const u32 *tiles = debug_font8.tiles;
+    u32 row = tiles[((u16)uc - 32) * 8 + gy];
+    return ((row >> (28 - gx * 4)) & 0xF) != 0;
+}
+
+static void debugMakeCharTile(char c, u32 out[8])
+{
+    for (u16 gy = 0; gy < 8; gy++)
+    {
+        u32 row = 0;
+        for (u16 gx = 0; gx < 8; gx++)
+            if (debugGlyphPixel(c, gx, gy))
+                row |= (u32)TFB_GLYPH_PAL_IDX << (28 - gx * 4);
+        out[gy] = row;
+    }
+}
+
+static void debugDrawChar(char c, u16 x, u16 row)
+{
+    u16 cy = (BACK_H - 2) + row;
+    u16 li = back_map[curBg][cy * BACK_W + x] & 0x07FF;
+    u32 tile[8];
+    debugMakeCharTile(c, tile);
+    setDebugCellMap(row, x);
+    VDP_loadTileData(tile, TILE_USER_INDEX + li, 1, CPU);
+}
+
+static void debugDrawText(const char *s, u16 x, u16 row, u16 maxX)
+{
+    while (*s && x < maxX)
+    {
+        if (*s != ' ')
+            debugDrawChar(*s, x, row);
+        x++;
+        s++;
+    }
+}
+
+static u16 debugStrLen(const char *s)
+{
+    u16 n = 0;
+    while (*s++) n++;
+    return n;
+}
+
+static const char *bgmNumLabel(u16 id)
+{
+    // id は MIDI prefix 番号そのもの。2 桁表示（停止中は "--"）。
+    static char buf[3];
+    if (id == 0xFFFF)
+        return "--";
+    buf[0] = (char)('0' + (id / 10) % 10);
+    buf[1] = (char)('0' + id % 10);
+    buf[2] = 0;
+    return buf;
+}
+
+static u16 labelJumpTarget(bool forward)
+{
+    if (NVL_LABEL_COUNT == 0)
+        return 0;
+    if (curLabelIndex >= NVL_LABEL_COUNT)
+        return 0;
+    if (forward)
+    {
+        if (curLabelIndex + 1 < NVL_LABEL_COUNT)
+            return curLabelIndex + 1;
+        return 0;
+    }
+    if (curLabelIndex > 0)
+        return curLabelIndex - 1;
+    return 0;
+}
+
+// LABEL ジャンプ時、飛び先 pc までを前方走査して「その時点で鳴っているべき BGM／雪」を求めて適用する。
+// LABEL 移動で BGM・雪が反映されない問題への対処。ONTYPED（本文:命令）に埋め込まれた BGM/SNOW も対象。
+// BGMFADE/BGMSTOP で止まっていたら再生しない（停止へ切り替えるだけ）。雪は最後の SNOWSTART/SNOWSTOP に従う。
+static void applyContextForPc(u16 targetPc)
+{
+    s16  bgmId = -1;          // 最後に指定された BGM の id。-1=未指定
+    bool bgmStopped = FALSE;  // 最後の BGM 系命令が停止（BGMSTOP/BGMFADE）か
+    s16  snow = -1;           // 1=SNOWSTART / 0=SNOWSTOP / -1=未指定
+    u16  pc = 0;
+    while (pc + 1 < (u16)NVL_PROG_LEN && pc < targetPc)
+    {
+        u16 op = NVL_PROG[pc], arg = NVL_PROG[pc + 1];
+        u16 n = 1;                                   // この命令が占める (op,arg) ペア数
+        if (op == NVL_OP_ONTYPED) n = 1 + arg;       // ONTYPED 本体 + 埋め込み arg 個
+        // 本体＋埋め込み命令を順に評価（埋め込みは本文タイプ時に発火＝この pc までに実行済み）
+        for (u16 k = 0; k < n; k++)
+        {
+            u16 eop = NVL_PROG[pc + 2 * k], earg = NVL_PROG[pc + 2 * k + 1];
+            if (k == 0 && op == NVL_OP_ONTYPED) continue;   // ONTYPED 本体自体は無視
+            switch (eop)
+            {
+                case NVL_OP_BGM:       bgmId = (s16)earg; bgmStopped = FALSE; break;
+#ifdef PORT_BGM_CASES
+                case NVL_OP_BGMFADEIN_FRAMES: break;
+                case NVL_OP_BGMFADEOUT_FRAMES: bgmStopped = TRUE; break;
+#endif
+        case NVL_OP_BGMSTOP:
+                case NVL_OP_BGMFADE:   bgmStopped = TRUE; break;
+                case NVL_OP_SNOWSTART: snow = earg ? (s16)earg : 1; break;
+                case NVL_OP_SNOWSTOP:  snow = 0; break;
+                default: break;
+            }
+        }
+        pc += 2 * n;
+    }
+    // BGM: 停止していたら再生しない（切替＝停止だけ行う）。それ以外は最後の曲を再生。
+    if (bgmStopped)        { XGM2_stop(); curBgmId = 0xFFFF; }
+    else if (bgmId >= 0)   { playBgm((u16)bgmId); }
+    // 雪: 最後の指定に従う（未指定なら停止）。
+    if (snow > 0) snowStart((u16)snow); else snowStop();
+}
+
+static void prepareLabelJump(u16 label, u16 *pc)
+{
+    if (label >= NVL_LABEL_COUNT)
+        label = 0;
+    *pc = NVL_LABEL_PC[label];
+    curLabelIndex = label;
+    curLabel = NVL_LABEL_NAMES[label];
+    TFB_clear();
+    gFadeActive = FALSE;
+    sfxAdvanceBlocked = FALSE;
+    NVL_setAdvanceBlocked(FALSE);
+    applyContextForPc(*pc);     // 飛び先の BGM／雪を遡って反映
+    drawDebugOverlay();
+}
+
+static void clearDebugOverlay(void)
+{
+#ifdef PORT_SOURCE_GLYPHS
+    // Source text occupies the bottom rows; the background has no debug overlay to restore.
+    return;
+#endif
+    if (bgLoaded)
+    {
+        restoreDebugRowMaps();
+        restoreDebugRowTiles();
+    }
+}
+
+static void drawDebugOverlay(void)
+{
+#ifdef PORT_SOURCE_GLYPHS
+    // Source text occupies the bottom rows; inspect diagnostics through RAM.
+    return;
+#endif
+    char line[80];
+    if (debugMode == DBG_OFF || !bgLoaded)
+        return;
+
+    debugUsedMask[0] = 0;
+    debugUsedMask[1] = 0;
+
+    // 曲番号テキストは画面右端まで右詰めする。
+    u16 textRight = BACK_W;
+    sprintf(line, "P:%02u/%02u M:%s", curPageNum, (u16)NVL_PAGE_COUNT, bgmNumLabel(curBgmId));
+    u16 tx = textRight - debugStrLen(line);
+    sprintf(line, "%s %s", curLabel, NVL_isAuto() ? "AUTO" : "");
+    debugDrawText(line, 0, 0, tx);
+
+    sprintf(line, "P:%02u/%02u M:%s", curPageNum, (u16)NVL_PAGE_COUNT, bgmNumLabel(curBgmId));
+    debugDrawText(line, tx, 0, textRight);
+
+    // プロファイル: 本文/雪(内アクティブ)/CPU% を row1 左に表示（走査線=約488cyc@NTSC, 1frame≈262line）
+    // T=本文処理, S=snowTick全体, A=中粒アクティブ差替(Sの内数), C=SGDK CPU負荷%
+    sprintf(line, "T%u S%u A%u C%u", gProfText, gProfSnow, gProfSnowAct, SYS_getCPULoad());
+    debugDrawText(line, 0, 1, 18);
+    setDebugPaletteBars();
+    restoreDebugUnusedCells();
+}
+
+// ---- C ボタン: LABEL 選択メニュー ----
+// 黒背景に LABEL 一覧（焼き込まず BG_B を黒塗り）。▶ カーソルを上下で動かし A で決定、B/C で戻る。
+// 上左右は textfb と同じマージン、最下 2 行（デバッグ領域）には重ねない。あふれはページング。
+// 表示中は BGM／ストーリーを一時停止。退出時に背景を復元する。
+#define MENU_FONT_BASE  TILE_USER_INDEX           // 背景タイル領域を一時流用（退出時 setBackgroundInstant で復元）
+#define MENU_BLACK_TILE (MENU_FONT_BASE + 95)
+#define MENU_ARROW_TILE (MENU_FONT_BASE + 96)
+#define MENU_TOP    2                             // 上マージン（textfb と同じ 16px = 2 タイル）
+#define MENU_LEFT   2                             // 左マージン（▶ カーソル列）
+#define MENU_TXT    4                             // ラベル文字の開始列
+#define MENU_RIGHT  (BACK_W - 2)                  // 右マージン（左右対称）
+#define MENU_BOTTOM (BACK_H - 3)                  // 下端（最下 2 行はデバッグ領域に重ねない）
+#define MENU_ROWS   (MENU_BOTTOM - MENU_TOP + 1)
+
+static void menuLoadFont(void)
+{
+    u32 tile[8];
+    for (u16 c = 32; c <= 126; c++)               // ASCII 95 字を専用タイルへ（debug フォント）
+    {
+        debugMakeCharTile((char)c, tile);
+        VDP_loadTileData(tile, MENU_FONT_BASE + (c - 32), 1, CPU);
+    }
+    for (u16 y = 0; y < 8; y++) tile[y] = 0;       // 黒タイル（全 index0）
+    VDP_loadTileData(tile, MENU_BLACK_TILE, 1, CPU);
+    static const u8 arrow[8] = {0x00, 0x40, 0x60, 0x70, 0x70, 0x60, 0x40, 0x00};  // ▶（右向き三角）
+    for (u16 y = 0; y < 8; y++)
+    {
+        u32 row = 0;
+        for (u16 x = 0; x < 8; x++)
+            if (arrow[y] & (0x80 >> x)) row |= (u32)TFB_GLYPH_PAL_IDX << (28 - x * 4);
+        tile[y] = row;
+    }
+    VDP_loadTileData(tile, MENU_ARROW_TILE, 1, CPU);
+}
+
+static void menuCell(u16 x, u16 y, u16 tileIdx)
+{
+    VDP_setTileMapXY(BG_B, TILE_ATTR_FULL(PAL_TEXT, TRUE, FALSE, FALSE, tileIdx), x, y);
+}
+
+static void menuDrawText(const char *s, u16 x, u16 y, u16 maxX)
+{
+    while (*s && x < maxX)
+    {
+        char c = *s++;
+        menuCell(x, y, (c >= 32 && c <= 126) ? (u16)(MENU_FONT_BASE + (c - 32)) : MENU_BLACK_TILE);
+        x++;
+    }
+}
+
+static void menuRender(u16 sel, u16 page)
+{
+    VDP_fillTileMapRect(BG_B, TILE_ATTR_FULL(PAL_TEXT, TRUE, FALSE, FALSE, MENU_BLACK_TILE), 0, 0, BACK_W, BACK_H);
+    u16 first = page * MENU_ROWS;
+    for (u16 i = 0; i < MENU_ROWS; i++)
+    {
+        u16 li = first + i;
+        if (li >= NVL_LABEL_COUNT) break;
+        u16 y = MENU_TOP + i;
+        if (li == sel) menuCell(MENU_LEFT, y, MENU_ARROW_TILE);
+        menuDrawText(NVL_LABEL_NAMES[li], MENU_TXT, y, MENU_RIGHT);
+    }
+}
+
+// LABEL 選択メニューを開く。選んだ label index を返す（B/C キャンセルは 0xFFFF）。
+static u16 labelMenu(void)
+{
+    if (NVL_LABEL_COUNT == 0) return 0xFFFF;
+    XGM2_pause();                                 // 表示中は音楽一時停止（PAUSE 兼用）
+    gSnowPlaneValid = FALSE;                      // 雪表示を退避＝LABEL 確定時に snowStart が再適用する
+#ifdef TFB_SPRITE
+    VDP_fillTileMapRect(BG_A, 0, 0, 0, 32, 32);   // 雪(BG_A)を一時退避（LABEL 確定時に再適用される）
+#else
+    hideSnowSprites();
+#endif
+    TFB_clear();                                  // 本文（スプライト格子/BG_A）を消す
+    menuLoadFont();
+
+    u16 sel = (curLabelIndex < NVL_LABEL_COUNT) ? curLabelIndex : 0;
+    u16 page = sel / MENU_ROWS, lastPage = 0xFFFF, lastSel = 0xFFFF;
+    u16 prevJoy = JOY_readJoypad(JOY_1);
+    u16 result = 0xFFFF;
+    while (TRUE)
+    {
+        if (page != lastPage) { menuRender(sel, page); lastPage = page; lastSel = sel; }
+        else if (sel != lastSel)
+        {
+            u16 first = page * MENU_ROWS;
+            menuCell(MENU_LEFT, MENU_TOP + (lastSel - first), MENU_BLACK_TILE);
+            menuCell(MENU_LEFT, MENU_TOP + (sel - first), MENU_ARROW_TILE);
+            lastSel = sel;
+        }
+        SYS_doVBlankProcess();
+        u16 joy = JOY_readJoypad(JOY_1);
+        u16 pr = joy & ~prevJoy;
+        prevJoy = joy;
+        if (pr & BUTTON_UP)   sel = (sel == 0) ? (u16)(NVL_LABEL_COUNT - 1) : (u16)(sel - 1);
+        if (pr & BUTTON_DOWN) sel = (u16)((sel + 1) % NVL_LABEL_COUNT);
+        page = sel / MENU_ROWS;
+        if (pr & BUTTON_A) { result = sel; break; }
+        if (pr & (BUTTON_B | BUTTON_C)) { result = 0xFFFF; break; }
+    }
+    setBackgroundInstant(curBg);                  // 背景タイル／マップ／パレットを復元
+    XGM2_resume();
+    if (debugMode != DBG_OFF) drawDebugOverlay();
+    return result;
+}
+
+// シルエット焼き込み（CPU 合成・単色シルエット）。_S 背景（各パレットに nsil 色を予約・タイル
+// 重複除去なし）の各セルの背景タイルを ROM(back_tiles) から読み、マスクが立つ画素を予約色で上書きして
+// VRAM の同じタイルへ転送する。新規タイルを確保しないので VRAM 増分はゼロ。焼き込み色は「合成先の
+// 背景画素の輝度」で予約色（暗→明）から選ぶ（PAL0 は index14/15 を textfb 用に固定するため
+// index(14-nsil)..13、PAL1..3 は末尾 nsil 個）。
+#if SIL_COUNT > 0
+// アクティブ集合を want[] へ差し替えて 1 パス合成焼き込み。
+//   走査集合 = 旧 gActive ∪ want（重複排除）。各セルをラスタ順に 1 回だけ転送する:
+//     元背景タイル + （want に含まれ、そのセルを持つ全シルエットのマスク）を合成。
+//   旧のみのセルは元背景へ戻り（クリア）、重なるセルは複数マスクを合成。途中で
+//   「シルエット無し」を出さないのでちらつかない。完了後 gActive=want に更新する。
+static void applySilSet(const u16 *want, u16 wantN)
+{
+    u16 nsil = back_nsil[curBg];
+    if (nsil == 0)
+        return;                                   // _S 背景でなければ何もしない
+    if (wantN > SIL_MAX_ACTIVE) wantN = SIL_MAX_ACTIVE;
+    // 焼き込みレベルを事前計算（背景輝度を (2*nsil-1) 段のバケットへ）。偶数段は実際の
+    // 予約色そのもの、奇数段は隣接 2 色の市松ディザ（=実色の間を 1 段補間）。nsil=3 なら
+    // 5 段になり、実色が段1/3/5、ディザが段2(=色1+2)/段4(=色2+3) を担う。
+    u16 nlev = (u16)(2 * nsil - 1);
+    u8 silLvl[BG_PAL_COUNT][16];                   // 各背景色の焼き込みレベル 0..nlev-1
+    u8 silBase[BG_PAL_COUNT];                      // 各パレットの予約色先頭 index
+    for (u16 g = 0; g < BG_PAL_COUNT; g++)
+    {
+        silBase[g] = (u8)((g == 0) ? (14 - nsil) : (16 - nsil));
+        for (u16 i = 0; i < 16; i++)
+        {
+            u16 c = back_pal[curBg][g][i];
+            u16 lum = ((c >> 1) & 7) * 77 + ((c >> 5) & 7) * 151 + ((c >> 9) & 7) * 28;
+            u16 b = (lum * nlev) / 1793;
+            if (b >= nlev) b = nlev - 1;
+            silLvl[g][i] = (u8)b;
+        }
+    }
+    // 走査集合（旧 ∪ want）と、各要素が want に含まれるか（=マスクを焼くか）を作る。
+    u16 scan[SIL_MAX_ACTIVE * 2];
+    bool inWant[SIL_MAX_ACTIVE * 2];
+    u16 ptr[SIL_MAX_ACTIVE * 2];
+    u16 sN = 0;
+    for (u16 i = 0; i < gActiveN; i++) { scan[sN] = gActiveSil[i]; inWant[sN] = FALSE; ptr[sN] = 0; sN++; }
+    for (u16 j = 0; j < wantN; j++)
+    {
+        bool found = FALSE;
+        for (u16 k = 0; k < sN; k++) if (scan[k] == want[j]) { inWant[k] = TRUE; found = TRUE; break; }
+        if (!found) { scan[sN] = want[j]; inWant[sN] = TRUE; ptr[sN] = 0; sN++; }
+    }
+    // セル番号でストリーミング k-way マージ（各 sil_cells は昇順前提）。
+    for (;;)
+    {
+        u16 cell = 0xFFFF;
+        for (u16 i = 0; i < sN; i++)
+            if (ptr[i] < sil_ncells[scan[i]])
+            {
+                u16 c = sil_cells[scan[i]][ptr[i]].cell;
+                if (c < cell) cell = c;
+            }
+        if (cell == 0xFFFF) break;
+
+        u16 cx = cell & 31, cy = cell >> 5;
+        u16 word = back_map[curBg][cy * BACK_W + cx];
+        u16 li = word & 0x07FF;
+        u16 g = word >> 13;
+        const u8 *src = back_tiles + (u32)(back_tileoffset[curBg] + li) * 32;
+        u32 t32[8];
+        u8 *t = (u8 *)t32;
+        for (u16 i = 0; i < 32; i++)
+            t[i] = src[i];                          // まず元背景タイル
+        for (u16 i = 0; i < sN; i++)
+        {
+            if (ptr[i] >= sil_ncells[scan[i]] || sil_cells[scan[i]][ptr[i]].cell != cell)
+                continue;
+            if (inWant[i])
+            {
+                const u16 *rows = sil_cells[scan[i]][ptr[i]].rows;   // want のマスクを合成
+                for (u16 r = 0; r < 8; r++)
+                {
+                    u16 rb = rows[r];
+                    for (u16 p = 0; p < 8; p++)
+                    {
+                        if (!((rb >> (2 * (7 - p))) & 3))
+                            continue;
+                        u16 bi = r * 4 + (p >> 1);
+                        u8 bgidx = (p & 1) ? (t[bi] & 0x0F) : (t[bi] >> 4);
+                        // 偶数段=予約色そのもの／奇数段=隣接 2 色を市松((p^r)&1)でディザ。
+                        // タイル境界は 8px 整列なので (p^r)&1 で全画面一貫した市松になる。
+                        u8 lvl = silLvl[g][bgidx];
+                        u8 v = (u8)(silBase[g] + (lvl >> 1));
+                        if ((lvl & 1) && ((p ^ r) & 1)) v++;
+                        if (p & 1) t[bi] = (t[bi] & 0xF0) | v;
+                        else       t[bi] = (u8)(v << 4) | (t[bi] & 0x0F);
+                    }
+                }
+            }
+            ptr[i]++;
+        }
+#ifdef BACK_PACKED_TILES
+        VDP_loadTileData(t32, TILE_USER_INDEX + cell, 1, DMA);
+#else
+        VDP_loadTileData(t32, TILE_USER_INDEX + li, 1, DMA);
+#endif
+    }
+    gActiveN = wantN;
+    for (u16 i = 0; i < wantN; i++) gActiveSil[i] = want[i];
+}
+#endif
+
+// シルエット焼き込み。arg の最上位ビット(SIL_ADD_FLAG)が立っていれば現在の集合へ追加重ね合わせ、
+// 立っていなければ差し替え（その 1 枚に置き換え）。BG 直後で未表示なら隠して読み込んでから焼く。
+static void burnSilhouette(u16 arg)
+{
+#if SIL_COUNT == 0
+    (void)arg;
+    return;
+#else
+    bool add   = (arg & SIL_ADD_FLAG) != 0;
+    bool defer = (arg & SIL_DEFER_FLAG) != 0;       // 後続あり＝まだ合成しない（複数指定を 1 パスへ）
+    u16 n = arg & SIL_ID_MASK;
+    if (n >= SIL_COUNT)
+        return;
+    // 保留集合の初期化（グループ先頭の 1 つ目）。ここで BG 直後の隠し読み込みも行う。
+    if (!gWantInit)
+    {
+        if (pendingBg != curBg || !bgLoaded)
+        {
+            loadBackgroundTilesHidden(pendingBg);
+            curBg = pendingBg;
+            bgLoaded = TRUE;
+            gActiveN = 0;
+            gBgPreloaded = TRUE;
+        }
+        if (add)                                    // 追加: 現在の集合を土台にする
+        {
+            gWantN = 0;
+            for (u16 i = 0; i < gActiveN && gWantN < SIL_MAX_ACTIVE; i++) gWantSil[gWantN++] = gActiveSil[i];
+        }
+        else                                        // 差し替え: 空から積む
+        {
+            gWantN = 0;
+        }
+        gWantInit = TRUE;
+    }
+    bool has = FALSE;
+    for (u16 i = 0; i < gWantN; i++) if (gWantSil[i] == n) has = TRUE;
+    if (!has && gWantN < SIL_MAX_ACTIVE) gWantSil[gWantN++] = n;
+    if (!defer)                                     // グループ最後 → まとめて 1 パス適用（ちらつかない）
+    {
+        applySilSet(gWantSil, gWantN);
+        gWantInit = FALSE;
+    }
+#endif
+}
+
+// シルエット 1 枚を集合から外して再合成する（そのセルは元背景へ戻り、残りは合成し直す）。
+static void unburnSilhouette(u16 arg)
+{
+#if SIL_COUNT == 0
+    (void)arg;
+    return;
+#else
+    u16 n = arg & 0x7FFF;
+    u16 want[SIL_MAX_ACTIVE];
+    u16 wantN = 0;
+    for (u16 i = 0; i < gActiveN; i++)
+        if (gActiveSil[i] != n && wantN < SIL_MAX_ACTIVE) want[wantN++] = gActiveSil[i];
+    applySilSet(want, wantN);
+#endif
+}
+
+// フェード速度コード（0=通常 / 1=少しゆっくり / 2=とてもゆっくり / 3=速い）→ フレーム数。
+static u16 fadeFrames(u16 speed)
+{
+    return (speed == 3) ? FAST_FADE_FRAMES
+         : (speed == 2) ? VERY_SLOW_FADE_FRAMES
+         : (speed == 1) ? SLOW_FADE_FRAMES
+         : FADE_FRAMES;
+}
+
+#ifdef PORT_SFX_COUNT
+volatile u16 port_choice_active, port_choice_selected, port_choice_wait_frames;
+static volatile u16 portChoiceTint;
+static HINTERRUPT_CALLBACK portChoiceHInt(void)
+{
+    u16 y = GET_VCOUNTER;
+    u16 color = (y + 1 >= nvlChoiceTop && y + 1 < nvlChoiceBottom)
+        ? RGB24_TO_VDPCOLOR(0xEE88AA) : RGB24_TO_VDPCOLOR(0xFFFFFF);
+    if (color != portChoiceTint) {
+        PAL_setColor(15, color);
+        portChoiceTint = color;
+    }
+}
+
+volatile u16 port_sfx_started, port_sfx_failed, port_sfx_last;
+volatile u16 port_sfx_loop_armed, port_sfx_switch_queued, port_sfx_switch_delay;
+volatile u16 port_sfx_armed_count[PORT_SFX_COUNT];
+static const SoundPCMChannel portSfxChannel[] = {SOUND_PCM_CH2, SOUND_PCM_CH3, SOUND_PCM_CH1};
+static u16 portSfxPlaying[3] = {0xFFFF, 0xFFFF, 0xFFFF};
+static u32 portSfxStartedAt[3];
+static u32 portSfxInitialOffset[3];
+static u16 portSfxMarkerRead[3];
+static const PortSfx *portSfxReload[3];
+static u16 portSfxPending = 0xFFFF;
+static u16 portSfxPendingDelay;
+static u32 portSfxPendingAt;
+
+static u16 portSfxReleasePhase(const PortSfx *effect, u16 slot)
+{
+    const PortSfx *base = &PORT_SFX[effect->release_parent];
+    u32 cycle = base->size - base->loop_offset;
+    u32 phase = portSfxInitialOffset[slot] + (vtimer - portSfxStartedAt[slot]) * 110UL;
+    if (phase >= base->size) phase = base->loop_offset + (phase - base->loop_offset) % cycle;
+    u32 best = 0xFFFFFFFFUL;
+    u16 variant = 0;
+    for (u16 i = 0; i < effect->release_count; i++) {
+        u32 candidate = effect->release_phases[i];
+        if (phase >= base->loop_offset && candidate < base->loop_offset) continue;
+        u32 distance = phase >= candidate ? phase - candidate : candidate - phase;
+        if (phase >= base->loop_offset && distance > cycle / 2) distance = cycle - distance;
+        if (distance < best) {
+            best = distance;
+            variant = i;
+        }
+    }
+    return variant;
+}
+
+static void portPlaySfxNow(u16 id, bool resume)
+{
+    bool layer = (id & 0x8000) != 0;
+    id &= 0x7FFF;
+    const PortSfx *effect = &PORT_SFX[id];
+    u16 slot = layer ? 2 : effect->ambience;
+    SoundPCMChannel channel = portSfxChannel[slot];
+    u32 offset = resume ? effect->loop_offset : 0;
+    u32 length = effect->size - offset;
+    u16 sourceSlot = slot;
+    if (effect->release_count) {
+        for (sourceSlot = 0; sourceSlot < 3; sourceSlot++)
+            if (portSfxPlaying[sourceSlot] == effect->release_parent) break;
+        if (sourceSlot == 3) return;
+        length = effect->release_bytes;
+        offset = length * portSfxReleasePhase(effect, sourceSlot);
+    }
+    if (XGM2_playPCMEx(effect->data + offset, length, channel, 15, effect->half, effect->loop))
+    {
+        if (sourceSlot != slot) {
+            XGM2_stopPCM(portSfxChannel[sourceSlot]);
+            portSfxPlaying[sourceSlot] = 0xFFFF;
+            portSfxReload[sourceSlot] = NULL;
+        }
+        if (slot == 1 || sourceSlot == 1) portSfxPending = 0xFFFF;
+        portSfxReload[slot] = effect->loop_offset && !resume ? effect : NULL;
+        portSfxPlaying[slot] = id;
+        portSfxStartedAt[slot] = vtimer;
+        portSfxInitialOffset[slot] = offset;
+        portSfxMarkerRead[slot] = 0;
+        port_sfx_last = id;
+        port_sfx_started++;
+        if (!effect->transition) NVL_doubleNextCursorWait();
+    }
+    else port_sfx_failed++;
+}
+
+static void portPlaySfx(u16 id)
+{
+    u16 index = id & 0x7FFF;
+    if (index >= PORT_SFX_COUNT) return;
+    const PortSfx *effect = &PORT_SFX[index];
+    u16 delay = effect->switch_delay;
+    if (effect->switch_count && portSfxPlaying[1] != 0xFFFF) {
+        u32 age = (vtimer - portSfxStartedAt[1]) * 16;
+        if (effect->switch_first) age += portSfxInitialOffset[1] * 16 / 110;
+        u32 next = 0xFFFFFFFFUL;
+        for (u16 i = 0; i < effect->switch_count; i++) {
+            u32 point = effect->switch_points[i];
+            u32 wait;
+            if (age <= point) wait = point - age;
+            else {
+                u32 phase = (age - point) % effect->switch_period;
+                wait = phase ? effect->switch_period - phase : 0;
+            }
+            if (wait < next) next = wait;
+        }
+        if (effect->switch_first && age <= effect->switch_points[0])
+            next = effect->switch_first * 16UL - age;
+        delay = (next + 15) >> 4;
+    }
+    if (delay) {
+        portSfxPending = id;
+        portSfxPendingAt = vtimer;
+        portSfxPendingDelay = delay;
+        port_sfx_switch_delay = delay;
+        port_sfx_switch_queued++;
+    } else portPlaySfxNow(id, FALSE);
+}
+
+static void portServiceSfx(void)
+{
+    if (portSfxPending != 0xFFFF &&
+            vtimer - portSfxPendingAt >= portSfxPendingDelay) {
+        u16 id = portSfxPending;
+        portSfxPending = 0xFFFF;
+        portPlaySfxNow(id, FALSE);
+    }
+    if ((!portSfxReload[1] && !portSfxReload[2]) || Z80_isBusTaken()) return;
+
+    // SGDK 2.11 XGM2: once a PCM command is consumed, the current
+    // address/count are private to the mixer. Only the descriptor
+    // reloaded at wrap is changed. Respect the command and PCM-args locks.
+    while (GET_VCOUNTER >= 224 && GET_VCOUNTER < 226) {}
+    SYS_disableInts();
+    bool alreadyTaken = Z80_getAndRequestBus(TRUE);
+    u8 access = *(vu8 *)(Z80_RAM + 0x160);
+    u8 commands = *(vu8 *)Z80_DRV_COMMAND;
+    u8 status = *(vu8 *)Z80_DRV_STATUS;
+    for (u16 slot = 1; slot < 3 && !(access & 3); slot++) {
+        const PortSfx *effect = portSfxReload[slot];
+        if (!effect) continue;
+        u16 channel = portSfxChannel[slot];
+        u8 bit = 1 << channel;
+        if ((commands & bit) || !(status & bit)) continue;
+        u32 address = (u32)(effect->data + effect->loop_offset);
+        u32 blocks = (effect->size - effect->loop_offset) >> (effect->half ? 5 : 6);
+        // The three external PCM entries are at the end of the XGM2 sample ID table.
+        vu8 *descriptor = (vu8 *)(Z80_RAM + 0x1C00 + 0x1F4 + 4 * channel);
+        descriptor[0] = address >> 8;
+        descriptor[1] = address >> 16;
+        descriptor[2] = blocks;
+        descriptor[3] = blocks >> 8;
+        portSfxReload[slot] = NULL;
+        port_sfx_loop_armed++;
+        port_sfx_armed_count[portSfxPlaying[slot]]++;
+    }
+    if (!alreadyTaken) Z80_releaseBus();
+    SYS_enableInts();
+}
+// SFC marker barriers are not user input waits. Keep servicing the display
+// while rejecting both AUTO and manual advance until a marker or finite end.
+volatile u16 port_sfx_wait_active;
+static void portWaitSfx(u16 id)
+{
+    port_sfx_wait_active = 1;
+    NVL_setAdvanceBlocked(TRUE);
+    while (portSfxPending == id) {
+        bgFadeTick(); snowTick(FALSE); doVBlankFrame();
+    }
+    // Allow the asynchronous Z80 command to become visible before querying it.
+    doVBlankFrame();
+    for (u16 slot = 0; slot < 3; slot++) if (portSfxPlaying[slot] == id)
+    {
+        const PortSfx *effect = &PORT_SFX[id];
+        u16 marker = portSfxMarkerRead[slot];
+        if (marker < effect->marker_count) {
+            while (vtimer - portSfxStartedAt[slot] < effect->markers[marker]) {
+                bgFadeTick(); snowTick(FALSE); doVBlankFrame();
+            }
+            // SFC reads and clears the entire pending counter. A slow reader
+            // consumes all markers already produced, not one per button press.
+            do { marker++; } while (marker < effect->marker_count &&
+                vtimer - portSfxStartedAt[slot] >= effect->markers[marker]);
+            portSfxMarkerRead[slot] = marker;
+            continue; // Keep this sound tracked for subsequent marker waits.
+        }
+        u16 mask = 1 << portSfxChannel[slot];
+        while (XGM2_isPlayingPCM(mask) ||
+               vtimer - portSfxStartedAt[slot] < PORT_SFX[id].marker_min_frames) {
+            bgFadeTick(); snowTick(FALSE); doVBlankFrame();
+        }
+        portSfxPlaying[slot] = 0xFFFF;
+    }
+    NVL_setAdvanceBlocked(FALSE);
+    port_sfx_wait_active = 0;
+}
+static void portStopSfx(u16 id)
+{
+    if (portSfxPending == id) {
+        portSfxPending = 0xFFFF;
+        id = portSfxPlaying[1];
+        if (id == 0xFFFF) return;
+    }
+    for (u16 slot = 0; slot < 3; slot++) if (portSfxPlaying[slot] == id)
+    {
+        XGM2_stopPCM(portSfxChannel[slot]);
+        portSfxPlaying[slot] = 0xFFFF;
+        portSfxReload[slot] = NULL;
+        if (slot == 1) portSfxPending = 0xFFFF;
+    }
+}
+#endif
+
+// SFX 効果音（XGM2 raw PCM）。表 NVL_SFX は script.h（gennovel 生成）が持ち、スクリプトで
+// 使用された SFX だけが ROM に入る（res/sfx.res も gennovel が生成）。SFX は 13.3kHz
+// フルレートで収録し、halfRate=FALSE で再生する。
+// ":" 連結された SFX は arg 上位ビットを連続再生フラグに使い、ch2/ch3 が空いてから順番に鳴らす。
+// XGM2_playPCM() の既定優先度6は音楽PCM(7以上)に負けるため、SFXは高優先度でch3/ch2に限定する。
+static bool startSfxNow(u16 id)
+{
+#if NVL_SFX_COUNT == 0
+    (void)id;
+    return FALSE;
+#else
+    if (id >= NVL_SFX_COUNT)
+        return FALSE;
+
+    const NvlSfx *e = &NVL_SFX[id];
+    SoundPCMChannel ch0 = sfxUseCh3 ? SOUND_PCM_CH3 : SOUND_PCM_CH2;
+    SoundPCMChannel ch1 = sfxUseCh3 ? SOUND_PCM_CH2 : SOUND_PCM_CH3;
+    sfxUseCh3 = !sfxUseCh3;
+
+    bool started = XGM2_playPCMEx(e->s, e->len, ch0, 15, e->half, FALSE);
+    if (!started)
+        started = XGM2_playPCMEx(e->s, e->len, ch1, 15, e->half, FALSE);
+    return started;
+#endif
+}
+
+static bool sfxPcmBusy(void)
+{
+    return XGM2_isPlayingPCM(SOUND_PCM_CH2_MSK | SOUND_PCM_CH3_MSK);
+}
+
+static void enqueueSfx(u16 id)
+{
+    if (sfxQueueCount >= SFX_QUEUE_MAX)
+        return;
+    sfxQueue[(sfxQueueHead + sfxQueueCount) & (SFX_QUEUE_MAX - 1)] = id;
+    sfxQueueCount++;
+}
+
+static bool startQueuedSfx(void)
+{
+    if (sfxQueueCount == 0)
+        return FALSE;
+    u16 id = sfxQueue[sfxQueueHead];
+    sfxQueueHead = (sfxQueueHead + 1) & (SFX_QUEUE_MAX - 1);
+    sfxQueueCount--;
+    return startSfxNow(id);
+}
+
+static void updateSfxAdvanceBlock(void)
+{
+    if (!sfxAdvanceBlocked)
+        return;
+    if (sfxPcmBusy())
+        return;
+    while (sfxQueueCount != 0)
+        if (startQueuedSfx())
+            return;
+    sfxAdvanceBlocked = FALSE;
+    NVL_setAdvanceBlocked(FALSE);
+}
+
+static void playSfx(u16 id, bool blockAdvance)
+{
+    bool chained = (id & SFX_CHAIN_FLAG) != 0;
+    id &= ~SFX_CHAIN_FLAG;
+
+    if (id >= NVL_SFX_COUNT)
+        return;
+
+    bool started = FALSE;
+    if (chained && (sfxAdvanceBlocked || sfxPcmBusy() || sfxQueueCount != 0))
+    {
+        enqueueSfx(id);
+    }
+    else
+    {
+        started = startSfxNow(id);
+        if (chained && !started)
+            enqueueSfx(id);
+    }
+    if (started)
+    {
+        sfxAdvanceBlocked = TRUE;
+        if (blockAdvance)
+            NVL_setAdvanceBlocked(TRUE);
+    }
+    else if (chained && sfxQueueCount != 0)
+    {
+        sfxAdvanceBlocked = TRUE;
+        if (blockAdvance)
+            NVL_setAdvanceBlocked(TRUE);
+    }
+}
+
+static void playSfxSync(u16 id)
+{
+    playSfx(id, TRUE);
+    if (sfxAdvanceBlocked || sfxQueueCount != 0)
+    {
+        bgFadeTick();
+        snowTick(FALSE);
+        doVBlankFrame();
+    }
+    while (sfxAdvanceBlocked || sfxPcmBusy() || sfxQueueCount != 0)
+    {
+        updateSfxAdvanceBlock();
+        bgFadeTick();
+        snowTick(FALSE);
+        doVBlankFrame();
+    }
+}
+
+#ifdef NVL_PORT_SAVE
+volatile u16 port_flash_active, port_flash_count;
+static void portApplyLuma(void)
+{
+    static u16 palette[64];
+    PAL_getColors(0, palette, 64);
+    for (u16 i = 0; i < 64; i++) palette[i] = portGray(palette[i]);
+    PAL_setColors(0, palette, 64, DMA_QUEUE);
+    doVBlankFrame();
+    gPortLuma = TRUE;
+}
+/* Source $03:A667: progressively repeat each row 1, 2, 3... times.
+ * Double-buffer the offsets so H-int never sees a partially built frame.
+ * Source row 224 is the black, unused bottom tilemap row (no extra tiles).
+ */
+volatile u16 port_stretch_active, port_stretch_frames;
+static s16 portStretchOffsets[2][224];
+static const s16 *volatile portStretchRows;
+static HINTERRUPT_CALLBACK portStretchHInt(void)
+{
+    u16 y = GET_VCOUNTER + 1;
+    if (y < 224) {
+        *(volatile u32 *)VDP_CTRL_PORT = VDP_WRITE_VSRAM_ADDR(2);
+        *(volatile u16 *)VDP_DATA_PORT = portStretchRows[y];
+    }
+}
+static void portStretchTable(s16 *rows, s16 boundary)
+{
+    u16 y = 0, run = 1;
+    s16 offset = 0;
+    if (boundary < 0) {
+        run = -boundary;
+        // The first ADC wraps $FFFF+1 and carries into the second ADC.
+        u16 blank = run == 1 ? 0 : run * (run + 1) / 2;
+        if (blank > 224) blank = 224;
+        while (y < blank) { rows[y] = 224 - y; y++; }
+        offset = -blank;
+    } else {
+        while (y < boundary) rows[y++] = 0;
+    }
+    while (y < 224) {
+        for (u16 n = 0; n < run && y < 224; n++) rows[y++] = offset--;
+        offset++; run++;
+    }
+}
+static void portStretch(void)
+{
+    static const u16 blackScreen[64] = {[15]=RGB24_TO_VDPCOLOR(0xFFFFFF)};
+    if (gFadeActive) bgFadeRun();
+    /* The original clears these off-screen rows before enabling HDMA. */
+    VDP_fillTileMapRect(BG_B, 0, 0, 28, 32, 4);
+    port_stretch_active = 1; port_stretch_frames = 0;
+    /* Measured source setup / HDMA presentation latency. */
+    for (u16 frame = 0; frame < 5; frame++) doVBlankFrame();
+    u16 buffer = 0;
+    for (s16 boundary = 223; boundary >= -63; boundary -= 2) {
+        portStretchTable(portStretchOffsets[buffer], boundary);
+        doVBlankFrame();
+        portStretchRows = portStretchOffsets[buffer];
+        VDP_setVerticalScroll(BG_B, portStretchRows[0]);
+        SYS_setHIntCallback(portStretchHInt);
+        VDP_setHIntCounter(0);
+        VDP_setHInterrupt(TRUE);
+        port_stretch_frames++;
+        buffer ^= 1;
+    }
+    doVBlankFrame();
+    VDP_setHInterrupt(FALSE);
+    SYS_setHIntCallback(NULL);
+    PAL_setColors(0, blackScreen, 64, CPU);
+    VDP_setVerticalScroll(BG_B, 0);
+    gScreenBlack = TRUE;
+    doVBlankFrame();
+    port_stretch_active = 0;
+}
+static void portFlash(void)
+{
+    static u16 original[64], palette[64];
+    if (gFadeActive) bgFadeRun();
+    PAL_getColors(0, original, 64);
+    port_flash_active = 1; port_flash_count++;
+    for (u16 step = 0; step <= 16; step++)
+    {
+        for (u16 i = 0; i < 64; i++)
+        {
+            u16 color = 0;
+            for (u16 shift = 1; shift <= 9; shift += 4)
+            {
+                u16 c = (original[i] >> shift) & 7;
+                color |= (7 - ((7 - c) * step / 16)) << shift;
+            }
+            palette[i] = color;
+        }
+        PAL_setColors(0, palette, 64, DMA_QUEUE);
+        doVBlankFrame();
+    }
+    port_flash_active = 0;
+}
+#endif
+
+// 背景/BGM 系の命令を 1 つ実行する。インタプリタ本体と、本文「表示しきり」時の ONTYPED 発火の
+// 両方から呼ぶ（TEXT/WAIT/LABEL/RESTART/ONTYPED は pc/表示状態に関わるので本体側で処理）。
+// arg 最上位ビット(0x8000)＝非同期（フェードを開始だけして戻る。tick は呼び側のループが進める）。
+static void execAsyncOp(u16 op, u16 arg)
+{
+    switch (op)
+    {
+        case NVL_OP_BG:
+            // 直前に FADEOUT（非同期含む）が進行中なら、暗転しきってから背景を切り替える。
+            // 例: 本文:FADEOUT SLOW の直後に BG が来る場面（DINING 前）で、フェード途中の
+            // preburn/FADEIN により切り替えが見えてしまうのを防ぐ。
+            if (gFadeActive) bgFadeRun();
+            gSourceBgIssuedAt = vtimer;
+#ifdef NVL_PORT_SAVE
+            gPortLuma = FALSE;
+            bgLoaded = FALSE;  // Source BG command redraws even when the ID is unchanged.
+#endif
+            pendingBg = arg; break;
+        case NVL_OP_FADEIN:
+            if (gBgPreloaded && pendingBg == curBg)
+            {
+                // BG 後の SILHOUETTE で隠して読み込み＋焼き込み済み。パレットだけ溶明する
+                gFadeBg = curBg; gFadeStep = 0; gFadeFrames = fadeFrames(arg & 0x7FFF);
+                gFadeDir = 1; gFadeActive = TRUE;
+            }
+            else
+            {
+                bgFadeStartIn(pendingBg, fadeFrames(arg & 0x7FFF));
+                curBg = pendingBg; bgLoaded = TRUE; gActiveN = 0;   // 背景再表示で焼き込みは消える
+            }
+            gBgPreloaded = FALSE;
+            configureSourceFade(arg);
+            if (!(arg & 0x8000)) bgFadeRun();
+            drawDebugOverlay(); break;
+        case NVL_OP_CUT:
+            if (gBgPreloaded && pendingBg == curBg)
+                { setBackgroundPaletteInstant(curBg); gFadeActive = FALSE; }   // 焼き込み済みを即表示
+            else if (!(bgLoaded && pendingBg == curBg))
+                { setBackgroundInstant(pendingBg); curBg = pendingBg; bgLoaded = TRUE; gActiveN = 0; }
+            gBgPreloaded = FALSE;
+            gScreenBlack = FALSE;
+            drawDebugOverlay(); break;
+        case NVL_OP_FADEOUT:
+            if (gFadeActive) bgFadeRun();
+            bgFadeStartOut(curBg, fadeFrames(arg & 0x7FFF));
+            configureSourceFade(arg);
+            if (!(arg & 0x8000)) bgFadeRun();
+            break;
+#ifdef NVL_PORT_SAVE
+        case NVL_OP_PORT_CURY: NVL_setNextTextY(arg); break;
+        case NVL_OP_PORT_FLASH: portFlash(); break;
+        case NVL_OP_PORT_STRETCH: portStretch(); break;
+        case NVL_OP_PORT_LUMA: portApplyLuma(); break;
+        case NVL_OP_PORT_BLANK:
+        {
+            static const u16 blackScreen[64] = {[15] = RGB24_TO_VDPCOLOR(0xFFFFFF)};
+            if (gFadeActive) bgFadeRun();
+            PAL_setColors(0, blackScreen, 64, DMA_QUEUE);
+            doVBlankFrame();
+            gScreenBlack = TRUE;
+            break;
+        }
+#endif
+        case NVL_OP_CLEAR:        TFB_clear(); break;
+        case NVL_OP_BGM:          playBgm(arg); drawDebugOverlay(); break;
+#ifdef PORT_BGM_CASES
+        case NVL_OP_PORT_BGM_LEVEL: port_bgm_fade_active = 0; portBgmSetLevel(arg); break;
+        case NVL_OP_PORT_BGM_TARGET: portBgmTarget = arg; break;
+        case NVL_OP_PORT_BGM_RAMP: portBgmRamp(arg, portBgmTarget, FALSE); break;
+        case NVL_OP_BGMFADEIN_FRAMES: portBgmFade(arg, TRUE); break;
+        case NVL_OP_BGMFADEOUT_FRAMES: portBgmFade(arg, FALSE); curBgmId = 0xFFFF; break;
+#endif
+        case NVL_OP_BGMSTOP:
+#ifdef PORT_BGM_CASES
+            port_bgm_fade_active = 0;
+#endif
+            XGM2_stop(); curBgmId = 0xFFFF; drawDebugOverlay(); break;
+        case NVL_OP_BGMFADE:      XGM2_fadeOutAndStop(fadeFrames(arg)); curBgmId = 0xFFFF; break;
+        case NVL_OP_SILHOUETTE:   burnSilhouette(arg); break;
+        case NVL_OP_UNSILHOUETTE: unburnSilhouette(arg); break;
+        case NVL_OP_SNOWSTART:    snowStart(arg ? arg : 1); break;
+        case NVL_OP_SNOWSTOP:     snowStop(); break;
+#ifdef PORT_SFX_COUNT
+        case NVL_OP_PORT_SFX_PLAY: portPlaySfx(arg); break;
+        case NVL_OP_PORT_SFX_STOP: portStopSfx(arg); break;
+        case NVL_OP_PORT_SFX_WAIT: portWaitSfx(arg); break;
+#endif
+        case NVL_OP_SFX:          playSfx(arg, FALSE); break;
+        case NVL_OP_SFX_SYNC:     playSfxSync(arg); break;
+        default: break;
+    }
+}
+
+// 本文中の [BGMFADE] / [FADEOUT]（行末用）。novel.c の reveal から到達時に呼ばれる。
+// FADEOUT は非同期（0x8000）で開始し、ページ表示ループの bgFadeTick が進める。
+static void novelBgmFadeHook(u8 speed) { XGM2_fadeOutAndStop(fadeFrames(speed)); curBgmId = 0xFFFF; }
+static void novelFadeOutHook(u8 speed) { execAsyncOp(NVL_OP_FADEOUT, (u16)speed | 0x8000); }
+
+static bool nextTextIsContinuation(u16 pc)
+{
+    while (pc + 1 < (u16)NVL_PROG_LEN)
+    {
+        u16 op = NVL_PROG[pc];
+        if (op == NVL_OP_TEXTCONT)
+            return TRUE;
+        if (op == NVL_OP_TEXT || op == NVL_OP_RESTART || op == NVL_OP_GOTO || op == NVL_OP_LABEL)
+            return FALSE;
+        if (op == NVL_OP_ONTYPED)
+        {
+            pc += 2 + 2 * NVL_PROG[pc + 1];
+            continue;
+        }
+        pc += 2;
+    }
+    return FALSE;
+}
+
+#ifdef PORT_PLAY_TITLE
+// Source title $00:91B2 (docs/sfc-title-sequence.md in the conversion project).
+// Frames count from the first visible brightness step. The source changes
+// only palettes: two sprays, then 31 blend steps three frames apart.
+enum {
+    TITLE_BRIGHTNESS = 15, TITLE_BRIGHTNESS_FRAMES = 4, TITLE_LOGO_MAP = 0xA000,
+    TITLE_LEAD_IN = 28,           // black frames before the fade-in
+    TITLE_MUSIC_AT = 6,           // first source note after the first brightness step
+    TITLE_SPRAY_1 = 120, TITLE_SPRAY_2 = 122,
+    TITLE_BLEND_AT = 142, TITLE_BLEND_FRAMES = 3,
+    TITLE_HOLD = 1023,            // last blend step to the first darker frame
+    TITLE_MUSIC_FADE = 49,        // full-scale source volume ramp
+    TITLE_MUSIC_AFTER_TIMEOUT = 0, TITLE_MUSIC_AFTER_PRESS = 22,   // after the black frame
+    TITLE_NEXT_SCREEN = 46,       // source menu at black + 51, minus about 5 frames of menu setup
+};
+enum { TITLE_OPENING = 1, TITLE_SNOW, TITLE_SPLASH_1, TITLE_SPLASH_2,
+       TITLE_BLEND, TITLE_HOLD_PHASE, TITLE_LEAVING };
+volatile u16 port_title_phase;
+static u16 gTitlePrevJoy;
+static bool gTitleMusic;
+static bool gTitleStartsStory;
+
+static u16 titleScaleChannel(u16 value, u16 step, u16 steps)
+{
+    if (!value || !step) return 0;
+    // Preserve the first visible and full-bright frames on the 3-bit DAC.
+    return 1 + (value - 1) * (step - 1) / (steps - 1);
+}
+
+static u16 titleScaleColor(u16 color, u16 brightness)
+{
+    return (titleScaleChannel((color >> 1) & 7, brightness, TITLE_BRIGHTNESS) << 1)
+         | (titleScaleChannel((color >> 5) & 7, brightness, TITLE_BRIGHTNESS) << 5)
+         | (titleScaleChannel((color >> 9) & 7, brightness, TITLE_BRIGHTNESS) << 9);
+}
+
+static void titleSetColors(u16 snow, u16 logo, u16 brightness)
+{
+    u16 colors[32];
+    for (u16 k = 0; k < 16; k++)
+    {
+        colors[k] = titleScaleColor(title_snow_steps[snow][k], brightness);
+        colors[16 + k] = titleScaleColor(title_logo_steps[logo][k], brightness);
+    }
+    PAL_setColors(PAL1 * 16, colors, 32, DMA_QUEUE_COPY);
+}
+
+static bool titleStep(void)              // 1 フレーム進め、A/B/C/START の立ち上がりで TRUE（上下左右は無反応）
+{
+    doVBlankFrame();
+    u16 joy = JOY_readJoypad(JOY_1);
+    bool pressed = ((joy & ~gTitlePrevJoy) & (BUTTON_A | BUTTON_B | BUTTON_C | BUTTON_START)) != 0;
+    gTitlePrevJoy = joy;
+    return pressed;
+}
+static bool titleWait(u16 n)             // n フレーム待つ。押されたら TRUE
+{
+    for (u16 i = 0; i < n; i++) if (titleStep()) return TRUE;
+    return FALSE;
+}
+
+static void titleStartMusic(void)
+{
+#ifdef PORT_TITLE_BGM
+    XGM2_playTrack(0);
+    curBgmId = PORT_TITLE_BGM;
+    gTitleMusic = TRUE;
+#endif
+}
+
+static void titleSequence(void)
+{
+    _Static_assert(TILE_USER_INDEX + TITLE_NUMTILES + FG_NUMTILES <= TITLE_LOGO_MAP / 32,
+                   "Title tiles overlap the foreground name table");
+    const u16 textMap = VDP_getBGAAddress();
+    u16 brightness = 0, snow = 0, logo = 0, frame;
+    bool pressed = TRUE;
+
+    // Preload both maps on black. Switching the foreground address during
+    // the second spray enables the lettering without a live tile-map upload.
+    VDP_setEnable(FALSE);
+    VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);
+    VDP_fillTileMapRect(BG_A, 0, 0, 0, 32, 32);
+    VDP_loadTileData(title_tiles, TILE_USER_INDEX, TITLE_NUMTILES, DMA);
+    VDP_setTileMapDataRectEx(BG_B, title_map, TILE_USER_INDEX, 0, 0, TITLE_W, TITLE_H, TITLE_W, CPU);
+    const u16 fgBase = TILE_USER_INDEX + TITLE_NUMTILES;
+    VDP_loadTileData(fg_title_tiles, fgBase, FG_NUMTILES, DMA);
+    VDP_setTileMapDataEx(TITLE_LOGO_MAP, fg_title_map, fgBase, 0, TITLE_W * TITLE_H, 2);
+    VDP_setEnable(TRUE);
+    gTitlePrevJoy = JOY_readJoypad(JOY_1);
+    gTitleMusic = FALSE;
+
+#ifdef PORT_TITLE_BGM
+#ifdef PORT_BGM_CASES
+    port_bgm_fade_active = 0;
+    portBgmLevel = 128;
+#endif
+    XGM2_setFMVolume(100);
+    XGM2_setPSGVolume(100);
+    XGM2_load(bgmTrackById(PORT_TITLE_BGM));
+#endif
+    port_title_phase = TITLE_OPENING;
+    if (titleWait(TITLE_LEAD_IN)) goto leave;
+
+    // Each change is queued before the frame on which it becomes visible.
+    port_title_phase = TITLE_SNOW;
+    for (frame = 0; frame <= TITLE_BLEND_AT + (TITLE_BLEND_STEPS - 1) * TITLE_BLEND_FRAMES; frame++)
+    {
+        bool changed = FALSE, showLogo = FALSE;
+        if (frame < (TITLE_BRIGHTNESS - 1) * TITLE_BRIGHTNESS_FRAMES + 1 && frame % TITLE_BRIGHTNESS_FRAMES == 0)
+        {
+            brightness = frame / TITLE_BRIGHTNESS_FRAMES + 1;
+            changed = TRUE;
+        }
+        if (frame == TITLE_MUSIC_AT) titleStartMusic();
+        if (frame == TITLE_SPRAY_1)
+        {
+            port_title_phase = TITLE_SPLASH_1;
+            snow = 1;
+            changed = TRUE;
+        }
+        if (frame == TITLE_SPRAY_2)
+        {
+            port_title_phase = TITLE_SPLASH_2;
+            snow = 2;
+            changed = showLogo = TRUE;
+        }
+        if (frame >= TITLE_BLEND_AT && (frame - TITLE_BLEND_AT) % TITLE_BLEND_FRAMES == 0)
+        {
+            port_title_phase = TITLE_BLEND;
+            logo = (frame - TITLE_BLEND_AT) / TITLE_BLEND_FRAMES + 1;
+            snow = 2 + logo;
+            changed = TRUE;
+        }
+        if (changed) titleSetColors(snow, logo, brightness);
+        pressed = titleStep();
+        // The queued palettes have just reached CRAM. Only change the VDP
+        // register here: the SGDK setter would reload its font on this frame.
+        if (showLogo) *(volatile u16 *)VDP_CTRL_PORT = 0x8200 | (TITLE_LOGO_MAP >> 10);
+        if (pressed) goto leave;
+    }
+
+    port_title_phase = TITLE_HOLD_PHASE;
+    // The source title leaves by itself after this hold; without a demo, the
+    // next screen is the start menu, or the story in AUTO mode.
+    pressed = titleWait(TITLE_HOLD - 1);
+
+leave:
+    port_title_phase = TITLE_LEAVING;
+    gTitleStartsStory = NVL_isAuto();
+    while (brightness)
+    {
+        titleSetColors(snow, logo, --brightness);
+        doVBlankFrame();                 // visible from this frame
+        if (brightness) for (u16 i = 1; i < TITLE_BRIGHTNESS_FRAMES; i++) doVBlankFrame();
+    }
+    if (!gTitleMusic) XGM2_stop();
+    // The next screen appears while the music is still fading.
+    for (u16 i = 0; i < TITLE_NEXT_SCREEN; i++)
+    {
+        if (gTitleMusic && i == (pressed ? TITLE_MUSIC_AFTER_PRESS : TITLE_MUSIC_AFTER_TIMEOUT))
+        {
+#ifdef PORT_BGM_CASES
+            portBgmFade(TITLE_MUSIC_FADE, FALSE);
+#else
+            XGM2_fadeOutAndStop(TITLE_MUSIC_FADE);
+#endif
+            curBgmId = 0xFFFF;
+        }
+        doVBlankFrame();
+    }
+    // The story's first song must not interrupt the title fade.
+#ifdef PORT_BGM_CASES
+    while (gTitleStartsStory && port_bgm_fade_active) doVBlankFrame();
+#else
+    while (gTitleStartsStory && XGM2_isProcessingFade()) doVBlankFrame();
+#endif
+    VDP_setEnable(FALSE);
+    VDP_setBGAAddress(textMap);
+    VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);
+    TFB_init(BG_A, PAL_TEXT, TILE_USER_INDEX + BACK_MAXTILES);
+    VDP_setEnable(TRUE);
+    port_title_phase = 0;
+}
+
+#endif // PORT_PLAY_TITLE
+
+static u16 findBgIndex(const char *name)
+{
+    for (u16 i = 0; i < BACK_IMAGES; i++)
+    {
+        const char *a = back_name[i], *b = name;
+        while (*a && *a == *b) { a++; b++; }
+        if (*a == 0 && *b == 0) return i;
+    }
+    return 0;
+}
+
+// ===== 導入画面（タイトルの後・本編の前）=====
+//   bg_pension FADEIN → 完了後 1b → BGM02 → テキスト＋点滅▶ → ボタンで FADEOUT SLOW →
+//   フェードアウト後 BGMFADE → 本編。テキストは BG_A/PAL0（縁取り＋白/水色/ピンク）。名前変更は不可。
+#ifndef NVL_SKIP_INTRO
+static void introSequence(void)
+{
+    const u16 ITB = TILE_USER_INDEX + BACK_MAXTILES;   // intro タイル領域（= textfb 領域）
+    u16 bp = findBgIndex("bg_pension");
+
+    // bg_pension を FADEIN（PAL1-3 を使用。PAL0 は未使用なのでテキスト用に空く）。
+    bgFadeStartIn(bp, FADE_FRAMES);
+    curBg = bp; bgLoaded = TRUE; gActiveN = 0;
+    bgFadeRun();
+    gScreenBlack = FALSE;
+
+    // FADEIN 完了後 1b(30f) 待って BGM02 開始。
+    for (u16 i = 0; i < 30; i++) doVBlankFrame();
+    XGM2_setFMVolume(100); XGM2_setPSGVolume(100);
+    XGM2_play(bgm02); curBgmId = 2;
+
+    // テキストレイヤーを BG_A に表示（PAL0: 1=水色, 2=ピンク。0/14/15 は textfb と同じ）。
+    VDP_loadTileData(intro_tiles, ITB, INTRO_NUMTILES, DMA);
+    PAL_setColor(PAL0 * 16 + 1, intro_pal[1]);
+    PAL_setColor(PAL0 * 16 + 2, intro_pal[2]);
+    setTextReservedColors();
+    VDP_setTileMapDataRectEx(BG_A, intro_map, ITB, 0, 0, INTRO_W, INTRO_H, INTRO_W, CPU);
+
+    // 点滅▶ はスプライトで表示（BG_A には描かない）。タイルは intro 領域の直後へ。
+    const u16 CURT = ITB + INTRO_NUMTILES;
+    VDP_loadTileData(intro_cursor_tile, CURT, 4, DMA);
+    const u16 curAttr = TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, CURT);
+    VDP_setSpriteFull(0, INTRO_CUR_PX, INTRO_CUR_PY, SPRITE_SIZE(2, 2), curAttr, 0);
+    VDP_updateSprites(1, DMA_QUEUE);
+
+    // 入力待ち（上下左右は無反応。A/B/C/START で進む。名前変更は不可）。▶ は 30f 周期で点滅。
+    // AUTO（DEMO）時は 12 秒(720f)で自動的に本編へ。
+    u16 prevJoy = JOY_readJoypad(JOY_1);
+    u16 blink = 0, elapsed = 0; bool curOn = TRUE;
+    while (TRUE)
+    {
+        doVBlankFrame();
+        u16 joy = JOY_readJoypad(JOY_1);
+        u16 pressed = joy & ~prevJoy; prevJoy = joy;
+        if (pressed & (BUTTON_A | BUTTON_B | BUTTON_C | BUTTON_START)) break;
+        if (NVL_isAuto() && ++elapsed >= 720) break;
+        if (++blink >= NVL_CURSOR_BLINK)
+        {
+            blink = 0; curOn = !curOn;
+            if (curOn) VDP_setSpriteFull(0, INTRO_CUR_PX, INTRO_CUR_PY, SPRITE_SIZE(2, 2), curAttr, 0);
+            else       VDP_setSpriteFull(0, 0, 240, SPRITE_SIZE(2, 2), 0, 0);
+            VDP_updateSprites(1, DMA_QUEUE);
+        }
+    }
+    VDP_setSpriteFull(0, 0, 240, SPRITE_SIZE(2, 2), 0, 0);   // ▶ を消す
+    VDP_updateSprites(1, DMA_QUEUE);
+
+    // ボタンで FADEOUT SLOW（bg=PAL1-3 ＋ テキスト=PAL0 を黒へ）。
+    for (u16 s = 0; s <= SLOW_FADE_FRAMES; s++)
+    {
+        for (u16 g = 1; g < BG_PAL_COUNT; g++)
+            for (u16 k = 0; k < 16; k++)
+                PAL_setColor(g * 16 + k, fadeColorToBlack(back_pal[bp][g][k], s, SLOW_FADE_FRAMES));
+        PAL_setColor(PAL0 * 16 + 1,  fadeColorToBlack(intro_pal[1],  s, SLOW_FADE_FRAMES));
+        PAL_setColor(PAL0 * 16 + 2,  fadeColorToBlack(intro_pal[2],  s, SLOW_FADE_FRAMES));
+        PAL_setColor(PAL0 * 16 + 15, fadeColorToBlack(intro_pal[15], s, SLOW_FADE_FRAMES));
+        doVBlankFrame();
+    }
+    gScreenBlack = TRUE; gFadeActive = FALSE;
+
+    // フェードアウト終了後に BGMFADE。
+    XGM2_fadeOutAndStop(fadeFrames(1)); curBgmId = 0xFFFF;
+    // BGMFADE が完了する（曲が停止する）まで待つ。フェード処理中に本編の XGM2_play を
+    // 呼ぶと無視されて本編最初の BGM が鳴らないため。
+    while (XGM2_isProcessingFade()) { snowTick(FALSE); doVBlankFrame(); }
+
+    // textfb を復元（BG_A/BG_B クリア＋ネームテーブル再設定）。
+    VDP_fillTileMapRect(BG_A, 0, 0, 0, 32, 32);
+    VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);
+    TFB_init(BG_A, PAL_TEXT, ITB);
+    // フェードアウト終了後 1b 待ってから本編開始。
+    for (u16 i = 0; i < 30; i++) doVBlankFrame();
+}
+
+#endif // NVL_SKIP_INTRO
+
+#ifdef NVL_PORT_SAVE
+/* Observable test markers; these addresses are never persisted in SRAM. */
+volatile u16 port_boot_state;
+volatile u16 port_finished;
+volatile u32 port_font_bytes;
+extern const u32 port_compiled_font_bytes;
+volatile u16 port_resume_page;
+volatile u16 port_display_page;
+volatile u16 port_save_status;
+volatile ResumeKey port_debug_resume_key;
+__attribute__((noinline)) void port_frame_checkpoint(void) { __asm__ volatile ("nop"); }
+__attribute__((noinline)) void port_save_checkpoint(void) { __asm__ volatile ("nop"); }
+__attribute__((noinline)) void port_menu_checkpoint(void) { __asm__ volatile ("nop"); }
+static u32 port_flags;
+static bool port_force_new;
+
+static s16 portFindResume(const ResumeKey *key)
+{
+    for (u16 i = 0; i < NVL_PAGE_COUNT; i++) {
+        const ResumeKey *candidate = &PORT_RESUMES[i].key;
+        if (candidate->context == key->context && candidate->bank == key->bank &&
+            candidate->address == key->address && candidate->bit_buffer == key->bit_buffer) return i;
+    }
+    return -1;
+}
+
+static void portRestoreScene(u16 page)
+{
+    const PortResume *resume = &PORT_RESUMES[page];
+    snowStop();
+    XGM2_stop();
+    gFadeActive = FALSE;
+    gActiveN = 0;
+    gWantN = 0;
+    gWantInit = FALSE;
+    gBgPreloaded = FALSE;
+    pendingBg = curBg = resume->bg;
+    setBackgroundInstant(resume->bg);
+    bgLoaded = TRUE;
+    gScreenBlack = FALSE;
+    for (u16 i = 0; i < resume->sil_count; i++)
+        burnSilhouette(resume->sil[i] | (i ? SIL_ADD_FLAG : 0));
+    if (resume->palette_mode) portApplyLuma(); else gPortLuma = FALSE;
+    if (resume->text_y != 0xFFFF) NVL_setNextTextY(resume->text_y);
+    if (resume->snow) snowStart(resume->snow);
+    curBgmId = 0xFFFF;
+#ifdef PORT_BGM_CASES
+    port_bgm_fade_active = 0;
+#endif
+    if (resume->bgm != 0xFFFF) {
+        playBgm(resume->bgm);
+#ifdef PORT_BGM_CASES
+        portBgmSetLevel(resume->bgm_level);
+#endif
+    }
+#ifdef PORT_SFX_COUNT
+    portSfxPending = 0xFFFF;
+    for (u16 slot = 0; slot < 3; slot++) {
+        portSfxPlaying[slot] = 0xFFFF;
+        portSfxReload[slot] = NULL;
+    }
+    if (resume->ambience < PORT_SFX_COUNT) portPlaySfxNow(resume->ambience, TRUE);
+    if (resume->ambience_layer < PORT_SFX_COUNT) portPlaySfxNow(resume->ambience_layer | 0x8000, TRUE);
+#endif
+    TFB_clear();
+}
+
+static u16 portBoot(void)
+{
+    SaveRecord record;
+    enum SaveStatus status = savegame_load(&record);
+    s16 page = status == SAVE_VALID ? portFindResume(&record.key) : -1;
+    if (status == SAVE_VALID && page < 0) status = SAVE_INCOMPATIBLE;
+    port_save_status = status;
+    bool resume = FALSE;
+#ifdef PORT_PLAY_TITLE
+    // AUTO continues from the title into the story without the start menu.
+    // A damaged or incompatible save still needs an explicit choice.
+    if (gTitleStartsStory && (status == SAVE_VALID || status == SAVE_EMPTY)) {
+        resume = status == SAVE_VALID;
+    } else
+#endif
+    {
+    setBackgroundInstant(0);
+    NVL_showPage(status == SAVE_VALID ? PORT_MENU : status == SAVE_EMPTY ? PORT_NEW_MENU : PORT_BAD_MENU);
+    port_boot_state = 1;
+    u16 previous = JOY_readJoypad(JOY_1);
+    while (TRUE) {
+        port_menu_checkpoint();
+        if (!NVL_isFullyTyped() && !NVL_isPageDone()) NVL_fastForward();
+        NVL_update();
+        doVBlankFrame();
+        u16 joy = JOY_readJoypad(JOY_1);
+        u16 pressed = joy & ~previous;
+        previous = joy;
+        if (pressed & BUTTON_B) break;
+        if ((pressed & BUTTON_A) && (status == SAVE_VALID || status == SAVE_EMPTY)) {
+            resume = status == SAVE_VALID;
+            break;
+        }
+    }
+    while (JOY_readJoypad(JOY_1) & (BUTTON_A | BUTTON_B)) doVBlankFrame();
+    TFB_clear();
+    }
+    port_force_new = !resume;
+    port_flags = resume ? record.flags : 0;
+    port_boot_state = 2;
+    if (resume) { portRestoreScene(page); return PORT_RESUMES[page].pc; }
+    /* The startup menu used background tiles without changing runtime scene state. */
+    bgLoaded = FALSE;
+    return 0;
+}
+
+static void portSavePage(u16 page)
+{
+    const ResumeKey *key = &PORT_RESUMES[page].key;
+    port_resume_page = page;
+    port_debug_resume_key = *key;
+    port_save_status = savegame_write(key, port_flags, port_force_new);
+    if (port_save_status == SAVE_VALID) port_force_new = FALSE;
+    port_save_checkpoint();
+}
+
+static void portChoiceRevealFrame(bool typing)
+{
+    updateSfxAdvanceBlock();
+    bgFadeTick();
+    snowTick(typing);
+    doVBlankFrame();
+    port_frame_checkpoint();
+}
+#endif
+
+int main(bool hardReset)
+{
+    (void)hardReset;
+#ifdef PORT_SOURCE_GLYPHS
+    port_font_bytes = port_compiled_font_bytes;
+#endif
+
+    VDP_setEnable(FALSE);
+    resetRuntimeState();
+
+    JOY_init();
+    // A の「段落一気表示」は 1 フレームで段落全グリフを per-glyph に DMA_QUEUE するため、
+    // 既定 80 エントリでは溢れてタイル転送が捨てられ、本文がブランクになることがあった
+    // （SGDK は満杯時に転送を無視する）。長い段落でも取りこぼさないようキューを広げる。
+    DMA_setMaxQueueSize(640);
+    VDP_setScreenWidth256();        // H32: 256x224 = 32x28 タイル
+    VDP_setPlaneSize(32, 32, TRUE); // 32x32 plane。0xD000..0xDFFF を追加 textfb 行に使う
+#ifdef PORT_SOURCE_GLYPHS
+    VDP_setWindowOff();            // C800..CFFF holds snow patterns in the source renderer.
+#endif
+#ifdef TFB_SPRITE
+    VDP_setScrollingMode(HSCROLL_TILE, VSCROLL_PLANE);   // 雪(BG_A)を per-tile-row 蛇行/うねりさせるため
+    snowBuildHScroll();
+    VDP_setHorizontalScrollTile(BG_A, 0, gZeroHScroll, SNOW_HS_ROWS, CPU);   // 雪 OFF 時は歪ませない
+    VDP_setHorizontalScrollTile(BG_B, 0, gZeroHScroll, SNOW_HS_ROWS, CPU);   // 背景は常に 0
+#else
+    VDP_setScrollingMode(HSCROLL_PLANE, VSCROLL_PLANE);
+    VDP_setHorizontalScroll(BG_A, 0);
+    VDP_setHorizontalScroll(BG_B, 0);
+#endif
+    VDP_setVerticalScroll(BG_A, 0);
+    VDP_setVerticalScroll(BG_B, 0);
+
+    // 画面外周（背景の外）の色 = 黒
+    PAL_setColors(0,  palette_black, 16, CPU);
+    PAL_setColors(16, palette_black, 16, CPU);
+    PAL_setColors(32, palette_black, 16, CPU);
+    PAL_setColors(48, palette_black, 16, CPU);
+    VDP_setBackgroundColor(0);
+
+    VDP_clearPlane(BG_A, TRUE);
+    VDP_clearPlane(BG_B, TRUE);
+    VDP_resetSprites();
+    setTextReservedColors();
+
+    // 背景は最大タイル数ぶん（BACK_MAXTILES）を TILE_USER_INDEX 直後に予約し、シーンごとに
+    // 載せ替える。その後ろを textfb 通常領域（TFB_MAIN_TILES ぶん）に割り当てる。
+    // 追加 textfb 行は 32x32 plane 配置の空き 0xD000..0xDFFF（tile 1664..1791）へ固定配置。
+    u16 base = TILE_USER_INDEX + BACK_MAXTILES;
+
+    NVL_init(BG_A, PAL_TEXT, base);
+    NVL_setFastForwardYield(novelFastForwardYield);
+    NVL_setBgmFadeHook(novelBgmFadeHook);
+    NVL_setFadeOutHook(novelFadeOutHook);
+#ifdef DEMO
+    NVL_setAuto(TRUE);       // 録画用 DEMO ビルドは起動時から AUTO 送り ON
+#endif
+#ifdef DEBUG_OVERLAY
+    debugMode = DBG_INFO;   // ビルド時に初期デバッグ表示 ON（既定 OFF）
+#endif
+
+#ifndef TFB_SPRITE
+    hideSnowSprites();       // TFB_SPRITE 時は text がスプライト 0..47 を使うので潰さない（雪未併用）
+#endif
+    SYS_doVBlankProcess();
+    VDP_setEnable(TRUE);
+
+    // XGM2 ドライバを準備（無限ループ）。
+    XGM2_loadDriver(TRUE);
+    XGM2_setLoopNumber(-1);
+#ifdef PORT_BGM_CASES
+    SYS_setVIntCallback(portBgmFadeTick);
+#endif
+
+#ifdef PORT_PLAY_TITLE
+    titleSequence();         // 原典タイトル（雪→血飛沫→文字のパレット演出とタイトル曲）
+#endif
+#if !NVL_SKIP_INTRO
+    introSequence();         // 導入画面（bg_pension・BGM02・テキスト＋点滅▶・ボタンで本編へ）
+#endif
+    // OPT no_title / no_intro / no_opening（script.txt ヘッダ）でスキップ可。両スキップ時は本編から開始。
+
+    // 独自スクリプト（script.h の NVL_PROG[]）を順に解釈する小さなインタプリタ。
+    //   背景/フェード/BGM/ウェイトの各命令を実行し、TEXT 命令で 1 ページ表示して入力待ち。
+    u16 pc = 0;
+#ifdef NVL_PORT_SAVE
+    pc = portBoot();
+    bool restoreChoice = NVL_PROG[pc] == NVL_OP_PORT_CHOICE;
+#endif
+    u16 prevJoy = 0;
+    while (TRUE)
+    {
+        // --- コマンド列を解釈。TEXT に当たったらページ表示へ抜ける ---
+        bool showing = FALSE;
+        while (!showing)
+        {
+            if (pc >= NVL_PROG_LEN) pc = 0;          // 末尾は先頭へ（通常は RESTART で戻る）
+            u16 op  = NVL_PROG[pc];
+            u16 arg = NVL_PROG[pc + 1];
+            pc += 2;
+            switch (op)
+            {
+                case NVL_OP_CLEAR:
+                    execAsyncOp(op, arg);
+#ifdef NVL_PORT_SAVE
+                    // SFC page-clear DMA leaves 14 blank frames before an adjacent choice.
+                    // The MD clear and first glyph upload already account for about four.
+                    if (pc + 1 < NVL_PROG_LEN && NVL_PROG[pc] == NVL_OP_PORT_CHOICE)
+                        for (u16 i = 0; i < 10; i++) portChoiceRevealFrame(FALSE);
+#endif
+                    break;
+                // 背景/BGM 系は execAsyncOp に集約（ONTYPED 発火と同じ処理を使う）。BG/FADEIN/FADEOUT/
+                // CUT は本文を自動で消さない（消すのは CLEAR）。arg 最上位ビット(0x8000)＝非同期。
+                case NVL_OP_BG: case NVL_OP_FADEIN: case NVL_OP_CUT: case NVL_OP_FADEOUT:
+                case NVL_OP_BGM: case NVL_OP_BGMSTOP: case NVL_OP_BGMFADE:
+#ifdef PORT_BGM_CASES
+                case NVL_OP_PORT_BGM_LEVEL: case NVL_OP_PORT_BGM_TARGET: case NVL_OP_PORT_BGM_RAMP:
+                case NVL_OP_BGMFADEIN_FRAMES: case NVL_OP_BGMFADEOUT_FRAMES:
+#endif
+#ifdef PORT_SFX_COUNT
+                case NVL_OP_PORT_SFX_PLAY: case NVL_OP_PORT_SFX_STOP: case NVL_OP_PORT_SFX_WAIT:
+#endif
+#ifdef NVL_PORT_SAVE
+                case NVL_OP_PORT_CURY: case NVL_OP_PORT_FLASH: case NVL_OP_PORT_LUMA: case NVL_OP_PORT_BLANK: case NVL_OP_PORT_STRETCH:
+#endif
+                case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
+                case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:
+                    execAsyncOp(op, arg); break;
+                case NVL_OP_WAIT:    for (u16 i = 0; i < arg; i++) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); } break;
+                case NVL_OP_DEMOWAIT:
+#ifdef DEMO
+                    // DEMO ビルドのみ待つ（録画で末尾の曲を聞かせるため）。通常ビルドでは即スキップ。
+                    for (u16 i = 0; i < arg; i++) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
+#endif
+                    break;
+#ifdef NVL_PORT_SAVE
+                case NVL_OP_PORT_CHOICE:
+                {
+                    const PortChoice *choice = &PORT_CHOICES[arg];
+                    portSavePage(arg);
+                    port_display_page = arg;
+                    NVL_showFixedChoice(choice->options, choice->intro, choice->count, choice->selected,
+                                        restoreChoice, portChoiceRevealFrame);
+                    restoreChoice = FALSE;
+                    portChoiceTint = RGB24_TO_VDPCOLOR(0xFFFFFF);
+                    SYS_setHIntCallback(portChoiceHInt);
+                    VDP_setHIntCounter(0);
+                    VDP_setHInterrupt(TRUE);
+                    port_choice_active = 1;
+                    port_choice_selected = choice->selected;
+                    u16 pj = JOY_readJoypad(JOY_1), elapsed = 0;
+                    u32 choiceLastFrame = vtimer;
+                    u16 limit = NVL_takeCursorWaitFrames(135);
+                    port_choice_wait_frames = limit;
+                    while (TRUE)
+                    {
+                        SYS_disableInts();
+                        updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE);
+                        SYS_enableInts();
+                        doVBlankFrame();
+                        u16 j = JOY_readJoypad(JOY_1), pressed = j & ~pj;
+                        pj = j;
+                        if (pressed & BUTTON_X) NVL_toggleAuto();
+                        if (pressed & (BUTTON_A | BUTTON_B | BUTTON_C | BUTTON_START)) break;
+                        if (NVL_isAuto()) elapsed += vtimer - choiceLastFrame;
+                        choiceLastFrame = vtimer;
+                        if (NVL_isAuto() && elapsed >= limit) break;
+                    }
+                    VDP_setHInterrupt(FALSE);
+                    SYS_setHIntCallback(NULL);
+                    PAL_setColor(15, RGB24_TO_VDPCOLOR(0xFFFFFF));
+                    port_choice_active = 0;
+                    prevJoy = pj;
+                    break;
+                }
+#endif
+                case NVL_OP_KEYWAIT:
+                {
+                    // ボタン（A/B/C/START）の立ち上がりまで進まない。AUTO/DEMO は約2秒で自動進行。
+                    u16 pj = JOY_readJoypad(JOY_1);
+                    u16 acnt = 0;
+                    u16 waitFrames = NVL_takeCursorWaitFrames(120);
+                    while (TRUE)
+                    {
+                        updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame();
+                        if (NVL_isAuto()) { if (++acnt >= waitFrames) break; continue; }
+                        u16 j = JOY_readJoypad(JOY_1);
+                        u16 pr = (j & ~pj) & (BUTTON_A | BUTTON_B | BUTTON_C | BUTTON_START);
+                        pj = j;
+                        if (pr) break;
+                    }
+                    break;
+                }
+                case NVL_OP_TEXT:
+#ifdef NVL_PORT_SAVE
+                    portSavePage(arg);
+                    port_display_page = arg;
+#endif
+#ifdef NVL_PORT_SAVE
+                    NVL_showSourceSegment(NVL_PAGES[arg], TRUE);
+#else
+                    if (nextTextIsContinuation(pc))
+                        NVL_showPageToBeContinued(NVL_PAGES[arg]);
+                    else
+                        NVL_showPage(NVL_PAGES[arg]);
+#endif
+                    curPageNum = arg + 1;
+                    drawDebugOverlay();
+                    showing = TRUE;
+                    break;
+                case NVL_OP_TEXTCONT:
+#ifdef NVL_PORT_SAVE
+                    port_display_page = arg;
+#endif
+                    curPageNum = arg + 1;
+#ifdef NVL_PORT_SAVE
+                    NVL_showSourceSegment(NVL_PAGES[arg], FALSE);
+#else
+                    NVL_showPageContinue(NVL_PAGES[arg]);
+#endif
+                    drawDebugOverlay();
+                    showing = TRUE;
+                    break;
+                case NVL_OP_LABEL:
+                    if (arg < NVL_LABEL_COUNT)
+                    {
+                        curLabelIndex = arg;
+                        curLabel = NVL_LABEL_NAMES[arg];
+                    }
+                    drawDebugOverlay();
+                    break;
+                case NVL_OP_ONTYPED: pc += 2 * arg; break;   // 通常は TEXT 後に処理。単独到達時はスキップ
+                case NVL_OP_GOTO: pc = arg; break;
+#ifdef NVL_OP_END
+                case NVL_OP_END:
+                    port_finished = 1;
+                    while (TRUE) { doVBlankFrame(); }
+                    break;
+#endif
+                case NVL_OP_RESTART:
+                    // AUTO モードでは末尾で BGMFADE SLOW ＆ FADEOUT SLOW する（DEMO 有無に依らず）。
+                    if (NVL_isAuto())
+                    {
+                        XGM2_fadeOutAndStop(fadeFrames(1)); curBgmId = 0xFFFF;   // BGMFADE SLOW
+                        if (gFadeActive && gFadeDir < 0) bgFadeRun();            // 進行中の FADEOUT を完了
+                        else if (!gScreenBlack)                                  // まだ暗転していなければ FADEOUT SLOW
+                            { bgFadeStartOut(curBg, SLOW_FADE_FRAMES); bgFadeRun(); }
+#ifdef DEMO
+                        waitAnyButton();   // ボタン入力が入るまで先頭へ戻らない（録画ループ点）。DEMO 専用。
+#endif
+                    }
+                    pc = 0; break;
+            }
+        }
+
+        // TEXT の直後に ONTYPED があれば、その本文を「表示しきった瞬間」に発火する命令群（"本文:命令"）。
+        // ここで範囲を控え、pc を進めて本体ループでは実行しない（発火はページ表示ループ内で行う）。
+        u16 onTypedPc = 0, onTypedN = 0;
+        bool onTypedFired = TRUE;
+        if (pc + 1 < (u16)NVL_PROG_LEN && NVL_PROG[pc] == NVL_OP_ONTYPED)
+        {
+            onTypedN  = NVL_PROG[pc + 1];
+            onTypedPc = pc + 2;
+            pc = onTypedPc + 2 * onTypedN;   // マーカー＋命令群を飛ばす（発火は表示しきり時）
+            onTypedFired = FALSE;
+        }
+
+        // --- ページ表示: タイプライタ＋入力。ページ末で送られたら次の命令へ ---
+        prevJoy = JOY_readJoypad(JOY_1);    // ページ送りで押された分を持ち越さない
+        while (!NVL_isPageDone())
+        {
+            u16 joy = JOY_readJoypad(JOY_1);
+            u16 pressed = joy & ~prevJoy;   // 立ち上がりエッジのみ
+            prevJoy = joy;
+            updateSfxAdvanceBlock();
+            // START: デバッグ表示の ON/OFF トグル。textfb 下端に背景へ重ねて描く（既定 OFF）。
+            if (pressed & BUTTON_START)
+            {
+                debugMode = (debugMode == DBG_OFF) ? DBG_INFO : DBG_OFF;
+                if (debugMode != DBG_OFF) drawDebugOverlay(); else clearDebugOverlay();
+            }
+            // C: LABEL 選択メニュー（黒背景・上下選択・A 決定 / B,C 戻る）。表示中は BGM/ストーリー一時停止。
+            if (pressed & BUTTON_C)
+            {
+                u16 chosen = labelMenu();
+                if (chosen != 0xFFFF) { prepareLabelJump(chosen, &pc); prevJoy = JOY_readJoypad(JOY_1); break; }
+                // キャンセル: メニューで本文を消したので現在ページを再表示してから続行。
+                if (curPageNum >= 1) { NVL_showPage(NVL_PAGES[curPageNum - 1]); showing = TRUE; }
+                prevJoy = JOY_readJoypad(JOY_1);
+                continue;
+            }
+            if (pressed & (BUTTON_LEFT | BUTTON_RIGHT))
+            {
+                prepareLabelJump(labelJumpTarget((pressed & BUTTON_RIGHT) != 0), &pc);
+                break;
+            }
+            // 上下操作は廃止（旧 PAUSE/AUTO トグル）。一時停止は LABEL メニュー表示が兼ねる。
+            // AUTO は DEMO ビルド専用（起動時 ON）でプレイ中の切替は無し。
+            bool typingBeforeUpdate = !NVL_isFullyTyped();
+            bgFadeTick();           // 非同期フェード（":" 連結）をタイプライタと並行して進める
+
+            // B 押しっぱなし＝高速送り（毎フレーム数グリフずつ。一括描画で DMA があふれて
+            // 文字が取りこぼされるのを防ぎ、速度も抑える）。それ以外は通常のエッジ入力で 1 回ずつ。
+            u32 _pv0 = getSubTick();                        // プロファイル: 本文処理の開始 subtick
+            if (joy & BUTTON_B)
+                NVL_fastForward();
+            else
+                NVL_onInput(pressed);
+            NVL_update();
+            // "本文:命令"（ONTYPED）: その本文の末尾到達時点で末尾命令を発火（BGM/フェード/焼き込み等）。
+            // ページ末だけでなく継続ページの末尾段落でも発火するので、文の途中でも即実行される。
+            if (!onTypedFired && NVL_isTextRevealed())
+            {
+                for (u16 k = 0; k < onTypedN; k++)
+                    execAsyncOp(NVL_PROG[onTypedPc + 2 * k], NVL_PROG[onTypedPc + 2 * k + 1]);
+                onTypedFired = TRUE;
+            }
+#ifdef NVL_PORT_SAVE
+            // The choice renderer can use this frame for its first glyph.
+            if (NVL_isPageDone() && pc + 1 < NVL_PROG_LEN && NVL_PROG[pc] == NVL_OP_PORT_CHOICE)
+                break;
+#endif
+            u32 _pv1 = getSubTick();
+            // 本文描画の DMA より後に雪 SAT 転送を積み、タイプ中でも雪を止めない。
+            snowTick(typingBeforeUpdate);
+            u32 _pv2 = getSubTick();
+            gProfText = (u16)(_pv1 - _pv0);                 // 本文(タイプ+合成+アップロード)の所要 subtick
+            gProfSnow = (u16)(_pv2 - _pv1);                 // snowTick 全体の所要 subtick(1280/frame)
+#ifndef PORT_SOURCE_GLYPHS
+            if (debugMode != DBG_OFF && bgLoaded)           // タイプ中もプロファイルを毎フレーム更新表示
+            {
+                char pl[40];
+                sprintf(pl, "T%u S%u A%u C%u", gProfText, gProfSnow, gProfSnowAct, SYS_getCPULoad());
+                debugDrawText(pl, 0, 1, 18);
+            }
+#endif
+            doVBlankFrame();
+#ifdef NVL_PORT_SAVE
+            port_frame_checkpoint();
+#endif
+        }
+    }
+    return 0;
+}

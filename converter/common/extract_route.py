@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Resolve an explicit route profile against canonical SFC IR; write local derived data."""
+import argparse
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+
+
+def cursor_key(cursor):
+    return tuple(cursor[k] for k in ('bank', 'address', 'bit_buffer'))
+
+
+def choice_preview(nodes, fallthrough, target, persistent, working):
+    """Original $0097DE/$009820 scans each target through its $1015 marker.
+
+    Visual/audio commands are not executed while displaying alternatives.
+    Keep glyph/control events, including names and punctuation, for lowering.
+    """
+    result, hidden, seen = [], False, set()
+    while target not in seen:
+        seen.add(target)
+        following = fallthrough.get(target)
+        for event in nodes[target]['events']:
+            op, token = event['op'], event.get('token')
+            if token == 0x1015:
+                return result
+            if token == 0x1024: hidden = True; continue
+            if token == 0x1025:
+                if not hidden: return result
+                hidden = False; continue
+            if hidden: continue
+            if op == 'jump':
+                following = event['target']['target_node_id']; break
+            if op == 'conditional_jump':
+                flags = persistent if token in (0x1010, 0x1011) else working
+                if (event['condition_value'] in flags) == (token in (0x1010, 0x1012)):
+                    following = event['true_target']['target_node_id']; break
+            elif op == 'choice':
+                raise ValueError(f'Nested choice before preview terminator: {target} {len(result)}')
+            elif op == 'text' or token in (0x101B, 0x101C, 0x1001, 0x1019, 0x101A) or token in range(0x1058, 0x1062):
+                result.append(event)
+        if following is None: break
+        target = following
+    raise ValueError('Choice preview has no $1015 terminator')
+
+
+def resolve(ir, profile):
+    if ir.get('format') != 'kamaitachi-sfc-scenario-ir' or ir.get('version') != 0:
+        raise ValueError('Unsupported scenario IR')
+    if profile.get('format') != 'kamaitachi-fixed-route' or profile.get('version') != 1:
+        raise ValueError('Unsupported route profile')
+    if ir['source']['rom_sha1'] != profile['source_sha1']:
+        raise ValueError('Source ROM revision mismatch')
+    nodes = {n['id']: n for n in ir['nodes']}
+    fallthrough = {}
+    for edge in ir['edges']:
+        if edge['type'] == 'fallthrough':
+            if edge['from'] in fallthrough:
+                raise ValueError('Ambiguous fallthrough')
+            fallthrough[edge['from']] = edge['to']
+    choices = {(c['node'], cursor_key(c['cursor'])): c for c in profile['choices']}
+    if len(choices) != len(profile['choices']):
+        raise ValueError('Duplicate choice policy')
+    persistent = set(profile['initial_persistent_flags'])
+    working = set(profile['initial_working_flags'])
+    fields, visited, used = {}, set(), set()
+    events, decisions, path = [], [], []
+    endpoint = profile['endpoint']
+    node_id = profile['root']
+    reached = False
+    for _ in range(10000):
+        state = (node_id, tuple(sorted(working)), tuple(sorted(persistent)), tuple(sorted(fields.items())))
+        if state in visited:
+            raise ValueError(f'Route loop at {node_id}')
+        visited.add(state)
+        path.append(node_id)
+        node = nodes[node_id]
+        next_node = None
+        for index, event in enumerate(node['events']):
+            cursor = cursor_key(event['source_ready_cursor'])
+            events.append(dict(node=node_id, event_index=index, event=event))
+            if node_id == endpoint['node'] and cursor == cursor_key(endpoint['cursor']):
+                if event.get('token') != endpoint['token']:
+                    raise ValueError('Endpoint token mismatch')
+                reached = True
+                break
+            op = event['op']
+            if op == 'control':
+                token = event['token']
+                if token in (0x1022, 0x1023):
+                    value = event['arguments'][0]['value']
+                    (working.add if token == 0x1022 else working.discard)(value)
+                    decisions.append(dict(node=node_id, cursor=cursor, kind='working_flag', flag=value, value=token == 0x1022))
+                elif token == 0x103B and event['arguments'][0]['value'] == 36 and node_id != endpoint['node']:
+                    # Do not treat the decoder's physical fallthrough past an ending as gameplay.
+                    raise ValueError(f'Unexpected ending service at {node_id}')
+            elif op == 'conditional_jump':
+                token, flag = event['token'], event['condition_value']
+                if token not in (0x1010, 0x1011, 0x1012, 0x1013):
+                    raise ValueError(f'Unknown condition: {token}')
+                space = persistent if token in (0x1010, 0x1011) else working
+                taken = (flag in space) == (token in (0x1010, 0x1012))
+                decisions.append(dict(node=node_id, cursor=cursor, kind='condition', flag=flag,
+                                      space='persistent' if space is persistent else 'working', taken=taken))
+                if taken:
+                    next_node = event['true_target']['target_node_id']
+                    break
+            elif op == 'choice':
+                key = (node_id, cursor)
+                policy = choices.get(key)
+                if policy is None:
+                    raise ValueError(f'Missing choice policy: {key}')
+                matches = [o for o in event['options'] if o['option_index'] == policy['option']]
+                if len(matches) != 1 or matches[0]['target']['target_node_id'] != policy['target']:
+                    raise ValueError(f'Choice target mismatch: {key}')
+                used.add(key)
+                event = dict(event, selected_option=policy['option'], options=[
+                    dict(o, preview=choice_preview(nodes, fallthrough, o['target']['target_node_id'], persistent, working))
+                    for o in event['options']]) if event.get('token') else dict(event, selected_option=policy['option'])
+                events[-1] = dict(events[-1], event=event)
+                # BRK $1C/$1F stores choice index+1 in the low three bits.
+                fields[event['header_values'][0]] = policy['option'] + 1
+                decisions.append(dict(node=node_id, cursor=cursor, kind='choice', option=policy['option'],
+                                      field=event['header_values'][0], target=policy['target']))
+                next_node = policy['target']
+                break
+            elif op == 'jump':
+                next_node = event['target']['target_node_id']
+                break
+            elif op != 'text':
+                raise ValueError(f'Unknown event: {op}')
+        if reached:
+            break
+        node_id = next_node or fallthrough.get(node_id)
+        if node_id is None:
+            raise ValueError('Route ended before explicit endpoint')
+    if not reached:
+        raise ValueError('Route step limit exceeded')
+    if used != set(choices):
+        raise ValueError('Unused choice policies')
+    if path != profile['expected_nodes']:
+        raise ValueError('Resolved path differs from reviewed path')
+    return dict(format='kamaitachi-resolved-route', version=1, route=profile['id'],
+                source_sha1=profile['source_sha1'], names=profile['names'], nodes=path,
+                decisions=decisions, events=events, endpoint=endpoint,
+                final_state=dict(persistent=sorted(persistent), working=sorted(working), route_fields=fields))
+
+
+def inventory(route):
+    events = [entry['event'] for entry in route['events']]
+    control = [e for e in events if e['op'] == 'control']
+    glyphs = [g for e in events for g in e.get('glyph_codes', [])]
+    return dict(nodes=len(route['nodes']), choices=sum(d['kind'] == 'choice' for d in route['decisions']),
+                events=len(events), glyph_occurrences=len(glyphs), glyph_ids=sorted(set(glyphs)),
+                page_boundaries=sum(e['token'] == 0x1025 for e in control),
+                controls=dict(sorted(Counter(f"{e['token']:04x}" for e in control).items())),
+                backgrounds=sorted({e['arguments'][1]['value'] for e in control if e['token'] in (0x1027, 0x1029)}),
+                graphics_arguments=[dict(token=e['token'], arguments=e['arguments'], cursor=e['source_ready_cursor'])
+                                    for e in control if 0x102B <= e['token'] <= 0x1039],
+                audio_arguments=[dict(token=e['token'], arguments=e['arguments'], cursor=e['source_ready_cursor'])
+                                 for e in control if 0x1040 <= e['token'] <= 0x104F])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('ir', type=Path)
+    parser.add_argument('profile', type=Path)
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    route = resolve(json.loads(args.ir.read_text()), json.loads(args.profile.read_text()))
+    route['input_sha256'] = hashlib.sha256(args.ir.read_bytes()).hexdigest()
+    args.output.mkdir(parents=True, exist_ok=True)
+    (args.output / 'route.json').write_text(json.dumps(route, ensure_ascii=False, indent=2) + '\n')
+    (args.output / 'inventory.json').write_text(json.dumps(inventory(route), indent=2) + '\n')
+    print(f"Resolved {len(route['nodes'])} nodes / {len(route['events'])} events to explicit endpoint")
+
+
+if __name__ == '__main__':
+    main()

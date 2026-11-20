@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Convert the route's SFX, rendered from the user's ROM, to aligned XGM2 PCM."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import wave
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
+from render_route_sfx import render_control, sound_descriptor  # noqa: E402
+import numpy as np
+from pcm_loop import ALIGNMENT, convert_loop, quantize_pcm
+
+ROOT=Path(__file__).resolve().parents[2]
+
+
+def volume_controls(rom):
+    """Recover scalar controls from the user's boot-upload stream, not a ROM dump."""
+    if len(rom) % 0x8000 == 512: rom = rom[512:]
+    aram = bytearray(65536); offset = 0x3A3F
+    while True:
+        if offset + 4 > len(rom): raise ValueError('Invalid SPC upload')
+        size = int.from_bytes(rom[offset:offset+2], 'little')
+        dest = int.from_bytes(rom[offset+2:offset+4], 'little'); offset += 4
+        if not size: break
+        if dest+size > 65536 or offset+size > len(rom): raise ValueError('Invalid SPC block')
+        aram[dest:dest+size] = rom[offset:offset+size]; offset += size
+    controls = {}
+    for control in range(39):
+        at = int.from_bytes(aram[0x931+control*2:0x933+control*2], 'little')
+        op = aram[at]
+        if op == 0 and aram[at+2] == 255:
+            controls[str(control)] = dict(kind='level', target=aram[at+1])
+        elif op == 1 and aram[at+3] == 255:
+            rate = aram[at+1]; rate = rate if rate < 128 else rate-256
+            controls[str(control)] = dict(kind='ramp', rate=rate, target=aram[at+2])
+    return controls
+
+
+def mono_mix_policy(source):
+    """Preserve surround SFX whose stereo channels have opposite polarity.
+
+    Do not normalize every effect: keep authored relative levels. Invert the
+    right channel only when anticorrelation makes ordinary mono lose >6 dB.
+    """
+    with wave.open(str(source)) as wav:
+        if wav.getsampwidth() != 2 or wav.getnchannels() != 2:
+            raise ValueError('Expected stereo signed 16-bit source WAV')
+        data = np.frombuffer(wav.readframes(wav.getnframes()), dtype='<i2').astype(np.float64).reshape(-1, 2)
+    energy = np.mean(data * data, axis=0)
+    mono_energy = np.mean(np.mean(data, axis=1) ** 2)
+    reference = float(np.mean(energy))
+    correlation = float(np.mean(data[:, 0] * data[:, 1]) / np.sqrt(energy.prod())) if energy.prod() else 0.0
+    invert = correlation < -0.5 and mono_energy < reference * 0.25
+    return dict(method='phase_corrected_average' if invert else 'average',
+                correlation=correlation, stereo_rms=float(np.sqrt(reference)),
+                ordinary_mono_rms=float(np.sqrt(mono_energy)),
+                filter='pan=mono|c0=0.5*c0-0.5*c1' if invert else 'pan=mono|c0=0.5*c0+0.5*c1')
+
+
+
+def convert_pcm(source, target, half, duration=None, *, loop_window=None, trim_start_samples=0):
+    """Apply measured DAC compensation before 8-bit quantization.
+
+    A constant gain preserves each sound's envelope. A per-file peak ceiling
+    reduces that gain only when required; never hard-clip or normalize quiet
+    sounds up to the ceiling. Leave durations and loop/marker positions intact.
+    """
+    policy = json.loads((ROOT / 'data/audio/pcm-levels.json').read_text())
+    mix = mono_mix_policy(source)
+    timing = {}
+    if loop_window is not None:
+        if duration is not None or trim_start_samples:
+            raise ValueError('Specify a loop window or a finite trim')
+        result = convert_loop(
+            source, target, half=half, **loop_window,
+            gain_db=policy['gain_db'], peak_ceiling=policy['peak_ceiling'],
+            invert_right=mix['method'] == 'phase_corrected_average')
+        level = result['level']
+        timing['loop_window'] = result['loop_window']
+        timing['loop_offset_bytes'] = result['loop_window']['loop_offset_bytes']
+        data = target.read_bytes()
+    else:
+        rate = 6650 if half else 13300
+        limit = ['-t', str(duration)] if duration is not None else []
+        filters = mix['filter']
+        if trim_start_samples:
+            with wave.open(str(source)) as wav:
+                if not 0 < trim_start_samples < wav.getnframes():
+                    raise ValueError('Finite trim start falls outside the WAV')
+            filters = f'atrim=start_sample={trim_start_samples},asetpts=PTS-STARTPTS,{filters}'
+            timing['trim_start_samples'] = trim_start_samples
+        raw = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(source),
+            *limit, '-af', filters, '-ac', '1', '-ar', str(rate), '-f', 'f32le', '-'])
+        samples = np.frombuffer(raw, '<f4').astype(np.float64)
+        data, level = quantize_pcm(samples, policy['gain_db'], policy['peak_ceiling'])
+        data += bytes(-len(data) % 256)
+        target.write_bytes(data)
+    return dict(mono_mix=mix, file=target.name, bytes=len(data),
+        sha256=hashlib.sha256(data).hexdigest(), source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+        level=level, **timing)
+
+
+def low_bandwidth(source):
+    """Use half rate only when >=99.5% of source energy lies below 3 kHz."""
+    with wave.open(str(source)) as wav:
+        rate=wav.getframerate()
+        data=np.frombuffer(wav.readframes(wav.getnframes()),'<i2').astype(float).reshape(-1,2)
+    if len(data)<8192:return False
+    data=data[:len(data)//8192*8192].reshape(-1,8192,2)
+    data-=data.mean(axis=1,keepdims=True)
+    power=(abs(np.fft.rfft(data*np.hanning(8192)[None,:,None],axis=1))**2).sum(axis=(0,2))
+    total=power.sum()
+    return bool(total and power[np.fft.rfftfreq(8192,1/rate)>3000].sum()/total < .005)
+
+
+def append_fade_releases(entries, timing, pcm):
+    """Render finite fade tails from the same samples the MD loop plays."""
+    for base in list(entries):
+        raw_id = base['logical_id']
+        rule = timing.get(raw_id, {})
+        if 'layer_start_cursor' in rule:
+            base['layer_start_cursor'] = rule['layer_start_cursor']
+        spec = rule.get('fade_release')
+        if spec is None:
+            continue
+        if not base['loop'] or not base['half'] or base.get('transition'):
+            raise ValueError('Fade release requires a half-rate base loop')
+        samples = np.frombuffer((pcm / base['file']).read_bytes(), dtype='i1')
+        loop_offset = base['loop_offset_bytes']
+        cycle = len(samples) - loop_offset
+        # Measured on stock XGM2 in NTSC playback. The same constant is used
+        # by the runtime when selecting a phase from the player's input timing.
+        length = spec['frames'] * 110
+        phases = [frame * 110 for frame in spec['phase_frames']]
+        phases = sorted({phase if phase < len(samples) else
+                         loop_offset + (phase - loop_offset) % cycle for phase in phases})
+        if length <= 0 or not phases or phases[0] < 0:
+            raise ValueError('Invalid PCM fade release profile')
+        offsets = np.arange(length)
+        # Limit a phase jump to a short onset taper, about 4 ms.
+        envelope = np.minimum(1, offsets / 24) * (1 - offsets / length)
+        tails = []
+        for phase in phases:
+            positions = phase + offsets
+            positions = np.where(positions < len(samples), positions,
+                                 loop_offset + (positions - loop_offset) % cycle)
+            tails.append(np.rint(samples[positions] * envelope).astype('i1').tobytes()
+                         + bytes(-length % ALIGNMENT))
+        data = b''.join(tails)
+        target = pcm / f'fade-release-{raw_id}.pcm'
+        target.write_bytes(data)
+        md_id = len(entries)
+        base['fade_release'] = dict(cursor=spec['cursor'], md_id=md_id)
+        entries.append(dict(
+            logical_id=131072 + raw_id, sequence_id=base['sequence_id'],
+            initial_control_id=base['initial_control_id'], md_id=md_id,
+            loop=False, half=True, ambience=True, transition=True,
+            release_slot=spec.get('slot', 2 if base.get('layer_start_cursor') else 1),
+            marker_min_frames=0, marker_frames=[], file=target.name, bytes=len(data),
+            sha256=hashlib.sha256(data).hexdigest(), source_sha256=base['source_sha256'],
+            release_parent=base['md_id'], release_frames=spec['frames'],
+            release_phases=phases, release_bytes=len(tails[0])))
+
+
+def build(route_path,music_path,decode,output):
+    route=json.loads(route_path.read_text());music=json.loads(music_path.read_text())
+    catalog=json.loads((decode/'docs/scenario/disasm/audio_catalog_v000.json').read_text())
+    aliases={int(a['logical_id'][1:],16):r for r in catalog['records'] for a in r['logical_sound_aliases']}
+    timing={e['logical_id']: e for e in json.loads((ROOT/'data/audio/early-solution-sfx.json').read_text())['sounds']}
+    ids=set();hidden=False
+    for item in route['events']:
+        e=item['event'];token=e.get('token')
+        if token==0x1024:hidden=True
+        if token==0x1025:hidden=False
+        if not hidden and token in (0x1041,0x1043):
+            raw=e['arguments'][-1]['value']
+            if str(raw) not in music['bgm']:ids.add(raw)
+    output.mkdir(parents=True,exist_ok=True);pcm=output/'pcm';pcm.mkdir(exist_ok=True)
+    rom=(decode/'original.smc').read_bytes()
+    converted={};entries=[]
+    for raw in sorted(ids):
+        record=aliases[raw];sid=record['sequence_record_id']
+        sid=int(sid[1:],16) if isinstance(sid,str) else sid
+        expected_sid,control=sound_descriptor(rom,raw)
+        if sid != expected_sid or record.get('initial_control_id',0) != control:
+            raise ValueError(f'Logical sound {raw}: initial control was not rendered; regenerate source SFX')
+        settings = timing.get(raw, {})
+        loop = settings.get('loop', record['playback_class'] == 'sustained')
+        recording = record['rendered_wav']
+        source = decode/'out/audio'/recording['path']
+        half=loop or low_bandwidth(source)
+        loop_window = settings.get('loop_window', recording.get('loop_window')) if loop else None
+        duration = settings.get('loop_seconds', 3.5) if loop and loop_window is None else None
+        variant = json.dumps([duration, loop_window], sort_keys=True) if loop else ''
+        key=(sid,control,half,loop,variant)
+        if key not in converted:
+            suffix = '-' + hashlib.sha256(variant.encode()).hexdigest()[:12] if loop else ''
+            target=pcm/f'seq-{sid:03d}-control-{control:02d}-{int(half)}-{int(loop)}{suffix}.pcm'
+            converted[key]=convert_pcm(source,target,half,duration,loop_window=loop_window)
+        entries.append(dict(logical_id=raw,sequence_id=sid,initial_control_id=control,md_id=len(entries),loop=loop,half=half,marker_min_frames=settings.get('marker_min_frames',0),marker_frames=settings.get('marker_frames',[]),ambience_layer=settings.get('ambience_layer',False),**converted[key]))
+    # Selector renders include the finite release phrase, not just a stop.
+    for base in list(entries):
+        transitions=timing.get(base['logical_id'],{}).get('controls',{})
+        base['controls']={}
+        for control,rule in transitions.items():
+            if rule.get('continue_base'):
+                base['controls'][control] = base['md_id']
+                continue
+            source=output/'control_wav'/f"{base['sequence_id']}-{control}.wav"
+            evidence=render_control(decode/'tools',rom,base['sequence_id'],base['initial_control_id'],int(control),source,
+                                    rule['render_delay_cycles'],rule.get('render_deferred_cycles',0))
+            loop=rule['loop'];half=True
+            target=pcm/f"selector-{base['sequence_id']}-{control}.pcm"
+            loop_window = rule.get('loop_window') if loop else None
+            converted_control = convert_pcm(source, target, half,
+                                            3.5 if loop and loop_window is None else None,
+                                            loop_window=loop_window,
+                                            trim_start_samples=rule.get('trim_start_samples', 0))
+            md_id=len(entries);base['controls'][control]=md_id
+            entries.append(dict(logical_id=65536+base['logical_id']*256+int(control),
+                sequence_id=base['sequence_id'],initial_control_id=base['initial_control_id'],
+                md_id=md_id,loop=loop,half=half,ambience=True,transition=True,
+                marker_min_frames=rule.get('marker_min_frames', 0),marker_frames=[],
+                selector_render=evidence, **selector_timing(rule), **converted_control))
+    append_fade_releases(entries, timing, pcm)
+    music['sfx']=entries
+    music['pcm_levels']=json.loads((ROOT/'data/audio/pcm-levels.json').read_text())
+    music['volume_controls']=volume_controls(rom)
+    music['sfx_limitations']=['Sustained renders without loop points may use a fixed-length excerpt',
+        'One ambience and one transient PCM slot; later ambience replaces earlier ambience',
+        'Mapped PCM fades use finite release tails with sampled phases; other fades may stop immediately',
+        'Unmapped selectors remain deferred; musical sound 68 retains a complete 384-tick phrase']
+    (output/'audio.json').write_text(json.dumps(music,indent=2)+'\n')
+    print(f'{len(ids)} logical SFX, {len(entries)} playback entries, {sum({e["file"]:e["bytes"] for e in entries}.values())} PCM bytes')
+
+
+def selector_timing(rule):
+    return {key: rule[key] for key in ('switch_delay_frames', 'switch_period_16', 'switch_points_16',
+                                      'switch_first_frames')
+            if key in rule}
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('route',type=Path);p.add_argument('music',type=Path);p.add_argument('output',type=Path)
+    p.add_argument('--decode',type=Path,default=ROOT/'decoder');a=p.parse_args();build(a.route,a.music,a.decode,a.output)
