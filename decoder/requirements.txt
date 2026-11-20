@@ -1,0 +1,16 @@
+# 解析ツール（tools/）の Python 依存。
+#   python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+numpy
+pillow
+mido
+
+# audioop は Python 3.13 で標準ライブラリから削除された。
+# tools/build_sfx_waveforms.py・trim_sfx_wavs.py・update_sfx_player_manifest.py が使う。
+# 3.12 以下では標準の audioop が優先されるので、入れておいて害はない。
+audioop-lts; python_version >= "3.13"
+
+# --- 任意（文字コード表の OCR 起こしを再実行するときだけ必要）---
+# tools/charmap_pipeline.py の mocr バックエンドと tools/rescue_nonscript.py が使う。
+# OCR 結果は out/ にキャッシュ済みなので、通常の解析には不要。CPU 版で十分:
+#   .venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+#   .venv/bin/pip install manga-ocr

@@ -1,0 +1,9 @@
+/refs/
+/out/
+/sources/
+/original.smc
+__pycache__/
+*.pyc
+.DS_Store
+._*
+.obsidian/

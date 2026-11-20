@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>かまいたちの夜 — Scenario Scan Player</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="workspace">
+    <section class="player-pane" aria-label="シナリオプレイヤー">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">KAMAITACHI SCENARIO LAB</p>
+          <h1>Scenario Scan Player</h1>
+        </div>
+        <div class="top-status">
+          <span id="status-route" class="badge">MAIN / OPENING</span>
+          <span id="status-audio" class="badge badge-live">AUDIO LOCKED</span>
+        </div>
+      </header>
+
+      <div id="stage-shell" class="stage-shell">
+        <div id="phaser-stage" class="phaser-stage"></div>
+        <div class="stage-vignette"></div>
+        <div id="stage-caption" class="stage-caption">背景を準備しています</div>
+        <div id="text-window" class="text-window" role="button" tabindex="0">
+          <div id="page-meta" class="page-meta">$05:FE6C · event 0</div>
+          <div id="story-text" class="story-text"></div>
+          <div id="advance-indicator" class="advance-indicator">CLICK</div>
+        </div>
+        <div id="choice-panel" class="choice-panel hidden"></div>
+        <div id="start-gate" class="start-gate">
+          <p class="eyebrow">EXTRACTED DATA PLAYBACK</p>
+          <h2>冒頭から食堂での着席まで</h2>
+          <p>実ROMから抽出したシナリオIR、背景、シルエット、SPC録音を独自プレイヤーで再生します。</p>
+          <button id="start-button" class="primary-button">音声を有効にして開始</button>
+          <button id="start-muted-button" class="ghost-button">ミュートで開始</button>
+        </div>
+        <div id="end-card" class="end-card hidden">
+          <p class="eyebrow">DINNER TABLE REACHED</p>
+          <h2>食堂で席につきました</h2>
+          <p>指定範囲の再生が完了しました。右の情報ペインで走査履歴を確認できます。</p>
+          <button id="end-restart" class="primary-button">冒頭から再生</button>
+        </div>
+      </div>
+
+      <footer class="transport">
+        <button id="restart-button" title="冒頭へ戻る">↺ Restart</button>
+        <button id="back-button" title="前のページ">← Back</button>
+        <button id="next-button" class="transport-next">Next →</button>
+        <label class="toggle"><input id="auto-toggle" type="checkbox"><span>Auto</span></label>
+        <label class="select-label">Speed
+          <select id="speed-select">
+            <option value="1">1×</option>
+            <option value="4" selected>4×</option>
+            <option value="999">Instant</option>
+          </select>
+        </label>
+        <button id="mute-button">🔊 Audio</button>
+        <label class="volume-label"><span>VOL</span><input id="volume" type="range" min="0" max="1" step="0.05" value="0.72"></label>
+      </footer>
+    </section>
+
+    <aside class="info-pane" aria-label="走査情報">
+      <div class="info-header">
+        <div>
+          <p class="eyebrow">LIVE VM INSPECTOR</p>
+          <h2>Scan state</h2>
+        </div>
+        <div id="scan-pulse" class="scan-pulse"></div>
+      </div>
+      <nav class="tabs" aria-label="情報タブ">
+        <button class="tab active" data-tab="scan">SCAN</button>
+        <button class="tab" data-tab="events">EVENTS</button>
+        <button class="tab" data-tab="assets">ASSETS</button>
+        <button class="tab" data-tab="route">ROUTE</button>
+      </nav>
+
+      <section id="tab-scan" class="tab-panel active">
+        <div class="progress-block">
+          <div class="progress-label"><span>DEMO PROGRESS</span><span id="progress-value">0%</span></div>
+          <div class="progress-track"><div id="progress-fill"></div></div>
+        </div>
+        <dl class="scan-grid">
+          <div><dt>NODE</dt><dd id="scan-node">—</dd></div>
+          <div><dt>READY CURSOR</dt><dd id="scan-node-cursor">—</dd></div>
+          <div><dt>EVENT</dt><dd id="scan-event">—</dd></div>
+          <div><dt>SOURCE CURSOR</dt><dd id="scan-source">—</dd></div>
+          <div><dt>OP / TOKEN</dt><dd id="scan-op">—</dd></div>
+          <div><dt>ARGUMENTS</dt><dd id="scan-args">—</dd></div>
+          <div class="wide"><dt>DECODED TEXT</dt><dd id="scan-text">—</dd></div>
+        </dl>
+        <h3>Runtime state</h3>
+        <div class="state-cards">
+          <article><span>BG</span><strong id="state-bg">—</strong><small id="state-bg-file">—</small></article>
+          <article><span>BGM</span><strong id="state-bgm">—</strong><small id="state-bgm-seq">—</small></article>
+          <article><span>SFX</span><strong id="state-sfx">—</strong><small id="state-sfx-seq">—</small></article>
+          <article><span>GFX/OAM</span><strong id="state-gfx">—</strong><small id="state-gfx-file">—</small></article>
+          <article><span>SELECTOR</span><strong id="state-selector">—</strong><small>partial-range register</small></article>
+          <article><span>PRESENT</span><strong id="state-present">—</strong><small>picture-effect worker</small></article>
+          <article><span>TEXT WAIT</span><strong id="state-wait">START</strong><small>$100D input / $1025 page</small></article>
+          <article><span>PUNCT PREPASS</span><strong id="state-punct">$04=00 $06=00</strong><small id="state-punct-detail">suppression / quote bits</small></article>
+        </div>
+      </section>
+
+      <section id="tab-events" class="tab-panel">
+        <div class="event-toolbar"><span>直近のscenario events</span><button id="clear-log">Clear</button></div>
+        <ol id="event-log" class="event-log"></ol>
+      </section>
+
+      <section id="tab-assets" class="tab-panel">
+        <h3>Loaded resources</h3>
+        <div id="asset-list" class="asset-list"></div>
+        <h3>Data provenance</h3>
+        <ul class="provenance">
+          <li><b>Scenario</b><code>scenario_ir_v000.json</code></li>
+          <li><b>Background</b><code>background_manifest_rom_v000.json</code></li>
+          <li><b>OAM</b><code>silhouette_manifest_oam_v000.json</code></li>
+          <li><b>Audio</b><code>audio_catalog_v000.json</code></li>
+        </ul>
+      </section>
+
+      <section id="tab-route" class="tab-panel">
+        <div class="route-map">
+          <div class="route-node active" data-route-node="opening"><b>OPENING</b><code>$05:FE6C</code></div>
+          <div class="route-line"></div>
+          <div class="route-node" data-route-node="pension"><b>PENSION</b><code>$06:81E4</code></div>
+          <div class="route-split">
+            <div class="route-branch" data-route-node="lounge"><b>談話室</b><code>$06:84A2</code></div>
+            <div class="route-branch" data-route-node="room"><b>それぞれの部屋</b><code>$08:A51A</code></div>
+          </div>
+          <div class="route-line"></div>
+          <div class="route-node convergence" data-route-node="converged"><b>CONVERGE</b><code>$06:84C8</code></div>
+          <div class="route-line"></div>
+          <div class="route-node" data-route-node="lounge-talk"><b>談話室の会話</b><code>$06:8506–$06:8974</code></div>
+          <div class="route-line"></div>
+          <div class="route-node convergence" data-route-node="dinner"><b>食堂で着席</b><code>$06:8E38 / $08:AC08</code></div>
+        </div>
+        <div id="route-history" class="route-history"></div>
+      </section>
+    </aside>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
