@@ -64,9 +64,7 @@ S-DSPの1 voiceとして32,040 Hzで合成します。`music/drums/<ノート>.w
 midi2vgmへ `--drum-samples=DIR` で渡します。ベロシティ、同時打音の合成、音量の揃え方は
 midi2vgmの通常のPCMドラムと同じ処理です。FluidSynthやSoundFontは使いません。
 
-FMの音量（`--atten=6`、CC7、CC11）はキャリアだけに掛け、モジュレータの倍音を保ちます。
-ヴィブラフォン・マリンバ・シロフォンとオルガンの音色は、原典の該当パートの波形と倍音の量を比べて決めています
-（midi2vgmの `docs/midi-vgm-conversion-policy.md`）。
+ドラムのないFM/PSGの部分は、SoundFontでドラムを作っていた以前の変換とコマンド列が一致します。
 
 ## 効果音の枠で鳴る曲
 
