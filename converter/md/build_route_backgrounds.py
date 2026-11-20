@@ -139,7 +139,13 @@ def conversion_settings(profile, raw_id, needs_silhouette):
     return settings
 
 
-def build(route_path, decode, output, background_art=None):
+# Pictures of the screens before the story (build_profile.py): shown with
+# text on the reserved PAL0 colors, so they never use PAL0 themselves.
+EXTRA_SETTINGS = dict(resampling='nearest', palette='off')
+
+
+def build(route_path, decode, output, background_art=None, extra=()):
+    """Convert the route backgrounds, then the named extra pictures [(name, png path)]."""
     if background_art is not None and not background_art.is_dir():
         raise ValueError(f"Background art directory does not exist: {background_art}")
     route = json.loads(route_path.read_text())
@@ -173,25 +179,36 @@ def build(route_path, decode, output, background_art=None):
     previews = output / 'previews'
     previews.mkdir(exist_ok=True)
     blob, maps, pals, offsets, entries, counts, nsils = bytearray(), [], [], [], [], [], []
-    for raw_id in ids:
-        primary = next(v for v in resources[raw_id]['variants'] if v['role'] == 'primary')
-        source = decode / primary['output'][0]
-        settings = conversion_settings(tuning, raw_id, raw_id in needs_silhouette)
-        source_kind = 'rom'
+    names = []
+    for raw_id in ids + [(name, Path(path)) for name, path in extra]:
+        if isinstance(raw_id, tuple):
+            # An extra picture: no silhouettes, no user art, never the PAL0 colors.
+            names.append(raw_id[0])
+            source, raw_id = raw_id[1], raw_id[0]
+            settings = dict(tuning['defaults'], **EXTRA_SETTINGS, silhouette_colors=0)
+            settings['darken'] *= settings.pop('gain', 1.0)
+            source_kind = 'profile'
+        else:
+            names.append(f'SFC_{raw_id:03d}')
+            primary = next(v for v in resources[raw_id]['variants'] if v['role'] == 'primary')
+            source = decode / primary['output'][0]
+            settings = conversion_settings(tuning, raw_id, raw_id in needs_silhouette)
+            source_kind = 'rom'
         name = settings.get('name')
-        if background_art is not None and name:
+        if source_kind == 'rom' and background_art is not None and name:
             for prefix in ('blur_', 'hires_', ''):
                 candidate = background_art / f'{prefix}{name}.png'
                 if candidate.is_file():
                     source, source_kind = candidate, 'user-art'
                     break
         variants = None
+        label = raw_id.lower() if source_kind == 'profile' else f'{raw_id:03d}'
         if raw_id in curtains:
             # Picture effect $30: quantize the curtain overlay with the room and
             # every cel state of the moving cells with the same palettes.
             source, variants, sides, effect_data = curtain_sources(decode, rom, source, output / f'effect-{raw_id:03d}')
         source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
-        cache = output / f'cache-{raw_id:03d}.json'
+        cache = output / f'cache-{label}.json'
         sil_colors = gen.SIL_PAL3 if settings['silhouette_colors'] else None
         params = dict(version=2, converter_sha256=hashlib.sha256((ENGINE / 'scripts/genback.py').read_bytes()).hexdigest(), source_sha256=source_sha, settings=settings, silhouette_rgb=sil_colors)
         if variants:
@@ -245,13 +262,18 @@ def build(route_path, decode, output, background_art=None):
                 word = palette[(cell>>13)&3][color]
                 pixels.append(tuple(((word>>shift)&7)*255//7 for shift in (1,5,9)))
         preview = Image.new('RGB', (256,224));preview.putdata(pixels)
-        preview.save(previews / f'background-{raw_id:03d}.png')
+        preview.save(previews / f'background-{label}.png')
         # Silhouette ink and the curtain animation rewrite cells in place, so each cell gets its own VRAM tile.
         vram_tiles = BACKGROUND_CELLS if settings['silhouette_colors'] or variants else tile_count
-        entries.append(dict(source_load_frames=transition_timing['backgrounds'].get(str(raw_id), 14), source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, sfc_id=raw_id, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
-        print(f'BG {raw_id:03d}: {len(tiles)} bytes', flush=True)
+        if source_kind == 'profile':
+            entries.append(dict(name=raw_id, source_load_frames=14, source_fade_max=31, source_fade_luma_max=31,
+                                source_kind=source_kind, source_file=source.name, md_id=len(entries), source_sha256=source_sha,
+                                tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
+        else:
+            entries.append(dict(source_load_frames=transition_timing['backgrounds'].get(str(raw_id), 14), source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, sfc_id=raw_id, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
+        print(f'BG {label}: {len(tiles)} bytes', flush=True)
     if len(blob)//32 > 65535: raise ValueError('Tile offsets exceed u16; change resource ABI first')
-    count = len(ids)
+    count = len(entries)
     max_vram_tiles = max(entry['vram_tiles'] for entry in entries)
     (output / 'back_tiles.bin').write_bytes(blob)
     (output / 'back_img.h').write_text('#ifndef _BACK_IMG_H_\n#define _BACK_IMG_H_\n#include <genesis.h>\n'
@@ -264,7 +286,7 @@ def build(route_path, decode, output, background_art=None):
     lines = ['#include "back_img.h"', f'const u16 back_numtiles[BACK_IMAGES] = {numbers(counts)};',
              f'const u16 back_tileoffset[BACK_IMAGES] = {numbers(offsets)};',
              f'const u16 back_nsil[BACK_IMAGES] = {numbers(nsils)};',
-             'const char *const back_name[BACK_IMAGES] = {'+','.join(f'"SFC_{i:03d}"' for i in ids)+'};',
+             'const char *const back_name[BACK_IMAGES] = {'+','.join(f'"{n}"' for n in names)+'};',
              'const u16 back_pal[BACK_IMAGES][4][16] = {'+','.join('{'+','.join(numbers(r) for r in p)+'}' for p in pals)+'};',
              'const u16 back_map[BACK_IMAGES][BACK_W * BACK_H] = {'+','.join(numbers(m) for m in maps)+'};']
     (output / 'back_img.c').write_text('\n'.join(lines)+'\n')

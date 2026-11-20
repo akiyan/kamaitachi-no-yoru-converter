@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-from port_font import SourceFont
+from port_font import SourceFont, render as render_glyph
 
 NODES = ("n_05_fe6c_0054", "n_05_ff2c_03f4")
 OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
@@ -18,9 +18,7 @@ OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
            CLEAR=13, ONTYPED=14, SNOWSTART=15, SNOWSTOP=16, SFX=17, GOTO=18,
            TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, DEMOWAIT=22, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37)
 PUNCT = dict(zip(range(0x1058, 0x1062), "。」』、！？！？「『"))
-MENU = "Ａ　つづきから\nＢ　はじめから"
-NEW_MENU = "Ａ　はじめから"
-BAD_MENU = "セーブデータを読み込めません\nＢ　はじめから"
+NAME_MAX = 6  # source name entry box
 
 
 def key(cursor, context=1):
@@ -71,7 +69,7 @@ def extract(ir):
                 continue
             elif token in (0x101B, 0x101C):
                 sources.append(dict(cursor=event["source_ready_cursor"], control=token))
-                name = "透" if token == 0x101B else "真理"
+                name = "\x0e" if token == 0x101B else "\x0f"  # runtime names (novel.c)
                 text += name
                 runs.append(name)
             elif token in PUNCT:
@@ -98,10 +96,6 @@ def extract(ir):
     return pages, deferred
 
 
-def encode(text):
-    return '"' + ''.join(f"\\x{b:02x}" for b in text.encode("shift_jis")) + '"'
-
-
 def glyphs(text):
     for char in text:
         if char == "\n": continue
@@ -113,8 +107,164 @@ def glyphs(text):
         yield li * 188 + ti
 
 
+def name_data(font, profile):
+    """Default names and every glyph the name entry can produce, as source glyph codes."""
+    if profile is not None:
+        data = json.loads(profile.read_text())
+        table = data['name_table']
+        defaults = data['default_names']
+        glyphs = set(table['hiragana'] + table['katakana'] + table['kanji']) | {table['placeholder']}
+    else:
+        def raw(char): return font.ui[int.from_bytes(char.encode('shift_jis'), 'big')]
+        defaults = [[raw('透')], [raw('真'), raw('理')]]
+        glyphs = set()
+    # Glyph 0 is the space the name entry inserts.
+    glyphs |= {g for name in defaults for g in name} | {0}
+    if any(len(name) > NAME_MAX for name in defaults): raise ValueError('Default name too long')
+    return defaults, sorted(glyphs)
+
+
+def c_words(values):
+    return '{' + ','.join(f'0x{v:04x}' for v in values) + '}'
+
+
+GRID_COLUMNS, CELL = 10, 16
+HEAD_TILES = (0x08E, 0x08F, 0x09E, 0x09F)   # reading box of the source UI sheet
+UI_COLORS = (0, 1, 2, 15)                    # profile.c UI_MAP
+
+
+def grid_strips(font, table, ui):
+    """Pre-drawn rows of the name-entry grid: 20x2 MD tiles per row.
+
+    Each 16px cell holds its glyph centered like the source, one pixel higher
+    than the tile row (no table glyph uses the top glyph row), over the gray
+    reading box at the start of a reading in the kanji table."""
+    def strip(codes, reading):
+        pixels = [[0] * (GRID_COLUMNS * CELL) for _ in range(CELL)]
+        if reading:
+            for k, tile in enumerate(HEAD_TILES):
+                data = ui[16 * tile:16 * tile + 16]
+                for y in range(8):
+                    for x in range(8):
+                        v = (data[2 * y] >> (7 - x) & 1) | (data[2 * y + 1] >> (7 - x) & 1) << 1
+                        pixels[(k // 2) * 8 + y][(k % 2) * 8 + x] = UI_COLORS[v]
+        for c, raw in enumerate(codes):
+            if not raw:
+                continue
+            glyph = render_glyph(font.rows[raw], False)
+            offset = c * CELL + (CELL - (font.meta[raw]['width'] & 0x3F)) // 2
+            for gy in range(1, CELL):
+                for gx in range(CELL):
+                    v = glyph[gy * 8 + gx // 2] >> (0 if gx & 1 else 4) & 15
+                    x = offset + gx
+                    if v and x < GRID_COLUMNS * CELL and (v == 15 or not pixels[gy - 1][x]):
+                        pixels[gy - 1][x] = v
+        tiles = bytearray()
+        for ty in range(2):
+            for tx in range(GRID_COLUMNS * 2):
+                for y in range(8):
+                    row = pixels[ty * 8 + y][tx * 8:tx * 8 + 8]
+                    tiles.extend(row[i] << 4 | row[i + 1] for i in range(0, 8, 2))
+        return tiles
+    if any(font.rows[c][2] for c in set(table['hiragana'] + table['katakana'] + table['kanji']) if c):
+        raise ValueError('A name-entry glyph uses the top glyph row')
+    readings = set(table['kanji_readings'])
+    lines = []
+    for name, codes, rows in (('HIRAGANA', table['hiragana'], 9), ('KATAKANA', table['katakana'], 9),
+                              ('KANJI', table['kanji'], len(table['kanji']) // GRID_COLUMNS)):
+        data = bytearray()
+        for r in range(rows):
+            data += strip(codes[r * GRID_COLUMNS:(r + 1) * GRID_COLUMNS], name == 'KANJI' and r in readings)
+        lines.append(f'static const unsigned long PRF_GRID_{name}[] = {{' +
+                     ','.join(f'0x{int.from_bytes(data[i:i + 4], "big"):08x}' for i in range(0, len(data), 4)) + '};')
+    lines.append(f'#define PRF_GRID_STRIP_LONGS {GRID_COLUMNS * 4 * 8}')
+    return lines
+
+
+def profile_header(font, profile, chapters):
+    """Data for profile.c: names, bookmark glyphs, menu strips and chapter titles."""
+    data = json.loads(profile.read_text()) if profile is not None else None
+    defaults, name_glyphs = name_data(font, profile)
+    font.used.update(name_glyphs)
+    code = lambda raw: font.mapping[raw]
+    lines = ['#ifndef _PROFILE_DATA_H_', '#define _PROFILE_DATA_H_',
+             f'#define PRF_NAME_MAX {NAME_MAX}', f'#define PRF_NAME_GLYPHS {len(name_glyphs)}',
+             f'static const unsigned short PRF_NAME_RAW[] = {c_words(name_glyphs)};',
+             f'static const unsigned short PRF_NAME_CODE[] = {c_words(code(g) for g in name_glyphs)};',
+             'static const unsigned short PRF_DEFAULT_NAMES[2][PRF_NAME_MAX] = {' +
+             ','.join(c_words(name + [0xFFFF] * (NAME_MAX - len(name))) for name in defaults) + '};']
+    titles = [font.encode_runs(runs) for runs in chapters]
+    lines += [f'#define PRF_CHAPTERS {len(titles)}',
+              'static const char *const PRF_CHAPTER_TITLES[] = {' + (','.join(titles) or '""') + '};']
+    if data is None:
+        lines += ['#define PRF_SCREENS 0', '#endif']
+        return '\n'.join(lines) + '\n'
+    cards = data['card_glyphs']
+    font.used.update(cards['digits'] + [cards['to'], cards['times'], cards['ordinal'], cards['chapter']])
+    lines += ['#define PRF_SCREENS 1',
+              f'static const unsigned short PRF_DIGITS[11] = {c_words(code(g) for g in cards["digits"])};',
+              f'#define PRF_GLYPH_TO 0x{code(cards["to"]):04x}', f'#define PRF_GLYPH_TIMES 0x{code(cards["times"]):04x}',
+              f'#define PRF_GLYPH_ORDINAL 0x{code(cards["ordinal"]):04x}', f'#define PRF_GLYPH_CHAPTER 0x{code(cards["chapter"]):04x}',
+              'typedef struct { const unsigned char *tiles; unsigned char count, column, row; } PrfStrip;']
+    names = list(data['strips'])
+    for name in names:
+        strip = data['strips'][name]
+        lines.append(f'static const unsigned char PRF_STRIP_{name.upper()}_TILES[] = {{' +
+                     ','.join(str(b) for b in bytes.fromhex(strip['data'])) + '};')
+    lines.append('enum { ' + ', '.join(f'PRF_{name.upper()}' for name in names) + ', PRF_STRIP_COUNT };')
+    lines.append('static const PrfStrip PRF_STRIPS[] = {' + ','.join(
+        f'{{PRF_STRIP_{name.upper()}_TILES, {data["strips"][name]["tiles"]}, '
+        f'{255 if data["strips"][name]["column"] is None else data["strips"][name]["column"]}, {data["strips"][name]["row"]}}}'
+        for name in names) + '};')
+    lines.append('static const unsigned char PRF_CURSOR_TILES[] = {' + ','.join(str(b) for b in bytes.fromhex(data['cursor'])) + '};')
+    lines.append('static const signed short PRF_CARD_OFFSETS[3][2] = {' +
+                 ','.join(f'{{{x},{y}}}' for x, y in data['card_offsets']) + '};')
+    stack = data['stack']
+    stack_tiles = bytes.fromhex(stack['tiles'])
+    def longs(data_):
+        return '{' + ','.join(f'0x{int.from_bytes(data_[i:i + 4], "big"):08x}' for i in range(0, len(data_), 4)) + '}'
+    lines += [f'#define PRF_STACK_TILE_COUNT {len(stack_tiles) // 32}',
+              f'static const unsigned long PRF_STACK_TILES[] = {longs(stack_tiles)};',
+              f'static const unsigned short PRF_STACK_MAP[] = {c_words(stack["tilemap"])};',
+              f'static const unsigned short PRF_STACK_PAL[16] = {c_words(stack["normal"])};',
+              f'static const unsigned short PRF_STACK_SHADOW[16] = {c_words(stack["shadow"])};',
+              # Bit 0: PAL2 (source row 5) and bit 1: PAL3 (row 6) use the darker colors.
+              'static const unsigned char PRF_EDGE_SHADOW[3] = {' + ','.join(
+                  str((5 in rows) | (6 in rows) << 1) for rows in data['shadow_rows']) + '};']
+    table = data['name_table']
+    ui = bytes.fromhex(data['ui_tiles'])
+    lines += grid_strips(font, table, ui)
+    ui4 = bytearray()
+    for t in range(len(ui) // 16):
+        for y in range(8):
+            values = [UI_COLORS[(ui[16 * t + 2 * y] >> (7 - x) & 1) | (ui[16 * t + 2 * y + 1] >> (7 - x) & 1) << 1] for x in range(8)]
+            ui4.extend(values[i] << 4 | values[i + 1] for i in range(0, 8, 2))
+    lines.append('static const unsigned long PRF_UI4[] = {' +
+                 ','.join(f'0x{int.from_bytes(ui4[i:i + 4], "big"):08x}' for i in range(0, len(ui4), 4)) + '};')
+    lines += [f'#define PRF_UI_TILE_COUNT {len(ui) // 16}',
+              'static const unsigned char PRF_UI_TILES[] = {' + ','.join(map(str, ui)) + '};',
+              f'#define PRF_PLACEHOLDER {table["placeholder"]}',
+              f'static const unsigned short PRF_HIRAGANA[] = {c_words(table["hiragana"])};',
+              f'static const unsigned short PRF_KATAKANA[] = {c_words(table["katakana"])};',
+              f'#define PRF_KANJI_ROWS {len(table["kanji"]) // 10}',
+              f'static const unsigned short PRF_KANJI[] = {c_words(table["kanji"])};']
+    card = data['card']
+    tiles = bytes.fromhex(card['tiles'])
+    lines += [f'#define PRF_CARD_TILE_COUNT {len(tiles) // 32}', f'#define PRF_CARD_TOP {card["top"]}',
+              f'#define PRF_CARD_COLORS {len(card["palette"])}',
+              'static const unsigned long PRF_CARD_TILES[] __attribute__((aligned(2))) = {' +
+              ','.join(f'0x{int.from_bytes(tiles[i:i + 4], "big"):08x}' for i in range(0, len(tiles), 4)) + '};',
+              f'static const unsigned short PRF_CARD_PAL[] = {c_words(card["palette"])};',
+              'typedef struct { short x, y; unsigned short width, height, tile; } PrfSprite;',
+              f'#define PRF_CARD_SPRITES {len(card["sprites"])}',
+              'static const PrfSprite PRF_CARD_SPRITE[] = {' +
+              ','.join('{%d,%d,%d,%d,%d}' % tuple(sprite) for sprite in card['sprites']) + '};']
+    lines.append('#endif')
+    return '\n'.join(lines) + '\n'
+
+
 def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silhouettes=None, audio=None,
-               title_art=None, title_source=None):
+               title_art=None, title_source=None, profile=None):
     ir = json.loads(ir_path.read_text())
     audio_config = json.loads(audio.read_text()) if audio else None
     route_mode = ir.get("format") == "kamaitachi-resolved-route"
@@ -124,13 +274,14 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     if route_mode:
         if not backgrounds or prefix: raise ValueError("Resolved route needs backgrounds and no synthetic prefix")
         from port_route import extract as extract_route
-        pages, deferred, route_program, route_pcs = extract_route(ir, json.loads(backgrounds.read_text()), OPS, PUNCT, key, json.loads(silhouettes.read_text()) if silhouettes else None, audio_config)
+        pages, deferred, route_program, route_pcs, chapters = extract_route(ir, json.loads(backgrounds.read_text()), OPS, PUNCT, key, json.loads(silhouettes.read_text()) if silhouettes else None, audio_config)
     else:
         pages, deferred = extract(ir)
+        chapters = []
     if prefix:
         pages.insert(0, dict(key=[0xFFFFFFFF, 0, 0, 0], text="再開位置の検証", source=[],
                              runs=["再開位置の検証"], scene=dict(bg=0, bgm=3, snow=0, silhouettes=[])))
-    font = SourceFont(header.parent.parent, MENU + NEW_MENU + BAD_MENU + "透真理再開位置の検証" + "".join(PUNCT.values()))
+    font = SourceFont(header.parent.parent, "透真理再開位置の検証" + "".join(PUNCT.values()))
     lines = ["#ifndef _SCRIPT_H_", "#define _SCRIPT_H_", '#include "savegame.h"',
              "#define NVL_PORT_SAVE 1", f"#define NVL_SKIP_TITLE {int(title_art is None and title_source is None)}",
              "#define NVL_SKIP_INTRO 1",
@@ -251,8 +402,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             lines.append(f"{{{symbol}, sizeof({symbol}), {offset}, {int(effect['half'])}, {int(effect['loop'])}, {slot}, {int(effect.get('transition',False))}, {effect.get('marker_min_frames',0)}, {len(markers)}, {delay}, {period}, {len(points)}, {first}, {pointer}, {point_pointer}, {release_parent}, {len(phases)}, {release_bytes}, {phase_pointer}}},")
         lines += ['};']
     lines += [f"#define NVL_OP_{name} {value}" for name, value in OPS.items()]
-    for name, text in (("PORT_MENU", MENU), ("PORT_NEW_MENU", NEW_MENU), ("PORT_BAD_MENU", BAD_MENU)):
-        lines.append(f"#define {name} {encode(text)}")
+    lines.append(f"#define PORT_CHAPTERS {len(chapters)}")
     for i, page in enumerate(pages):
         lines.append(f"static const char NVL_PAGE{i}[] = {font.encode_runs(page['runs'])};")
     lines += ["static const char *const NVL_PAGES[] = {" + ','.join(f"NVL_PAGE{i}" for i in range(len(pages))) + "};"]
@@ -287,16 +437,17 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
               "static const unsigned short NVL_LABEL_PC[] = {0};",
               "typedef struct { const unsigned char *s; unsigned long len; unsigned char half; } NvlSfx;",
               "#define NVL_SFX_COUNT 0", "static const NvlSfx NVL_SFX[] = {{0,0,0}};",
-              "typedef struct { ResumeKey key; unsigned short pc, bg, bgm, snow, sil_count, sil[8], ambience, ambience_layer, text_y, palette_mode, bgm_level; } PortResume;",
+              "typedef struct { ResumeKey key; unsigned short pc, bg, bgm, snow, sil_count, sil[8], ambience, ambience_layer, text_y, palette_mode, bgm_level, chapter; } PortResume;",
               "static const PortResume PORT_RESUMES[] = {"]
     for page, pc in resumes:
         scene = page["scene"]
         sils = scene['silhouettes']
         if len(sils) > 8: raise ValueError('Too many active silhouettes')
         lines.append("{{" + ','.join(f"0x{v:08x}UL" for v in page["key"]) +
-                     f"}}, {pc}, {scene['bg']}, {scene['bgm']}, {scene['snow']}, {len(sils)}, {{{','.join(map(str,sils)) or '0'}}}, {scene.get('ambience', 65535)}, {scene.get('ambience_layer', 65535)}, {scene.get('text_y', 65535)}, {scene.get('palette_mode', 0)}, {scene.get('bgm_level', 128)}" + "},")
+                     f"}}, {pc}, {scene['bg']}, {scene['bgm']}, {scene['snow']}, {len(sils)}, {{{','.join(map(str,sils)) or '0'}}}, {scene.get('ambience', 65535)}, {scene.get('ambience_layer', 65535)}, {scene.get('text_y', 65535)}, {scene.get('palette_mode', 0)}, {scene.get('bgm_level', 128)}, {scene.get('chapter', 0)}" + "},")
     lines += ["};", "#endif"]
     header.write_text('\n'.join(lines) + '\n')
+    (header.parent / 'profile_data.h').write_text(profile_header(font, profile, chapters))
     font_report = font.write(header.parent.parent / "res")
     used_path.write_text(''.join(f"{g}\n" for g in sorted(font.used)))
     (header.parent.parent / "out/port-source-map.json").write_text(json.dumps(
@@ -320,6 +471,7 @@ if __name__ == "__main__":
     p.add_argument("--audio", type=Path)
     p.add_argument("--title-art", type=Path)
     p.add_argument("--title-source", type=Path, help="title.json directory from the conversion pipeline")
+    p.add_argument("--profile", type=Path, help="profile.json with the source names and name-entry table")
     args = p.parse_args()
     compile_ir(args.ir, args.header, args.used_glyphs, args.prepend_test_page, args.backgrounds,
-               args.silhouettes, args.audio, args.title_art, args.title_source)
+               args.silhouettes, args.audio, args.title_art, args.title_source, args.profile)

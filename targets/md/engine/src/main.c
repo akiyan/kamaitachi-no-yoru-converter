@@ -7,6 +7,7 @@
 #include "script.h"
 #include "silhouette_img.h"
 #include "fade_lut.h"
+#include "profile.h"
 #if !NVL_SKIP_TITLE && defined(PORT_TITLE)
 // Only the conversion pipeline's title is played; legacy story builds skip it.
 #define PORT_PLAY_TITLE 1
@@ -2343,6 +2344,8 @@ __attribute__((noinline)) void port_save_checkpoint(void) { __asm__ volatile ("n
 __attribute__((noinline)) void port_menu_checkpoint(void) { __asm__ volatile ("nop"); }
 static u32 port_flags;
 static bool port_force_new;
+static u16 port_book;                          // selected bookmark (SRAM book)
+static u16 portClears;                         // endings completed in this bookmark
 
 static s16 portFindResume(const ResumeKey *key)
 {
@@ -2395,48 +2398,41 @@ static void portRestoreScene(u16 page)
     TFB_clear();
 }
 
+static void portProfileFrame(void) { port_menu_checkpoint(); doVBlankFrame(); }
+static void portProfileFadeIn(u16 bg, u16 frames) { bgFadeStartIn(bg, frames); curBg = bg; bgFadeRun(); gScreenBlack = FALSE; }
+static void portProfileFadeOut(u16 frames) { bgFadeStartOut(curBg, frames); bgFadeRun(); gScreenBlack = TRUE; }
+static bool portResumable(const SaveRecord *record) { return portFindResume(&record->key) >= 0; }
+
 static u16 portBoot(void)
 {
-    SaveRecord record;
-    enum SaveStatus status = savegame_load(&record);
-    s16 page = status == SAVE_VALID ? portFindResume(&record.key) : -1;
-    if (status == SAVE_VALID && page < 0) status = SAVE_INCOMPATIBLE;
-    port_save_status = status;
-    bool resume = FALSE;
+    static const PrfHost host = {portProfileFrame, portProfileFadeIn, portProfileFadeOut, findBgIndex, portResumable};
+    PrfResult chosen;
 #ifdef PORT_PLAY_TITLE
-    // AUTO continues from the title into the story without the start menu.
+    // AUTO continues from the title into the story with the first bookmark.
     // A damaged or incompatible save still needs an explicit choice.
-    if (gTitleStartsStory && (status == SAVE_VALID || status == SAVE_EMPTY)) {
-        resume = status == SAVE_VALID;
+    chosen.book = 0;
+    chosen.status = savegame_load(0, &chosen.record);
+    if (chosen.status == SAVE_VALID && !portResumable(&chosen.record)) chosen.status = SAVE_INCOMPATIBLE;
+    if (gTitleStartsStory && (chosen.status == SAVE_VALID || chosen.status == SAVE_EMPTY)) {
+        chosen.resume = chosen.status == SAVE_VALID;
+        PRF_setNames(chosen.resume ? (const u16 (*)[SAVE_NAME_MAX])chosen.record.names : NULL);
     } else
 #endif
     {
-    setBackgroundInstant(0);
-    NVL_showPage(status == SAVE_VALID ? PORT_MENU : status == SAVE_EMPTY ? PORT_NEW_MENU : PORT_BAD_MENU);
-    port_boot_state = 1;
-    u16 previous = JOY_readJoypad(JOY_1);
-    while (TRUE) {
-        port_menu_checkpoint();
-        if (!NVL_isFullyTyped() && !NVL_isPageDone()) NVL_fastForward();
-        NVL_update();
-        doVBlankFrame();
-        u16 joy = JOY_readJoypad(JOY_1);
-        u16 pressed = joy & ~previous;
-        previous = joy;
-        if (pressed & BUTTON_B) break;
-        if ((pressed & BUTTON_A) && (status == SAVE_VALID || status == SAVE_EMPTY)) {
-            resume = status == SAVE_VALID;
-            break;
-        }
+        port_boot_state = 1;
+        PRF_run(&host, &chosen);
     }
-    while (JOY_readJoypad(JOY_1) & (BUTTON_A | BUTTON_B)) doVBlankFrame();
-    TFB_clear();
-    }
+    bool resume = chosen.resume && chosen.status == SAVE_VALID;
+    s16 page = resume ? portFindResume(&chosen.record.key) : -1;
+    if (page < 0) resume = FALSE;
+    port_book = chosen.book;
+    port_save_status = chosen.status;
     port_force_new = !resume;
-    port_flags = resume ? record.flags : 0;
+    port_flags = resume ? chosen.record.flags : 0;
+    portClears = chosen.status == SAVE_VALID ? chosen.record.clears : 0;
     port_boot_state = 2;
     if (resume) { portRestoreScene(page); return PORT_RESUMES[page].pc; }
-    /* The startup menu used background tiles without changing runtime scene state. */
+    /* The profile screens used background tiles without changing runtime scene state. */
     bgLoaded = FALSE;
     return 0;
 }
@@ -2444,9 +2440,16 @@ static u16 portBoot(void)
 static void portSavePage(u16 page)
 {
     const ResumeKey *key = &PORT_RESUMES[page].key;
+    SaveRecord record;
     port_resume_page = page;
     port_debug_resume_key = *key;
-    port_save_status = savegame_write(key, port_flags, port_force_new);
+    record.key = *key;
+    record.flags = port_flags;
+    record.sequence = 0;
+    PRF_names(record.names);
+    record.clears = portClears;
+    record.chapter = PORT_RESUMES[page].chapter;
+    port_save_status = savegame_write(port_book, &record, port_force_new);
     if (port_save_status == SAVE_VALID) port_force_new = FALSE;
     port_save_checkpoint();
 }
@@ -2674,6 +2677,9 @@ int main(bool hardReset)
                 case NVL_OP_GOTO: pc = arg; break;
 #ifdef NVL_OP_END
                 case NVL_OP_END:
+                    // The bookmark counts completed endings ("N回").
+                    portClears++;
+                    portSavePage(port_resume_page);
                     port_finished = 1;
                     while (TRUE) { doVBlankFrame(); }
                     break;

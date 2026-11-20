@@ -142,10 +142,18 @@ static void sourceBoldGlyph(const u8 *normal, u8 *bold)
 // Glyph body pixels (15 in the font) are written with this index.
 static u8 tfbInk = TFB_GLYPH_PAL_IDX;
 #define TFB_INK(c) ((c) == TFB_GLYPH_PAL_IDX ? tfbInk : (c))
+// Glyph shadow pixels are drawn unless switched off (source bookmark text has none).
+static bool tfbShadow = TRUE;
+#define TFB_DRAWN(c) ((c) == TFB_GLYPH_PAL_IDX || tfbShadow)
 
 void TFB_setInk(u8 index)
 {
     tfbInk = index;
+}
+
+void TFB_setShadow(bool on)
+{
+    tfbShadow = on;
 }
 
 // 領域相対ピクセル (rx,ry) に色 index を打つ（範囲外はクリップ）
@@ -186,7 +194,7 @@ static inline void setPixIfEmptyFast(u16 cellRow, u8 rowOff, s16 rx, u8 color)
 
 static inline void blendPix(s16 rx, s16 ry, u8 color)
 {
-    if (rx < 0 || ry < 0 || rx >= TFB_PX_W || ry >= TFB_PX_H)
+    if (rx < 0 || ry < 0 || rx >= TFB_PX_W || ry >= TFB_PX_H || !TFB_DRAWN(color))
         return;
     u8 *t = tfbFb[(ry >> 3) * TFB_WT + (rx >> 3)];
     u8 *b = &t[(ry & 7) * 4 + ((rx & 7) >> 1)];
@@ -223,6 +231,10 @@ bool TFB_isBlank(void)
     return tfbBlank;
 }
 
+// While batching, drawing only grows this rectangle; TFB_endBatch uploads it once.
+static bool tfbBatch;
+static s16 batchC0, batchR0, batchC1, batchR1;
+
 // 領域相対のタイル矩形 [tc0..tc1] x [tr0..tr1] を VRAM へ転送（行ごとに連続転送）
 static void uploadTiles(s16 tc0, s16 tr0, s16 tc1, s16 tr1)
 {
@@ -233,6 +245,14 @@ static void uploadTiles(s16 tc0, s16 tr0, s16 tc1, s16 tr1)
     if (tr1 > TFB_HT - 1) tr1 = TFB_HT - 1;
     if (tc1 < tc0 || tr1 < tr0)
         return;
+    if (tfbBatch)
+    {
+        if (tc0 < batchC0) batchC0 = tc0;
+        if (tr0 < batchR0) batchR0 = tr0;
+        if (tc1 > batchC1) batchC1 = tc1;
+        if (tr1 > batchR1) batchR1 = tr1;
+        return;
+    }
 #ifdef TFB_SPRITE
     // スプライトブロック順 VRAM は行方向に連続しないので 1 タイルずつ転送（触れた矩形は小さい）。
     for (s16 tr = tr0; tr <= tr1; tr++)
@@ -501,8 +521,8 @@ static void blitGlyph4bpp(const u8 *frag, s16 px, s16 py)
                     {
                         u8 hi = pair >> 4, lo = pair & 0x0F;
                         u8 v = *p;
-                        if (hi && (hi == 15 || (v & 0xF0) == 0)) v = (v & 0x0F) | (TFB_INK(hi) << 4);
-                        if (lo && (lo == 15 || (v & 0x0F) == 0)) v = (v & 0xF0) | TFB_INK(lo);
+                        if (hi && TFB_DRAWN(hi) && (hi == 15 || (v & 0xF0) == 0)) v = (v & 0x0F) | (TFB_INK(hi) << 4);
+                        if (lo && TFB_DRAWN(lo) && (lo == 15 || (v & 0x0F) == 0)) v = (v & 0xF0) | TFB_INK(lo);
                         *p = v;
                     }
                     if (intra == 3) { intra = 0; p += 29; } else { intra++; p += 1; }
@@ -525,8 +545,8 @@ static void blitGlyph4bpp(const u8 *frag, s16 px, s16 py)
                     if (pair)
                     {
                         u8 hi = pair >> 4, lo = pair & 0x0F;
-                        if (hi && (hi == 15 || (*p  & 0x0F) == 0)) *p  = (*p  & 0xF0) | TFB_INK(hi);
-                        if (lo && (lo == 15 || (*pn & 0xF0) == 0)) *pn = (*pn & 0x0F) | (TFB_INK(lo) << 4);
+                        if (hi && TFB_DRAWN(hi) && (hi == 15 || (*p  & 0x0F) == 0)) *p  = (*p  & 0xF0) | TFB_INK(hi);
+                        if (lo && TFB_DRAWN(lo) && (lo == 15 || (*pn & 0xF0) == 0)) *pn = (*pn & 0x0F) | (TFB_INK(lo) << 4);
                     }
                     p = pn;
                     intra = (intra == 3) ? 0 : intra + 1;
@@ -557,6 +577,42 @@ static void blitGlyph4bpp(const u8 *frag, s16 px, s16 py)
     uploadTiles(ox >> 3, oy >> 3,
                 (ox + FONT12_FRAG_W - 1) >> 3,
                 (oy + FONT12_FRAG_H - 1) >> 3);
+}
+
+void TFB_putTiles(const u32 *tiles, u16 count, s16 col, s16 row)
+{
+    s16 tc = col - TFB_RX, tr = row - TFB_RY;
+    if (tr < 0 || tr >= TFB_HT || tc < 0 || tc + count > TFB_WT) return;
+    memcpy(tfbFb[tr * TFB_WT + tc], tiles, (u32)count * 32);
+    uploadTiles(tc, tr, tc + count - 1, tr);
+}
+
+void TFB_putTiles2bpp(const u8 *tiles, u16 count, s16 col, s16 row, u8 ink)
+{
+    const u8 map[4] = {0, ink, TFB_SHADOW_PAL_IDX, ink};
+    TFB_putTiles2bppMap(tiles, count, col, row, map);
+}
+
+void TFB_putTiles2bppMap(const u8 *tiles, u16 count, s16 col, s16 row, const u8 *map)
+{
+    s16 tc = col - TFB_RX, tr = row - TFB_RY;
+    if (tr < 0 || tr >= TFB_HT) return;
+    for (u16 i = 0; i < count; i++, tiles += 16)
+    {
+        if (tc + (s16)i < 0 || tc + (s16)i >= TFB_WT) continue;
+        u8 *cell = tfbFb[tr * TFB_WT + tc + i];
+        for (u16 y = 0; y < 8; y++)
+        {
+            u8 p0 = tiles[2 * y], p1 = tiles[2 * y + 1];
+            for (u16 x = 0; x < 8; x += 2)
+            {
+                u8 a = ((p0 >> (7 - x)) & 1) | (((p1 >> (7 - x)) & 1) << 1);
+                u8 b = ((p0 >> (6 - x)) & 1) | (((p1 >> (6 - x)) & 1) << 1);
+                cell[y * 4 + (x >> 1)] = (map[a] << 4) | map[b];
+            }
+        }
+    }
+    uploadTiles(tc, tr, tc + count - 1, tr);
 }
 
 void TFB_blitGlyph(u8 lead, u8 trail, s16 px, s16 py, bool bold)
@@ -610,6 +666,31 @@ u8 TFB_glyphLayoutClass(u8 lead, u8 trail)
     }
 #endif
     return 2;
+}
+
+void TFB_beginBatch(void)
+{
+    tfbBatch = TRUE;
+    batchC0 = batchR0 = 0x7FFF;
+    batchC1 = batchR1 = -1;
+}
+
+void TFB_endBatch(void)
+{
+    tfbBatch = FALSE;
+    if (batchC1 >= batchC0) uploadTiles(batchC0, batchR0, batchC1, batchR1);
+}
+
+void TFB_clearTiles(s16 col, s16 row, u16 w, u16 h)
+{
+    s16 tc = col - TFB_RX, tr = row - TFB_RY;
+    for (s16 r = tr; r < tr + (s16)h; r++)
+    {
+        if (r < 0 || r >= TFB_HT) continue;
+        s16 c0 = tc < 0 ? 0 : tc, c1 = tc + (s16)w > TFB_WT ? TFB_WT : tc + (s16)w;
+        if (c1 > c0) memsetU32((u32 *)tfbFb[r * TFB_WT + c0], 0, (u32)(c1 - c0) * 8);
+    }
+    uploadTiles(tc, tr, tc + w - 1, tr + h - 1);
 }
 
 void TFB_clearRect(s16 px, s16 py, u16 w, u16 h)

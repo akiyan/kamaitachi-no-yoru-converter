@@ -38,12 +38,17 @@ static void write_block(uint16_t offset, const uint8_t *bytes, uint16_t length)
 
 static const SaveIO io = {read_block, write_block};
 
-enum SaveStatus savegame_load(SaveRecord *record)
+enum SaveStatus savegame_load(uint16_t book, SaveRecord *record)
 {
-    return save_store_load(&io, SAVE_TITLE_ID, SAVE_ROUTE_ID, record);
+    return save_store_load(&io, book, SAVE_TITLE_ID, SAVE_ROUTE_ID, record);
 }
 
-enum SaveStatus savegame_write(const ResumeKey *key, uint32_t flags, int new_game)
+enum SaveStatus savegame_write(uint16_t book, const SaveRecord *record, int new_game)
 {
-    return save_store_write(&io, SAVE_TITLE_ID, SAVE_ROUTE_ID, key, flags, new_game);
+    return save_store_write(&io, book, SAVE_TITLE_ID, SAVE_ROUTE_ID, record, new_game);
+}
+
+void savegame_erase(uint16_t book)
+{
+    save_store_erase(&io, book);
 }

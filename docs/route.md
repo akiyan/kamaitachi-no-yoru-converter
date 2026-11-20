@@ -7,7 +7,8 @@
 ## ルート定義
 
 [data/routes/early-solution.json](../data/routes/early-solution.json) は本文を持たず、
-原典のcursor、選択番号、target、終点だけを持ちます。名前は既定の透／真理です。
+原典のcursor、選択番号、target、終点だけを持ちます。本文の名前は表示時に差し込み、
+既定はROMの透／真理、名前入力で変えられます（[profile.md](profile.md)）。
 クリア歴のない状態として、persistent/working flagを空で始め、初期化ノードも省略しません。
 
 `converter/common/extract_route.py` がシナリオIRを先頭から評価します。
