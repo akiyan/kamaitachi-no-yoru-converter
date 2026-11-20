@@ -62,9 +62,9 @@ void NVL_setFadeOutHook(void (*hook)(u8));
 void NVL_showPage(const char *page);
 void NVL_showSourceSegment(const char *page, bool clear);
 void NVL_setNextTextY(u16 y);
-extern u16 nvlChoiceTop, nvlChoiceBottom;
 void NVL_showFixedChoice(const char *const *options, const char *intro, u16 count, u16 selected,
                          bool restore, void (*nextFrame)(bool typing));
+void NVL_hideChoiceCursor(void);
 void NVL_doubleNextCursorWait(void);
 u16 NVL_takeCursorWaitFrames(u16 base);
 

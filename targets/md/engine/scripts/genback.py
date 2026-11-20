@@ -3,8 +3,8 @@
 シーン切替で差し替えられるよう 1 つの blob＋テーブルにまとめる。
 
 各画像: MD の「8x8 タイルごとに 1 パレット」制約を目的関数に入れ、タイルごとの
-パレット割当と各パレットの色を反復最適化する。PAL0 は textfb/デバッグと共有するため
-index0/14/15 を予約し、背景には index1..13 だけを使う。PAL1..3 は index1..15
+パレット割当と各パレットの色を反復最適化する。PAL0 は本文と共有するため
+index0/13/14/15 を予約し、背景には index1..12 だけを使う。PAL1..3 は index1..15
 （index0 は未使用）を使う。画像ごとに明るさ補正(darken)も指定。
 
 出力:
@@ -24,8 +24,8 @@ from PIL import Image
 # name 省略時はファイル名。表示順（= 配列 index = シーン順 = .snv の BG 名）。
 #
 # 「_S」素材（sil にシルエット予約色のリストを指定）: 背景は PAL0..3 を使うが、各パレットに nsil 色を
-#   シルエット焼き込み用に予約し、背景画像は残りで量子化する。PAL0 は textfb/デバッグ用の index14/15 を
-#   固定するため、シルエット予約色は index(14-nsil)..13 に置く。PAL1..3 は従来通り末尾 index(16-nsil)..15。
+#   シルエット焼き込み用に予約し、背景画像は残りで量子化する。PAL0 は本文用の index13..15 を
+#   固定するため、シルエット予約色は index(13-nsil)..12 に置く。PAL1..3 は従来通り末尾 index(16-nsil)..15。
 #   予約色は全パレットに同じく置くので、どの背景タイルにもシルエット色を焼き込める。焼き込み色は
 #   合成先の背景画素の輝度に応じて main.c が予約色の中から選ぶ（暗い背景→暗い色／明るい背景→明るい色）。
 #   _S 素材自体にシルエット画像は焼かない（パレットを予約しただけ）。同じ写真を別 name で複数登録できる。
@@ -169,10 +169,11 @@ SCENARIOS = {
 W, H = 256, 224
 TW, TH = W // 8, H // 8
 NPAL, ITERS = 4, 10
-PAL0_BG_COLS = 13
+PAL0_BG_COLS = 12
 PAL_BG_COLS = 15
 TEXT_SHADOW_VDP = 0x0000
 TEXT_WHITE_VDP = 0x0EEE
+CHOICE_VDP = 0x086C          # 選んだ選択肢のピンク（SFC (222,123,156)、PAL0 index13）
 MD_LEVELS = np.array([round(i * 255 / 7) for i in range(8)], dtype=np.int32)
 
 def md_color(rgb):
@@ -507,7 +508,7 @@ def tile_aware_palettes(tiles, ncols):
 
 
 def palette_caps(nsil):
-    """各 VDP パレットで背景に使える色数。PAL0 は textfb 用 index0/14/15 を予約する。"""
+    """各 VDP パレットで背景に使える色数。PAL0 は本文用 index0/13/14/15 を予約する。"""
     return [PAL0_BG_COLS - nsil, PAL_BG_COLS - nsil, PAL_BG_COLS - nsil, PAL_BG_COLS - nsil]
 
 
@@ -518,12 +519,12 @@ def palette_caps_no_pal0(nsil):
 def sil_base_for_palette(g, nsil):
     if nsil == 0:
         return 0
-    return (14 - nsil) if g == 0 else (16 - nsil)
+    return (13 - nsil) if g == 0 else (16 - nsil)
 
 
 def build_palrows(pals, ncols, sil_colors, pal_offset):
-    """各グループのパレットを 16 要素行へ。PAL0 は index0/14/15 を textfb/デバッグ用に固定し、
-    _S 背景では PAL0 index(14-nsil)..13 / PAL1..3 末尾へシルエット色を固定配置する。"""
+    """各グループのパレットを 16 要素行へ。PAL0 は index0/13/14/15 を本文用に固定し、
+    _S 背景では PAL0 index(13-nsil)..12 / PAL1..3 末尾へシルエット色を固定配置する。"""
     scs = [md_color(c) for c in (sil_colors or [])]
     rows = []
     nsil = len(scs)
@@ -531,6 +532,7 @@ def build_palrows(pals, ncols, sil_colors, pal_offset):
         row = [0] * 16
         if g == 0:
             row[0] = TEXT_SHADOW_VDP
+            row[13] = CHOICE_VDP
             row[14] = TEXT_SHADOW_VDP
             row[15] = TEXT_WHITE_VDP
         pg = g - pal_offset

@@ -60,6 +60,7 @@
 // パレット index（main.c で色を設定すること）
 #define TFB_GLYPH_PAL_IDX  15   // グリフ色（白）
 #define TFB_SHADOW_PAL_IDX 14   // 影色（黒）
+#define TFB_CHOICE_PAL_IDX 13   // 選んだ選択肢の色（ピンク）。背景は PAL0 の 1..12 だけを使う
 
 /** 初期化。plane の領域タイルマップを固定割り当てし、VRAM をクリアする。 */
 void TFB_init(VDPPlane plane, u16 pal, u16 baseTile);
@@ -68,6 +69,9 @@ void TFB_init(VDPPlane plane, u16 pal, u16 baseTile);
 void TFB_clear(void);
 void TFB_cursor(const u16 *icon, s16 px, s16 py, bool on);
 void TFB_cursorGlyph(u16 code, s16 px, s16 py, bool on);
+/** 以後のグリフの本体色を palette index で指定する（影は変えない）。既定は TFB_GLYPH_PAL_IDX。
+ *  既存の本体色の画素は上書きするので、同じ位置へ描き直すと色だけを変えられる。 */
+void TFB_setInk(u8 index);
 
 /** 全角 1 文字を画面ピクセル (px,py) を左上として合成描画する（影つき）。
  *  bold=TRUE で太字。範囲外画素はクリップ。触れたタイルのみ VRAM 転送。 */

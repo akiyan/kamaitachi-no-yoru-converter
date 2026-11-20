@@ -139,6 +139,15 @@ static void sourceBoldGlyph(const u8 *normal, u8 *bold)
 }
 #endif
 
+// Glyph body pixels (15 in the font) are written with this index.
+static u8 tfbInk = TFB_GLYPH_PAL_IDX;
+#define TFB_INK(c) ((c) == TFB_GLYPH_PAL_IDX ? tfbInk : (c))
+
+void TFB_setInk(u8 index)
+{
+    tfbInk = index;
+}
+
 // 領域相対ピクセル (rx,ry) に色 index を打つ（範囲外はクリップ）
 static inline void setPix(s16 rx, s16 ry, u8 color)
 {
@@ -400,8 +409,8 @@ static void blitGlyph4bpp(const u8 *frag, s16 px, s16 py)
                     {
                         u8 hi = pair >> 4, lo = pair & 0x0F;
                         u8 v = *p;
-                        if (hi && (hi == 15 || (v & 0xF0) == 0)) v = (v & 0x0F) | (hi << 4);
-                        if (lo && (lo == 15 || (v & 0x0F) == 0)) v = (v & 0xF0) | lo;
+                        if (hi && (hi == 15 || (v & 0xF0) == 0)) v = (v & 0x0F) | (TFB_INK(hi) << 4);
+                        if (lo && (lo == 15 || (v & 0x0F) == 0)) v = (v & 0xF0) | TFB_INK(lo);
                         *p = v;
                     }
                     if (intra == 3) { intra = 0; p += 29; } else { intra++; p += 1; }
@@ -424,8 +433,8 @@ static void blitGlyph4bpp(const u8 *frag, s16 px, s16 py)
                     if (pair)
                     {
                         u8 hi = pair >> 4, lo = pair & 0x0F;
-                        if (hi && (hi == 15 || (*p  & 0x0F) == 0)) *p  = (*p  & 0xF0) | hi;
-                        if (lo && (lo == 15 || (*pn & 0xF0) == 0)) *pn = (*pn & 0x0F) | (lo << 4);
+                        if (hi && (hi == 15 || (*p  & 0x0F) == 0)) *p  = (*p  & 0xF0) | TFB_INK(hi);
+                        if (lo && (lo == 15 || (*pn & 0xF0) == 0)) *pn = (*pn & 0x0F) | (TFB_INK(lo) << 4);
                     }
                     p = pn;
                     intra = (intra == 3) ? 0 : intra + 1;

@@ -22,7 +22,7 @@ typedef int16_t s16; typedef int32_t s32; typedef int VDPPlane;
             (p/'test.c').write_text('''#include <assert.h>
 #include "novel.c"
 static int count, clears, frame; static int xs[100], ys[100], drawnAt[100];
-static int cx,cy; static u16 cursorCode;
+static int cx,cy; static u16 cursorCode; static u8 ink=15, inks[100];
 void TFB_cursor(const u16 *r,s16 x,s16 y,bool on) { if(on) {cx=x;cy=y;} }
 void TFB_cursorGlyph(u16 code,s16 x,s16 y,bool on) { if(on) {cx=x;cy=y;cursorCode=code;} }
 void TFB_init(VDPPlane p,u16 pal,u16 base) {}
@@ -32,7 +32,8 @@ void TFB_blitMono(const u16 *r,u8 n,s16 x,s16 y,bool b) {}
 u8 TFB_glyphWidth(u8 l,u8 t) { static const u8 widths[]={11,11,11,10,9,12,11,9,9,10,12,9,9,10,8,9,10,9,8,9};
   return t>=0x50 && t<0x64 ? widths[t-0x50] : t == 0x40 ? 8 : 11; }
 u8 TFB_glyphLayoutClass(u8 l,u8 t) { return t == 0x42 ? 1 : t == 0x43 ? 0 : 2; }
-void TFB_blitGlyph(u8 l,u8 t,s16 x,s16 y,bool b) { xs[count]=x; ys[count]=y; drawnAt[count++]=frame; }
+void TFB_setInk(u8 i) { ink=i; }
+void TFB_blitGlyph(u8 l,u8 t,s16 x,s16 y,bool b) { xs[count]=x; ys[count]=y; inks[count]=ink; drawnAt[count++]=frame; }
 static void nextFrame(bool typing) { frame++; }
 static void drain(void) { while (revealOne()!=RV_END) {} }
 int main(void) {
@@ -101,22 +102,25 @@ int main(void) {
   const char *options[]={"\\x81\\x41", "\\x81\\x41\\x81\\x41"};
   count=0; clears=0; frame=0;
   NVL_showFixedChoice(options,"",2,1,false,nextFrame);
-  assert(count==3 && xs[0]==16 && xs[1]==16 && xs[2]==32 && ys[1]==36);
-  assert(nvlChoiceTop==36 && nvlChoiceBottom==52 && NVL_isPageDone());
-  assert(clears==0 && drawnAt[0]==0 && drawnAt[1]==31 && drawnAt[2]==32 && frame==35);
+  // All options appear in white, then the selected one is drawn again in its
+  // reserved color and the source cursor appears left of its label.
+  assert(count==5 && xs[0]==16 && xs[1]==16 && xs[2]==32 && ys[1]==36);
+  assert(inks[2]==15 && xs[3]==16 && ys[3]==36 && xs[4]==32 && ys[4]==36 && inks[3]==13 && inks[4]==13 && ink==15);
+  assert(cx==7 && cy==36 && cursorCode==0x85FB && NVL_isPageDone());
+  assert(clears==0 && drawnAt[0]==0 && drawnAt[1]==31 && drawnAt[2]==32 && drawnAt[3]==35 && frame==35);
 
   count=0; clears=0; frame=0;
   const char *intro="\\x81\\x41\\x01";
   NVL_setNextTextY(64);
   NVL_showSourceSegment(intro,true); drain();
   NVL_showFixedChoice(options,intro,2,0,false,nextFrame);
-  assert(clears==1 && count==4);
+  assert(clears==1 && count==5);
   assert(xs[0]==13 && ys[0]==64 && xs[1]==16 && ys[1]==87 && ys[2]==110);
-  assert(nvlChoiceTop==87 && nvlChoiceBottom==103);
+  assert(ys[4]==87 && inks[4]==13 && cy==87);
 
   count=0; clears=0; frame=0;
   NVL_showFixedChoice(options,intro,2,0,true,nextFrame);
-  assert(clears==0 && count==4 && ys[0]==13 && ys[1]==36);
+  assert(clears==0 && count==5 && ys[0]==13 && ys[1]==36 && cy==36);
   return 0;
 }
 ''')
