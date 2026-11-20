@@ -17,19 +17,33 @@ typedef struct {
     void (*write)(uint16_t offset, const uint8_t *bytes, uint16_t length);
 } SaveIO;
 
+/* Names hold source glyph codes, padded with SAVE_NAME_END. A first entry of
+ * SAVE_NAME_END means the default name (format 1 records have no names). */
+#define SAVE_NAME_MAX 6
+#define SAVE_NAME_END 0xFFFFu
+
 typedef struct {
     ResumeKey key;
     uint32_t flags;
     uint32_t sequence;
+    uint16_t names[2][SAVE_NAME_MAX];
+    uint16_t clears;    /* completed endings */
+    uint16_t chapter;   /* source chapter number of the resume page, 0 if unknown */
 } SaveRecord;
 
 enum SaveStatus { SAVE_EMPTY, SAVE_VALID, SAVE_DAMAGED, SAVE_INCOMPATIBLE, SAVE_WRITE_FAILED };
+#define SAVE_BOOKS 3
 #define SAVE_SLOT_SIZE 128
-#define SAVE_RECORD_SIZE 64
-#define SAVE_STORAGE_BYTES (2 * SAVE_SLOT_SIZE)
+#define SAVE_BOOK_SIZE (2 * SAVE_SLOT_SIZE)
+#define SAVE_RECORD_SIZE 96
+#define SAVE_STORAGE_BYTES (SAVE_BOOKS * SAVE_BOOK_SIZE)
 
-enum SaveStatus save_store_load(const SaveIO *io, uint32_t title, uint32_t route, SaveRecord *record);
-/* new_game permits replacing rejected saves; only call after explicit selection. */
-enum SaveStatus save_store_write(const SaveIO *io, uint32_t title, uint32_t route,
-                                const ResumeKey *key, uint32_t flags, int new_game);
+enum SaveStatus save_store_load(const SaveIO *io, uint16_t book, uint32_t title, uint32_t route,
+                                SaveRecord *record);
+/* new_game permits replacing rejected saves; only call after explicit selection.
+ * The record's sequence is assigned here. */
+enum SaveStatus save_store_write(const SaveIO *io, uint16_t book, uint32_t title, uint32_t route,
+                                 const SaveRecord *record, int new_game);
+/* Erase both records of one bookmark (explicit deletion). */
+void save_store_erase(const SaveIO *io, uint16_t book);
 #endif

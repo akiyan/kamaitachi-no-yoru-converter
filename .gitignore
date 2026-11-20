@@ -30,6 +30,7 @@ __pycache__/
 /targets/md/engine/res/port_bgm/
 /targets/md/engine/res/sfx.res
 /targets/md/engine/src/script.h
+/targets/md/engine/src/profile_data.h
 /targets/md/engine/src/back_img.*
 /targets/md/engine/src/effect_img.*
 /targets/md/engine/src/silhouette_img.*

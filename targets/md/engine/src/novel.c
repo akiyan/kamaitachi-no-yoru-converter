@@ -25,6 +25,8 @@ enum { RV_GLYPH, RV_PARA, RV_END, RV_WAIT, RV_WAITN, RV_KEYWAIT };
 #define NVL_KEYWAIT   0x0B   // [KEYWAIT] 行の途中で停止し ▶ 点滅・ボタンで続行
 #define NVL_BGMFADE   0x0C   // [BGMFADE] 直後バイト=速度。BGM フェードアウト（行末用、フックで実行）
 #define NVL_FADEOUT   0x0D   // [FADEOUT] 直後バイト=速度。画面フェードアウト（行末用、フックで実行）
+#define NVL_NAME_0    0x0E   // 原典 $101B: 主人公の名前を実行時に差し込む
+#define NVL_NAME_1    0x0F   // 原典 $101C: ヒロインの名前を実行時に差し込む
 
 // カーソルアイコン（フォント未収録のため独自ビットマップ。bit11=左端, 12x12）
 //   段落カーソル = ▶ / ページ送りカーソル = 📄
@@ -77,6 +79,8 @@ static bool nvlAdvanceBlocked;// SFX 再生中など、送り入力/アイコン
 static u16  nvlAutoTimer;     // 待ち状態に入ってからのフレーム数（自動送り判定）
 
 static const char *nvlPos;    // 現在ページ内の読み取り位置
+static const char *nvlNameReturn; // 名前の展開中なら本文へ戻る位置
+static char nvlNames[2][NVL_NAME_BYTES + 1];
 static u16  nvlPause;         // 句読点の小休止カウント（>0 の間は描画を進めない）
 static u16  nvlWaitFrames;    // [WAIT n] のフレーム数（RV_WAITN 受領時にセット）
 static u16  nvlLastCode;      // 直前に描画した全角コード（句読点判定用）
@@ -335,6 +339,15 @@ static u8 revealOne(void)
     {
         u8 c = (u8)*nvlPos;
 
+        // Names are glyph runs in RAM; the page continues after the name's NUL.
+        if (c == 0 && nvlNameReturn) { nvlPos = nvlNameReturn; nvlNameReturn = 0; continue; }
+        if (c == NVL_NAME_0 || c == NVL_NAME_1)
+        {
+            nvlNameReturn = nvlPos + 1;
+            nvlPos = nvlNames[c - NVL_NAME_0];
+            continue;
+        }
+
 #ifdef PORT_SOURCE_GLYPHS
         if (sourcePending && (c == 0 || c == 1 || c == '\n' || c == NVL_KEYWAIT)) {
             if (c == 0 || c == NVL_KEYWAIT) newLine(FALSE);
@@ -454,6 +467,7 @@ static void startPage(bool clear)
     nvlChoiceIndent = FALSE;
     nvlSourceSegment = FALSE;
     nvlPos = nvlPage;
+    nvlNameReturn = 0;
     nvlLineY = nvlNextTextY == 0xFFFF ? NVL_Y0 : nvlNextTextY;
     nvlNextTextY = 0xFFFF;
     nvlPenX = NVL_X0;
@@ -486,6 +500,7 @@ static void continuePage(void)
 {
     nvlSourceSegment = FALSE;
     nvlPos = nvlPage;
+    nvlNameReturn = 0;
     if (nvlNextTextY != 0xFFFF)
     {
         nvlLineY = nvlNextTextY;
@@ -513,6 +528,22 @@ static void continuePage(void)
     nvlLastCode = 0;
     nvlState = ST_TYPING;
 }
+
+void NVL_setName(u16 which, const char *transport)
+{
+    char *name = nvlNames[which & 1];
+    u16 i = 0;
+    // Whole two-byte glyphs only; the stored name never contains control bytes.
+    while (i + 1 < NVL_NAME_BYTES + 1 && (u8)transport[i] >= 0x81 && transport[i + 1])
+    {
+        name[i] = transport[i];
+        name[i + 1] = transport[i + 1];
+        i += 2;
+    }
+    name[i] = 0;
+}
+
+const char *NVL_name(u16 which) { return nvlNames[which & 1]; }
 
 void NVL_init(VDPPlane plane, u16 pal, u16 baseTile)
 {
@@ -557,6 +588,7 @@ static void revealChoiceOption(const char *option, bool (*glyph)(void))
 {
     nvlPenX = 16;
     nvlPos = option;
+    nvlNameReturn = 0;
     revealOne(); // Native A-E label at x=16; body and wrapped rows at x=32.
     if (glyph) glyph();
     nvlPenX = 32;

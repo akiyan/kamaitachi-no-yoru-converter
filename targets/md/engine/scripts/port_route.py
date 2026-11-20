@@ -4,6 +4,8 @@ from copy import deepcopy
 
 # Starting wind phases measured during the two outdoor blizzard scenes.
 SNOW_WIND_PHASES = {(6, 0xC080): 6, (6, 0xC6DA): 36}
+# Control bytes for the source name tokens $101B/$101C; novel.c expands them.
+NAME_MARKERS = {0x101B: "\x0e", 0x101C: "\x0f"}
 
 
 def music_fade_frames(rate, tempo):
@@ -25,7 +27,7 @@ def background_fade_arg(token, selector, maximum):
 
 def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=None):
     current_effects = {}
-    mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources']}
+    mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
     fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
     fade_luma_max = {e['md_id']: e.get('source_fade_luma_max', fade_max[e['md_id']]) for e in backgrounds['resources']}
     music = {int(k): v for k,v in (audio or {}).get('bgm', {}).items()}
@@ -43,7 +45,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     palette_full = False
     silhouette_slots = [None] * 4
     pages, deferred, program, pcs = [], [], [], []
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0)
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0)
+    # The hidden $1024 blocks hold the chapter titles that the source shows on
+    # the bookmarks; pages after the n-th title belong to chapter n.
+    chapters = []
     program.extend([ops['BG'], scene['bg'], ops['CUT'], 0])
     if not audio: program.extend([ops['BGM'], 3])
     text, runs, sources = '', [], []
@@ -131,7 +136,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                             rr.append(value)
                         elif token == 0x100E: rr.append('\x01')
                         elif token in (0x1002, 0x1003): option_suppress = True
-                        elif token in (0x101B, 0x101C): rr.append(route['names']['protagonist' if token == 0x101B else 'heroine'])
+                        elif token in (0x101B, 0x101C): rr.append(NAME_MARKERS[token])
                     choice_runs.append(rr)
                 pcs.append(len(program))
                 pages.append(dict(key=key(event['source_ready_cursor']), text='', runs=[],
@@ -149,16 +154,22 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 text += event['text']
                 runs.append(event['glyph_codes'])
                 sources.append(dict(cursor=event['source_ready_cursor'], glyph_codes=event['glyph_codes']))
+            else:
+                chapters[-1].append(event['glyph_codes'])
             continue
         token = event['token']
         if token == 0x1024:
             flush(); hidden = True
+            chapters.append([])
+            scene['chapter'] = len(chapters)
             continue
         if token == 0x1025:
             flush(); hidden = False; fresh = True; screen_runs.clear()
             emit('CLEAR')
             continue
-        if hidden: continue
+        if hidden:
+            if token in punctuation: chapters[-1].append(punctuation[token])
+            continue
         if token == 0x103A:
             effect = event['arguments'][0]['value']
             if effect == 48:
@@ -175,7 +186,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             elif effect in (0, 36): overlay_fade_max = 0
         chars = None
         if token in (0x101B, 0x101C):
-            chars = route['names']['protagonist' if token == 0x101B else 'heroine']
+            # The runtime inserts the player's names (novel.c NVL_NAME_0/1).
+            chars = NAME_MARKERS[token]
         elif token in punctuation:
             if token == 0x1059: quote &= ~1
             if token == 0x105A: quote &= ~2
@@ -339,4 +351,4 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     ids = [tuple(p['key']) for p in pages]
     if len(ids) != len(set(ids)): raise ValueError('Duplicate route resume key')
     if len(program) >= 65536: raise ValueError('Program exceeds u16 word PC')
-    return pages, deferred, program, pcs
+    return pages, deferred, program, pcs, chapters

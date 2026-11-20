@@ -20,6 +20,7 @@ typedef int16_t s16; typedef int32_t s32; typedef int VDPPlane;
 #define BUTTON_B 2
 ''')
             (p/'test.c').write_text('''#include <assert.h>
+#include <string.h>
 #include "novel.c"
 static int count, clears, frame; static int xs[100], ys[100], drawnAt[100];
 static int cx,cy; static u16 cursorCode; static u8 ink=15, inks[100];
@@ -122,6 +123,14 @@ int main(void) {
   count=0; clears=0; frame=0;
   NVL_showFixedChoice(options,intro,2,0,true,nextFrame);
   assert(clears==0 && count==5 && ys[0]==13 && ys[1]==36 && cy==36);
+
+  // Name tokens expand to the stored names and then continue the page.
+  NVL_setName(0,"\\x81\\x50\\x81\\x51");
+  NVL_setName(1,"\\x81\\x52\\x81\\x53\\x81\\x54\\x81\\x55\\x81\\x56\\x81\\x57\\x81\\x58");
+  assert(strlen(NVL_name(1))==12); // at most six glyphs are kept
+  count=0;
+  NVL_showSourceSegment("\\x81\\x41\\x0e\\x81\\x41\\x0f",true); drain();
+  assert(count==10 && xs[0]==13 && xs[1]==26 && xs[2]==39 && xs[3]==52 && xs[4]==65 && ys[9]==ys[0]);
   return 0;
 }
 ''')

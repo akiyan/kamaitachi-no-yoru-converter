@@ -46,6 +46,7 @@ if [ -n "${PORT_TITLE_ART:-}" ]; then port_args+=(--title-art "${PORT_TITLE_ART}
 if [ -f "${PORT_ASSETS}/title/title.json" ] && [ "${PORT_NO_TITLE:-0}" != "1" ]; then
   port_args+=(--title-source "${PORT_ASSETS}/title")
 fi
+if [ -f "${PORT_ASSETS}/profile/profile.json" ]; then port_args+=(--profile "${PORT_ASSETS}/profile/profile.json"); fi
 if [ "${PORT_TEST_PREFIX:-0}" = "1" ]; then port_args+=(--prepend-test-page); fi
 python3 scripts/compile_port.py "${PORT_IR}" src/script.h "${USED_GLYPHS}" "${port_args[@]}"
 

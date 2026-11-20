@@ -1,0 +1,800 @@
+#include <genesis.h>
+#include "profile.h"
+#include "profile_data.h"
+#include "back_img.h"
+#include "novel.h"
+#include "textfb.h"
+#include "savegame.h"
+
+/* ---- Names ------------------------------------------------------------ */
+
+static u16 prfNames[2][SAVE_NAME_MAX];
+
+static u16 nameCode(u16 raw)
+{
+    u16 lo = 0, hi = PRF_NAME_GLYPHS;
+    while (lo < hi) {
+        u16 mid = (lo + hi) >> 1;
+        if (PRF_NAME_RAW[mid] == raw) return PRF_NAME_CODE[mid];
+        if (PRF_NAME_RAW[mid] < raw) lo = mid + 1; else hi = mid;
+    }
+    return 0;
+}
+
+/* Transport text of a name; 0 when a glyph is not one the name entry offers. */
+static u16 nameText(const u16 *name, char *text)
+{
+    u16 length = 0;
+    for (u16 i = 0; i < SAVE_NAME_MAX && name[i] != SAVE_NAME_END; i++) {
+        u16 code = nameCode(name[i]);
+        if (!code) return 0;
+        text[length++] = code >> 8;
+        text[length++] = code & 0xFF;
+    }
+    text[length] = 0;
+    return length;
+}
+
+/* A usable name in transport text, falling back to the default. */
+static const u16 *validName(const u16 *name, u16 which, char *text)
+{
+    if (!name || name[0] == SAVE_NAME_END || !nameText(name, text)) {
+        name = PRF_DEFAULT_NAMES[which];
+        nameText(name, text);
+    }
+    return name;
+}
+
+void PRF_setNames(const u16 names[2][SAVE_NAME_MAX])
+{
+    for (u16 n = 0; n < 2; n++) {
+        char text[NVL_NAME_BYTES + 1];
+        const u16 *name = validName(names ? names[n] : NULL, n, text);
+        for (u16 i = 0; i < SAVE_NAME_MAX; i++) prfNames[n][i] = name[i];
+        NVL_setName(n, text);
+    }
+}
+
+void PRF_names(u16 names[2][SAVE_NAME_MAX])
+{
+    for (u16 n = 0; n < 2; n++)
+        for (u16 i = 0; i < SAVE_NAME_MAX; i++) names[n][i] = prfNames[n][i];
+}
+
+#if PRF_SCREENS
+
+/* ---- Screen helpers --------------------------------------------------- */
+
+/* PAL0 while these screens show: 15 text, 14 shadow, 13 the selected option
+ * (pink), 1 the names; the bookmark card uses 1-14 and the name entry 1-3.
+ * The pictures use PAL1-3 only. */
+#define INK_TEXT     TFB_GLYPH_PAL_IDX
+#define INK_SELECTED TFB_CHOICE_PAL_IDX
+#define INK_NAME     1
+#define NAME_COLOR   RGB24_TO_VDPCOLOR(0x84EFE7)   /* source (16,29,28) */
+#define SELECTED_COLOR RGB24_TO_VDPCOLOR(0xDE7B9C)  /* as main.c CHOICE_COLOR */
+#define SHADOW_COLOR   RGB24_TO_VDPCOLOR(0x000000)
+#define FADE_FRAMES  16
+#define BLINK_FRAMES 16                            /* cursor on, then off */
+
+/* Which screen waits for input, for the verification scripts (never saved). */
+enum { SCREEN_NONE, SCREEN_BOOKMARK, SCREEN_WELCOME, SCREEN_RESUME, SCREEN_ERASE, SCREEN_NAME };
+volatile u16 port_profile_screen;
+volatile u16 port_profile_selection;
+
+static const PrfHost *host;
+static u16 joyPrevious;
+static u16 cardTile;
+static bool cardShown;
+
+static u16 pressed(void)
+{
+    u16 joy = JOY_readJoypad(JOY_1);
+    u16 edge = joy & ~joyPrevious;
+    joyPrevious = joy;
+    return edge;
+}
+
+static void waitRelease(void)
+{
+    while (JOY_readJoypad(JOY_1)) host->frame();
+    joyPrevious = 0;
+}
+
+static void putStrip(u16 id, s16 column, u8 ink)
+{
+    const PrfStrip *strip = &PRF_STRIPS[id];
+    if (column < 0) column = strip->column;
+    TFB_putTiles2bpp(strip->tiles, strip->count, column, strip->row, ink);
+    TFB_putTiles2bpp(strip->tiles + 16 * strip->count, strip->count, column, strip->row + 1, ink);
+}
+
+static void putCursor(s16 column, s16 row, bool on)
+{
+    if (on) {
+        TFB_putTiles2bpp(PRF_CURSOR_TILES, 2, column, row, INK_TEXT);
+        TFB_putTiles2bpp(PRF_CURSOR_TILES + 32, 2, column, row + 1, INK_TEXT);
+    } else {
+        TFB_clearTiles(column, row, 2, 2);
+    }
+}
+
+static u16 textWidth(const char *text)
+{
+    u16 width = 0;
+    for (; text[0]; text += 2) width += TFB_glyphWidth(text[0], text[1]) + NVL_CHAR_GAP;
+    return width;
+}
+
+static s16 drawText(const char *text, s16 x, s16 y)
+{
+    for (; text[0]; text += 2) {
+        TFB_blitGlyph(text[0], text[1], x, y, FALSE);
+        x += TFB_glyphWidth(text[0], text[1]) + NVL_CHAR_GAP;
+    }
+    return x;
+}
+
+static char *putCode(char *text, u16 code)
+{
+    *text++ = code >> 8;
+    *text++ = code & 0xFF;
+    *text = 0;
+    return text;
+}
+
+/* Decimal digits of the source; 10 has its own glyph. */
+static char *putNumber(char *text, u16 value)
+{
+    if (value == 10) return putCode(text, PRF_DIGITS[10]);
+    if (value > 99) value = 99;
+    if (value >= 10) text = putCode(text, PRF_DIGITS[value / 10]);
+    return putCode(text, PRF_DIGITS[value % 10]);
+}
+
+/* ---- Option menus ------------------------------------------------------ */
+
+typedef struct {
+    const u16 *strips;   /* option strips, top to bottom */
+    u16 count;
+    u16 selected;
+} Menu;
+
+static void drawOption(const Menu *menu, u16 index, bool selected)
+{
+    putStrip(menu->strips[index], -1, selected ? INK_SELECTED : INK_TEXT);
+}
+
+static void cursorAt(const Menu *menu, bool on)
+{
+    const PrfStrip *strip = &PRF_STRIPS[menu->strips[menu->selected]];
+    putCursor(strip->column - 2, strip->row, on);
+}
+
+/* Up/down choose, A/C/Start decide; B returns 0xFFFF when cancel is allowed. */
+static u16 runMenu(Menu *menu, bool cancel)
+{
+    for (u16 i = 0; i < menu->count; i++) drawOption(menu, i, i == menu->selected);
+    u16 blink = 0;
+    cursorAt(menu, TRUE);
+    while (TRUE) {
+        port_profile_selection = menu->selected;
+        host->frame();
+        u16 edge = pressed();
+        u16 previous = menu->selected;
+        if ((edge & BUTTON_UP) && menu->selected > 0) menu->selected--;
+        if ((edge & BUTTON_DOWN) && menu->selected + 1 < menu->count) menu->selected++;
+        if (menu->selected != previous) {
+            cursorAt(&(Menu){menu->strips, menu->count, previous}, FALSE);
+            drawOption(menu, previous, FALSE);
+            drawOption(menu, menu->selected, TRUE);
+            blink = 0;
+            cursorAt(menu, TRUE);
+            continue;
+        }
+        if (edge & (BUTTON_A | BUTTON_C | BUTTON_START)) {
+            cursorAt(menu, TRUE);
+            waitRelease();
+            return menu->selected;
+        }
+        if (cancel && (edge & BUTTON_B)) {
+            waitRelease();
+            return 0xFFFF;
+        }
+        if (++blink == BLINK_FRAMES) cursorAt(menu, FALSE);
+        else if (blink == 2 * BLINK_FRAMES) { blink = 0; cursorAt(menu, TRUE); }
+    }
+}
+
+/* ---- Bookmarks --------------------------------------------------------- */
+
+static void showCard(u16 book)
+{
+    if (!cardTile) return;
+    s16 x = PRF_CARD_OFFSETS[book][0], y = PRF_CARD_TOP + PRF_CARD_OFFSETS[book][1];
+    for (u16 i = 0; i < PRF_CARD_SPRITES; i++) {
+        const PrfSprite *sprite = &PRF_CARD_SPRITE[i];
+        VDP_setSpriteFull(i, x + sprite->x, y + sprite->y, SPRITE_SIZE(sprite->width, sprite->height),
+                          TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, cardTile + sprite->tile),
+                          i + 1 < PRF_CARD_SPRITES ? i + 1 : 0);
+    }
+    VDP_updateSprites(PRF_CARD_SPRITES, DMA_QUEUE);
+    cardShown = TRUE;
+}
+
+static void hideCard(void)
+{
+    if (!cardShown) return;
+    for (u16 i = 0; i < PRF_CARD_SPRITES; i++)
+        VDP_setSpriteFull(i, 0, -32, SPRITE_SIZE(1, 1), 0, i + 1 < PRF_CARD_SPRITES ? i + 1 : 0);
+    VDP_updateSprites(PRF_CARD_SPRITES, DMA_QUEUE);
+    cardShown = FALSE;
+}
+
+/* Text of a saved bookmark: names, endings, chapter and its title (no shadow). */
+static void drawCardText(u16 book, const SaveRecord *record)
+{
+    char line[2 * (2 * SAVE_NAME_MAX + 4) + 1], name[NVL_NAME_BYTES + 1];
+    s16 ox = 8 * book, oy = 56 * book;
+    TFB_setShadow(FALSE);
+    TFB_setInk(INK_TEXT);
+    char *end = line;
+    *end = 0;
+    validName(record->names[0], 0, name);
+    for (char *c = name; *c; c += 2) end = putCode(end, (u8)c[0] << 8 | (u8)c[1]);
+    end = putCode(end, PRF_GLYPH_TO);
+    validName(record->names[1], 1, name);
+    for (char *c = name; *c; c += 2) end = putCode(end, (u8)c[0] << 8 | (u8)c[1]);
+    drawText(line, ox + 132 - textWidth(line) / 2, oy + 17);
+    end = putNumber(line, record->clears);
+    putCode(end, PRF_GLYPH_TIMES);
+    drawText(line, ox + 223 - textWidth(line), oy + 33);
+    if (record->chapter && record->chapter <= PRF_CHAPTERS) {
+        end = putCode(line, PRF_GLYPH_ORDINAL);
+        end = putNumber(end, record->chapter);
+        putCode(end, PRF_GLYPH_CHAPTER);
+        drawText(line, ox + 132 - textWidth(line) / 2, oy + 56);
+        const char *title = PRF_CHAPTER_TITLES[record->chapter - 1];
+        drawText(title, ox + 132 - textWidth(title) / 2, oy + 73);
+    }
+    TFB_setShadow(TRUE);
+}
+
+/* The stack is a plane of its own source tiles (not a converted picture); the
+ * bright card follows it in the background tile area. */
+#define STACK_TILE TILE_USER_INDEX
+#define CARD_TILE  (TILE_USER_INDEX + PRF_STACK_TILE_COUNT)
+#if PRF_STACK_TILE_COUNT + PRF_CARD_TILE_COUNT > BACK_MAXTILES
+#error "Bookmark tiles exceed the background tile area"
+#endif
+
+/* The card edges next to the card above use the darker colors for some selections. */
+static void setEdges(u16 book)
+{
+    PAL_setColors(32, (PRF_EDGE_SHADOW[book] & 1) ? PRF_STACK_SHADOW : PRF_STACK_PAL, 16, DMA_QUEUE);
+    PAL_setColors(48, (PRF_EDGE_SHADOW[book] & 2) ? PRF_STACK_SHADOW : PRF_STACK_PAL, 16, DMA_QUEUE);
+}
+
+static void loadBookmarkScreen(u16 book)
+{
+    u16 black[48] = {0}, target[48];
+    PAL_setColors(16, black, 48, DMA);
+    VDP_setVerticalScroll(BG_B, -1);   /* source BG2VOFS: the stack one line down */
+    VDP_loadTileData((const u32 *)PRF_STACK_TILES, STACK_TILE, PRF_STACK_TILE_COUNT, DMA);
+    VDP_setTileMapDataRectEx(BG_B, PRF_STACK_MAP, STACK_TILE, 0, 0, 32, 28, 32, DMA);
+    VDP_loadTileData((const u32 *)PRF_CARD_TILES, CARD_TILE, PRF_CARD_TILE_COUNT, DMA);
+    cardTile = CARD_TILE;
+    for (u16 i = 0; i < 16; i++) {
+        target[i] = PRF_STACK_PAL[i];
+        target[16 + i] = (PRF_EDGE_SHADOW[book] & 1) ? PRF_STACK_SHADOW[i] : PRF_STACK_PAL[i];
+        target[32 + i] = (PRF_EDGE_SHADOW[book] & 2) ? PRF_STACK_SHADOW[i] : PRF_STACK_PAL[i];
+    }
+    PAL_fadeIn(16, 63, target, FADE_FRAMES, FALSE);
+}
+
+static u16 chooseBookmark(u16 book, enum SaveStatus status[SAVE_BOOKS], SaveRecord record[SAVE_BOOKS])
+{
+    loadBookmarkScreen(book);
+    PAL_setColors(1, PRF_CARD_PAL, PRF_CARD_COLORS, DMA);
+    while (TRUE) {
+        TFB_clear();
+        while (TFB_isClearing()) host->frame();
+        setEdges(book);
+        showCard(book);
+        if (status[book] == SAVE_VALID) drawCardText(book, &record[book]);
+        u16 previous = book;
+        port_profile_screen = SCREEN_BOOKMARK;
+        port_profile_selection = book;
+        while (book == previous) {
+            host->frame();
+            u16 edge = pressed();
+            if ((edge & BUTTON_UP) && book > 0) book--;
+            else if ((edge & BUTTON_DOWN) && book + 1 < SAVE_BOOKS) book++;
+            else if (edge & (BUTTON_A | BUTTON_C | BUTTON_START)) {
+                waitRelease();
+                TFB_clear();
+                hideCard();
+                /* The card used the selected-option and shadow colors too. */
+                PAL_setColor(TFB_CHOICE_PAL_IDX, SELECTED_COLOR);
+                PAL_setColor(TFB_SHADOW_PAL_IDX, SHADOW_COLOR);
+                PAL_fadeOut(16, 63, FADE_FRAMES, FALSE);
+                VDP_clearPlane(BG_B, TRUE);
+                VDP_setVerticalScroll(BG_B, 0);
+                return book;
+            }
+        }
+    }
+}
+
+/* ---- Welcome ----------------------------------------------------------- */
+
+enum { WELCOME_START, WELCOME_RENAME, WELCOME_ERASE };
+
+static void drawWelcome(void)
+{
+    char name[NVL_NAME_BYTES + 1];
+    TFB_clear();
+    while (TFB_isClearing()) host->frame();
+    putStrip(PRF_WELCOME, -1, INK_TEXT);
+    const u16 rows[2][2] = {{PRF_GUEST, PRF_GUEST_SUFFIX}, {PRF_COMPANION, PRF_COMPANION_SUFFIX}};
+    for (u16 n = 0; n < 2; n++) {
+        const PrfStrip *lead = &PRF_STRIPS[rows[n][0]];
+        putStrip(rows[n][0], -1, INK_TEXT);
+        validName(prfNames[n], n, name);
+        TFB_setInk(INK_NAME);
+        s16 end = drawText(name, (lead->column + lead->count) * 8 + 1, lead->row * 8 + 1);
+        TFB_setInk(INK_TEXT);
+        /* The rest of the sentence starts at the next tile after the name. */
+        putStrip(rows[n][1], (end + 7) >> 3, INK_TEXT);
+    }
+}
+
+static void enterWelcome(void)
+{
+    host->fadeIn(host->background("PROFILE_PENSION"), 2 * FADE_FRAMES);
+    PAL_setColor(INK_NAME, NAME_COLOR);
+}
+
+static bool confirmErase(void)
+{
+    static const u16 options[] = {PRF_YES, PRF_NO};
+    TFB_clear();
+    while (TFB_isClearing()) host->frame();
+    putStrip(PRF_ERASE_NOTICE, -1, INK_TEXT);
+    putStrip(PRF_ERASE_CONFIRM, -1, INK_TEXT);
+    port_profile_screen = SCREEN_ERASE;
+    Menu menu = {options, 2, 1};
+    return runMenu(&menu, TRUE) == 0;
+}
+
+/* 0: continue, 1: from the beginning, 0xFFFF: back. */
+static u16 chooseResume(void)
+{
+    static const u16 options[] = {PRF_CONTINUE, PRF_RESTART};
+    TFB_clear();
+    while (TFB_isClearing()) host->frame();
+    putStrip(PRF_WHERE, -1, INK_TEXT);
+    port_profile_screen = SCREEN_RESUME;
+    Menu menu = {options, 2, 0};
+    return runMenu(&menu, TRUE);
+}
+
+/* ---- Name entry -------------------------------------------------------- */
+
+/* Source BG2 layout (tile numbers of PRF_UI_TILES, screen tile coordinates). */
+enum {
+    T_TL = 0x0A4, T_TOP = 0x0A5, T_TR = 0x0A7, T_LEFT = 0x0A6, T_RIGHT = 0x0A9,
+    T_BL = 0x0A8, T_BOTTOM = 0x0AA, T_BR = 0x0AB, T_UP = 0x0AC, T_DOWN = 0x0AE, T_HEAD = 0x08E,
+    T_HERO = 0x0B0, T_HEROINE = 0x0B6, T_OF = 0x0BE, T_OF_REST = 0x0D0, T_DECIDE = 0x0D5,
+};
+#define UI_ROW 0x10                       /* the tile below in the source sheet */
+#define GRID_COLUMNS 10
+#define GRID_ROWS 9
+#define GRID_X 48                         /* top-left 16x16 cell */
+#define GRID_Y 56
+#define NAME_X 80
+#define NAME_Y 24
+#define POPUP_FRAMES 120
+/* PAL0 on this screen: 1-3 frame colors and the green of the cursor. */
+#define UI_DARK  1
+#define UI_GRAY  2
+#define UI_GREEN 3
+static const u8 UI_GREEN_MAP[4] = {0, UI_DARK, UI_GREEN, INK_TEXT};
+
+typedef struct { u16 normal, current, row, rows; } Label;
+static const Label MODES[3] = {{0x068, 0x002, 6, 4}, {0x040, 0x00C, 10, 7}, {0x042, 0x00E, 17, 7}};
+enum { BUTTON_SPACE, BUTTON_BACK, BUTTON_CLEAR, BUTTON_END };
+static const Label BUTTONS[4] = {{0x046, 0x046, 6, 6}, {0x044, 0x044, 12, 6}, {0x06A, 0x06A, 18, 4}, {0x000, 0x000, 23, 4}};
+#define MODE_COLUMN 2
+#define BUTTON_COLUMN 28
+
+static u16 spriteTile;                    /* green sprite patterns after the picture */
+static u16 neMode, neTop, neName[SAVE_NAME_MAX], nePos;
+static s16 neRow, neColumn;               /* column -1: modes, GRID_COLUMNS: buttons */
+static u16 neSide;
+
+static void uiRun(u16 first, u16 count, s16 column, s16 row)
+{
+    TFB_putTiles((const u32 *)PRF_UI4 + 8 * first, count, column, row);   /* UI_MAP colors */
+}
+
+static void uiLabel(u16 first, u16 width, u16 rows, s16 column, s16 row)
+{
+    for (u16 r = 0; r < rows; r++) uiRun(first + r * UI_ROW, width, column, row + r);
+}
+
+static void uiFrame(s16 c0, s16 r0, s16 c1, s16 r1)
+{
+    uiRun(T_TL, 1, c0, r0);
+    for (s16 c = c0 + 1; c < c1; c++) { uiRun(T_TOP, 1, c, r0); uiRun(T_BOTTOM, 1, c, r1); }
+    uiRun(T_TR, 1, c1, r0);
+    for (s16 r = r0 + 1; r < r1; r++) { uiRun(T_LEFT, 1, c0, r); uiRun(T_RIGHT, 1, c1, r); }
+    uiRun(T_BL, 1, c0, r1);
+    uiRun(T_BR, 1, c1, r1);
+}
+
+/* A 2bpp UI tile in the green cursor colors, as an MD pattern. */
+static void greenPattern(u16 source, u16 tile, bool solid)
+{
+    u32 data[8];
+    const u8 *p = PRF_UI_TILES + 16 * source;
+    for (u16 y = 0; y < 8; y++) {
+        u32 row = 0;
+        for (u16 x = 0; x < 8; x++) {
+            u8 v = solid ? 2 : ((p[2 * y] >> (7 - x)) & 1) | (((p[2 * y + 1] >> (7 - x)) & 1) << 1);
+            row = (row << 4) | UI_GREEN_MAP[v];
+        }
+        data[y] = row;
+    }
+    VDP_loadTileData(data, tile, 1, DMA);
+}
+
+enum { SPR_NAME, SPR_COUNT };
+#define PAT_NAME (spriteTile)
+
+static void hideSprite(u16 i) { VDP_setSpriteFull(i, 0, -32, SPRITE_SIZE(1, 1), 0, i + 1 < SPR_COUNT ? i + 1 : 0); }
+
+static void loadGreenPatterns(void)
+{
+    for (u16 i = 0; i < 4; i++) greenPattern(0, PAT_NAME + i, TRUE);
+}
+
+static u16 cellCode(u16 row, u16 column)
+{
+    const u16 *table = neMode == 0 ? PRF_KANJI : neMode == 1 ? PRF_HIRAGANA : PRF_KATAKANA;
+    return table[(row + (neMode == 0 ? neTop : 0)) * GRID_COLUMNS + column];
+}
+
+static void drawCentered(u16 raw, s16 x, s16 y)
+{
+    u16 code = nameCode(raw);
+    if (!code) return;
+    TFB_blitGlyph(code >> 8, code & 0xFF, x + (16 - TFB_glyphWidth(code >> 8, code & 0xFF)) / 2, y, FALSE);
+}
+
+/* The grid frame, its arrows, the reading boxes and the characters. */
+static s16 cursorRow = -1, cursorColumn;   /* cell drawn with the cursor box */
+
+/* Forget the drawn cursor cell after the grid was drawn again. */
+static void gridRedrawn(void) { cursorRow = -1; }
+
+static const u32 *gridStrip(u16 row)
+{
+    const u32 *table = neMode == 0 ? PRF_GRID_KANJI : neMode == 1 ? PRF_GRID_HIRAGANA : PRF_GRID_KATAKANA;
+    return table + (u32)((neMode == 0 ? neTop : 0) + row) * PRF_GRID_STRIP_LONGS;
+}
+
+/* One cell, plain from its pre-drawn row or with the green cursor box. The
+ * source cursor is a sprite between the box layer and the text; on the MD both
+ * are on the text plane, so the cell is drawn again. */
+static void drawCell(u16 row, u16 column, bool cursor)
+{
+    if (!cursor) {
+        const u32 *strip = gridStrip(row) + 16 * column;
+        TFB_putTiles(strip, 2, 6 + 2 * column, 7 + 2 * row);
+        TFB_putTiles(strip + PRF_GRID_STRIP_LONGS / 2, 2, 6 + 2 * column, 8 + 2 * row);
+        return;
+    }
+    TFB_putTiles2bppMap(PRF_UI_TILES + 16 * T_HEAD, 2, 6 + 2 * column, 7 + 2 * row, UI_GREEN_MAP);
+    TFB_putTiles2bppMap(PRF_UI_TILES + 16 * (T_HEAD + UI_ROW), 2, 6 + 2 * column, 8 + 2 * row, UI_GREEN_MAP);
+    drawCentered(cellCode(row, column), GRID_X + 16 * column, GRID_Y - 1 + 16 * row);
+}
+
+/* The grid frame, its arrows and the pre-drawn rows (characters, reading boxes). */
+static void drawGrid(void)
+{
+    TFB_beginBatch();
+    /* The arrows show that only the kanji table scrolls. */
+    if (neMode == 0) { uiRun(T_UP, 2, 15, 6); uiRun(T_DOWN, 2, 15, 25); }
+    else { uiRun(T_TOP, 1, 15, 6); uiRun(T_TOP, 1, 16, 6); uiRun(T_BOTTOM, 1, 15, 25); uiRun(T_BOTTOM, 1, 16, 25); }
+    for (u16 r = 0; r < GRID_ROWS; r++) {
+        const u32 *strip = gridStrip(r);
+        TFB_putTiles(strip, 2 * GRID_COLUMNS, 6, 7 + 2 * r);
+        TFB_putTiles(strip + PRF_GRID_STRIP_LONGS / 2, 2 * GRID_COLUMNS, 6, 8 + 2 * r);
+    }
+    TFB_endBatch();
+    gridRedrawn();
+}
+
+static void drawModes(void)
+{
+    for (u16 m = 0; m < 3; m++)
+        uiLabel(m == neMode ? MODES[m].current : MODES[m].normal, 2, MODES[m].rows, MODE_COLUMN, MODES[m].row);
+}
+
+static void drawName(void)
+{
+    TFB_clearTiles(9, 3, 14, 2);
+    for (u16 i = 0; i < SAVE_NAME_MAX; i++)
+        drawCentered(neName[i] == SAVE_NAME_END ? PRF_PLACEHOLDER : neName[i], NAME_X + 16 * i, NAME_Y - 1);
+}
+
+/* The side label under the cursor is drawn with a green fill (source OBJ). */
+static s16 hoverColumn;
+static u16 hoverSide;
+
+static void drawSideLabel(s16 column, u16 side, bool green)
+{
+    if (column < 0) {
+        const Label *label = &MODES[side];
+        u8 map[4] = {0, UI_DARK, green ? UI_GREEN : UI_GRAY, INK_TEXT};
+        u16 first = green || side == neMode ? label->current : label->normal;
+        for (u16 r = 0; r < label->rows; r++)
+            TFB_putTiles2bppMap(PRF_UI_TILES + 16 * (first + r * UI_ROW), 2, MODE_COLUMN, label->row + r, map);
+    } else if (column >= GRID_COLUMNS) {
+        const Label *label = &BUTTONS[side];
+        u8 map[4] = {green ? UI_GREEN : 0, UI_DARK, UI_GRAY, INK_TEXT};
+        for (u16 r = 0; r < label->rows; r++)
+            TFB_putTiles2bppMap(PRF_UI_TILES + 16 * (label->normal + r * UI_ROW), 2, BUTTON_COLUMN, label->row + r, map);
+    }
+}
+
+static void placeCursors(void)
+{
+    VDP_setSpriteFull(SPR_NAME, NAME_X - 1 + 16 * nePos, NAME_Y, SPRITE_SIZE(2, 2),
+                      TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, PAT_NAME), 0);
+    VDP_updateSprites(1, DMA_QUEUE);
+    bool inGrid = neColumn >= 0 && neColumn < GRID_COLUMNS;
+    if (cursorRow >= 0 && (!inGrid || cursorRow != neRow || cursorColumn != neColumn)) {
+        drawCell(cursorRow, cursorColumn, FALSE);
+        cursorRow = -1;
+    }
+    if (inGrid && cursorRow < 0) {
+        drawCell(neRow, neColumn, TRUE);
+        cursorRow = neRow;
+        cursorColumn = neColumn;
+    }
+    bool side = neColumn < 0 || neColumn >= GRID_COLUMNS;
+    bool wasSide = hoverColumn < 0 || hoverColumn >= GRID_COLUMNS;
+    if (wasSide && (!side || (hoverColumn < 0) != (neColumn < 0) || hoverSide != neSide))
+        drawSideLabel(hoverColumn, hoverSide, FALSE);
+    if (side) drawSideLabel(neColumn, neSide, TRUE);
+    hoverColumn = neColumn;
+    hoverSide = neSide;
+}
+
+static void hideCursors(void)
+{
+    for (u16 i = 0; i < SPR_COUNT; i++) hideSprite(i);
+    VDP_updateSprites(SPR_COUNT, DMA_QUEUE);
+    if (cursorRow >= 0) drawCell(cursorRow, cursorColumn, FALSE);
+    cursorRow = -1;
+    if (hoverColumn < 0 || hoverColumn >= GRID_COLUMNS) drawSideLabel(hoverColumn, hoverSide, FALSE);
+    hoverColumn = 0;
+}
+
+/* "<who> の名前を 決めて下さい" over the grid, as the source shows it first. */
+static void prompt(u16 who)
+{
+    hideCursors();
+    TFB_clearTiles(1, 2, 7, 2);                                /* the label moves into the box */
+    TFB_clearTiles(8, 11, 16, 7);
+    uiFrame(8, 11, 23, 17);
+    if (who == 0) uiLabel(T_HERO, 6, 2, 9, 12); else uiLabel(T_HEROINE, 4, 2, 10, 12);
+    uiRun(T_OF, 2, 15, 12); uiRun(T_OF_REST, 5, 17, 12);
+    uiRun(T_OF + UI_ROW, 2, 15, 13); uiRun(T_OF_REST + UI_ROW, 5, 17, 13);
+    uiLabel(T_DECIDE, 10, 2, 12, 15);
+    for (u16 i = 0; i < POPUP_FRAMES; i++) host->frame();
+    if (who == 0) uiLabel(T_HERO, 6, 2, 1, 2); else uiLabel(T_HEROINE, 4, 2, 2, 2);
+    drawGrid();
+}
+
+static void putCharacter(u16 raw)
+{
+    neName[nePos] = raw;
+    if (nePos + 1 < SAVE_NAME_MAX) nePos++;
+    drawName();
+}
+
+static void backspace(void)
+{
+    if (neName[nePos] == SAVE_NAME_END && nePos > 0) nePos--;
+    neName[nePos] = SAVE_NAME_END;
+    drawName();
+}
+
+static void setMode(u16 mode)
+{
+    if (mode == neMode) return;
+    neMode = mode;
+    neTop = 0;
+    drawModes();
+    drawGrid();
+}
+
+/* The side button nearest to a grid row. */
+static u16 buttonForRow(s16 row)
+{
+    for (u16 b = 0; b < 4; b++)
+        if (GRID_Y / 8 + 2 * row < BUTTONS[b].row + BUTTONS[b].rows) return b;
+    return BUTTON_END;
+}
+
+/* Edit one name. Returns when "end" is chosen. */
+static void editName(u16 who)
+{
+    const u16 *current = prfNames[who];
+    for (u16 i = 0; i < SAVE_NAME_MAX; i++) neName[i] = current[i];
+    nePos = 0;
+    neMode = 0; neTop = 0; neRow = 0; neColumn = 0; neSide = 0;
+    hoverColumn = 0;
+    TFB_clear();
+    while (TFB_isClearing()) host->frame();
+    uiFrame(8, 2, 23, 5);
+    uiFrame(5, 6, 26, 25);
+    drawModes();
+    for (u16 b = 0; b < 4; b++) uiLabel(BUTTONS[b].normal, 2, BUTTONS[b].rows, BUTTON_COLUMN, BUTTONS[b].row);
+    drawName();
+    drawGrid();
+    prompt(who);
+    placeCursors();
+    joyPrevious = JOY_readJoypad(JOY_1);
+    port_profile_screen = SCREEN_NAME;
+    while (TRUE) {
+        host->frame();
+        u16 edge = pressed();
+        bool moved = FALSE;
+        if (edge & BUTTON_START) break;
+        if (edge & BUTTON_B) backspace();
+        if (neColumn < 0) {                                   /* mode labels */
+            if ((edge & BUTTON_UP) && neSide > 0) { neSide--; setMode(neSide); moved = TRUE; }
+            if ((edge & BUTTON_DOWN) && neSide < 2) { neSide++; setMode(neSide); moved = TRUE; }
+            if (edge & (BUTTON_RIGHT | BUTTON_A | BUTTON_C)) { neColumn = 0; moved = TRUE; }
+        } else if (neColumn >= GRID_COLUMNS) {                /* buttons */
+            if ((edge & BUTTON_UP) && neSide > 0) { neSide--; moved = TRUE; }
+            if ((edge & BUTTON_DOWN) && neSide < 3) { neSide++; moved = TRUE; }
+            if (edge & BUTTON_LEFT) { neColumn = GRID_COLUMNS - 1; moved = TRUE; }
+            if (edge & (BUTTON_A | BUTTON_C)) {
+                if (neSide == BUTTON_SPACE) putCharacter(0);
+                else if (neSide == BUTTON_BACK) backspace();
+                else if (neSide == BUTTON_CLEAR) {
+                    for (u16 i = 0; i < SAVE_NAME_MAX; i++) neName[i] = SAVE_NAME_END;
+                    nePos = 0;
+                    drawName();
+                } else break;
+                moved = TRUE;
+            }
+        } else {                                              /* grid */
+            if (edge & BUTTON_UP) {
+                if (neRow > 0) neRow--;
+                else if (neMode == 0 && neTop > 0) { neTop--; drawGrid(); }
+                moved = TRUE;
+            }
+            if (edge & BUTTON_DOWN) {
+                if (neRow + 1 < GRID_ROWS) neRow++;
+                else if (neMode == 0 && neTop + GRID_ROWS < PRF_KANJI_ROWS) { neTop++; drawGrid(); }
+                moved = TRUE;
+            }
+            if (edge & BUTTON_LEFT) {
+                if (neColumn > 0) neColumn--; else { neColumn = -1; neSide = neMode; }
+                moved = TRUE;
+            }
+            if (edge & BUTTON_RIGHT) {
+                if (neColumn + 1 < GRID_COLUMNS) neColumn++;
+                else { neColumn = GRID_COLUMNS; neSide = buttonForRow(neRow); }
+                moved = TRUE;
+            }
+            if (edge & (BUTTON_A | BUTTON_C)) {
+                u16 raw = cellCode(neRow, neColumn);
+                if (raw) putCharacter(raw);
+                moved = TRUE;
+            }
+        }
+        if (moved || (edge & BUTTON_B)) placeCursors();
+    }
+    waitRelease();
+    hideCursors();
+    /* Keep the characters in order; an empty name falls back to the default. */
+    u16 n = 0;
+    for (u16 i = 0; i < SAVE_NAME_MAX; i++) if (neName[i] != SAVE_NAME_END) prfNames[who][n++] = neName[i];
+    for (; n < SAVE_NAME_MAX; n++) prfNames[who][n] = SAVE_NAME_END;
+    PRF_setNames((const u16 (*)[SAVE_NAME_MAX])prfNames);
+}
+
+static void nameEntry(void)
+{
+    TFB_clear();
+    host->fadeOut(FADE_FRAMES);
+    u16 background = host->background("PROFILE_PENSION");
+    host->fadeIn(background, FADE_FRAMES);
+    spriteTile = TILE_USER_INDEX + back_numtiles[background];
+    PAL_setColor(UI_DARK, RGB24_TO_VDPCOLOR(0x424242));    /* source (8,8,8) */
+    PAL_setColor(UI_GRAY, RGB24_TO_VDPCOLOR(0x7B7B7B));    /* (15,15,15) */
+    PAL_setColor(UI_GREEN, RGB24_TO_VDPCOLOR(0x00A500));   /* (0,20,0) */
+    loadGreenPatterns();
+    editName(0);
+    editName(1);
+    TFB_clear();
+    while (TFB_isClearing()) host->frame();
+    PAL_setColor(INK_NAME, NAME_COLOR);
+}
+
+/* ---- Flow -------------------------------------------------------------- */
+
+void PRF_run(const PrfHost *h, PrfResult *result)
+{
+    static const u16 options[] = {PRF_START, PRF_RENAME, PRF_ERASE};
+    enum SaveStatus status[SAVE_BOOKS];
+    SaveRecord record[SAVE_BOOKS];
+    host = h;
+    joyPrevious = JOY_readJoypad(JOY_1);
+    VDP_setVerticalScroll(BG_A, -1);   /* source BG3VOFS: text one line down */
+    u16 book = 0;
+bookmarks:
+    for (u16 b = 0; b < SAVE_BOOKS; b++) {
+        status[b] = savegame_load(b, &record[b]);
+        if (status[b] == SAVE_VALID && !host->resumable(&record[b])) status[b] = SAVE_INCOMPATIBLE;
+    }
+    book = chooseBookmark(book, status, record);
+    bool saved = status[book] == SAVE_VALID;
+    PRF_setNames(saved ? (const u16 (*)[SAVE_NAME_MAX])record[book].names : NULL);
+    enterWelcome();
+    Menu menu = {options, saved ? 3 : 2, 0};
+    while (TRUE) {
+        drawWelcome();
+        port_profile_screen = SCREEN_WELCOME;
+        u16 choice = runMenu(&menu, FALSE);
+        if (choice == WELCOME_RENAME) {
+            nameEntry();
+            menu.selected = WELCOME_START;
+            continue;
+        }
+        if (choice == WELCOME_ERASE) {
+            if (confirmErase()) {
+                savegame_erase(book);
+                TFB_clear();
+                host->fadeOut(FADE_FRAMES);
+                goto bookmarks;
+            }
+            continue;
+        }
+        result->resume = FALSE;
+        if (saved) {
+            u16 where = chooseResume();
+            if (where == 0xFFFF) continue;
+            result->resume = where == 0;
+        }
+        break;
+    }
+    TFB_clear();
+    while (TFB_isClearing()) host->frame();
+    port_profile_screen = SCREEN_NONE;
+    host->fadeOut(2 * FADE_FRAMES);
+    VDP_setVerticalScroll(BG_A, 0);
+    result->book = book;
+    result->status = status[book];
+    result->record = record[book];
+}
+
+#else
+
+void PRF_run(const PrfHost *h, PrfResult *result)
+{
+    result->book = 0;
+    result->status = savegame_load(0, &result->record);
+    if (result->status == SAVE_VALID && !h->resumable(&result->record)) result->status = SAVE_INCOMPATIBLE;
+    result->resume = result->status == SAVE_VALID;
+    PRF_setNames(result->resume ? (const u16 (*)[SAVE_NAME_MAX])result->record.names : NULL);
+}
+
+#endif

@@ -81,6 +81,14 @@ void TFB_cursorGlyph(u16 code, s16 px, s16 py, bool on);
  *  既存の本体色の画素は上書きするので、同じ位置へ描き直すと色だけを変えられる。 */
 void TFB_setInk(u8 index);
 
+/** グリフの影を描くか（既定は描く）。 */
+void TFB_setShadow(bool on);
+/** 4bpp タイル列（PAL0 の index）を画面タイル (col,row) から横にそのまま置く。 */
+void TFB_putTiles(const u32 *tiles, u16 count, s16 col, s16 row);
+/** SNES 2bpp タイル列を画面タイル (col,row) から横に置く。色1/3は ink、色2は影。 */
+void TFB_putTiles2bpp(const u8 *tiles, u16 count, s16 col, s16 row, u8 ink);
+/** 同じく、2bpp の色 0..3 を map[] の palette index に置き換えて置く。 */
+void TFB_putTiles2bppMap(const u8 *tiles, u16 count, s16 col, s16 row, const u8 *map);
 /** 全角 1 文字を画面ピクセル (px,py) を左上として合成描画する（影つき）。
  *  bold=TRUE で太字。範囲外画素はクリップ。触れたタイルのみ VRAM 転送。 */
 void TFB_blitGlyph(u8 lead, u8 trail, s16 px, s16 py, bool bold);
@@ -90,6 +98,11 @@ void TFB_blitGlyph(u8 lead, u8 trail, s16 px, s16 py, bool bold);
 u8 TFB_glyphWidth(u8 lead, u8 trail);
 u8 TFB_glyphLayoutClass(u8 lead, u8 trail);
 
+/** 以後の描画の VRAM 転送をためて、TFB_endBatch でまとめて送る。 */
+void TFB_beginBatch(void);
+void TFB_endBatch(void);
+/** 画面タイル矩形を透明にする（タイル単位で速い）。 */
+void TFB_clearTiles(s16 col, s16 row, u16 w, u16 h);
 /** 画面ピクセル矩形を透明（index0）でクリアする（カーソル消灯などに使用）。 */
 void TFB_clearRect(s16 px, s16 py, u16 w, u16 h);
 

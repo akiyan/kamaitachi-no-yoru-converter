@@ -31,7 +31,9 @@ blastem/blastem --record out/check/run 2400 out/conversion-001/build/rom.bin
 - 終了時は `blastem_stop` で保存を書き出す。
 
 起動直後はタイトル演出があるため、再開するにはボタンでタイトルを抜け、
-起動メニューで「つづきから」を選びます。
+しおりを選んで「そのまま始める」、続けて「続きから」を選びます（[profile.md](profile.md)）。
+シンボル `port_profile_screen`（1 しおり、2 名前の確認、3 続きから／はじめから、4 消す確認、5 名前入力）と
+`port_profile_selection` で、入力を待っている画面と選択位置を確かめられます。
 
 ## 確認の記録
 

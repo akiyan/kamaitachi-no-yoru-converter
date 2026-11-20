@@ -18,6 +18,7 @@ from prepare_source import prepare  # noqa: E402
 from render_route_sfx import record  # noqa: E402
 from build_route_backgrounds import build as backgrounds  # noqa: E402
 from build_title import build as title_screen  # noqa: E402
+from build_profile import build as profile_data  # noqa: E402
 from build_route_silhouettes import build as silhouettes  # noqa: E402
 from build_route_sfx import build as sound_effects  # noqa: E402
 from link_route_music import link  # noqa: E402
@@ -46,7 +47,9 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
             prepare_music(music, midi2vgm, cache=download_cache, rom=(source / 'original.smc').read_bytes())
         route = source / 'route/route.json'
         assets = output / 'assets'
-        backgrounds(route, source, assets, background_art)
+        profile = profile_data(source, assets / 'profile')
+        backgrounds(route, source, assets, background_art,
+                    [(b['name'], assets / 'profile' / b['file']) for b in profile['backgrounds']])
         if title:
             title_screen(source, assets / 'title')
         silhouettes(route, source, assets)

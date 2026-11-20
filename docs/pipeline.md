@@ -20,15 +20,16 @@ ROMは3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333` の版に対応�
 |---|---|---|
 | 1. 解析 | `decoder/` のツールを `OUTPUT/source/` へ写し、シナリオIR、フォント、背景、人物をROMから取り出す。固定ルートの選択を照合し、通過するイベントを並べる | `converter/common/prepare_source.py`、`converter/common/extract_route.py` |
 | 2. 音楽 | 対応表のMIDIアーカイブを取得・照合し、ROMのドラムでVGMへ変換する | `converter/md/prepare_music.py` |
-| 3. 背景 | 39背景をMDのタイル・パレットへ変換する | `converter/md/build_route_backgrounds.py` |
-| 4. タイトル | 血文字演出のタイルと段階ごとのパレットを作る | `converter/md/build_title.py` |
-| 5. 人物 | OAMのシルエットをMDのマスクへ変換する | `converter/md/build_route_silhouettes.py` |
-| 6. 効果音 | ROMのサウンドドライバをPythonのSPC700/S-DSPで動かして合成し、MDのPCMへ変換する | `converter/common/render_route_sfx.py`、`converter/md/build_route_sfx.py` |
-| 7. フォント | 原典の字形をそのまま使い、UI用の字形を加える | `targets/md/engine/scripts/port_font.py` |
-| 8. ビルド | ルートIRをランタイムのデータへ変換し、SGDKでROMを作る | `converter/md/build_rom.py`、`targets/md/engine/build.sh` |
+| 3. しおりと名前 | 既定の名前、名前入力の文字表、メニューの文字の帯、しおりとペンションの絵をROMから取り出す | `converter/md/build_profile.py` |
+| 4. 背景 | 39背景と名前の画面のペンションをMDのタイル・パレットへ変換する | `converter/md/build_route_backgrounds.py` |
+| 5. タイトル | 血文字演出のタイルと段階ごとのパレットを作る | `converter/md/build_title.py` |
+| 6. 人物 | OAMのシルエットをMDのマスクへ変換する | `converter/md/build_route_silhouettes.py` |
+| 7. 効果音 | ROMのサウンドドライバをPythonのSPC700/S-DSPで動かして合成し、MDのPCMへ変換する | `converter/common/render_route_sfx.py`、`converter/md/build_route_sfx.py` |
+| 8. フォント | 原典の字形をそのまま使い、UI用の字形を加える | `targets/md/engine/scripts/port_font.py` |
+| 9. ビルド | ルートIRをランタイムのデータへ変換し、SGDKでROMを作る | `converter/md/build_rom.py`、`targets/md/engine/build.sh` |
 
 段階1の後に音楽を準備するのは、ネットワークやmidi2vgmの問題を時間のかかる変換より先に
-見つけるためです。段階6の合成結果は `OUTPUT/source/out/audio/route-renders.json` に
+見つけるためです。段階7の合成結果は `OUTPUT/source/out/audio/route-renders.json` に
 レンダラーのハッシュ付きで記録し、同じ出力ディレクトリ内では再利用します。
 
 ## 手作業のデータ
