@@ -30,9 +30,10 @@ SFC ROMから変換します。BGMはファンメイドMIDIをFM音源へ変換�
 ## 使い方
 
 ```sh
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 git clone https://github.com/akiyan/midi2vgm vendor/midi2vgm
 MARSDEV=$HOME/toolchains/mars targets/md/engine/scripts/setup-sgdk-linux.sh
-python3 convert.py /path/to/original.smc out/conversion-001
+MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc out/conversion-001
 ```
 
 出力ディレクトリは新規である必要があります。主な生成物は次のとおりです。
