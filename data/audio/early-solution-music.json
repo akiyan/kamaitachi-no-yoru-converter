@@ -210,6 +210,14 @@
       "archive_sha256": "9414c0583418bfb71f702ae9c28724010c7caf4eae7d3f3d13e9597a0c40f644",
       "member": "kama38-sutekina(Full)-1.14.mid",
       "midi_sha256": "6aaf8d7a9a93fdaf6da03813d650d407ab885dd8163e4f44289aaf2662858193"
+    },
+    "101": {
+      "title": "似つかわしくない客",
+      "version": "1.04",
+      "archive": "https://kamamidi.otogirisou.com/kamaex01-104.lzh",
+      "archive_sha256": "6a685a9d5d6b1f13fdc9574545038cae7d520814ac034b1163946a508ce9c414",
+      "member": "kamaex01-nitsukawashikunaikyaku-1.04.mid",
+      "midi_sha256": "593bdd9f90382a22b927c2e36a4a398d121452914c2acf9654c350b2b927beb2"
     }
   },
   "bgm": {
@@ -227,7 +235,8 @@
     "45": 29,
     "48": 1,
     "51": 20,
-    "62": 14
+    "62": 14,
+    "68": 101
   },
   "tempo": {
     "0": 130,
@@ -244,7 +253,8 @@
     "45": 108,
     "48": 156,
     "51": 110,
-    "62": 60
+    "62": 60,
+    "68": 52
   },
   "drums_notes": "GM drum notes used by the mapped MIDI files, rendered from one-shot samples in the SFC sample table with their own envelopes. Pitches are the values the SFC music keys these samples with: kick 3, snare 6, hi-hats 5/14 and tambourine 17 from the route BGM; tom sample 4 follows its semitone tuning (1355 = note 45); side stick and claves have no SFC counterpart in these songs and use the short percussion samples 35 (sequence 29) and 33 (sequences 24/25)."
 }
