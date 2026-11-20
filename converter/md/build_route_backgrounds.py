@@ -52,25 +52,33 @@ def curtain_sources(decode, rom, picture_path, output):
     import picture_effect_30 as effect
     data = effect.load(rom)
     picture = np.asarray(Image.open(picture_path).convert('RGB'))
+    fixed = effect.fixed_sprites(data, rom)   # snow on the sill and the bed never moves
     output.mkdir(parents=True, exist_ok=True)
     def save(name, left, right):
         path = output / f'{name}.png'
-        Image.fromarray(effect.composite(picture, data, left, right)).save(path)
+        Image.fromarray(effect.composite(picture, data, left, right, fixed)).save(path)
         return path
     base = save('base', 0, 3)
     sides = {side: effect.cells(data, side) for side in ('left', 'right')}
     states = {'left': [(None, 3), (0, 3), (1, 3)], 'right': [(0, None), (0, 3), (0, 4)]}
     variants = [(save(f'{side}-{index}', *cels), sides[side])
                 for side in ('left', 'right') for index, cels in enumerate(states[side])]
-    return base, variants, sides, data['script']
+    info = effect.snow(rom)
+    tiles = sorted({entry & 0xFF for entry in info['tiles']})
+    particles = dict(masks=info['masks'], motion=info['motion'],
+                     tile_index=[tiles.index(entry & 0xFF) for entry in info['tiles']],
+                     # Particles are added to the picture on the SFC; keep their bright pixels in white.
+                     tiles=[[[15 if v >= 0xD else 0 for v in row] for row in effect.particle_tile(data, t)] for t in tiles])
+    return base, variants, sides, (data['script'], particles)
 
 
-def curtain_files(md_id, sides, variant_tiles, script):
+def curtain_files(md_id, sides, variant_tiles, effect_data):
     """effect_img.h/.c for the runtime: per-side runs of cells and their tiles."""
     header = ['#ifndef _EFFECT_IMG_H_', '#define _EFFECT_IMG_H_', '#include <genesis.h>',
               f'#define PORT_CURTAIN_BG {md_id if md_id is not None else 0xFFFF}']
     if md_id is None:
         return '\n'.join(header + ['#endif']) + '\n', '#include "effect_img.h"\n'
+    script, particles = effect_data
     runs = {}
     for side, cells in sides.items():
         side_runs = []
@@ -84,7 +92,11 @@ def curtain_files(md_id, sides, variant_tiles, script):
                f'#define CURTAIN_SCRIPT_LEN {len(script)}',
                'extern const u16 curtain_run_count[2], curtain_run_first[2][CURTAIN_MAX_RUNS], curtain_run_len[2][CURTAIN_MAX_RUNS];',
                'extern const u32 curtain_tiles[2][3][CURTAIN_MAX_CELLS * 8];',
-               'extern const u8 curtain_script[CURTAIN_SCRIPT_LEN][2];', '#endif']
+               'extern const u8 curtain_script[CURTAIN_SCRIPT_LEN][2];',
+               f'#define SNOW_PARTICLE_TILES {len(particles["tiles"])}',
+               'extern const u16 snow_masks[192], snow_motion[], snow_motion_start[8];',
+               'extern const u8 snow_tile_index[8];',
+               'extern const u32 snow_tiles[SNOW_PARTICLE_TILES][8];', '#endif']
     def numbers(values): return '{' + ','.join(str(v) for v in values) + '}'
     def padded(values, size):
         values = list(values)
@@ -106,6 +118,16 @@ def curtain_files(md_id, sides, variant_tiles, script):
             'const u16 curtain_run_len[2][CURTAIN_MAX_RUNS] = {' + ','.join(padded((r[1] for r in runs[s]), max_runs) for s in order) + '};',
             'const u32 curtain_tiles[2][3][CURTAIN_MAX_CELLS * 8] = {' + ','.join(tiles) + '};',
             'const u8 curtain_script[CURTAIN_SCRIPT_LEN][2] = {' + ','.join(numbers(pair) for pair in script) + '};']
+    motion, starts = [], []
+    for words in particles['motion']:
+        starts.append(len(motion)); motion += words + [0x8000]
+    def tile_words(pixels):
+        return [int(''.join(format(v, 'x') for v in row), 16) for row in pixels]
+    body += ['const u16 snow_masks[192] = ' + numbers(particles['masks']) + ';',
+             'const u16 snow_motion[] = ' + numbers(motion) + ';',
+             'const u16 snow_motion_start[8] = ' + numbers(starts) + ';',
+             'const u8 snow_tile_index[8] = ' + numbers(particles['tile_index']) + ';',
+             'const u32 snow_tiles[SNOW_PARTICLE_TILES][8] = {' + ','.join(numbers(tile_words(t)) for t in particles['tiles']) + '};']
     return '\n'.join(header) + '\n', '\n'.join(body) + '\n'
 
 
@@ -167,7 +189,7 @@ def build(route_path, decode, output, background_art=None):
         if raw_id in curtains:
             # Picture effect $30: quantize the curtain overlay with the room and
             # every cel state of the moving cells with the same palettes.
-            source, variants, sides, script = curtain_sources(decode, rom, source, output / f'effect-{raw_id:03d}')
+            source, variants, sides, effect_data = curtain_sources(decode, rom, source, output / f'effect-{raw_id:03d}')
         source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
         cache = output / f'cache-{raw_id:03d}.json'
         sil_colors = gen.SIL_PAL3 if settings['silhouette_colors'] else None
@@ -201,7 +223,7 @@ def build(route_path, decode, output, background_art=None):
             if variant_tiles: record['variant_tiles'] = [{str(k): v.hex() for k, v in item.items()} for item in variant_tiles]
             cache.write_text(json.dumps(record))
         if variants:
-            curtain_md_id, curtain_data = len(entries), (sides, variant_tiles, script)
+            curtain_md_id, curtain_data = len(entries), (sides, variant_tiles, effect_data)
         # Keep all cell attributes, including flip bits, independent of the shared ROM pattern.
         indices = [word & TILE_INDEX_MASK for word in tilemap]
         tiles, indices = gen.dedup_tiles(tiles, indices)

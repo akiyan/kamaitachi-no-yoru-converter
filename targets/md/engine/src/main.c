@@ -138,9 +138,78 @@ static void curtainShow(u16 side, u16 state)
         offset += count;
     }
 }
+// The same effect blows snow in through the window ($03:D5C4, $03:D84A).
+// Each particle adds the next word of a ROM motion list plus $00FF to its
+// (y << 8 | x) position and respawns at a free spot of the window when it
+// leaves the room. The SFC moves 88 particles; MD shows SNOW_PARTICLES of
+// them as sprites (64 sprites, 16 per line). Their tiles use the unused
+// Window name table, which only the outdoor snow uses otherwise.
+#define SNOW_PARTICLES 60
+#define SNOW_PARTICLE_TILE (0xC800 / 32)
+static u16 gSnowPos[SNOW_PARTICLES], gSnowStep[SNOW_PARTICLES], gSnowRandom = 0xACE1;
+static u8 gSnowTile[SNOW_PARTICLES];
+static u16 snowRandom(void)
+{
+    gSnowRandom ^= gSnowRandom << 7;
+    gSnowRandom ^= gSnowRandom >> 9;
+    gSnowRandom ^= gSnowRandom << 8;
+    return gSnowRandom;
+}
+static void snowSpawn(u16 i)
+{
+    u16 r;
+    do r = snowRandom() & 0x0FFF;
+    while (r >= 0x0C00 || (snow_masks[r >> 4] & (0x8000 >> (r & 15))));
+    gSnowPos[i] = ((((r >> 6) & 0x3F) + 0x70) << 8) | ((r & 0x3F) + 0x80);
+    gSnowTile[i] = snow_tile_index[(vtimer & 0x0E) >> 1];
+}
+static void snowMove(u16 i)
+{
+    u16 word;
+    while ((word = snow_motion[gSnowStep[i]]) == 0x8000)
+        gSnowStep[i] = snow_motion_start[snowRandom() & 7];
+    gSnowStep[i]++;
+    u16 pos = gSnowPos[i] = gSnowPos[i] + word + 0x00FF;
+    u8 x = pos & 0xFF, y = pos >> 8;
+    bool respawn;
+    if (x >= 0xF0) respawn = TRUE;
+    else if (x < 0x40 && y + (x >> 1) + (x & 1) < 0xC0) respawn = FALSE;
+    else if (x >= 0x40 && y < 0xC0) respawn = FALSE;
+    else respawn = y >= 0xE0 || (snowRandom() & 0x80);
+    if (respawn) snowSpawn(i);
+}
+static void snowParticlesDraw(void)
+{
+    for (u16 i = 0; i < SNOW_PARTICLES; i++)
+    {
+        u16 x = gSnowPos[i] & 0xFF, y = (gSnowPos[i] >> 8) + 1;   // SNES sprites appear one line lower
+        if (y >= 224) y = 240;                                     // off screen
+        VDP_setSpriteFull(i, x, y, SPRITE_SIZE(1, 1),
+                          TILE_ATTR_FULL(PAL_TEXT, FALSE, FALSE, FALSE, SNOW_PARTICLE_TILE + gSnowTile[i]),
+                          i + 1 < SNOW_PARTICLES ? i + 1 : 0);
+    }
+    VDP_updateSprites(SNOW_PARTICLES, DMA_QUEUE);
+}
+static void curtainStart(void)
+{
+    gCurtainFrames = 0; gCurtainEntry = 0; gCurtainActive = TRUE;
+    VDP_loadTileData(snow_tiles[0], SNOW_PARTICLE_TILE, SNOW_PARTICLE_TILES, DMA_QUEUE);
+    // Like $03:D5C4: random free spots, and a list end so the first move picks a list.
+    for (u16 i = 0; i < SNOW_PARTICLES; i++) { snowSpawn(i); gSnowStep[i] = snow_motion_start[1] - 1; }
+}
+static void curtainStop(void)
+{
+    if (!gCurtainActive) return;
+    gCurtainActive = FALSE;
+    VDP_setSpriteFull(0, 0, 240, SPRITE_SIZE(1, 1), 0, 0);
+    VDP_updateSprites(1, DMA_QUEUE);
+}
 static void curtainTick(void)
 {
-    if (!gCurtainActive || ++gCurtainFrames <= curtain_script[gCurtainEntry][0]) return;
+    if (!gCurtainActive) return;
+    for (u16 i = 0; i < SNOW_PARTICLES; i++) snowMove(i);
+    snowParticlesDraw();
+    if (++gCurtainFrames <= curtain_script[gCurtainEntry][0]) return;
     gCurtainFrames = 0;
     u16 cel = curtain_script[gCurtainEntry][1];
     if (++gCurtainEntry >= CURTAIN_SCRIPT_LEN) gCurtainEntry = 0;
@@ -450,7 +519,7 @@ static void loadBackgroundTilesHidden(u16 i)
     const u32 *src = (const u32 *)(back_tiles + (u32)back_tileoffset[i] * 32);
 #ifdef BACK_PACKED_TILES
 #if PORT_CURTAIN_BG != 0xFFFF
-    gCurtainActive = FALSE;
+    curtainStop();
     if (back_nsil[i] || i == PORT_CURTAIN_BG)
 #else
     if (back_nsil[i])
@@ -484,7 +553,7 @@ static void loadBackgroundTilesHidden(u16 i)
     }
     if (blank) VDP_setEnable(TRUE);   // 背景は黒。呼び側が最終パレットを確定させる
 #if PORT_CURTAIN_BG != 0xFFFF
-    if (i == PORT_CURTAIN_BG) { gCurtainFrames = 0; gCurtainEntry = 0; gCurtainActive = TRUE; }
+    if (i == PORT_CURTAIN_BG) curtainStart();
 #endif
 }
 

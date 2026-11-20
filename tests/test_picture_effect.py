@@ -44,12 +44,17 @@ class CurtainAsset(unittest.TestCase):
         for side in ('left', 'right'):
             for state in range(3):
                 tiles.append({cell: bytes([state * 16 + n for n in range(32)]) for cell in sides[side]})
-        header, body = curtain_files(3, sides, tiles, [(2, 0), (4, 1)])
+        particles = dict(masks=[0] * 192, motion=[[0x01FF], [0x0100]] * 4, tile_index=[0, 1] * 4,
+                         tiles=[[[15 if x == y == 1 else 0 for x in range(8)] for y in range(8)]] * 2)
+        header, body = curtain_files(3, sides, tiles, ([(2, 0), (4, 1)], particles))
         self.assertIn('#define PORT_CURTAIN_BG 3', header)
         self.assertIn('#define CURTAIN_MAX_RUNS 2', header)
         self.assertIn('curtain_run_first[2][CURTAIN_MAX_RUNS] = {{5,40},{7,0}}', body)
         self.assertIn('curtain_run_len[2][CURTAIN_MAX_RUNS] = {{2,1},{1,0}}', body)
         self.assertIn('curtain_script[CURTAIN_SCRIPT_LEN][2] = {{2,0},{4,1}}', body)
+        self.assertIn('snow_motion[] = {511,32768,256,32768,', body)
+        self.assertIn('snow_motion_start[8] = {0,2,4,6,8,10,12,14}', body)
+        self.assertIn('snow_tiles[SNOW_PARTICLE_TILES][8] = {{0,251658240,', body)
         none_header, none_body = curtain_files(None, {}, None, None)
         self.assertIn('#define PORT_CURTAIN_BG 65535', none_header)
         self.assertNotIn('curtain_tiles', none_body)
