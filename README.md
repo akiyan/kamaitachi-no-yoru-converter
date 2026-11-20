@@ -1,0 +1,107 @@
+# kamaitachi-no-yoru-converter
+
+利用者が所有するスーパーファミコン版『かまいたちの夜』のROMから、他機種向けの
+ROMを生成する変換環境です。現在の対象はメガドライブで、次にゲームギアを予定しています。
+
+このリポジトリにはROM、ROMから取り出した本文・画像・音声、生成したROM、MIDIデータを
+含めません。変換は毎回、利用者のROMと、下記のファンメイドMIDIの配布元から行います。
+
+## 生成するもの
+
+早期に犯人を見破り、追加の犠牲者が出ない解決エンドまでの固定ルートを、分岐選択なしで
+最後まで再生するメガドライブ用ROMです。本文、背景、人物、効果音、フェードなどの演出は
+SFC ROMから変換します。BGMはファンメイドMIDIをFM音源へ変換し、ドラムはSFC ROMの
+打楽器サンプルを使います。進行はメガドライブのSRAMへ保存し、変換し直したROMでも
+同じ場面から再開できます。
+
+## 必要なもの
+
+- SFC版ROM（3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333`）。
+  512 byteのコピーヘッダ付きも受け付けます。
+- Python 3.10以上と `numpy`、`Pillow`
+- `ffmpeg`（効果音のリサンプリング）
+- [midi2vgm](https://github.com/akiyan/midi2vgm) のcheckout（既定の置き場は `vendor/midi2vgm`）
+- メガドライブのビルド環境: m68k-elf toolchain（marsdev）、Java（SGDKのrescomp）、
+  SGDK 2.11（`targets/md/engine/scripts/setup-sgdk-linux.sh` が `targets/md/engine/vendor/sgdk` へ用意）
+- MIDIを取得するためのネットワーク接続（取得したアーカイブは再利用できます）
+
+エミュレーター、録音・録画、FluidSynth、SoundFontは変換に使いません。
+
+## 使い方
+
+```sh
+git clone https://github.com/akiyan/midi2vgm vendor/midi2vgm
+MARSDEV=$HOME/toolchains/mars targets/md/engine/scripts/setup-sgdk-linux.sh
+python3 convert.py /path/to/original.smc out/conversion-001
+```
+
+出力ディレクトリは新規である必要があります。主な生成物は次のとおりです。
+
+| パス | 内容 |
+|---|---|
+| `build/` | メガドライブ用ROMとビルド記録 |
+| `source/` | ROMの検証結果と、ROMから取り出した中間データ |
+| `assets/` | MD用に変換した背景・人物・タイトル・効果音・フォント |
+| `music/` | 取得したMIDI、変換したVGM、ROMから作ったドラム波形 |
+| `conversion.json` | 変換の成否と使ったツールの記録 |
+
+主なオプション:
+
+- `--download-cache DIR`: MIDIアーカイブの取得結果を別ディレクトリに置き、次回の変換で再利用する
+- `--music DIR`: 準備済みの音楽ディレクトリ（`converter/md/prepare_music.py` の出力）を使う
+- `--midi2vgm PATH`: `scripts/genvgm.py` の場所を指定する
+- `--demo`: タイトル後に自動で本編を進めるAUTO版を作る
+- `--no-title` / `--title-art DIR`: タイトル演出を省く、または自作画像に差し替える
+
+生成物はROM由来の内容を含むため、`out/` など管理外の場所に置き、公開しないでください。
+
+## 音楽
+
+BGMは [かまいたちの夜MIDIの部屋](https://kamamidi.otogirisou.com/) で配布されている
+ファンメイドMIDIを使います。原典のBGM制御番号と、配布アーカイブのURL・収録ファイル・
+SHA-256の対応表を [data/audio/early-solution-music.json](data/audio/early-solution-music.json)
+で管理し、変換時に取得したデータが表と一致することを確認します。
+
+配布元は利用条件として、MIDIデータのみの二次配布の禁止、使用時の事後報告（BBSやメール）の
+お願い、使用目的に合わせた改編の自由を示しています。このリポジトリはMIDIを同梱せず、
+取得したMIDIは利用者の出力ディレクトリにだけ置きます。生成物を配布・公開する場合は
+配布元の条件に従ってください。詳しくは [docs/music.md](docs/music.md) を参照してください。
+
+## 構成
+
+| パス | 内容 |
+|---|---|
+| `convert.py` | ROMから対象機種のROMまでを一括で行う入口 |
+| `converter/common/` | 機種に依存しない処理（ROM検証、ルート解決、効果音合成、LHA展開） |
+| `converter/md/` | メガドライブ向けの素材変換とビルド |
+| `targets/md/engine/` | メガドライブ側のランタイム（SGDK） |
+| `decoder/` | SFC ROMの解析ツールと解析文書。SPC700/S-DSPの再現もここにある |
+| `data/` | ルート定義、音楽対応表、効果音のループ位置などの手作業データ |
+| `docs/` | 変換の仕組みと形式の説明 |
+| `tests/` | ROMを使わない単体テスト |
+
+## 動作確認
+
+```sh
+python3 -m unittest discover -s tests
+```
+
+生成したROMの実行確認には、録画・音声取得・SRAM保存の制御を追加した
+[BlastEMのフォーク](https://github.com/akiyan/blastem)（`akiyan` ブランチ）を使います。
+変換処理自体はエミュレーターに依存しません。手順は [docs/verification.md](docs/verification.md) を参照してください。
+
+## 文書
+
+- [変換の流れ](docs/pipeline.md)
+- [音楽](docs/music.md)
+- [効果音の合成](docs/sound-effects.md)
+- [固定ルート](docs/route.md)
+- [タイトルの血文字演出](docs/sfc-title-sequence.md)
+- [進行セーブの形式](docs/save-format.md)
+- [実行確認](docs/verification.md)
+
+## ライセンス
+
+このリポジトリのコードはMITライセンスです（[LICENSE](LICENSE)）。ゲームROM、ROMから
+取り出したデータ、生成物、MIDIデータには適用されません。同梱・利用する外部ソフトウェアは
+[THIRD_PARTY.md](THIRD_PARTY.md) を参照してください。
