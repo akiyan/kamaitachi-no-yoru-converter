@@ -42,6 +42,7 @@ ROMは3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333` の版に対応�
 | `data/routes/early-solution.json` | 固定ルートの選択（原典のcursor、選択番号、target、終点） |
 | `data/routes/ui-glyphs.json` | UIで使う字形の文字コード |
 | `data/audio/early-solution-music.json` | BGM制御番号とMIDIアーカイブの対応表、ドラムの割り当て |
+| `data/audio/gg-psg.json` | ゲームギア版でMIDIのどのパートをPSGの矩形3音へ当てるか |
 | `data/audio/early-solution-sfx.json` | 効果音のループ位置、選択音の切り替え時刻 |
 | `data/audio/pcm-levels.json` | 効果音とBGMの音量の釣り合い |
 | `data/config/` | 背景の量子化とフェード時間の調整値 |
@@ -60,11 +61,13 @@ ROMは3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333` の版に対応�
 
 ## ゲームギア
 
-`--target gg` は段階1の後に、起動時のロゴ、著作権表示、タイトルをGGのVDPへの書き込み列にし（`converter/gg/gg_boot.py`）、
+`--target gg` は段階1の後に、対応表のMIDIを取得してPSGの曲にし（`converter/gg/gg_music.py`）、
+起動時のロゴ、著作権表示、タイトルをGGのVDPへの書き込み列にし（`converter/gg/gg_boot.py`）、
 本文（選択肢を含む）の字形と命令を作り（`converter/gg/gg_text.py`）、しおりと名前の確認の画面をパックにし（`converter/gg/gg_profile.py`）、
 背景と人物の状態の絵を作り（`converter/gg/gg_scene.py`）、
-SDCCでランタイムをビルドしてROMにします（`converter/gg/gg_rom.py`）。音楽の準備と段階3〜10は行いません。
-出力は `assets/boot/`（書き込み列と記録）、`assets/text/`（字形、本文の命令、記録）、`assets/profile/`（画面のパックと記録）、
+SDCCでランタイムをビルドしてROMにします（`converter/gg/gg_rom.py`）。MD用の音楽の準備と段階3〜10は行いません。
+出力は `assets/music/`（取得したMIDI、PSGのVGM、曲の列と記録）、`assets/boot/`（書き込み列と記録）、
+`assets/text/`（字形、本文の命令、記録）、`assets/profile/`（画面のパックと記録）、
 `assets/scene/`（状態の記録、タイル、確認用の絵）と
 `build/`（`rom.gg`、`symbols.txt`、`build.json`）。
 詳しくは [gg.md](gg.md) を参照してください。

@@ -97,11 +97,11 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
                                    + ''.join(f'#define {k} {v}\n' for k, v in defines.items()))
     asm, cc = tool('sdasz80'), tool('sdcc')
     objects = []
-    for source in ('crt0.s', 'player.s', 'upload.s', 'draw.s'):
+    for source in ('crt0.s', 'player.s', 'upload.s', 'draw.s', 'music.s'):
         target = work / source.replace('.s', '.rel')
         subprocess.run([asm, '-plosgff', '-o', str(target), str(ENGINE / 'src' / source)], check=True)
         objects.append(target)
-    for source in ('main.c', 'text.c', 'profile.c'):
+    for source in ('main.c', 'text.c', 'profile.c', 'sound.c'):
         target = work / source.replace('.c', '.rel')
         subprocess.run([cc, '-mz80', '-c', '--opt-code-speed', '-I', str(work), '-o', str(target),
                         str(ENGINE / 'src' / source)], check=True)
@@ -130,10 +130,11 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
 
 
 if __name__ == '__main__':
+    import gg_music
     import gg_profile
     import gg_scene
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('assets', type=Path, help='OUTPUT/assets of convert.py --target gg (boot, text, profile, scene)')
+    parser.add_argument('assets', type=Path, help='OUTPUT/assets of convert.py --target gg (boot, text, profile, scene, music)')
     parser.add_argument('output', type=Path)
     parser.add_argument('--demo', action='store_true', help='AUTO: waits and menus go on by themselves')
     args = parser.parse_args()
@@ -147,7 +148,9 @@ if __name__ == '__main__':
                'text': ((args.assets / 'text/text.bin').read_bytes(), {}),
                'profile': ((args.assets / 'profile/profile.bin').read_bytes(), {}),
                'scene': ((args.assets / 'scene/scene.bin').read_bytes(), {}),
-               'tiles': ((args.assets / 'scene/tiles.bin').read_bytes(), {})}
+               'tiles': ((args.assets / 'scene/tiles.bin').read_bytes(), {}),
+               'music': ((args.assets / 'music/music.bin').read_bytes(), {})}
+    music = json.loads((args.assets / 'music/music.json').read_text())
     defines = {**text_defines(text, args.demo), **gg_profile.defines(profile, boot['last_frame']),
-               **gg_scene.defines(scene)}
+               **gg_scene.defines(scene), **gg_music.defines(music, boot['title']['first'], boot['title']['black'])}
     print(json.dumps(build(args.output, streams, defines=defines), indent=2))

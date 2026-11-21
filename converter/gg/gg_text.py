@@ -33,6 +33,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 import route_text  # noqa: E402
+import gg_music  # noqa: E402
 import gg_scene  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,7 +49,7 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
-    STILL, CHOICE, OPTION, CHOOSE = range(20)
+    STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE = range(22)
 # The source's cursor glyphs at a button wait ($00:ADC0 draws them; they blink every 15 frames).
 CURSOR_ARROW, CURSOR_PAGE = 0x6F4, 0x6E4
 # Choices: the cursor, the A-E label and the text of every alternative (the source: 7, 16 and 32 with
@@ -128,15 +129,17 @@ class Font:
         return bytes(out)
 
 
-def program(tokens, font, scene=()):
+def program(tokens, font, scene=(), music=None):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
     FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
     CURTAINS first state (2 bytes); SNOW kind; STILL. A choice is CHOICE count, selected; for every
     alternative OPTION and its label's glyph index (2 bytes), then its glyphs, names and line feeds;
-    then CHOOSE."""
+    then CHOOSE. music: gg_music.commands() of the 'audio' tokens (MUSIC song, fade-in frames (2 bytes);
+    MUSIC_FADE level, frames (2 bytes), stop); without it the songs are left out."""
     out = bytearray()
     scene = iter(scene)
+    music = iter(music or ())
 
     def emit(*values):
         if len(out) % BANK + len(values) + 1 > BANK:
@@ -192,6 +195,12 @@ def program(tokens, font, scene=()):
                 emit(GRAY)
             elif token[1] in EFFECT_DARKEN:
                 emit(DARKEN, EFFECT_DARKEN[token[1]])
+        elif kind == 'audio':
+            command = next(music, None)
+            if command and command[0] == 'play':
+                emit(MUSIC, command[1], command[2] >> 8, command[2] & 0xFF)
+            elif command and command[0] == 'fade':
+                emit(MUSIC_FADE, command[1], command[2] >> 8, command[2] & 0xFF, command[3])
         else:
             emit(dict(lf=LF, para=PARA, wait=WAIT, clear=CLEAR)[kind])
     emit(END)
@@ -447,12 +456,14 @@ def layout(tokens, font, names, screens=True, scene=None):
     return model.shots, report
 
 
-def build(source, output, rom):
+def build(source, output, rom, music=None):
+    """music: gg_music.build()'s report (the songs are left out without it)."""
     tokens = route_text.load(source, ROOT)
     names = route_text.default_names(rom)
     glyphs = bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf')
     font = Font(glyphs, codes(tokens, names))
-    data, text = font.data(), program(tokens, font, gg_scene.commands(tokens, source, rom))
+    sounds = gg_music.commands(tokens, music) if music else None
+    data, text = font.data(), program(tokens, font, gg_scene.commands(tokens, source, rom), sounds)
     _, report = layout(tokens, font, names, screens=False)
     output.mkdir(parents=True, exist_ok=True)
     (output / 'font.bin').write_bytes(data)

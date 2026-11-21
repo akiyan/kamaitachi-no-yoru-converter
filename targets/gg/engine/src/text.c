@@ -25,6 +25,7 @@
  */
 #include "layout.h"
 #include "text.h"
+#include "sound.h"
 #include "profile.h"
 #include <string.h>
 
@@ -52,7 +53,8 @@ __sfr __at 0x7E vcount_port;
 #define REFRESH_STOP 0xB0                       /* refresh() stops at this display line (VBlank at $C0) */
 
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
-       OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE };
+       OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
+       OP_MUSIC_FADE };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -843,7 +845,8 @@ static unsigned char skip_size(unsigned char op)
     if (op == OP_SYNC || op == OP_DARKEN || op == OP_SNOW) return 2;
     if (op == OP_PICTURE) return 6;
     if (op == OP_FADE_OUT || op == OP_CURTAINS) return 3;
-    if (op == OP_SHOW) return 4;
+    if (op == OP_SHOW || op == OP_MUSIC) return 4;
+    if (op == OP_MUSIC_FADE) return 5;
     if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL) return 1;
     return 0;
 }
@@ -1171,6 +1174,20 @@ void text_run(void)
         case OP_STILL:
             still();
             break;
+        case OP_MUSIC: {
+            unsigned char song = next_byte();
+            unsigned int frames = next_byte() << 8;
+            frames |= next_byte();
+            music_play(song, frames);
+            break;
+        }
+        case OP_MUSIC_FADE: {
+            unsigned char level = next_byte();
+            unsigned int frames = next_byte() << 8;
+            frames |= next_byte();
+            music_fade(level, frames, next_byte());
+            break;
+        }
         case OP_NEXT_BANK:
             text_bank++;
             map_text();

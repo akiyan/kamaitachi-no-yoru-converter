@@ -2,7 +2,7 @@
 
 利用者が所有するスーパーファミコン版『かまいたちの夜』のROMから、他機種向けの
 ROMを生成する変換環境です。現在の対象はメガドライブで、ゲームギア版を作り始めています
-（今は起動時のロゴ、著作権表示、タイトル、しおりと名前の確認、本文と背景・人物・画面演出まで。音はまだ。[docs/gg.md](docs/gg.md)）。
+（今は起動時のロゴ、著作権表示、タイトル、しおりと名前の確認、本文と背景・人物・画面演出、BGM（PSG）まで。効果音はまだ。[docs/gg.md](docs/gg.md)）。
 
 このリポジトリにはROM、ROMから取り出した本文・画像・音声、生成したROM、MIDIデータを
 含めません。変換は毎回、利用者のROMと、下記のファンメイドMIDIの配布元から行います。
@@ -56,7 +56,7 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 - `--midi2vgm PATH`: `scripts/genvgm.py` の場所を指定する
 - `--demo`: 起動から自動で進めるAUTO版（デモ）を作る。ロゴ、タイトル、しおりと名前の画面を自動で進めて本編をスタッフロールまで流し、SRAMは読み書きしない
 - `--no-title` / `--title-art DIR`: タイトル演出を省く、または自作画像に差し替える
-- `--target gg`: ゲームギア用ROM（`build/rom.gg`）を作る。SDCC（`sdcc`、`sdasz80`）が必要で、音楽とSGDKは使わない
+- `--target gg`: ゲームギア用ROM（`build/rom.gg`）を作る。SDCC（`sdcc`、`sdasz80`）が必要で、SGDKは使わない。曲はmidi2vgmの `genpsg.py` でPSGにする
 
 生成物はROM由来の内容を含むため、`out/` など管理外の場所に置き、公開しないでください。
 
