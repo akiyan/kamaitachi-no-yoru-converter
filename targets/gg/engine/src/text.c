@@ -7,6 +7,11 @@
  * pixels apart, and breaks pages only at the source's waits: after a wait, when
  * the text up to the next wait does not fit in the lines left, it clears first.
  * gg_text.Layout is the same algorithm in Python; keep the two in step.
+ * A button wait shows the source's cursor, blinking every 15 frames: when the screen
+ * is cleared next the page glyph after the last glyph (on the next line after
+ * hanging punctuation), otherwise the arrow at the pen. A choice shows
+ * every alternative (label at LABEL_X, text from OPTION_X), then the fixed route's
+ * in the selected color (slot 13) with the arrow left of it.
  *
  * Every window cell has its own VRAM tile: the cell of the picture behind the
  * text (converter/gg/gg_scene.py) with the text and its shadow drawn over it.
@@ -47,14 +52,19 @@ __sfr __at 0x7E vcount_port;
 #define REFRESH_STOP 0xB0                       /* refresh() stops at this display line (VBlank at $C0) */
 
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
-       OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL };
+       OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE };
+#define CURSOR_X 0
+#define LABEL_X 8
+#define OPTION_X 20
+#define CHOICE_GAP 30                           /* frames between the alternatives, as the source */
+#define GLYPH_ROWS 14
 
 extern volatile unsigned int vblank_count;
 
 /* draw.s */
 extern const unsigned char *draw_src, *cp_bg;
 extern unsigned char *draw_dst, *cp_ink, *cp_out;
-extern unsigned char draw_shift, draw_bytes, cp_flags;
+extern unsigned char draw_shift, draw_bytes, cp_flags, cp_select;
 void draw_rows(void);
 void compose_cell(void);
 void write_cell(unsigned int cell, const unsigned char *tile);
@@ -66,6 +76,13 @@ static unsigned char ink[HEIGHT][COLUMNS];
 static const unsigned int names[2][7] = TEXT_NAMES;
 
 static unsigned char pen_x, line, edge, measuring, overflow;
+static unsigned char indent = X0;               /* where a new line starts (OPTION_X in a choice) */
+static unsigned char end_x = X0, end_line;      /* the pen after the last glyph drawn */
+static unsigned char select_top, select_bottom; /* display rows of the selected alternative (0, 0: none) */
+static unsigned char cursor_x, cursor_line, cursor_save[GLYPH_ROWS * 3];
+static unsigned int cursor_glyph;
+static unsigned char cursor_on;                 /* the wait's cursor is drawn into the ink */
+unsigned char text_cursor;                      /* cursor_on as last sent to VRAM (verification) */
 static unsigned int pending;                    /* glyph index + 1; 0: none */
 
 static unsigned char text_bank;
@@ -161,6 +178,15 @@ static void compose(unsigned int cell, unsigned char *out)
     cp_ink = &ink[0][0] + (unsigned int)r * (8 * COLUMNS) + c;
     cp_out = out;
     cp_flags = (c ? 1 : 0) | (r ? 2 : 0);
+    cp_select = 0;
+    if (select_bottom && c) {
+        /* The rows of the selected alternative (right of the cursor's column) in slot 13. */
+        unsigned char y = r << 3, k;
+        for (k = 0; k < 8; k++, y++) {
+            cp_select <<= 1;
+            if (y >= select_top && y < select_bottom) cp_select |= 1;
+        }
+    }
     compose_cell();
 }
 
@@ -421,7 +447,7 @@ static void upload(void)
 
 static void frame(void)
 {
-    unsigned char now;
+    unsigned char now, cursor = cursor_on;     /* the cursor's cells are queued below */
     curtains_frame();
     snow_frame();
     queue_dirty();
@@ -432,27 +458,90 @@ static void frame(void)
     upload();
     snow_upload();
     __asm__("ei");
+    text_cursor = cursor;
     now = (~pad_port & 0x30) | (~start_port & 0x80);
     buttons = now;
 }
 
-static void wait_button(void)
+static void draw_at(unsigned int index, unsigned char x, unsigned char row);
+
+/* The wait's cursor: drawn over the ink (saved first), and the ink put back. */
+static void cursor_draw(void)
 {
-    unsigned char before = 0xFF, k = 0;
+    unsigned char y = Y0 + cursor_line * PITCH, xb = cursor_x >> 3, k;
+    unsigned char *p = &ink[y][xb], *saved = cursor_save;
+    for (k = 0; k < GLYPH_ROWS; k++, p += COLUMNS, saved += 3) {
+        saved[0] = p[0];
+        if (xb + 1 < COLUMNS) saved[1] = p[1];
+        if (xb + 2 < COLUMNS) saved[2] = p[2];
+    }
+    draw_at(cursor_glyph, cursor_x, cursor_line);
+    cursor_on = 1;
+}
+
+static void cursor_hide(void)
+{
+    unsigned char y = Y0 + cursor_line * PITCH, xb = cursor_x >> 3, k;
+    unsigned char *p = &ink[y][xb];
+    const unsigned char *saved = cursor_save;
+    if (!cursor_on) return;
+    for (k = 0; k < GLYPH_ROWS; k++, p += COLUMNS, saved += 3) {
+        p[0] = saved[0];
+        if (xb + 1 < COLUMNS) p[1] = saved[1];
+        if (xb + 2 < COLUMNS) p[2] = saved[2];
+    }
+    mark(y >> 3, (y + GLYPH_ROWS) >> 3, xb, (cursor_x + glyph_width(cursor_glyph)) >> 3);
+    cursor_on = 0;
+}
+
+/* Wait for a button (AUTO: `frames` frames) with the cursor `glyph` at (x, row): shown for 16 frames,
+ * then hidden and shown for 15 each, as the source's. The caller hides it (cursor_hide). */
+static void wait_button(unsigned int glyph, unsigned char x, unsigned char row, unsigned char frames)
+{
+    unsigned char before = 0xFF, blink = 16;
+    cursor_glyph = glyph;
+    cursor_x = x;
+    cursor_line = row;
+    cursor_draw();
     frame();
     text_waits++;
     text_waiting = 1;
     for (;;) {
+        if (!--blink) {
+            if (cursor_on) cursor_hide();
+            else cursor_draw();
+            blink = 15;
+        }
         frame();
 #if TEXT_AUTO
-        if (++k >= TEXT_AUTO_FRAMES) break;
+        if (!--frames) break;
         (void)before;
 #else
+        (void)frames;
         if (buttons & ~before) break;
         before = buttons;
 #endif
     }
     text_waiting = 0;
+}
+
+/* A wait of the text (gg_text.Layout.cursor): the page cursor after the last glyph, or the arrow at the
+ * pen (at the label's column before a choice). `next`: the next op that changes the text. */
+static void wait_here(unsigned char page, unsigned char next)
+{
+    unsigned char x = pen_x, row = line;
+    if (page || line >= LINES) {
+        x = end_x;
+        row = end_line;
+        if (x == (unsigned char)HANG && row + 1 < LINES) {
+            x = X0;
+            row++;
+        }
+    } else if (next == OP_CHOICE && x == X0) {
+        x = LABEL_X;
+    }
+    wait_button(page ? TEXT_CURSOR_PAGE : TEXT_CURSOR_ARROW, x, row, TEXT_AUTO_FRAMES);
+    cursor_hide();
 }
 
 /* Layout ------------------------------------------------------------------------------- */
@@ -464,6 +553,8 @@ static void clear_screen(void)
     line = 0;
     edge = 0;
     pending = 0;
+    end_x = X0;
+    end_line = 0;
     dirty_count = 0;
     queued = 0;
     if (black && !fade_active) {
@@ -653,19 +744,19 @@ static void fade_out(unsigned char speed, unsigned char arg)
 static void newline(void)
 {
     line++;
-    pen_x = X0;
+    pen_x = indent;
     edge = 0;
 }
 
-static void draw(unsigned int index)
+static void draw_at(unsigned int index, unsigned char x, unsigned char row)
 {
-    unsigned char y = Y0 + line * PITCH, xb = pen_x >> 3;
+    unsigned char y = Y0 + row * PITCH, xb = x >> 3;
     const unsigned char *record = glyph_record(index);
     /* The cells the glyph and its shadow (1 pixel right and down) reach. */
-    unsigned char last = (pen_x + (record[0] & 0x3F)) >> 3;
+    unsigned char last = (x + (record[0] & 0x3F)) >> 3;
     draw_src = record + 2;
     draw_dst = &ink[y][xb];
-    draw_shift = pen_x & 7;
+    draw_shift = x & 7;
     draw_bytes = COLUMNS - xb > 3 ? 3 : COLUMNS - xb;
     draw_rows();
     mark(y >> 3, (y + 14) >> 3, xb, last);
@@ -677,12 +768,16 @@ static void put(unsigned int index)
         /* The text up to the next wait does not fit even a fresh screen: wait here, then clear. */
         overflow = 1;
         if (!measuring) {
-            wait_button();
+            wait_here(1, OP_END);
             clear_screen();
         }
     }
-    if (!measuring) draw(index);
+    if (!measuring) draw_at(index, pen_x, line);
     pen_x += glyph_width(index) + 2;
+    if (!measuring) {
+        end_x = pen_x;
+        end_line = line;
+    }
 }
 
 static void glyph(unsigned int index)
@@ -704,6 +799,7 @@ static void glyph(unsigned int index)
         else if (kind == 0) {
             put(index);
             pen_x = (unsigned char)HANG;
+            if (!measuring) end_x = (unsigned char)HANG;
         } else {
             if (pen_x + width - 1 >= HARD) newline();
             put(index);
@@ -730,14 +826,109 @@ static void name(unsigned char which, unsigned char typing)
     }
 }
 
-/* Whether the text from here to the next wait or clear stays within the lines. */
-static unsigned char fits(void)
+/* The next op, past a bank's end. */
+static unsigned char peek(void)
 {
-    unsigned char saved_bank = text_bank, saved_x = pen_x, saved_line = line, saved_edge = edge, result;
-    const unsigned char *saved_ptr = text_ptr;
-    unsigned int saved_pending = pending;
+    if (*text_ptr == OP_NEXT_BANK) {
+        text_bank++;
+        map_text();
+        text_ptr = (const unsigned char *)0x8000;
+    }
+    return *text_ptr;
+}
+
+/* The bytes of the ops that change no text, with the op. */
+static unsigned char skip_size(unsigned char op)
+{
+    if (op == OP_SYNC || op == OP_DARKEN || op == OP_SNOW) return 2;
+    if (op == OP_PICTURE) return 6;
+    if (op == OP_FADE_OUT || op == OP_CURTAINS) return 3;
+    if (op == OP_SHOW) return 4;
+    if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL) return 1;
+    return 0;
+}
+
+/* An alternative (text_ptr past its OP_OPTION): the label at LABEL_X, the text from OPTION_X up to the
+ * next OP_OPTION or OP_CHOOSE (not read); ends on the line after it. */
+static void option(unsigned char typing)
+{
+    unsigned int label = next_byte() << 8;
+    label |= next_byte();
+    pen_x = LABEL_X;
+    edge = 0;
+    put(label);
+    if (typing) frame();
+    pen_x = indent = OPTION_X;
+    for (;;) {
+        unsigned char op = peek();
+        if (op & 0x80) {
+            text_ptr++;
+            glyph(((op & 0x7F) << 8) | next_byte());
+            if (typing) frame();
+        } else if (op == OP_NAME) {
+            text_ptr++;
+            name(next_byte(), typing);
+        } else if (op == OP_LF) {
+            text_ptr++;
+            flush(0);
+            newline();
+        } else break;
+    }
+    flush(0);
+    newline();
+}
+
+/* The pen and the program's position, for measuring ahead. */
+static struct {
+    unsigned char bank, x, line, edge, indent, end_x, end_line, measuring;
+    const unsigned char *ptr;
+    unsigned int pending;
+} saved;
+
+static void save(void)
+{
+    saved.bank = text_bank;
+    saved.ptr = text_ptr;
+    saved.x = pen_x;
+    saved.line = line;
+    saved.edge = edge;
+    saved.pending = pending;
+    saved.indent = indent;
+    saved.end_x = end_x;
+    saved.end_line = end_line;
+    saved.measuring = measuring;
     measuring = 1;
     overflow = 0;
+}
+
+static void restore(void)
+{
+    text_bank = saved.bank;
+    map_text();
+    text_ptr = saved.ptr;
+    pen_x = saved.x;
+    line = saved.line;
+    edge = saved.edge;
+    pending = saved.pending;
+    indent = saved.indent;
+    end_x = saved.end_x;
+    end_line = saved.end_line;
+    measuring = saved.measuring;
+    overflow = 0;
+}
+
+static void start_choice(void)
+{
+    flush(0);
+    if (pen_x != X0) newline();
+}
+
+/* Whether the text from here to the next wait or clear (a choice's alternatives included) stays within
+ * the lines. */
+static unsigned char fits(void)
+{
+    unsigned char result;
+    save();
     for (;;) {
         unsigned char op = next_byte();
         if (op & 0x80) {
@@ -746,35 +937,141 @@ static unsigned char fits(void)
         }
         if (op == OP_NAME) name(next_byte(), 0);
         else if (op == OP_LF) { flush(0); newline(); }
-        else if (op == OP_SYNC) next_byte();
-        else if (op == OP_PICTURE) text_ptr += 5;
-        else if (op == OP_FADE_OUT) text_ptr += 2;
-        else if (op == OP_SHOW) text_ptr += 3;
-        else if (op == OP_DARKEN || op == OP_SNOW) text_ptr += 1;
-        else if (op == OP_CURTAINS) text_ptr += 2;
-        else if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL) {}
+        else if (skip_size(op)) text_ptr += skip_size(op) - 1;
         else if (op == OP_NEXT_BANK) { text_bank++; map_text(); text_ptr = (const unsigned char *)0x8000; }
         else {
             if (op == OP_PARA || op == OP_WAIT) flush(op == OP_WAIT);
+            if (op == OP_CHOICE) {
+                text_ptr += 2;
+                start_choice();
+                while (peek() == OP_OPTION) {
+                    text_ptr++;
+                    option(0);
+                }
+            }
             break;
         }
     }
     result = !overflow;
-    text_bank = saved_bank;
-    map_text();
-    text_ptr = saved_ptr;
-    pen_x = saved_x;
-    line = saved_line;
-    edge = saved_edge;
-    pending = saved_pending;
-    measuring = 0;
-    overflow = 0;
+    restore();
     return result;
 }
 
-static void after_wait(void)
+/* The next op that changes the text. */
+static unsigned char following(void)
 {
-    if (!fits()) clear_screen();
+    unsigned char bank = text_bank, op;
+    const unsigned char *ptr = text_ptr;
+    for (;;) {
+        op = peek();
+        if (!skip_size(op)) break;
+        text_ptr += skip_size(op);
+    }
+    text_bank = bank;
+    map_text();
+    text_ptr = ptr;
+    return op;
+}
+
+/* A button wait of the text; the screen is cleared after it when the text up to the next wait does
+ * not fit. */
+static void text_wait(void)
+{
+    unsigned char fit = fits(), next = following();
+    wait_here(!fit || next == OP_CLEAR || next == OP_END, next);
+    if (!fit) clear_screen();
+}
+
+/* The lines `count` alternatives from text_ptr (at an OP_OPTION) take. */
+static unsigned char options_lines(unsigned char count)
+{
+    unsigned char first = line, lines;
+    save();
+    while (count-- && peek() == OP_OPTION) {
+        text_ptr++;
+        option(0);
+    }
+    lines = line - first;
+    restore();
+    return lines;
+}
+
+/* A wait before the screen is cleared within a choice. */
+static void choice_page(void)
+{
+    wait_here(1, OP_END);
+    clear_screen();
+}
+
+/* Mark the cells of the rows r0-r1 with text for writing again (refresh). */
+static void restale(unsigned char r0, unsigned char r1)
+{
+    unsigned int cell;
+    for (cell = (r0 << 4) + (r0 << 2); cell < ((r1 + 1) << 4) + ((r1 + 1) << 2); cell++)
+        if (IS_SET(inked, cell) && !IS_SET(stale, cell)) {
+            stale[cell >> 3] |= bit_of[cell & 7];
+            text_stale++;
+        }
+    stale_next = 0;
+}
+
+/* A choice (text_ptr past OP_CHOICE): every alternative, then the fixed route's in the selected color
+ * with the arrow left of its label, a wait, and a clear. */
+static void choice(void)
+{
+    unsigned char count = next_byte(), selected = next_byte(), k, first = 0, last = 0, shown = 0;
+    unsigned char option_bank = 0;
+    const unsigned char *option_ptr = 0;
+    start_choice();
+    if (line && line + options_lines(count) > LINES) choice_page();
+    for (k = 0; k < count; k++) {
+        if (line && line + options_lines(1) > LINES) {
+            choice_page();
+            shown = 0;
+        } else if (k) {
+            unsigned char f;
+            for (f = 0; f < CHOICE_GAP; f++) frame();
+        }
+        peek();
+        text_ptr++;                             /* OP_OPTION */
+        if (k == selected) {
+            option_bank = text_bank;
+            option_ptr = text_ptr;
+            first = line;
+        }
+        option(1);
+        if (k == selected) {
+            last = line - 1;
+            shown = 1;
+        }
+    }
+    peek();
+    text_ptr++;                                 /* OP_CHOOSE */
+    if (!shown) {
+        unsigned char bank = text_bank;
+        const unsigned char *ptr = text_ptr;
+        choice_page();
+        text_bank = option_bank;
+        map_text();
+        text_ptr = option_ptr;
+        first = line;
+        option(1);
+        last = line - 1;
+        text_bank = bank;
+        map_text();
+        text_ptr = ptr;
+    }
+    indent = pen_x = X0;
+    /* The source polls 3 frames after the last glyph and shows the color a frame later. */
+    frame();
+    select_top = Y0 + first * PITCH;
+    select_bottom = Y0 + last * PITCH + GLYPH_ROWS;
+    restale(select_top >> 3, (select_bottom - 1) >> 3);
+    frame();
+    wait_button(TEXT_CURSOR_ARROW, CURSOR_X, first, TEXT_CHOICE_FRAMES);
+    cursor_hide();
+    select_top = select_bottom = 0;
+    clear_screen();
 }
 
 void text_run(void)
@@ -807,13 +1104,14 @@ void text_run(void)
         case OP_PARA:
             flush(0);
             newline();
-            wait_button();
-            after_wait();
+            text_wait();
             break;
         case OP_WAIT:
             flush(1);
-            wait_button();
-            after_wait();
+            text_wait();
+            break;
+        case OP_CHOICE:
+            choice();
             break;
         case OP_CLEAR:
             flush(1);

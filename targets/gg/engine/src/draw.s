@@ -10,6 +10,7 @@ _cp_ink::	.ds	2		; ink bitmap byte of the cell's first row
 _cp_bg::	.ds	2		; the picture's tile of the cell (32 bytes)
 _cp_out::	.ds	2		; the composed tile (32 bytes)
 _cp_flags::	.ds	1		; bit 0: a cell to the left, bit 1: a row above the cell
+_cp_select::	.ds	1		; rows (bit 7: the first) whose ink is color 13, not 15
 draw_count:	.ds	1
 
 	.area	_CODE
@@ -63,8 +64,8 @@ _draw_rows::
 	ret
 
 ; void compose_cell(void): the cell's tile, the picture's with the text (color
-; 15) and its shadow (color 14: 1 pixel right, down and down-right of the ink)
-; over it.
+; 15, or 13 in the rows of cp_select) and its shadow (color 14: 1 pixel right,
+; down and down-right of the ink) over it.
 _compose_cell::
 	push	ix
 	push	iy
@@ -74,6 +75,9 @@ _compose_cell::
 	ld	a, (_cp_flags)
 	ld	c, a
 	ld	b, #8
+	ld	a, (_cp_select)
+	or	a
+	jp	nz, compose_select
 1$:	ld	d, 0 (ix)		; d: the ink
 	xor	a
 	bit	1, c
@@ -112,6 +116,73 @@ _compose_cell::
 	ld	a, (hl)
 	or	e
 	ld	1 (iy), a
+	inc	hl
+	ld	a, (hl)
+	or	e
+	ld	2 (iy), a
+	inc	hl
+	ld	a, (hl)
+	or	e
+	ld	3 (iy), a
+	inc	hl
+	ld	de, #4
+	add	iy, de
+	ld	de, #20
+	add	ix, de
+	set	1, c
+	djnz	1$
+	pop	iy
+	pop	ix
+	ret
+
+; compose_cell for a cell with rows of cp_select: plane 1 of their ink is 0
+; (13 = %1101). cp_select is rotated through all 8 rows, so it ends unchanged.
+compose_select:
+1$:	ld	d, 0 (ix)		; d: the ink
+	xor	a
+	bit	1, c
+	jr	z, 2$
+	ld	a, -20 (ix)		; the row above
+	ld	e, a
+	srl	a
+	or	e
+	bit	0, c
+	jr	z, 2$
+	ld	e, a
+	ld	a, -21 (ix)		; above, to the left: its last pixel
+	rrca
+	and	#0x80
+	or	e
+2$:	ld	e, a
+	ld	a, d
+	srl	a
+	or	e
+	ld	e, a
+	bit	0, c
+	jr	z, 3$
+	ld	a, -1 (ix)		; to the left: its last pixel
+	rrca
+	and	#0x80
+	or	e
+	ld	e, a
+3$:	ld	a, d
+	or	e
+	ld	e, a			; e: ink or shadow
+	cpl
+	and	(hl)
+	or	d
+	ld	0 (iy), a		; plane 0
+	inc	hl
+	ld	a, (_cp_select)
+	rlca
+	ld	(_cp_select), a
+	ld	a, (hl)		; (the carry: this row is selected)
+	jr	nc, 4$
+	or	e
+	xor	d			; a selected row: no plane 1 under the ink
+	jr	5$
+4$:	or	e
+5$:	ld	1 (iy), a
 	inc	hl
 	ld	a, (hl)
 	or	e

@@ -72,9 +72,11 @@ def header(rom):
 
 
 def text_defines(text, demo):
-    """layout.h values of the text (gg_text.json): default names as glyph indices and AUTO."""
+    """layout.h values of the text (gg_text.json): default names and the cursors as glyph indices, and AUTO."""
     names = ','.join('{' + ','.join(str(v) for v in n + [0xFFFF]) + '}' for n in text['names'])
-    return {'TEXT_NAMES': '{' + names + '}', 'TEXT_AUTO': int(demo), 'TEXT_AUTO_FRAMES': text['auto_frames']}
+    arrow, page = text['cursors']
+    return {'TEXT_NAMES': '{' + names + '}', 'TEXT_AUTO': int(demo), 'TEXT_AUTO_FRAMES': text['auto_frames'],
+            'TEXT_CHOICE_FRAMES': text['choice_frames'], 'TEXT_CURSOR_ARROW': arrow, 'TEXT_CURSOR_PAGE': page}
 
 
 def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
