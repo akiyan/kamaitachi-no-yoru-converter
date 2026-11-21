@@ -30,6 +30,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
     fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
     fade_luma_max = {e['md_id']: e.get('source_fade_luma_max', fade_max[e['md_id']]) for e in backgrounds['resources']}
+    # Load latency of individual commands that differ from the per-background value.
+    command_load = backgrounds.get('command_load_frames', {})
     music = {int(k): v for k,v in (audio or {}).get('bgm', {}).items()}
     sound_effects = {e["logical_id"]: e for e in (audio or {}).get("sfx", [])}
     effects_by_id = {effect['md_id']: effect for effect in sound_effects.values()}
@@ -103,7 +105,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         for step in steps[:1] if first_only else steps:
             active_controls[raw_id] = step['md_id']
             sync_silhouettes()
-            if len(steps) > 1 and not first_only: emit('WAIT', step['duration'])
+            # The source animation driver shows each step for its duration.
+            if len(steps) > 1 and not first_only: emit('PORT_SIL_WAIT', step['duration'])
 
     for item in route['events']:
         event = item['event']
@@ -204,6 +207,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token in (0x1002, 0x1003): suppress = True
         elif token in (0x1027, 0x1029):
             flush()
+            latency = command_load.get(event['source_ready_cursor'].get('lorom'))
+            if latency is not None:
+                if not 0 <= latency < 0x8000: raise ValueError('Invalid background load latency')
+                emit('PORT_BG_LATENCY', latency)
             scene['palette_mode'] = 0
             palette_full = False
             scene['bg'] = mapping[event['arguments'][1]['value']]
@@ -244,6 +251,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush()
             scene['snow'] = 0
             emit('SNOWSTOP')
+        elif token == 0x103B and event['arguments'][0]['value'] == 1:
+            # Engine service $01 starts the staff roll task ($01:D96D). It runs
+            # beside the scenario, which goes on with the ending pictures.
+            flush(); emit('PORT_CREDITS')
         elif token == 0x103A and event['arguments'][0]['value'] in (22, 34, 69, 30):
             flush(); emit('FADEOUT', 1 if event['arguments'][0]['value'] == 69 else 0); black = True
             silhouette_slots[:] = [None]*4

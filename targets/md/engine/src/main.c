@@ -8,6 +8,7 @@
 #include "silhouette_img.h"
 #include "fade_lut.h"
 #include "profile.h"
+#include "credits.h"
 #if !NVL_SKIP_TITLE && defined(PORT_TITLE)
 // Only the conversion pipeline's title is played; legacy story builds skip it.
 #define PORT_PLAY_TITLE 1
@@ -228,6 +229,7 @@ static void doVBlankFrame(void)
     portSnowTick();
 #endif
     gFrame8++;
+    CRD_tick();
     SYS_doVBlankProcess();
 #ifdef PORT_SFX_COUNT
     portServiceSfx();
@@ -351,6 +353,7 @@ static bool gPortLuma = FALSE;
 volatile u16 port_bgfade_events, port_bgfade_arg, port_bgfade_frames;
 static bool gSourceFade = FALSE;
 static u32 gSourceBgIssuedAt, gSourceFadeReadyAt;
+static u16 gSourceNextLoadFrames = 0xFFFF;   // one command's load latency (PORT_BG_LATENCY)
 static u16 gSourceFadeDelta, gSourceFadeMaximum;
 
 static void configureSourceFade(u16 arg)
@@ -365,7 +368,9 @@ static void configureSourceFade(u16 arg)
         return;
     }
 #ifdef NVL_PORT_SAVE
-    gSourceFadeReadyAt = gFadeDir > 0 ? gSourceBgIssuedAt + PORT_BG_LOAD_FRAMES[gFadeBg] : vtimer + 4;
+    u16 load = gSourceNextLoadFrames != 0xFFFF ? gSourceNextLoadFrames : PORT_BG_LOAD_FRAMES[gFadeBg];
+    if (gFadeDir > 0) gSourceNextLoadFrames = 0xFFFF;
+    gSourceFadeReadyAt = gFadeDir > 0 ? gSourceBgIssuedAt + load : vtimer + 4;
 #else
     gSourceFadeReadyAt = vtimer;
 #endif
@@ -505,6 +510,14 @@ static void waitAnyButton(void)
 }
 #endif
 
+// While the staff roll runs, the source keeps scrolling during a background load.
+// Write a few rows per frame instead (the palette is black meanwhile).
+#define BG_ROWS_PER_FRAME 4
+static void loadYield(bool yield, u16 row)
+{
+    if (yield && (row % BG_ROWS_PER_FRAME) == BG_ROWS_PER_FRAME - 1) { snowTick(FALSE); doVBlankFrame(); }
+}
+
 // 背景タイル/マップを VRAM へ転送する。背景パレットを黒にしてから読み込むので、途中の状態は見えない。
 // 本文も雪も出ていなければ、転送のあいだ表示をオフにして VRAM の帯域を使い切る。
 // 本文や雪が出ているときは表示を保つ（オフにすると本文が一瞬消えてちらつく）。
@@ -512,7 +525,8 @@ static void waitAnyButton(void)
 // 表示をオフにした場合は出口で必ず再 ON する（背景パレットは黒のまま戻す）。
 static void loadBackgroundTilesHidden(u16 i)
 {
-    bool blank = TFB_isBlank() && !gSnowActive;
+    bool yield = CRD_isActive();
+    bool blank = TFB_isBlank() && !gSnowActive && !yield;
     if (blank) VDP_setEnable(FALSE);   // 表示オフ＝VRAM 全帯域。以後の DMA/CPU 書き込みが最速
     setBackgroundPaletteBlack();   // 黒で戻す（FADEIN は黒から溶明、CUT/SILHOUETTE はこの後実色へ）
     // 旧タイルマップを空タイル(0)へクリア（旧 PAL0 セルが新タイルの index15＝予約白を拾う一瞬を防ぐ）。
@@ -544,12 +558,22 @@ static void loadBackgroundTilesHidden(u16 i)
             VDP_loadTileData(tiles, TILE_USER_INDEX + first, BACK_W, CPU);
             VDP_setTileMapDataRectEx(BG_B, map, TILE_USER_INDEX,
                                      BG_MARGIN_X, BG_MARGIN_Y + y, BACK_W, 1, BACK_W, CPU);
+            loadYield(yield, y);
         }
     }
     else
 #endif
     {
-        VDP_loadTileData(src, TILE_USER_INDEX, back_numtiles[i], CPU);
+        if (yield)
+        {
+            for (u16 first = 0, row = 0; first < back_numtiles[i]; first += BACK_W, row++)
+            {
+                u16 count = back_numtiles[i] - first < BACK_W ? back_numtiles[i] - first : BACK_W;
+                VDP_loadTileData(src + first * 8, TILE_USER_INDEX + first, count, CPU);
+                loadYield(TRUE, row);
+            }
+        }
+        else VDP_loadTileData(src, TILE_USER_INDEX, back_numtiles[i], CPU);
         VDP_setTileMapDataRectEx(BG_B, back_map[i], TILE_USER_INDEX,
                                  BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H, BACK_W, CPU);
     }
@@ -1982,6 +2006,7 @@ static void execAsyncOp(u16 op, u16 arg)
         case NVL_OP_PORT_FLASH: portFlash(); break;
         case NVL_OP_PORT_STRETCH: portStretch(); break;
         case NVL_OP_PORT_LUMA: portApplyLuma(); break;
+        case NVL_OP_PORT_BG_LATENCY: gSourceNextLoadFrames = arg; break;
         case NVL_OP_PORT_BLANK:
         {
             static const u16 blackScreen[64] = {[15] = RGB24_TO_VDPCOLOR(0xFFFFFF)};
@@ -2454,6 +2479,15 @@ static void portSavePage(u16 page)
     port_save_checkpoint();
 }
 
+// The bookmark counts completed endings ("N回"). The count is saved once the story
+// ends, before the staff roll.
+static void portFinishStory(void)
+{
+    portClears++;
+    portSavePage(port_resume_page);
+    port_finished = 1;
+}
+
 static void portChoiceRevealFrame(bool typing)
 {
     updateSfxAdvanceBlock();
@@ -2551,6 +2585,8 @@ int main(bool hardReset)
     bool restoreChoice = NVL_PROG[pc] == NVL_OP_PORT_CHOICE;
 #endif
     u16 prevJoy = 0;
+    bool silRun = FALSE;   // the previous commands drew silhouette frames
+    u32 silAt = 0;
     while (TRUE)
     {
         // --- コマンド列を解釈。TEXT に当たったらページ表示へ抜ける ---
@@ -2561,6 +2597,9 @@ int main(bool hardReset)
             u16 op  = NVL_PROG[pc];
             u16 arg = NVL_PROG[pc + 1];
             pc += 2;
+            bool afterSil = silRun;
+            if (op == NVL_OP_SILHOUETTE || op == NVL_OP_UNSILHOUETTE) { if (!silRun) silAt = vtimer; silRun = TRUE; }
+            else silRun = FALSE;
             switch (op)
             {
                 case NVL_OP_CLEAR:
@@ -2585,10 +2624,16 @@ int main(bool hardReset)
 #endif
 #ifdef NVL_PORT_SAVE
                 case NVL_OP_PORT_CURY: case NVL_OP_PORT_FLASH: case NVL_OP_PORT_LUMA: case NVL_OP_PORT_BLANK: case NVL_OP_PORT_STRETCH:
+                case NVL_OP_PORT_BG_LATENCY:
 #endif
                 case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
                 case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:
                     execAsyncOp(op, arg); break;
+                case NVL_OP_PORT_SIL_WAIT:
+                    // A silhouette animation step. The source shows each step on time; during the
+                    // staff roll, count the frames spent drawing the step against its duration.
+                    if (afterSil && CRD_isActive()) arg = vtimer - silAt >= arg ? 0 : arg - (u16)(vtimer - silAt);
+                    // fall through
                 case NVL_OP_WAIT:    for (u16 i = 0; i < arg; i++) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); } break;
                 case NVL_OP_DEMOWAIT:
 #ifdef DEMO
@@ -2677,11 +2722,15 @@ int main(bool hardReset)
                 case NVL_OP_GOTO: pc = arg; break;
 #ifdef NVL_OP_END
                 case NVL_OP_END:
-                    // The bookmark counts completed endings ("N回").
-                    portClears++;
-                    portSavePage(port_resume_page);
-                    port_finished = 1;
-                    while (TRUE) { doVBlankFrame(); }
+                    // The source stays on the last picture of the staff roll until reset.
+                    if (!port_finished) portFinishStory();
+                    while (TRUE) { bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
+                    break;
+                case NVL_OP_PORT_CREDITS:
+                    // Engine service $01: the story is over; the staff roll runs beside the
+                    // ending pictures that follow in the program.
+                    portFinishStory();
+                    CRD_start(BG_A, TILE_USER_INDEX + BACK_MAXTILES, PAL_TEXT);
                     break;
 #endif
                 case NVL_OP_RESTART:

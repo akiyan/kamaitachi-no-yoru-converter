@@ -42,5 +42,23 @@
     "122": 13,
     "123": 13
   },
+  "commands_method": "Command-to-first-palette-step latency of individual commands where the per-background minimum does not apply: the staff roll pictures, measured once from a savestate before the ending (MesenCE, $B0D9/$B133 to $01:D2EC).",
+  "commands": {
+    "$0A:B62C": 13,
+    "$0A:B634": 13,
+    "$0A:B63E": 28,
+    "$0A:B65A": 20,
+    "$0A:B664": 28,
+    "$0A:B678": 28,
+    "$0A:B684": 20,
+    "$0A:B68E": 28,
+    "$0A:B698": 20,
+    "$0A:B6A4": 28,
+    "$0A:B6AE": 28,
+    "$0A:B6BA": 24,
+    "$0A:B6C2": 41,
+    "$0A:B6D2": 28,
+    "$0A:B6DC": 16
+  },
   "fade_out_frames": 4
 }
