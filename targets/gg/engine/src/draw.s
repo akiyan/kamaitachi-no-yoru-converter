@@ -229,3 +229,92 @@ name_of:
 	out	(0xBE), a
 	ei
 	ret
+
+; void mark_changes(const unsigned int *cells): HL = another state's 360 cells.
+; Copies the cells that differ into _pic_cells and marks them stale (counting
+; _text_stale for each newly stale cell).
+_mark_changes::
+	push	ix
+	ld	ix, #_stale
+	ld	de, #_pic_cells
+	ld	c, #1			; the cell's bit in its stale byte
+	ld	a, #<360
+	ld	(mark_count), a
+	ld	a, #>360
+	ld	(mark_count + 1), a
+1$:	ld	a, (de)
+	cp	(hl)
+	jr	nz, 4$
+	inc	hl
+	inc	de
+	ld	a, (de)
+	cp	(hl)
+	jr	nz, 3$
+	inc	hl
+	inc	de
+2$:	rlc	c
+	jr	nc, 6$
+	inc	ix
+6$:	push	hl
+	ld	hl, (mark_count)
+	dec	hl
+	ld	(mark_count), hl
+	ld	a, h
+	or	l
+	pop	hl
+	jr	nz, 1$
+	pop	ix
+	ret
+3$:	dec	hl
+	dec	de
+4$:	ld	a, (hl)
+	ld	(de), a
+	inc	hl
+	inc	de
+	ld	a, (hl)
+	ld	(de), a
+	inc	hl
+	inc	de
+	ld	a, 0 (ix)
+	and	c
+	jr	nz, 2$
+	ld	a, 0 (ix)
+	or	c
+	ld	0 (ix), a
+	push	hl
+	ld	hl, (_text_stale)
+	inc	hl
+	ld	(_text_stale), hl
+	pop	hl
+	jr	2$
+
+; void snow_move(unsigned char count): A = flakes. Every flake (8 bytes: x, y,
+; dx, dy as 8.8 fixed) moves by its speed, x also by _snow_dx (the wind).
+_snow_move::
+	push	ix
+	ld	ix, #_flakes
+	ld	b, a
+1$:	ld	l, 0 (ix)
+	ld	h, 1 (ix)
+	ld	e, 4 (ix)
+	ld	d, 5 (ix)
+	add	hl, de
+	ld	de, (_snow_dx)
+	add	hl, de
+	ld	0 (ix), l
+	ld	1 (ix), h
+	ld	l, 2 (ix)
+	ld	h, 3 (ix)
+	ld	e, 6 (ix)
+	ld	d, 7 (ix)
+	add	hl, de
+	ld	2 (ix), l
+	ld	3 (ix), h
+	ld	de, #8
+	add	ix, de
+	djnz	1$
+	pop	ix
+	ret
+
+	.area	_DATA
+mark_count:	.ds	2

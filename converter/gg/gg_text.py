@@ -38,13 +38,18 @@ SOURCE_OPEN = {0x6EB, 0x6DB, 0x6ED, 0x6EF}
 SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 
 # Text program bytes.
-END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN = range(14)
+END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
+    STILL = range(17)
 # Picture effects ($103A) the runtime shows: the camera flash ($11), the luma transform ($01) and the
 # effects that end black, as a fade of the whole screen over the frames the source's effect runs
 # (decoder docs/scenario_presentation_runtime_v000.md): the four-blade iris ($1E), the fast and slow
 # brightness fades ($22, $45) and the vertical stretch ($06, which the Game Gear cannot scroll per line).
 EFFECT_DARKEN = {0x1E: 89, 0x22: 46, 0x45: 121, 0x06: 151}
 EFFECT_FLASH, EFFECT_GRAY = 0x11, 0x01
+# The curtains ($30: the runtime steps through the 9 states of their cels from the first), the snow
+# ($08 at the pension, $09 in the forest) and the end of both ($00; after the curtains the source
+# blanks the picture).
+EFFECT_CURTAINS, EFFECT_SNOW, EFFECT_STOP = 0x30, (0x08, 0x09), 0x00
 GLYPH = 0x80                    # 0x80 | index >> 8, index & 0xFF
 RECORD = 32                     # bytes per glyph in the font banks: width | class << 6, 0, 14 rows of 2 bytes
 AUTO_FRAMES = 45                # AUTO (--demo): frames before a button wait goes on by itself
@@ -98,7 +103,8 @@ class Font:
 def program(tokens, font, scene=()):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
-    FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames."""
+    FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
+    CURTAINS first state (2 bytes); SNOW kind; STILL."""
     out = bytearray()
     scene = iter(scene)
 
@@ -129,7 +135,15 @@ def program(tokens, font, scene=()):
             for state, stay in next(scene)['steps']:
                 emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))
         elif kind == 'effect':
-            if token[1] == EFFECT_FLASH:
+            command = next(scene, None)
+            if token[1] == EFFECT_CURTAINS and command and command['steps']:
+                first = command['steps'][0][0]
+                emit(CURTAINS, first >> 8, first & 0xFF)
+            elif token[1] in EFFECT_SNOW:
+                emit(SNOW, token[1])
+            elif token[1] == EFFECT_STOP:
+                emit(STILL)
+            elif token[1] == EFFECT_FLASH:
                 emit(FLASH)
             elif token[1] == EFFECT_GRAY:
                 emit(GRAY)
@@ -234,13 +248,14 @@ class Layout:
         elif kind == 'clear':
             self.flush(True)
             self.clear()
-        elif kind in ('bg', 'bg_out', 'figure') and not self.measuring:
+        elif kind in ('bg', 'bg_out', 'figure', 'effect') and not self.measuring:
             if self.scene is None:
                 self.picture = token[1] if kind == 'bg' else self.picture
             else:
                 steps = next(self.scene).get('steps')
                 if steps:
-                    self.picture = steps[-1][0]
+                    # The curtains: one of the 9 states from this one, as the runtime's steps reach.
+                    self.picture = ('curtains', steps[0][0]) if kind == 'effect' else steps[-1][0]
         return None
 
     def state(self):

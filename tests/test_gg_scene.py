@@ -53,9 +53,9 @@ class SceneTests(unittest.TestCase):
             (source / 'out/silhouettes/silhouette_manifest_oam_v000.json').write_text(json.dumps(dict(sets=[])))
             tokens = [('bg', 1, 111, False, '$05:FE80'), ('glyph', 5), ('bg_out', 122, True),
                       ('bg', 74, 122, True, '$0A:B63E'), ('bg_out', 100, False), ('bg', 1, 122, True, '$06:0000')]
-            states, commands = gg_scene.plan(tokens, source, rom)
+            states, commands, snowy = gg_scene.plan(tokens, source, rom)
         timing = json.loads((ROOT / 'data/config/background-transition-timing.json').read_text())
-        self.assertEqual(states, [(1, ()), (74, ())])
+        self.assertEqual((states, snowy), ([(1, (), None), (74, (), None)], set()))
         self.assertEqual(commands, [
             dict(steps=[(0, 0)], maximum=19, load=timing['backgrounds']['1']),
             dict(maximum=18),
@@ -69,12 +69,21 @@ class SceneTests(unittest.TestCase):
         tokens = [('bg', 1), ('figure', 5, True), ('figure', 6, True), ('figure', 5, True),
                   ('figure', 7, True),                  # no free run of 2 blocks left: ignored
                   ('figure', 5, False), ('bg_out',), ('figure', 8, True), ('bg', 2), ('figure', 8, False)]
-        states, steps = gg_scene.scenes(tokens, animations, blocks)
-        self.assertEqual(states, [(1, ()), (1, ((5, 0),)), (1, ((5, 0), (6, 10))), (1, ((5, 0), (6, 11))),
-                                  (1, ((6, 11),)), (2, ((8, 30),)), (2, ())])
+        states, steps, snowy = gg_scene.scenes(tokens, animations, blocks)
+        self.assertEqual([s[:2] for s in states], [(1, ()), (1, ((5, 0),)), (1, ((5, 0), (6, 10))),
+                                                   (1, ((5, 0), (6, 11))), (1, ((6, 11),)), (2, ((8, 30),)), (2, ())])
         self.assertEqual(steps, [[(0, 0)], [(1, 0)], [(2, 6), (3, 8)], [], [], [(4, 0)],
                                  [],                    # loaded while black: shows with the next background
                                  [(5, 0)], [(6, 0)]])
+
+    def test_curtains_and_snow(self):
+        tokens = [('effect', 8), ('bg', 2), ('bg_out',), ('effect', 0), ('bg', 45), ('effect', 0x30), ('effect', 0),
+                  ('bg', 45), ('effect', 0x30)]
+        states, steps, snowy = gg_scene.scenes(tokens, {}, {})
+        self.assertEqual(snowy, {2})
+        self.assertEqual(states[2:11], [(45, (), (left, right)) for left in gg_scene.CURTAIN_LEFT
+                                        for right in gg_scene.CURTAIN_RIGHT])
+        self.assertEqual(steps, [[], [(0, 0)], [], [(1, 0)], [(2, 0)], [], [(1, 0)], [(2, 0)]])
 
     def test_records_and_tiles(self):
         slots = np.zeros((video.HEIGHT, video.WIDTH), dtype=np.int64)
@@ -96,7 +105,8 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(records[0x4000:0x4000 + gg_scene.RECORD], first)
 
     def test_defines(self):
-        values = gg_scene.defines(dict(record=gg_scene.RECORD, per_bank=gg_scene.PER_BANK))
+        values = gg_scene.defines(dict(record=gg_scene.RECORD, per_bank=gg_scene.PER_BANK, curtain_script=[[2, 0], [4, 1]]))
+        self.assertEqual((values['SCENE_CURTAIN_STEPS'], values['SCENE_CURTAIN_SCRIPT']), (2, '{2,0,4,1}'))
         names = [int(v) for v in values['SCENE_NT_ADDRESSES'].strip('{}').split(',')]
         self.assertEqual((names[0], names[19], names[20]), (0x3800 + (3 * 32 + 6) * 2, 0x3800 + (3 * 32 + 25) * 2,
                                                            0x3800 + (4 * 32 + 6) * 2))

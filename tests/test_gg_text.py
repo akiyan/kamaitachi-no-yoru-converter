@@ -116,7 +116,10 @@ class LayoutTests(unittest.TestCase):
     def test_effects(self):
         tokens = [('effect', 0x11), ('effect', 0x01), ('effect', 0x22), ('effect', 0x30), ('effect', 0x00), ('wait',)]
         data = gg_text.program(tokens, self.font)
-        self.assertEqual(list(data[:5]), [gg_text.FLASH, gg_text.GRAY, gg_text.DARKEN, 46, gg_text.WAIT])
+        self.assertEqual(list(data[:6]), [gg_text.FLASH, gg_text.GRAY, gg_text.DARKEN, 46, gg_text.STILL, gg_text.WAIT])
+        tokens = [('effect', 0x08), ('effect', 0x30), ('wait',)]
+        data = gg_text.program(tokens, self.font, [dict(steps=[]), dict(steps=[(300, 0)])])
+        self.assertEqual(list(data[:6]), [gg_text.SNOW, 0x08, gg_text.CURTAINS, 1, 300 - 256, gg_text.WAIT])
 
 
 if __name__ == '__main__':
