@@ -95,11 +95,11 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
                                    + ''.join(f'#define {k} {v}\n' for k, v in defines.items()))
     asm, cc = tool('sdasz80'), tool('sdcc')
     objects = []
-    for source in ('crt0.s', 'player.s'):
+    for source in ('crt0.s', 'player.s', 'upload.s'):
         target = work / source.replace('.s', '.rel')
         subprocess.run([asm, '-plosgff', '-o', str(target), str(ENGINE / 'src' / source)], check=True)
         objects.append(target)
-    for source in ('main.c', 'text.c'):
+    for source in ('main.c', 'text.c', 'profile.c'):
         target = work / source.replace('.c', '.rel')
         subprocess.run([cc, '-mz80', '-c', '--opt-code-speed', '-I', str(work), '-o', str(target),
                         str(ENGINE / 'src' / source)], check=True)
@@ -128,16 +128,19 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
 
 
 if __name__ == '__main__':
+    import gg_profile
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('boot', type=Path, help='directory with boot.stream and boot.json (gg_boot.py)')
-    parser.add_argument('text', type=Path, help='directory with font.bin, text.bin and text.json (gg_text.py)')
+    parser.add_argument('assets', type=Path, help='OUTPUT/assets of convert.py --target gg (boot, text, profile)')
     parser.add_argument('output', type=Path)
-    parser.add_argument('--demo', action='store_true', help='AUTO: waits go on by themselves')
+    parser.add_argument('--demo', action='store_true', help='AUTO: waits and menus go on by themselves')
     args = parser.parse_args()
-    boot = json.loads((args.boot / 'boot.json').read_text())
-    text = json.loads((args.text / 'text.json').read_text())
-    streams = {'boot': ((args.boot / 'boot.stream').read_bytes(),
+    boot = json.loads((args.assets / 'boot/boot.json').read_text())
+    text = json.loads((args.assets / 'text/text.json').read_text())
+    profile = json.loads((args.assets / 'profile/profile.json').read_text())
+    streams = {'boot': ((args.assets / 'boot/boot.stream').read_bytes(),
                         {'BOOT_FRAMES': boot['frames'], 'BOOT_FIRST_FRAME': boot['first_frame']}),
-               'font': ((args.text / 'font.bin').read_bytes(), {}),
-               'text': ((args.text / 'text.bin').read_bytes(), {})}
-    print(json.dumps(build(args.output, streams, defines=text_defines(text, args.demo)), indent=2))
+               'font': ((args.assets / 'text/font.bin').read_bytes(), {}),
+               'text': ((args.assets / 'text/text.bin').read_bytes(), {}),
+               'profile': ((args.assets / 'profile/profile.bin').read_bytes(), {})}
+    defines = {**text_defines(text, args.demo), **gg_profile.defines(profile, boot['last_frame'])}
+    print(json.dumps(build(args.output, streams, defines=defines), indent=2))
