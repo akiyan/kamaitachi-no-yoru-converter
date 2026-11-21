@@ -15,6 +15,10 @@ docs/runtime.md):
 - ('wait',): wait without a new line ($100D, 。 inside quotes, 』 outside).
 - ('clear',): page clear ($1025). It does not wait by itself.
 - ('sync', n): n x 10 frames ($1000 SYNCWAIT).
+- ('bg', picture, selector, sync, cursor): load background `picture` and fade it
+  in ($1027 waits for the fade, $1029 does not and adds 1 to the speed). cursor
+  is the source position ('$05:FE80'), for timings measured per command.
+- ('bg_out', selector, sync): fade the background out ($1028 waits, $102A does not).
 
 Hidden blocks ($1024 up to the next $1025: chapter titles the source keeps for
 the bookmarks) are left out. A $1002 / $1003 before a punctuation token keeps
@@ -26,6 +30,7 @@ from pathlib import Path
 PUNCTUATION = dict(zip(range(0x1058, 0x1062), '。」』、！？！？「『'))
 SYNCWAIT, LINE_FEED, KEY_WAIT, NAME_0, NAME_1 = 0x1000, 0x100E, 0x100D, 0x101B, 0x101C
 HIDDEN, PAGE_CLEAR = 0x1024, 0x1025
+BG_IN, BG_OUT, BG_IN_ASYNC, BG_OUT_ASYNC = 0x1027, 0x1028, 0x1029, 0x102A
 SUPPRESS = (0x1002, 0x1003)
 
 
@@ -87,6 +92,12 @@ def tokens(route, punctuation):
             suppress = True
         elif token == SYNCWAIT:
             out.append(('sync', event['arguments'][0]['value']))
+        elif token in (BG_IN, BG_IN_ASYNC):
+            selector, picture = (a['value'] for a in event['arguments'][:2])
+            out.append(('bg', picture, selector + (token == BG_IN_ASYNC), token == BG_IN,
+                        event['source_ready_cursor']['lorom']))
+        elif token in (BG_OUT, BG_OUT_ASYNC):
+            out.append(('bg_out', event['arguments'][0]['value'], token == BG_OUT))
     return out
 
 

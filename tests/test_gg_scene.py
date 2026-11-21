@@ -1,0 +1,95 @@
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/gg')]
+import gg_scene  # noqa: E402
+import gg_video as video  # noqa: E402
+import route_text  # noqa: E402
+
+
+def control(token, *values, cursor='$06:8146'):
+    return dict(event=dict(op='control', token=token, source_ready_cursor=dict(lorom=cursor),
+                           arguments=[dict(type='value', value=v) for v in values]))
+
+
+class TokenTests(unittest.TestCase):
+    def test_background_tokens(self):
+        route = dict(events=[control(0x1029, 110, 1, cursor='$05:FE80'), control(0x1028, 122),
+                             control(0x1027, 122, 74), control(0x102A, 100),
+                             control(0x1024), control(0x1027, 122, 9), control(0x1025)])
+        self.assertEqual(route_text.tokens(route, {}), [
+            ('bg', 1, 111, False, '$05:FE80'), ('bg_out', 122, True), ('bg', 74, 122, True, '$06:8146'),
+            ('bg_out', 100, False), ('clear',)])
+
+
+class SceneTests(unittest.TestCase):
+    def fake_source(self, directory, palettes):
+        """A source directory and ROM with one palette record per background {number: [BGR15 colors]}."""
+        rom = bytearray(0x10000)
+        resources, offset = [], 0x100
+        for number, colors in palettes.items():
+            rom[offset] = 0x80
+            for k, c in enumerate(colors):
+                rom[offset + 1 + 2 * k:offset + 3 + 2 * k] = c.to_bytes(2, 'little')
+            resources.append(dict(gfx_id=number, palette_pointer=dict(file_offset=f'${offset:06X}'),
+                                  palette=dict(color_count=len(colors)), variants=[]))
+            offset += 0x100
+        path = directory / 'out/backgrounds'
+        path.mkdir(parents=True)
+        (path / 'background_manifest_rom_v000.json').write_text(json.dumps(dict(resources=resources)))
+        return bytes(rom)
+
+    def test_commands(self):
+        with tempfile.TemporaryDirectory() as name:
+            source = Path(name)
+            rom = self.fake_source(source, {1: [19 << 5, 3], 74: [31, 2 << 10]})
+            tokens = [('bg', 1, 111, False, '$05:FE80'), ('glyph', 5), ('bg_out', 122, True),
+                      ('bg', 74, 122, True, '$0A:B63E'), ('bg_out', 100, False), ('bg', 1, 122, True, '$06:0000')]
+            self.assertEqual(gg_scene.pictures(tokens), [1, 74])
+            commands = gg_scene.commands(tokens, source, rom)
+        timing = json.loads((ROOT / 'data/config/background-transition-timing.json').read_text())
+        self.assertEqual(commands, [
+            dict(picture=0, maximum=19, load=timing['backgrounds']['1']),
+            dict(maximum=18),
+            dict(picture=1, maximum=31, load=timing['commands']['$0A:B63E']),
+            dict(maximum=30),
+            dict(picture=0, maximum=19, load=timing['backgrounds']['1'])])
+
+    def test_records_and_tiles(self):
+        slots = np.zeros((video.HEIGHT, video.WIDTH), dtype=np.int64)
+        slots[:8, 8:16] = 3                     # cell (0, 1): a tile of color 3
+        palette = np.zeros((18, 20), dtype=np.int64)
+        palette[0, 1] = 1
+        cram = list(range(32))
+        levels = np.full((32, 3), 7)
+        fitted = [(cram, levels, slots, palette)] * (gg_scene.PER_BANK + 1)
+        records, tiles, count = gg_scene.pack(fitted)
+        self.assertEqual(count, 2)                              # the blank tile and color 3
+        self.assertEqual(tiles[32:64], bytes([0xFF, 0xFF, 0, 0] * 8))
+        self.assertEqual(len(records), 0x4000 + gg_scene.RECORD)  # the last record starts a new bank
+        first = records[:gg_scene.RECORD]
+        self.assertEqual(int.from_bytes(first[2:4], 'little'), 1)
+        self.assertEqual(first[64:67], bytes([7, 7, 7]))
+        cells = [int.from_bytes(first[160 + 2 * k:162 + 2 * k], 'little') for k in range(360)]
+        self.assertEqual(cells[:3], [0, 1 | 0x8000, 0])
+        self.assertEqual(records[0x4000:0x4000 + gg_scene.RECORD], first)
+
+    def test_defines(self):
+        values = gg_scene.defines(dict(record=gg_scene.RECORD, per_bank=gg_scene.PER_BANK))
+        names = [int(v) for v in values['SCENE_NT_ADDRESSES'].strip('{}').split(',')]
+        self.assertEqual((names[0], names[19], names[20]), (0x3800 + (3 * 32 + 6) * 2, 0x3800 + (3 * 32 + 25) * 2,
+                                                           0x3800 + (4 * 32 + 6) * 2))
+        nearest = [int(v) for v in values['SCENE_NEAREST'].strip('{}').split(',')]
+        self.assertEqual((len(nearest), nearest[0], nearest[31]), (32, 0, 15))
+        text = [int(v) for v in values['SCENE_TEXT_CRAM'].strip('{}').split(',')]
+        self.assertEqual(text[2:], [0, 0, 0xFF, 0x0F])           # shadow black, text white
+
+
+if __name__ == '__main__':
+    unittest.main()
