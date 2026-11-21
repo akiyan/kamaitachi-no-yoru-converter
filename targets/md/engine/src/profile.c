@@ -746,6 +746,8 @@ bookmarks:
         if (status[b] == SAVE_VALID && !host->resumable(&record[b])) status[b] = SAVE_INCOMPATIBLE;
     }
     book = chooseBookmark(book, status, record);
+    /* The source starts the name screen music as soon as a bookmark is chosen. */
+    host->music(0);
     bool saved = status[book] == SAVE_VALID;
     PRF_setNames(saved ? (const u16 (*)[SAVE_NAME_MAX])record[book].names : NULL);
     enterWelcome();
@@ -779,6 +781,7 @@ bookmarks:
     TFB_clear();
     while (TFB_isClearing()) host->frame();
     port_profile_screen = SCREEN_NONE;
+    host->music(2 * FADE_FRAMES);
     host->fadeOut(2 * FADE_FRAMES);
     VDP_setVerticalScroll(BG_A, 0);
     result->book = book;

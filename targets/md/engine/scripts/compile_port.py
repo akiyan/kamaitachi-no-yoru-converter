@@ -342,11 +342,13 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                   f'#define PORT_SNOW_HEAVY_FRAMES {HEAVY_FRAMES}',
                   f'#define PORT_SNOW_HEAVY_FRAME_BYTES {HEAVY_FRAME_BYTES}']
     if audio_config:
-        tracks = sorted(set(audio_config['bgm'].values()))
+        tracks = sorted(set(audio_config['bgm'].values()) | set(audio_config.get('screens', {}).values()))
         # Art titles keep their earlier track number; source titles name the original sound.
         track = title_music if title_art is not None else audio_config['bgm'].get(str(title_music))
         if title_music is not None and track in tracks:
             lines.append(f'#define PORT_TITLE_BGM {track}')
+        if 'profile' in audio_config.get('screens', {}):
+            lines.append(f"#define PORT_PROFILE_BGM {audio_config['screens']['profile']}")
         lines += ['#define PORT_BGM_CASES ' + ' '.join(f'case {i}: return bgm{i:02d};' for i in tracks)]
         contents = [line for line in resource.read_text().splitlines() if not line.startswith('XGM2 ')]
         if 'bgm_files' not in audio_config:
