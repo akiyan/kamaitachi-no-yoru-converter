@@ -49,17 +49,32 @@ class SceneTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             source = Path(name)
             rom = self.fake_source(source, {1: [19 << 5, 3], 74: [31, 2 << 10]})
+            (source / 'out/silhouettes').mkdir(parents=True)
+            (source / 'out/silhouettes/silhouette_manifest_oam_v000.json').write_text(json.dumps(dict(sets=[])))
             tokens = [('bg', 1, 111, False, '$05:FE80'), ('glyph', 5), ('bg_out', 122, True),
                       ('bg', 74, 122, True, '$0A:B63E'), ('bg_out', 100, False), ('bg', 1, 122, True, '$06:0000')]
-            self.assertEqual(gg_scene.pictures(tokens), [1, 74])
-            commands = gg_scene.commands(tokens, source, rom)
+            states, commands = gg_scene.plan(tokens, source, rom)
         timing = json.loads((ROOT / 'data/config/background-transition-timing.json').read_text())
+        self.assertEqual(states, [(1, ()), (74, ())])
         self.assertEqual(commands, [
-            dict(picture=0, maximum=19, load=timing['backgrounds']['1']),
+            dict(steps=[(0, 0)], maximum=19, load=timing['backgrounds']['1']),
             dict(maximum=18),
-            dict(picture=1, maximum=31, load=timing['commands']['$0A:B63E']),
+            dict(steps=[(1, 0)], maximum=31, load=timing['commands']['$0A:B63E']),
             dict(maximum=30),
-            dict(picture=0, maximum=19, load=timing['backgrounds']['1'])])
+            dict(steps=[(0, 0)], maximum=19, load=timing['backgrounds']['1'])])
+
+    def test_figures(self):
+        animations = {5: [(0, 2)], 6: [(10, 6), (11, 8)], 7: [(20, 2)], 8: [(30, 2)]}
+        blocks = {5: 2, 6: 1, 7: 2, 8: 1}
+        tokens = [('bg', 1), ('figure', 5, True), ('figure', 6, True), ('figure', 5, True),
+                  ('figure', 7, True),                  # no free run of 2 blocks left: ignored
+                  ('figure', 5, False), ('bg_out',), ('figure', 8, True), ('bg', 2), ('figure', 8, False)]
+        states, steps = gg_scene.scenes(tokens, animations, blocks)
+        self.assertEqual(states, [(1, ()), (1, ((5, 0),)), (1, ((5, 0), (6, 10))), (1, ((5, 0), (6, 11))),
+                                  (1, ((6, 11),)), (2, ((8, 30),)), (2, ())])
+        self.assertEqual(steps, [[(0, 0)], [(1, 0)], [(2, 6), (3, 8)], [], [], [(4, 0)],
+                                 [],                    # loaded while black: shows with the next background
+                                 [(5, 0)], [(6, 0)]])
 
     def test_records_and_tiles(self):
         slots = np.zeros((video.HEIGHT, video.WIDTH), dtype=np.int64)

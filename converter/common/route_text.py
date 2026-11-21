@@ -19,6 +19,9 @@ docs/runtime.md):
   in ($1027 waits for the fade, $1029 does not and adds 1 to the speed). cursor
   is the source position ('$05:FE80'), for timings measured per command.
 - ('bg_out', selector, sync): fade the background out ($1028 waits, $102A does not).
+- ('figure', number, load): load or free figure (silhouette) `number`
+  ($102B-$1036; number = argument + 256 x bank, as the Mega Drive's
+  build_route_silhouettes.control).
 
 Hidden blocks ($1024 up to the next $1025: chapter titles the source keeps for
 the bookmarks) are left out. A $1002 / $1003 before a punctuation token keeps
@@ -31,6 +34,7 @@ PUNCTUATION = dict(zip(range(0x1058, 0x1062), '。」』、！？！？「『'))
 SYNCWAIT, LINE_FEED, KEY_WAIT, NAME_0, NAME_1 = 0x1000, 0x100E, 0x100D, 0x101B, 0x101C
 HIDDEN, PAGE_CLEAR = 0x1024, 0x1025
 BG_IN, BG_OUT, BG_IN_ASYNC, BG_OUT_ASYNC = 0x1027, 0x1028, 0x1029, 0x102A
+FIGURE_FIRST, FIGURE_LAST = 0x102B, 0x1036
 SUPPRESS = (0x1002, 0x1003)
 
 
@@ -98,6 +102,12 @@ def tokens(route, punctuation):
                         event['source_ready_cursor']['lorom']))
         elif token in (BG_OUT, BG_OUT_ASYNC):
             out.append(('bg_out', event['arguments'][0]['value'], token == BG_OUT))
+        elif FIGURE_FIRST <= token <= FIGURE_LAST:
+            args = [a['value'] for a in event['arguments']]
+            if token >= 0x1031:
+                out.append(('figure', args[0] + (token - 0x1031) % 3 * 256, token <= 0x1033))
+            else:
+                out.append(('figure', args[1] + (token - 0x102B) // 2 * 256, token % 2 == 1))
     return out
 
 

@@ -46,7 +46,7 @@ __sfr __at 0x7E vcount_port;
 #define CELLS (ROWS * COLUMNS)
 #define REFRESH_STOP 0xB0                       /* refresh() stops at this display line (VBlank at $C0) */
 
-enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT };
+enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW };
 
 extern volatile unsigned int vblank_count;
 
@@ -391,6 +391,26 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
     if (arg & 0x80) finish_fade();
 }
 
+/* Figures changed: another state of the same background (same colors). The cells that differ are
+ * written from the next frame on; then `stay` frames pass (an animation's frame). */
+static void show(unsigned int index, unsigned char stay)
+{
+    const unsigned int *cells;
+    unsigned int cell;
+    *(volatile unsigned char *)0xFFFE = SCENE_BANK + index / SCENE_PER_BANK;
+    cells = (const unsigned int *)((const unsigned char *)0x4000 + (index % SCENE_PER_BANK) * SCENE_RECORD + 160);
+    for (cell = 0; cell < CELLS; cell++, cells++) {
+        if (*cells == pic_cells[cell]) continue;
+        pic_cells[cell] = *cells;
+        if (!IS_SET(stale, cell)) {
+            stale[cell >> 3] |= bit_of[cell & 7];
+            text_stale++;
+        }
+    }
+    stale_next = 0;
+    while (stay--) frame();
+}
+
 static void fade_out(unsigned char speed, unsigned char arg)
 {
     finish_fade();
@@ -498,6 +518,7 @@ static unsigned char fits(void)
         else if (op == OP_SYNC) next_byte();
         else if (op == OP_PICTURE) text_ptr += 5;
         else if (op == OP_FADE_OUT) text_ptr += 2;
+        else if (op == OP_SHOW) text_ptr += 3;
         else if (op == OP_NEXT_BANK) { text_bank++; map_text(); text_ptr = (const unsigned char *)0x8000; }
         else {
             if (op == OP_PARA || op == OP_WAIT) flush(op == OP_WAIT);
@@ -582,6 +603,12 @@ void text_run(void)
         case OP_FADE_OUT: {
             unsigned char speed = next_byte();
             fade_out(speed, next_byte());
+            break;
+        }
+        case OP_SHOW: {
+            unsigned int index = next_byte() << 8;
+            index |= next_byte();
+            show(index, next_byte());
             break;
         }
         case OP_NEXT_BANK:
