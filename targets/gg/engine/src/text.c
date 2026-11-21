@@ -54,7 +54,7 @@ __sfr __at 0x7E vcount_port;
 
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
-       OP_MUSIC_FADE };
+       OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -842,10 +842,10 @@ static unsigned char peek(void)
 /* The bytes of the ops that change no text, with the op. */
 static unsigned char skip_size(unsigned char op)
 {
-    if (op == OP_SYNC || op == OP_DARKEN || op == OP_SNOW) return 2;
+    if (op == OP_SYNC || op == OP_DARKEN || op == OP_SNOW || op == OP_SOUND || op == OP_SOUND_STOP) return 2;
     if (op == OP_PICTURE) return 6;
     if (op == OP_FADE_OUT || op == OP_CURTAINS) return 3;
-    if (op == OP_SHOW || op == OP_MUSIC) return 4;
+    if (op == OP_SHOW || op == OP_MUSIC || op == OP_SOUND_WAIT) return 4;
     if (op == OP_MUSIC_FADE) return 5;
     if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL) return 1;
     return 0;
@@ -1186,6 +1186,20 @@ void text_run(void)
             unsigned int frames = next_byte() << 8;
             frames |= next_byte();
             music_fade(level, frames, next_byte());
+            break;
+        }
+        case OP_SOUND:
+            sound_play(next_byte());
+            break;
+        case OP_SOUND_STOP:
+            sound_stop(next_byte());
+            break;
+        case OP_SOUND_WAIT: {
+            /* The source waits for the effect's end or its next marker. */
+            unsigned char effect = next_byte();
+            unsigned int frames = next_byte() << 8;
+            frames |= next_byte();
+            while (sound_playing(effect, frames)) frame();
             break;
         }
         case OP_NEXT_BANK:

@@ -1,0 +1,94 @@
+from pathlib import Path
+import sys
+import unittest
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/gg')]
+import gg_music  # noqa: E402
+import gg_sfx  # noqa: E402
+
+
+def voice(level, pitch=0x1000, f0=None, noise=False, keyed=False, sample_noise=False):
+    traits = None if noise else dict(noise=sample_noise, f0=f0, brightness=2000.0, flatness=0.5 if sample_noise else 0.0)
+    return dict(level=level, srcn=0, pitch=pitch, noise=noise, volume=1.0, echo=False, keyed=keyed, traits=traits)
+
+
+def frame(*voices, noise_clock=0):
+    return dict(voices=list(voices) + [None] * (8 - len(voices)), noise_clock=noise_clock, master=1.0, echo=0.0,
+                peak=1000)
+
+
+class TraitsTest(unittest.TestCase):
+    def test_tone(self):
+        wave = (np.sin(2 * np.pi * 500 * np.arange(64 * 16) / 32000) * 8000).astype(int).tolist()
+        traits = gg_sfx.sample_traits(wave, 0)
+        self.assertFalse(traits['noise'])
+        self.assertAlmostEqual(traits['f0'], 500, delta=10)
+
+    def test_noise_and_looped_noise(self):
+        rng = np.random.default_rng(1)
+        noise = (rng.standard_normal(4096) * 4000).astype(int).tolist()
+        self.assertTrue(gg_sfx.sample_traits(noise, None)['noise'])
+        # A loop of noise repeats itself, but is still noise.
+        self.assertTrue(gg_sfx.sample_traits(noise[:1800], 0)['noise'])
+
+
+class PsgTest(unittest.TestCase):
+    def test_tone_and_noise_channels(self):
+        frames = [frame(voice(4000, 0x1000, 440.0, keyed=True), voice(2000, noise=True, keyed=True), noise_clock=16),
+                  frame(voice(1000, 0x2000, 440.0), voice(2000, noise=True), noise_clock=16),
+                  frame()]
+        out = gg_sfx.psg(frames, 4000)
+        period = gg_sfx.period(440.0)
+        self.assertEqual(out[0][4], period)                     # square 2 at the voice's pitch
+        self.assertEqual(out[0][5], 0)                          # at the reference level
+        self.assertEqual(out[0][7], gg_sfx.attenuation(2000, 4000))
+        self.assertEqual(out[0][6] & 0b100, 0b100)              # white noise at a fixed rate
+        self.assertEqual(out[1], {4: gg_sfx.period(880.0), 5: gg_sfx.attenuation(1000, 4000)})
+        self.assertEqual(out[2], {5: 15, 7: 15})                # silent
+        self.assertEqual(gg_sfx.channels_of(out), 0b1100)
+
+    def test_noise_follows_square_2_without_tones(self):
+        frames = [frame(voice(3000, 0x1000, sample_noise=True, keyed=True)),
+                  frame(voice(3000, 0x0800, sample_noise=True))]
+        out = gg_sfx.psg(frames, 3000)
+        self.assertEqual(out[0][6], 0b111)                      # white noise at square 2's period
+        self.assertEqual(out[0][5], 15)                         # square 2 itself silent
+        self.assertGreater(out[1][4], out[0][4])                # half the pitch: a longer period
+
+    def test_attenuation(self):
+        self.assertEqual(gg_sfx.attenuation(1000, 1000), 0)
+        self.assertEqual(gg_sfx.attenuation(500, 1000), 3)      # 6 dB
+        self.assertEqual(gg_sfx.attenuation(0, 1000), 15)
+
+
+class StreamTest(unittest.TestCase):
+    def test_one_shot_and_loop(self):
+        changes = [{5: 0}, {}, {5: 4}]
+        one_shot = gg_sfx.stream_items(changes, None, {5: 15})
+        self.assertEqual(one_shot, [b'\xd0', 2, b'\xd4', 1, b'\xdf', gg_music.LOOP])
+        loop = gg_sfx.stream_items(changes, 1, {5: 15})
+        self.assertEqual(loop, [b'\xd0', 1, None, 1, b'\xd4', 1, gg_music.LOOP])
+        data, starts = gg_sfx.pack([one_shot, loop])
+        self.assertEqual(starts[0], (0, 0, 0, 0))
+        self.assertEqual(starts[1][:2], (0, 6))
+        self.assertEqual(starts[1][2:], (0, 8))                 # the loop starts after the first group
+
+    def test_commands(self):
+        report = dict(sounds=[dict(logical=88, loop=None, frames=512, start_frame=1, markers=[143, 195],
+                                   marker_min_frames=None),
+                              dict(logical=81, loop=116, frames=235, start_frame=2, markers=None, marker_min_frames=None),
+                              dict(logical=35, loop=None, frames=190, start_frame=2, markers=None,
+                                   marker_min_frames=213)])
+        tokens = [('audio', 0x1041, [88]), ('audio', 0x1046, [88]), ('audio', 0x1046, [88]), ('audio', 0x1046, [88]),
+                  ('audio', 0x1041, [81]), ('audio', 0x1046, [81]), ('audio', 0x1044, [40, 81]),
+                  ('audio', 0x1041, [35]), ('audio', 0x1046, [35]), ('audio', 0x1041, [7])]
+        self.assertEqual(gg_sfx.commands(tokens, report), [
+            ('sound', 0), ('sound_wait', 0, 142), ('sound_wait', 0, 194), ('sound_wait', 0, 512),
+            ('sound', 1), None, ('sound_stop', 1), ('sound', 2), ('sound_wait', 2, 211), None])
+
+
+if __name__ == '__main__':
+    unittest.main()

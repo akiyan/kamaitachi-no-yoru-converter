@@ -1,23 +1,30 @@
-/* Game Gear runtime: starting, fading and stopping the songs (the player is music.s).
+/* Game Gear runtime: starting, fading and stopping the songs and the sound effects (the player is psg.s).
  *
- * The song table (MUSIC_SONGS: bank from MUSIC_BANK and address in slot 2) and
- * the fade table (MUSIC_FADE: PSG attenuation at each of the source's volume
- * levels 0-128) come from converter/gg/gg_music.py. See docs/gg.md.
+ * The song table (MUSIC_SONGS: bank from MUSIC_BANK and address in slot 2), the
+ * fade table (MUSIC_FADE: PSG attenuation at each of the source's volume levels
+ * 0-128) and the effect table (SFX_SOUNDS: bank from SFX_BANK, address, the loop's
+ * bank (0: none) and address, the channel mask) come from converter/gg/gg_music.py
+ * and gg_sfx.py. A looping effect plays on layer 1, a one-shot on layer 2; a new
+ * effect replaces the one on its layer. See docs/gg.md.
  */
 #include "layout.h"
 #include "sound.h"
 
+#define LAYER 21
+enum { L_WAIT, L_BANK, L_PTR, L_LOOP_BANK = 4, L_LOOP_PTR, L_MASK = 7, L_TONE, L_NOISE = 14, L_ATTEN, L_ELAPSED = 19 };
+
 const unsigned char music_fade_table[129] = MUSIC_FADE;
 static const unsigned int songs[MUSIC_COUNT][2] = MUSIC_SONGS;
+static const unsigned int effects[SFX_COUNT][5] = SFX_SOUNDS;
+static unsigned char layer_effect[3] = {0xFF, 0xFF, 0xFF};      /* the effect on layers 1 and 2 */
 
-extern unsigned char music_bank, music_start_bank;
-extern unsigned char *music_ptr, *music_start_ptr;
+extern unsigned char sound_layers[3 * LAYER];
 extern int music_step;
-extern unsigned int music_ramp;
+extern unsigned int music_ramp, music_level;
+extern unsigned char music_target, music_end;
 void music_volumes(void);
 void music_silence(void);
-extern unsigned char music_target, music_end;
-extern unsigned int music_level;
+void sound_recompute(unsigned char mask);
 
 /* Moves the level to target (0-128) in frames frames (at least 1); stop: stop the song then. */
 static void ramp(unsigned char target, unsigned int frames, unsigned char stop)
@@ -29,13 +36,28 @@ static void ramp(unsigned char target, unsigned int frames, unsigned char stop)
     music_ramp = frames;
 }
 
+/* A layer plays the stream from bank, address (its loop at loop_bank, loop: 0 none) on the channels in mask. */
+static void start(unsigned char *layer, unsigned char bank, unsigned int address, unsigned char loop_bank,
+                  unsigned int loop, unsigned char mask)
+{
+    unsigned char k;
+    layer[L_BANK] = bank;
+    *(unsigned int *)(layer + L_PTR) = address;
+    layer[L_LOOP_BANK] = loop_bank;
+    *(unsigned int *)(layer + L_LOOP_PTR) = loop;
+    layer[L_MASK] = mask;
+    for (k = 0; k < 6; k++) layer[L_TONE + k] = 0;
+    layer[L_NOISE] = 0;
+    for (k = 0; k < 4; k++) layer[L_ATTEN + k] = 15;
+    *(unsigned int *)(layer + L_ELAPSED) = 0;
+    layer[L_WAIT] = 1;
+}
+
 /* Starts song from its beginning in the next frame; fade_in: frames from silence to the full level (0: at once). */
 void music_play(unsigned char song, unsigned int fade_in)
 {
     __asm__("di");
-    music_start_bank = music_bank = MUSIC_BANK + songs[song][0];
-    music_start_ptr = music_ptr = (unsigned char *)songs[song][1];
-    music_wait = 1;
+    start(sound_layers, MUSIC_BANK + songs[song][0], songs[song][1], MUSIC_BANK + songs[song][0], songs[song][1], 0x0F);
     music_ramp = 0;
     music_end = 0;
     music_level = fade_in ? 0 : 128 << 8;
@@ -48,7 +70,7 @@ void music_play(unsigned char song, unsigned int fade_in)
 void music_fade(unsigned char target, unsigned int frames, unsigned char stop)
 {
     __asm__("di");
-    if (music_wait) ramp(target, frames, stop);
+    if (sound_layers[L_WAIT]) ramp(target, frames, stop);
     __asm__("ei");
 }
 
@@ -58,4 +80,44 @@ void music_stop(void)
     __asm__("di");
     music_silence();
     __asm__("ei");
+}
+
+/* Starts an effect from its beginning in the next frame, on its layer. */
+void sound_play(unsigned char effect)
+{
+    const unsigned int *e = effects[effect];
+    unsigned char which = e[2] ? 1 : 2;
+    unsigned char *layer = sound_layers + which * LAYER;
+    unsigned char before;
+    __asm__("di");
+    before = layer[L_WAIT] ? layer[L_MASK] : 0;
+    start(layer, SFX_BANK + e[0], e[1], e[2] ? SFX_BANK + e[2] - 1 : 0, e[3], e[4]);
+    layer_effect[which] = effect;
+    sound_recompute(before | e[4]);
+    __asm__("ei");
+}
+
+/* Stops the effect if it plays; its channels go back to the layers below. */
+void sound_stop(unsigned char effect)
+{
+    unsigned char which = effects[effect][2] ? 1 : 2;
+    unsigned char *layer = sound_layers + which * LAYER;
+    __asm__("di");
+    if (layer_effect[which] == effect && layer[L_WAIT]) {
+        layer[L_WAIT] = 0;
+        sound_recompute(layer[L_MASK]);
+    }
+    __asm__("ei");
+}
+
+/* Whether the effect still plays and has played fewer than frames frames. */
+unsigned char sound_playing(unsigned char effect, unsigned int frames)
+{
+    unsigned char which = effects[effect][2] ? 1 : 2;
+    const unsigned char *layer = sound_layers + which * LAYER;
+    unsigned char playing;
+    __asm__("di");
+    playing = layer_effect[which] == effect && layer[L_WAIT] && *(const unsigned int *)(layer + L_ELAPSED) < frames;
+    __asm__("ei");
+    return playing;
 }
