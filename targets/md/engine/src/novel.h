@@ -19,7 +19,7 @@
 #define NVL_Y0 13
 #define NVL_ADV 12
 #define NVL_COLS 18
-#define NVL_RIGHT 246 // SFC ordinary-glyph overflow: x + (width - 1) >= 0xF4
+#define NVL_RIGHT 246 // SFC hanging punctuation leaves the pen at 0xF6 ($00:A16F)
 #define NVL_CHAR_GAP 2
 #define NVL_LINE_PITCH 23
 #define NVL_PARA_PITCH 23
