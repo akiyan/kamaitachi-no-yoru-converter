@@ -115,7 +115,8 @@ class RouteCompiler(unittest.TestCase):
         route = dict(names=dict(protagonist='透', heroine='真理'), events=events)
         backgrounds = dict(resources=[dict(sfc_id=1, md_id=0), dict(sfc_id=2, md_id=1)])
         pages, deferred, program, pcs, _chapters = extract(route, backgrounds, compile_port.OPS, compile_port.PUNCT, compile_port.key)
-        self.assertEqual([p['runs'] for p in pages], [[[41]], [[42]], [[43]]])
+        # The clear waits for input after text that had no wait ($00:AC7F).
+        self.assertEqual([p['runs'] for p in pages], [[[41]], [[42], '\x10'], [[43]]])
         self.assertEqual([p['scene']['bg'] for p in pages], [0, 1, 1])
         self.assertEqual([program[pc] for pc in pcs], [8, 19, 8])
         self.assertEqual(program[-2:], [23, 0])
@@ -262,7 +263,54 @@ class RouteCompiler(unittest.TestCase):
         pages,_,_,_, _chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
         self.assertEqual([p['continuation'] for p in pages],[False,True,False])
         self.assertEqual(pages[0]['runs'][-1],'。\n')
-        self.assertEqual(pages[2]['runs'][-2:],['\x0b','\x01'])
+        # The source breaks the line before it waits ($00:A29F).
+        self.assertEqual(pages[2]['runs'][-2:],[[3],'\n'])
+
+    def test_wait_before_a_page_clear_becomes_the_page_wait(self):
+        # The source clear waits instead of the punctuation, with the page cursor.
+        events=[]
+        def add(op, **kw):
+            events.append(dict(node='fixture',event=dict(op=op,source_ready_cursor=dict(bank=1,address=0x9100+len(events),bit_buffer=1),**kw)))
+        add('text',text='a',glyph_codes=[1])
+        add('control',token=0x1058,arguments=[])
+        add('text',text='b',glyph_codes=[2])
+        add('control',token=0x1058,arguments=[])
+        add('control',token=0x1025)
+        add('text',text='c',glyph_codes=[3])
+        add('control',token=0x1060,arguments=[])
+        add('text',text='d',glyph_codes=[4])
+        add('control',token=0x1058,arguments=[])
+        add('control',token=0x1025)
+        add('text',text='e',glyph_codes=[5])
+        add('control',token=0x1059,arguments=[])
+        add('control',token=0x1028,arguments=[dict(value=100)])
+        add('control',token=0x1025)
+        add('text',text='f',glyph_codes=[6])
+        add('control',token=0x100D,arguments=[])
+        add('control',token=0x1025)
+        add('text',text='g',glyph_codes=[7])
+        add('control',token=0x1058,arguments=[])
+        add('conditional_jump',token=0x1010)
+        add('control',token=0x1025)
+        # A suppressed wait and a timed wait: the clear still waits, after it.
+        add('text',text='h',glyph_codes=[8])
+        add('control',token=0x1002,arguments=[])
+        add('control',token=0x1058,arguments=[])
+        add('control',token=0x1000,arguments=[dict(value=1)])
+        add('control',token=0x1025)
+        # $103B/7 skips the next clear's wait.
+        add('text',text='i',glyph_codes=[9])
+        add('control',token=0x103B,arguments=[dict(value=7)])
+        add('control',token=0x1025)
+        # A line wait before a text choice.
+        add('text',text='j',glyph_codes=[10])
+        add('control',token=0x1058,arguments=[])
+        add('choice',token=0x1054,options=[dict(option_index=0,preview=[dict(op='text',text='k',glyph_codes=[11])])],selected_option=0)
+        pages,_,_,_, _chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        self.assertEqual([p['runs'] for p in pages if p['runs']],[
+            [[1],'。\n',[2],'。','\x10'], [[3],'「',[4],'。','\x10'], [[5],'」\n'], [[6],'\x10'], [[7],'。','\x10'],
+            [[8],'。'], ['\x10'], [[9]], [[10],'。\x11']])
+        self.assertTrue(pages[6]['continuation'])
 
     def test_multiple_people_survive_add_remove_and_animation(self):
         events=[]

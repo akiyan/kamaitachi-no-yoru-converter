@@ -75,6 +75,30 @@ int main(void) {
   for(int i=0;i<17;i++) sourceGlyph(0x8141);
   sourceGlyph(0x8153); // width 10: 234 + 10 = 0xF4 wraps
   assert(xs[17]==13 && ys[17]==36);
+  // The wait before a page clear shows the page cursor after the text.
+  NVL_showSourceSegment("\x81\x41\x10",true);
+  while(nvlState==ST_TYPING) NVL_update();
+  assert(nvlState==ST_WAIT && cx==26 && cy==14 && cursorCode==0x85FC);
+  NVL_onInput(BUTTON_A); assert(nvlState==ST_DONE);
+  // A line wait before a choice: next row, cursor at the choice label x.
+  NVL_showSourceSegment("\x81\x41\x11",true);
+  while(nvlState==ST_TYPING) NVL_update();
+  assert(nvlState==ST_MIDWAIT && cx==16 && cy==37 && cursorCode==0x85FB);
+  NVL_onInput(BUTTON_A); while(nvlState==ST_TYPING) NVL_update();
+  assert(nvlState==ST_DONE);
+  count=0; frame=0;
+  { const char *one[]={"\x81\x41"}; NVL_showFixedChoice(one,"\x81\x41\x11",1,0,false,nextFrame); }
+  assert(xs[0]==16 && ys[0]==36); // the options start on the wait's row
+  // Past 0xF4 it starts the next row ($00:AC02), but stays on the bottom row.
+  NVL_showSourceSegment("",true);
+  for(int i=0;i<17;i++) sourceGlyph(0x8141);
+  sourceGlyph(0x8143); enterPageWait();
+  assert(cx==13 && cy==37 && cursorCode==0x85FC);
+  NVL_showSourceSegment("",true);
+  for(int i=0;i<8;i++) newLine(false);
+  for(int i=0;i<17;i++) sourceGlyph(0x8141);
+  sourceGlyph(0x8143); enterPageWait();
+  assert(cx==13 && cy==198 && cursorCode==0x85FC);
   NVL_showSourceSegment("",true);
   for(int i=0;i<8;i++) newLine(false);
   sourceGlyph(0x8141);

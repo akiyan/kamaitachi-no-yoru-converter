@@ -9,7 +9,7 @@
 enum { ST_IDLE, ST_TYPING, ST_PARA, ST_WAIT, ST_DONE, ST_MIDWAIT };
 
 // revealOne() の戻り値（RV_WAIT=既定の小ウェイト, RV_WAITN=時間指定ウェイト, RV_KEYWAIT=[KEYWAIT]）
-enum { RV_GLYPH, RV_PARA, RV_END, RV_WAIT, RV_WAITN, RV_KEYWAIT };
+enum { RV_GLYPH, RV_PARA, RV_END, RV_WAIT, RV_WAITN, RV_KEYWAIT, RV_PAGE };
 
 // 本文中の制御バイト（gennovel.py が変換）:
 //   { }=太字トグル / |=既定の小ウェイト([WAIT]) / [WAIT n]=時間指定（0x05 + フレーム数バイト）
@@ -27,6 +27,9 @@ enum { RV_GLYPH, RV_PARA, RV_END, RV_WAIT, RV_WAITN, RV_KEYWAIT };
 #define NVL_FADEOUT   0x0D   // [FADEOUT] 直後バイト=速度。画面フェードアウト（行末用、フックで実行）
 #define NVL_NAME_0    0x0E   // 原典 $101B: 主人公の名前を実行時に差し込む
 #define NVL_NAME_1    0x0F   // 原典 $101C: ヒロインの名前を実行時に差し込む
+#define NVL_PAGEWAIT  0x10   // 原典 $1025 の入力待ち。📄 を本文の後ろに出す（port_route.py）
+#define NVL_CHOICEWAIT 0x11  // 選択肢の直前の行送り待ち。改行して x=16 に ▶ を出す（port_route.py）
+#define NVL_CHOICE_LABEL_X 16 // 原典の選択肢の記号の x（$00:A5D5）
 
 // カーソルアイコン（フォント未収録のため独自ビットマップ。bit11=左端, 12x12）
 //   段落カーソル = ▶ / ページ送りカーソル = 📄
@@ -274,6 +277,30 @@ static void enterEndPara(void)
         showCursor(TRUE);
 }
 
+#ifdef PORT_SOURCE_GLYPHS
+// The source page clear $00:AC7F waits with the page cursor at the pen, after
+// the last glyph. A pen at or past x=0xF4 first moves to the next line
+// ($00:AC02), which stays on the bottom row. AUTO keeps the line wait's time.
+static void enterPageWait(void)
+{
+    nvlWaitFrames = NVL_takeCursorWaitFrames(AUTO_PARA_FRAMES);
+    nvlState = ST_WAIT;
+    nvlBlink = 0;
+    nvlAutoTimer = 0;
+    nvlCurX = nvlPenX;
+    nvlCurY = nvlLineY;
+    if (nvlCurX >= 0xF4)
+    {
+        nvlCurX = nvlChoiceIndent ? 32 : NVL_X0;
+        if (nvlCurY + NVL_LINE_PITCH < 0xD0) nvlCurY += NVL_LINE_PITCH;
+    }
+    if (!nvlAdvanceBlocked)
+        showArrow(TRUE);
+}
+#else
+static void enterPageWait(void) { enterWait(); }
+#endif
+
 // 現在のペン位置 (nvlPenX, Y) にグリフを描く。本文域の下端を超えるなら描かない。
 static void putGlyph(u8 lead, u8 trail)
 {
@@ -349,8 +376,8 @@ static u8 revealOne(void)
         }
 
 #ifdef PORT_SOURCE_GLYPHS
-        if (sourcePending && (c == 0 || c == 1 || c == '\n' || c == NVL_KEYWAIT)) {
-            if (c == 0 || c == NVL_KEYWAIT) newLine(FALSE);
+        if (sourcePending && (c == 0 || c == 1 || c == '\n' || c == NVL_KEYWAIT || c == NVL_PAGEWAIT || c == NVL_CHOICEWAIT)) {
+            if (c == 0 || c == NVL_KEYWAIT || c == NVL_PAGEWAIT) newLine(FALSE);
             sourceDraw(sourcePending);
             sourcePending = 0;
         }
@@ -361,6 +388,9 @@ static u8 revealOne(void)
 #ifdef PORT_SOURCE_GLYPHS
         // Source CR+LF has no input wait; 0x0B is input without CR+LF.
         if (c == 1) { nvlPos++; newLine(FALSE); continue; }
+        if (c == NVL_PAGEWAIT) { nvlPos++; return RV_PAGE; }
+        // Before a choice the source waits with its pen at the choice label x ($00:A5D5).
+        if (c == NVL_CHOICEWAIT) { nvlPos++; newLine(TRUE); nvlPenX = NVL_CHOICE_LABEL_X; return RV_KEYWAIT; }
 #endif
         if (c == '\n')                    // 段落区切り → 停止（次段落の先頭へ）
         {
@@ -618,7 +648,8 @@ void NVL_showFixedChoice(const char *const *options, const char *intro, u16 coun
         startPage(FALSE);
         while (revealOne() != RV_END) {}
     }
-    if (nvlPenX > NVL_X0) newLine(FALSE);
+    // A choice wait leaves the pen at the label x on a fresh row.
+    if (nvlPenX > NVL_CHOICE_LABEL_X) newLine(FALSE);
     nvlChoiceIndent = TRUE;
     choiceFrame = nextFrame;
     s16 selectedY = NVL_Y0;
@@ -687,6 +718,7 @@ void NVL_update(void)
                 nvlFrame = 0;
                 u8 r = revealOne();
                 if (r == RV_PARA)      enterPara();
+                else if (r == RV_PAGE) enterPageWait();
                 else if (r == RV_END)
                 {
                     if (nvlSourceSegment) nvlState = ST_DONE;
@@ -840,6 +872,7 @@ void NVL_onInput(u16 pressed)
         nvlPause = 0;
         if (r == RV_PARA) enterPara();
         else if (r == RV_KEYWAIT) enterMidWait();   // 行途中の [KEYWAIT] で停止
+        else if (r == RV_PAGE) enterPageWait();
         else if (nvlSourceSegment) nvlState = ST_DONE;
                     else if (nvlEndAsPara) enterEndPara();
         else              enterWait();
@@ -887,6 +920,8 @@ void NVL_fastForward(void)
         enterPara();
     else if (r == RV_KEYWAIT)
         enterMidWait();          // 行途中の [KEYWAIT] は早送りでも停止
+    else if (r == RV_PAGE)
+        enterPageWait();
     else if (r == RV_END)
     {
         if (nvlSourceSegment) nvlState = ST_DONE;
