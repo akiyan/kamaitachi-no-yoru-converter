@@ -16,8 +16,11 @@ class Masks(unittest.TestCase):
         for cell,rows in encoded:
             for r,row in enumerate(rows):
                 for p in range(8):
-                    decoded[(cell//32)*8+r,(cell%32)*8+p]=bool((row>>(2*(7-p)))&3)
-        np.testing.assert_array_equal(decoded,alpha[:224]!=0)
+                    decoded[(cell//32)*8+r,(cell%32)*8+p]=bool((row>>(7-p))&1)
+        # Every other pixel of a figure is burned, as one checkerboard over the screen.
+        checker=np.indices((224,256)).sum(0)%2==0
+        np.testing.assert_array_equal(decoded,(alpha[:224]!=0)&checker)
+        self.assertTrue(decoded[0,0] and decoded[223,255])
 
     def test_control_pages_and_pair_transition_parameter(self):
         self.assertEqual(control(0x102D,[80,7]),(263,True))

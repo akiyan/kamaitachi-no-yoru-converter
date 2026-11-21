@@ -96,7 +96,7 @@ class MapperPageTests(unittest.TestCase):
                 dict(md_id=1, tiles=2, tile_offset=3), dict(md_id=0, tiles=3, tile_offset=0)])))
             (assets / 'back_tiles.bin').write_bytes(tiles(3, 2))
             (assets / 'back_maps.bin').write_bytes(bytes(2 * MAP_BYTES))
-            (assets / 'silhouettes.json').write_text(json.dumps(dict(version=3, mask_cells=[1, 1])))
+            (assets / 'silhouettes.json').write_text(json.dumps(dict(version=4, mask_cells=[1, 1])))
             (assets / 'silhouette_masks.bin').write_bytes(bytes(2 * CELL_BYTES))
             report = rom_banks.build(assets / 'manifest.json', assets / 'silhouettes.json',
                                      [OPS['BG'], 1, OPS['SILHOUETTE'], 1], OPS, [], src, out)
