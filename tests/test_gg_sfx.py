@@ -89,6 +89,11 @@ class StreamTest(unittest.TestCase):
             ('sound', 0), ('sound_wait', 0, 142), ('sound_wait', 0, 194), ('sound_wait', 0, 512),
             ('sound', 1), None, ('sound_stop', 1), ('sound', 2), ('sound_wait', 2, 211), None])
 
+    def test_omitted_effect(self):
+        report = dict(sounds=[], omitted={'146': dict(frames=284)})
+        tokens = [('audio', 0x1041, [146]), ('audio', 0x1046, [146]), ('audio', 0x1042, [146])]
+        self.assertEqual(gg_sfx.commands(tokens, report), [None, ('pause', 284), None])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -138,7 +138,7 @@ def program(tokens, font, scene=(), music=None):
     alternative OPTION and its label's glyph index (2 bytes), then its glyphs, names and line feeds;
     then CHOOSE. music: one command per 'audio' token, gg_music.commands() or gg_sfx.commands() (MUSIC
     song, fade-in frames (2 bytes); MUSIC_FADE level, frames (2 bytes), stop; SOUND effect; SOUND_STOP
-    effect; SOUND_WAIT effect, frames (2 bytes)); without it the sounds are left out."""
+    effect; SOUND_WAIT effect, frames (2 bytes); a pause as SYNC); without it the sounds are left out."""
     out = bytearray()
     scene = iter(scene)
     music = iter(music or ())
@@ -209,6 +209,8 @@ def program(tokens, font, scene=(), music=None):
                 emit(SOUND_STOP, command[1])
             elif command and command[0] == 'sound_wait':
                 emit(SOUND_WAIT, command[1], command[2] >> 8, command[2] & 0xFF)
+            elif command and command[0] == 'pause':
+                emit(SYNC, min(255, round(command[1] / 10)))
         else:
             emit(dict(lf=LF, para=PARA, wait=WAIT, clear=CLEAR)[kind])
     emit(END)

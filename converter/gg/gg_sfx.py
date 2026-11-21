@@ -327,12 +327,19 @@ def build(source, output, tokens, jobs=None):
     voices = json.loads(VOICES.read_text())['sounds'] if VOICES.exists() else {}
     logical_ids = route_sounds(tokens)
     found = traces(source, logical_ids, jobs)
-    reference = float(np.percentile([amplitude(f, v) for t in found.values() for f in t for v in f['voices']
+    played = [logical for logical in logical_ids if not voices.get(str(logical), {}).get('omit')]
+    reference = float(np.percentile([amplitude(f, v) for logical in played for f in found[logical] for v in f['voices']
                                      if amplitude(f, v) >= FLOOR], 99.5))
-    streams, report = [], []
+    streams, report, omitted = [], [], {}
     for logical in logical_ids:
         frames, entry = found[logical], sounds[logical]
         settings = voices.get(str(logical), {})
+        if settings.get('omit'):
+            start = first_sound(frames)
+            last = max((k for k, f in enumerate(frames) if any(amplitude(f, v) >= FLOOR for v in f['voices'])),
+                       default=start)
+            omitted[str(logical)] = dict(frames=last + 1 - start, note=settings.get('note'))
+            continue
         start = first_sound(frames)
         trimmed = max(0, start - round(0.035 * gg_music.FPS))
         loop = None
@@ -358,7 +365,8 @@ def build(source, output, tokens, jobs=None):
         row.update(bank=bank, offset=offset, loop_bank=loop_bank, loop_offset=loop_offset)
     output.mkdir(parents=True, exist_ok=True)
     (output / 'sfx.bin').write_bytes(data)
-    result = dict(format='kamaitachi-gg-sfx', version=1, reference=reference, bytes=len(data), sounds=report)
+    result = dict(format='kamaitachi-gg-sfx', version=1, reference=reference, bytes=len(data), sounds=report,
+                  omitted=omitted)
     (output / 'sfx.json').write_text(json.dumps(result, indent=2) + '\n')
     return result
 
@@ -414,11 +422,13 @@ def pack(streams):
 
 def commands(tokens, report):
     """One entry per 'audio' token (route_text): ('sound', effect), ('sound_stop', effect),
-    ('sound_wait', effect, frames) or None (songs and what the effects leave alone: the volume
-    controls and the switches of 144, 147 and 149 are not reproduced). A wait ($1046) on a one-shot
+    ('sound_wait', effect, frames), ('pause', frames) or None (songs and what the effects leave alone:
+    the volume controls and the switches of 149 are not reproduced). A wait ($1046) on a one-shot
     lasts to its end, or to its next marker for the effects whose driver signals markers (the clock's
-    chimes); a wait on a looping effect is left out."""
+    chimes); a wait on a looping effect is left out. An omitted effect (data/audio/gg-sfx.json) is not
+    played; a wait for it is a silent pause of its length."""
     index = {s['logical']: k for k, s in enumerate(report['sounds'])}
+    omitted = {int(k): v for k, v in report.get('omitted', {}).items()}
     waits, out = {}, []
     for token in tokens:
         if token[0] != 'audio':
@@ -426,7 +436,10 @@ def commands(tokens, report):
         code, args = token[1], token[2]
         logical = args[-1] if args else None
         command = None
-        if logical in index:
+        if logical in omitted:
+            if code == 0x1046:
+                command = ('pause', omitted[logical]['frames'])
+        elif logical in index:
             k = index[logical]
             sound = report['sounds'][k]
             if code in (0x1041, 0x1043):
