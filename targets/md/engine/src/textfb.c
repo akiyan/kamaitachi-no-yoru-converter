@@ -383,6 +383,29 @@ void TFB_service(void)
     tfbHideDue = FALSE;
 }
 
+// While nothing is shown, point the whole area at tile 0 (low priority) so that shadow mode
+// can darken the picture under it; high-priority cells would keep it bright. Drawing gives a
+// row its own tiles back, as for a hidden row. Not while a clear is still being sent.
+bool TFB_quiet(bool on)
+{
+    if (on)
+    {
+        if (!tfbBlank || tfbClearing) return FALSE;
+        for (u16 tr = 0; tr < TFB_HT; tr++) tfbHidden[tr] = TRUE;
+        queueRows(0, TFB_HT - 1, tfbBlankMap);
+        return TRUE;
+    }
+    // Rows still waiting for their clear stay hidden until TFB_service has zeroed them.
+    s16 first = -1;
+    for (u16 tr = 0; tr <= TFB_HT; tr++)
+    {
+        bool show = tr < TFB_HT && tfbHidden[tr] && tfbPendLo[tr] > tfbPendHi[tr];
+        if (show) { tfbHidden[tr] = FALSE; if (first < 0) first = tr; }
+        else if (first >= 0) { queueRows(first, tr - 1, tfbMap); first = -1; }
+    }
+    return TRUE;
+}
+
 void TFB_release(void)
 {
     for (u16 tr = 0; tr < TFB_HT; tr++)
@@ -398,6 +421,7 @@ void TFB_release(void)
 bool TFB_isClearing(void) { return FALSE; }
 void TFB_service(void) {}
 void TFB_release(void) {}
+bool TFB_quiet(bool on) { return !on; }
 #endif
 
 #ifdef TFB_SPRITE

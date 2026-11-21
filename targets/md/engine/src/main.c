@@ -43,6 +43,12 @@
 
 static bool gSnowActive = FALSE;
 static bool gSnowPlaneValid = FALSE;   // 雪の表示(BG_A敷設/スプライト)が現在有効か。GOTO 等での再適用を冪等化
+// Shadow mode in the dark part of source fades (see sourceShadowColor).
+static bool gShadowWant, gShadowOn, gShadowForbid, gSnowHigh;
+static u16 gFadeMaxComp, gFadeAppliedStep;
+static bool shadowSet(bool on);
+static void shadowAbort(void);
+static u16 fadeMaxComp(u16 bg);
 static bool gScreenBlack = FALSE;
 #ifndef PORT_SOURCE_GLYPHS
 static u16 gSnowPalStep = SNOW_PAL_FULL;
@@ -234,7 +240,9 @@ static void doVBlankFrame(void)
 #endif
     gFrame8++;
     CRD_tick();
+    if (gShadowWant && !TFB_isBlank()) shadowAbort();
     SYS_doVBlankProcess();
+    if (gShadowOn != gShadowWant) { VDP_setHilightShadow(gShadowWant); gShadowOn = gShadowWant; }
 #ifdef PORT_SFX_COUNT
     portServiceSfx();
 #endif
@@ -327,6 +335,7 @@ static void setTextReservedColors(void)
 
 static void setBackgroundPaletteInstant(u16 i)
 {
+    shadowSet(FALSE);
     PAL_setColors(1, &back_pal[i][0][1], 12, DMA);      // PAL0 index1..12 は背景用
     PAL_setColors(16, back_pal[i][1], 48, DMA);         // PAL1..3 は全 index を背景用
     setTextReservedColors();                            // PAL0 index0/13/14/15 は常に固定
@@ -337,6 +346,7 @@ static void setBackgroundPaletteInstant(u16 i)
 
 static void setBackgroundPaletteBlack(void)
 {
+    shadowSet(FALSE);
     // SGDK の palette_black は 16 色。48 色まとめて読むと PAL2/PAL3 が配列外＝ゴミ色になり、
     // タイル読み込み中（表示 ON のまま）に背景へゴミが出る。各パレット 16 色ずつ黒で埋める。
     PAL_setColors(1, palette_black, 12, DMA);    // PAL0 index1..12（0/13/14/15 は予約色）
@@ -380,6 +390,7 @@ static void configureSourceFade(u16 arg)
 #endif
     gSourceFadeDelta = 32768UL / (1 + 6 * (127 - (arg & 127)));
     gSourceFadeMaximum = ((arg >> 7) & 31) << 10;
+    gFadeMaxComp = fadeMaxComp(gFadeBg);
     // Source applies the first delta immediately. IN ends after crossing zero;
     // OUT ends upon reaching the maximum component of the source palette.
     u16 count = gFadeDir > 0 ? gSourceFadeMaximum / gSourceFadeDelta + 1
@@ -387,6 +398,54 @@ static void configureSourceFade(u16 arg)
     gFadeFrames = count ? count - 1 : 0;
     port_bgfade_frames = count ? count : 1;
     port_bgfade_events++;
+}
+
+// Shadow mode (VDP register 12 bit 3) shows low-priority pixels at half brightness. In the
+// dark part of a source fade, once every component of the picture is at most half of full,
+// the shadow scale has twice the steps (BlastEM: 0 27 49 71 87 103 119 130 against 0 49 87
+// 119), so the fade shows 2c - t, with t the source threshold in half steps, instead of
+// c - t/2. The text area must be low priority for the picture under it to darken, so this
+// needs a blank text area (TFB_quiet); the snow sprites go high priority meanwhile and keep
+// their own fade. The register changes in the VBlank that sends the palette (doVBlankFrame).
+#ifdef PORT_SOURCE_GLYPHS
+static void portSnowShowSprites(void);
+#endif
+
+static u16 fadeMaxComp(u16 bg)
+{
+    u16 m = 0;
+    for (u16 p = 0; p < BG_PAL_COUNT; p++)
+        for (u16 k = 1; k < (p ? 16 : 13); k++)
+        {
+            u16 c = back_pal[bg][p][k];
+            for (u16 shift = 1; shift <= 9; shift += 4)
+                if (((c >> shift) & 7) > m) m = (c >> shift) & 7;
+        }
+    return m;
+}
+
+static bool shadowSet(bool on)
+{
+    if (on == gShadowWant) return on;
+    if (on && !TFB_quiet(TRUE)) return FALSE;
+    if (!on) TFB_quiet(FALSE);
+    gShadowWant = on;
+#ifdef PORT_SOURCE_GLYPHS
+    gSnowHigh = on;
+    if (gSnowActive && gSnowPlaneValid) portSnowShowSprites();
+#endif
+    return on;
+}
+
+static u16 sourceShadowColor(u16 color, u16 half)
+{
+    u16 result = 0;
+    for (u16 shift = 1; shift <= 9; shift += 4)
+    {
+        s16 v = 2 * ((color >> shift) & 7) - half;
+        result |= (v > 7 ? 7 : v < 0 ? 0 : v) << shift;
+    }
+    return result;
 }
 
 static u16 sourceFadeColor(u16 color)
@@ -423,6 +482,23 @@ static void bgFadeApply(void)
     static u16 pal0[16];
     static u16 pal123[48];
     u16 i = gFadeBg, step = gFadeStep, fr = gFadeFrames ? gFadeFrames : 1;
+    gFadeAppliedStep = step;
+    bool shadow = FALSE;
+    u16 half = 0;
+    if (gSourceFade)
+    {
+        u32 elapsed = (u32)(gFadeStep + 1) * gSourceFadeDelta;
+        s32 threshold = gFadeDir > 0 ? (s32)gSourceFadeMaximum - elapsed : elapsed;
+        if (threshold < 0) threshold = 0;
+        half = ((u32)threshold * 14 + 15872) / 31744;
+        // The last step is drawn in normal mode: full or black, the same in both.
+        shadow = gFadeStep < gFadeFrames && !gShadowForbid && !gPortLuma && 2 * gFadeMaxComp <= 7 + half;
+#ifdef NVL_PORT_SAVE
+        if (port_credits) shadow = FALSE;
+#endif
+    }
+    shadow = shadowSet(shadow);
+#define FADE_COLOR(c) (shadow ? sourceShadowColor((c), half) : sourceFadeColor(c))
 #ifndef PORT_SOURCE_GLYPHS
     if (gSnowActive && gFadeDir < 0)
         gSnowPalStep = ((fr - step) * SNOW_PAL_FULL) / fr;
@@ -430,7 +506,7 @@ static void bgFadeApply(void)
     // PAL0: 0=黒(予約) / 1..12=背景フェード / 13=選択肢 / 14=影(黒) / 15=白（固定）
     pal0[0]  = RGB24_TO_VDPCOLOR(0x000000);
     for (u16 k = 0; k < 12; k++)
-        pal0[1 + k] = gSourceFade ? sourceFadeColor(back_pal[i][0][1 + k]) : (gFadeDir > 0) ? fadeColorFromBlack(back_pal[i][0][1 + k], step, fr)
+        pal0[1 + k] = gSourceFade ? FADE_COLOR(back_pal[i][0][1 + k]) : (gFadeDir > 0) ? fadeColorFromBlack(back_pal[i][0][1 + k], step, fr)
                                      : fadeColorToBlack(back_pal[i][0][1 + k], step, fr);
     pal0[13] = CHOICE_COLOR;
     pal0[14] = RGB24_TO_VDPCOLOR(0x000000);
@@ -456,7 +532,7 @@ static void bgFadeApply(void)
     }
     for (u16 p = 1; p < BG_PAL_COUNT; p++)
         for (u16 k = 0; k < 16; k++)
-            pal123[(p - 1) * 16 + k] = gSourceFade ? sourceFadeColor(back_pal[i][p][k]) : (gFadeDir > 0)
+            pal123[(p - 1) * 16 + k] = gSourceFade ? FADE_COLOR(back_pal[i][p][k]) : (gFadeDir > 0)
                 ? fadeColorFromBlack(back_pal[i][p][k], step, fr)
                 : fadeColorToBlack(back_pal[i][p][k], step, fr);
     if (gPortLuma)
@@ -466,6 +542,20 @@ static void bgFadeApply(void)
     }
     PAL_setColors(0,  pal0,   16, DMA_QUEUE);
     PAL_setColors(16, pal123, 48, DMA_QUEUE);
+#undef FADE_COLOR
+}
+
+// Leave shadow mode now: send the step last drawn again in normal mode (it reaches CRAM in
+// the same VBlank as the register change). For text that appeared during the fade.
+static void shadowAbort(void)
+{
+    if (!gShadowWant) return;
+    u16 saved = gFadeStep;
+    gFadeStep = gFadeAppliedStep;
+    gShadowForbid = TRUE;
+    bgFadeApply();
+    gShadowForbid = FALSE;
+    gFadeStep = saved;
 }
 
 // 進行中フェードを 1 フレーム適用。完了で gFadeActive=FALSE。
@@ -605,6 +695,7 @@ static void loadBackgroundTilesHidden(u16 i)
 // フェードイン開始（黒からタイルを隠して読み込み、溶明をステップ駆動で開始）。
 static void bgFadeStartIn(u16 i, u16 frames)
 {
+    shadowAbort();
     gSourceFade = FALSE;
     loadBackgroundTilesHidden(i);     // 黒のまま転送。ここから FADEIN で溶明する
     gFadeBg = i; gFadeStep = 0; gFadeFrames = frames; gFadeDir = 1; gFadeActive = TRUE;
@@ -612,6 +703,7 @@ static void bgFadeStartIn(u16 i, u16 frames)
 // フェードアウト開始（現在背景を黒へ）。
 static void bgFadeStartOut(u16 i, u16 frames)
 {
+    shadowAbort();
     gSourceFade = FALSE;
     gFadeBg = i; gFadeStep = 0; gFadeFrames = frames; gFadeDir = -1; gFadeActive = TRUE;
 }
@@ -853,7 +945,7 @@ static void portSnowShowSprites(void)
             u16 sprite = row * PORT_SNOW_COLS + col;
             u16 link = sprite + 1 == PORT_SNOW_COLS * PORT_SNOW_ROWS ? 0 : sprite + 1;
             VDP_setSpriteFull(sprite, col * 32, row * 32, SPRITE_SIZE(4, 4),
-                TILE_ATTR_FULL(PAL_TEXT, FALSE, FALSE, FALSE, tile), link);
+                TILE_ATTR_FULL(PAL_TEXT, gSnowHigh, FALSE, FALSE, tile), link);
         }
     VDP_updateSprites(PORT_SNOW_COLS * PORT_SNOW_ROWS, DMA_QUEUE);
     gSnowPlaneValid = TRUE;
@@ -1918,6 +2010,7 @@ volatile u16 port_flash_active, port_flash_count;
 static void portApplyLuma(void)
 {
     static u16 palette[64];
+    if (gShadowWant) { shadowAbort(); doVBlankFrame(); }   // read back the normal palette
     PAL_getColors(0, palette, 64);
     for (u16 i = 0; i < 64; i++) palette[i] = portGray(palette[i]);
     PAL_setColors(0, palette, 64, DMA_QUEUE);
@@ -3051,6 +3144,7 @@ int main(bool hardReset)
                     // Engine service $01: the story is over; the staff roll runs beside the
                     // ending pictures that follow in the program.
                     portFinishStory();
+                    shadowAbort();
                     TFB_release();         // the roll clears BG_A and reuses the text tiles
                     CRD_start(BG_A, TILE_USER_INDEX + BACK_MAXTILES, PAL_TEXT);
                     break;

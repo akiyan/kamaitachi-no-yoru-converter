@@ -96,6 +96,18 @@ int main(void) {
  TFB_init(0,0,0x100);
  for(u16 cell=0;cell<TFB_TILES;cell++)
   assert(nameTable[(TFB_RY+cell/TFB_WT)*32+TFB_RX+cell%TFB_WT]==(0x8000|tileIndexForCell(cell)));
+ // Quiet: with nothing shown the whole area points at tile 0 (low priority) for shadow mode;
+ // drawing gives a row back, and leaving quiet restores the rest.
+ TFB_init(0,0,0x100);
+ assert(TFB_quiet(TRUE));
+ for(u16 cell=0;cell<TFB_TILES;cell++) assert(nameTable[(TFB_RY+cell/TFB_WT)*32+TFB_RX+cell%TFB_WT]==0);
+ uploadTiles(3,4,3,4);
+ assert(nameTable[(TFB_RY+4)*32+TFB_RX]==(0x8000|tileIndexForCell(4*TFB_WT)));
+ assert(nameTable[(TFB_RY+5)*32+TFB_RX]==0 && !TFB_quiet(TRUE));
+ TFB_quiet(FALSE);
+ for(u16 cell=0;cell<TFB_TILES;cell++)
+  assert(nameTable[(TFB_RY+cell/TFB_WT)*32+TFB_RX+cell%TFB_WT]==(0x8000|tileIndexForCell(cell)));
+ TFB_init(0,0,0x100);
  // Handing the plane over stops every later transfer of the clear.
  uploadTiles(0,0,TFB_WT-1,TFB_HT-1); TFB_clear(); TFB_service(); TFB_release();
  assert(!TFB_isClearing()); mapCalls=loadedTiles=0; TFB_service(); assert(mapCalls==0 && loadedTiles==0);
