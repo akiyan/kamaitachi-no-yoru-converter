@@ -1,4 +1,4 @@
-/* Game Gear runtime: power-on sequence (logo, copyright, title).
+/* Game Gear runtime: power-on sequence (logo, copyright, title), then the text.
  *
  * The converter writes every VDP change as a command stream (player.s); this
  * file sets up the VDP and plays the stream's frames on the source's schedule.
@@ -6,6 +6,7 @@
  * the source's frame numbers. See docs/gg.md.
  */
 #include "layout.h"
+#include "text.h"
 
 __sfr __at 0xBF vdp_control;
 __sfr __at 0xBE vdp_data;
@@ -39,7 +40,7 @@ static void vdp_fill(unsigned int address, unsigned int count)
     while (count--) vdp_data = 0;
 }
 
-static void wait_vblank(void)
+void wait_vblank(void)
 {
     vblank_flag = 0;
     while (!vblank_flag) __asm__("halt");
@@ -58,15 +59,16 @@ void main(void)
     player_ptr = (unsigned char *)0x8000;
     vdp_register(1, 0xE0);              /* display on */
     __asm__("ei");
-    for (;;) {
+    while (boot_played < BOOT_FRAMES) {
         wait_vblank();
         boot_frame = vblank_count + BOOT_FRAME_OFFSET;
         /* The frame played now is shown next: stream frame n at BOOT_FIRST_FRAME + n. */
-        if (boot_played < BOOT_FRAMES && boot_frame + 1 >= BOOT_FIRST_FRAME + boot_played) {
+        if (boot_frame + 1 >= BOOT_FIRST_FRAME + boot_played) {
             __asm__("di");
             player_frame();
             __asm__("ei");
             boot_played++;
         }
     }
+    text_run();
 }

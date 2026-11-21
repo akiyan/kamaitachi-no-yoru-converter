@@ -2,7 +2,7 @@
 """Convert a user-supplied SFC ROM into a fixed-route ROM for a target console.
 
 Targets: the Mega Drive (md) and, in progress, the Game Gear (gg, the power-on
-logo, copyright and title so far; docs/gg.md). Every asset except music is decoded from the SFC ROM.
+logo, copyright, title and the route's text so far; docs/gg.md). Every asset except music is decoded from the SFC ROM.
 Music is arranged from the fan-made MIDI files named in
 data/audio/early-solution-music.json, with PCM drums taken from the SFC ROM.
 """
@@ -28,6 +28,7 @@ from link_route_music import link  # noqa: E402
 from prepare_music import DEFAULT_CONVERTER, prepare as prepare_music  # noqa: E402
 from build_rom import build as build_md, source_state  # noqa: E402
 import gg_boot  # noqa: E402
+import gg_text  # noqa: E402
 import gg_rom  # noqa: E402
 
 TARGETS = ('md', 'gg')
@@ -46,7 +47,7 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
     prepare(rom, source, ROOT / 'decoder')
     report = dict(status='running', target=target, source=source_state())
     if target == 'gg':
-        return convert_gg(source, output, report)
+        return convert_gg(source, output, report, demo)
     try:
         if music is None:
             # Fetch the mapped fan-made MIDI files and convert them with ROM drums.
@@ -81,13 +82,16 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
     return report
 
 
-def convert_gg(source, output, report):
-    """The Game Gear ROM: the power-on logo, copyright and title so far (docs/gg.md)."""
+def convert_gg(source, output, report, demo=False):
+    """The Game Gear ROM: the power-on logo, copyright and title, then the route's text (docs/gg.md)."""
     try:
         boot = gg_boot.build(source, output / 'assets/boot')
+        text = gg_text.build(source, output / 'assets/text', (source / 'original.smc').read_bytes())
         streams = {'boot': ((output / 'assets/boot/boot.stream').read_bytes(),
-                            {'BOOT_FRAMES': boot['frames'], 'BOOT_FIRST_FRAME': boot['first_frame']})}
-        report['result'] = gg_rom.build(output / 'build', streams)
+                            {'BOOT_FRAMES': boot['frames'], 'BOOT_FIRST_FRAME': boot['first_frame']}),
+                   'font': ((output / 'assets/text/font.bin').read_bytes(), {}),
+                   'text': ((output / 'assets/text/text.bin').read_bytes(), {})}
+        report['result'] = gg_rom.build(output / 'build', streams, defines=gg_rom.text_defines(text, demo))
         report['status'] = 'passed'
     except BaseException as exc:
         report.update(status='failed', error=str(exc))

@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""The route's text for the Game Gear: font, text program and a model of its layout.
+
+The runtime (targets/gg/engine/src/text.c) lays the text out itself, so that
+names of other lengths wrap correctly later. layout() is the same algorithm in
+Python: the converter uses it for the report and the checks compare the screen
+at every button wait with it (docs/gg.md).
+
+Layout (decided 2026-11-21): the source glyphs at full size, the source advance
+(width + 2), 8 lines 18 pixels apart. Wrapping follows the source's states
+($00:A0E7-$A271, as in the Mega Drive version): normal; at the right edge, where
+closing punctuation hangs, an opening bracket waits for the next glyph, and
+other glyphs wrap when they would cross the hard edge. Pages break only at the
+source's waits: after a wait, when the text up to the next wait does not fit in
+the lines left, the screen is cleared first. Only text that does not fit a whole
+screen between two waits gets a wait of its own when it reaches the bottom.
+"""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
+import route_text  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+X0, Y0, PITCH, LINES = 4, 1, 18, 8
+HARD = 148                      # a glyph ending at or past this column wraps (in the right-edge state)
+SOFT = HARD - 17                # a glyph ending at or past this column starts the right-edge state
+HANG = HARD + 2                 # pen after hanging punctuation: the next glyph wraps
+GLYPH_ROWS = 14                 # rows 2-15 of the 16-row source box
+WIDTH, HEIGHT = 160, 144
+# Layout classes (DBR=$01 table $BBB3): 1 opening bracket, 0 closing punctuation, 2 other.
+SOURCE_OPEN = {0x6EB, 0x6DB, 0x6ED, 0x6EF}
+SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
+
+# Text program bytes.
+END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK = range(8)
+GLYPH = 0x80                    # 0x80 | index >> 8, index & 0xFF
+RECORD = 32                     # bytes per glyph in the font banks: width | class << 6, 0, 14 rows of 2 bytes
+AUTO_FRAMES = 45                # AUTO (--demo): frames before a button wait goes on by itself
+BANK = 0x4000
+
+
+def bdf(path):
+    """{code: (width, 16 rows of 16 bits)} from the source font."""
+    glyphs, code, width, rows = {}, None, None, None
+    for line in path.read_text().splitlines():
+        if line.startswith('ENCODING '):
+            code = int(line.split()[1])
+        elif line.startswith('DWIDTH '):
+            width = int(line.split()[1])
+        elif line == 'BITMAP':
+            rows = []
+        elif line == 'ENDCHAR':
+            glyphs[code] = (width, rows)
+            rows = None
+        elif rows is not None:
+            rows.append(int(line, 16))
+    glyphs.setdefault(0, (8, [0] * 16))     # code 0 is the space (8 pixels, as in the MD font)
+    return glyphs
+
+
+def layout_class(code):
+    return 1 if code in SOURCE_OPEN else 0 if code in SOURCE_CLOSE else 2
+
+
+class Font:
+    def __init__(self, glyphs, codes):
+        self.codes = sorted(codes)
+        self.index = {c: k for k, c in enumerate(self.codes)}
+        self.width, self.rows = {}, {}
+        for c in self.codes:
+            width, rows = glyphs[c]
+            if any(rows[:2]) or any(r & 1 for r in rows):
+                raise ValueError(f'Glyph {c:#x} leaves the 14-row box or its shadow column')
+            self.width[c], self.rows[c] = width, rows[2:]
+
+    def data(self):
+        out = bytearray()
+        for c in self.codes:
+            out += bytes([self.width[c] | layout_class(c) << 6, 0])
+            for row in self.rows[c]:
+                out += row.to_bytes(2, 'big')
+            out += bytes(RECORD - 2 - 2 * GLYPH_ROWS)
+        return bytes(out)
+
+
+def program(tokens, font):
+    """Text program bytes, no instruction across a bank boundary."""
+    out = bytearray()
+
+    def emit(*values):
+        if len(out) % BANK + len(values) + 1 > BANK:
+            out.append(NEXT_BANK)
+            out.extend(bytes(-len(out) % BANK))
+        out.extend(values)
+    for token in tokens:
+        kind = token[0]
+        if kind == 'glyph':
+            index = font.index[token[1]]
+            emit(GLYPH | index >> 8, index & 0xFF)
+        elif kind == 'name':
+            emit(NAME, token[1])
+        elif kind == 'sync':
+            emit(SYNC, min(token[1], 255))
+        else:
+            emit(dict(lf=LF, para=PARA, wait=WAIT, clear=CLEAR)[kind])
+    emit(END)
+    return bytes(out)
+
+
+class Layout:
+    """The runtime's layout (text.c): pen, line, right-edge state and a deferred opening bracket."""
+    def __init__(self, font, names, draw=True):
+        self.font, self.names, self.drawing = font, names, draw
+        self.ink = np.zeros((HEIGHT, WIDTH + 16), dtype=bool)
+        self.measuring, self.added, self.shots = False, 0, []
+        self.home()
+
+    def home(self):
+        self.x, self.line, self.edge, self.pending = X0, 0, False, None
+        self.overflow = False
+
+    def clear(self):
+        self.ink[:] = False
+        self.home()
+
+    def newline(self):
+        self.line += 1
+        self.x, self.edge = X0, False
+
+    def put(self, code):
+        if self.line >= LINES:
+            # The text up to the next wait does not fit even a fresh screen: wait here, then clear.
+            self.overflow = True
+            if not self.measuring:
+                self.added += 1
+                if self.drawing:
+                    self.shots.append(self.ink[:, :WIDTH].copy())
+                self.ink[:] = False
+                self.line, self.x, self.edge = 0, X0, False
+        if self.drawing and not self.measuring:
+            y = Y0 + PITCH * self.line
+            for k, row in enumerate(self.font.rows[code]):
+                for bit in range(16):
+                    if row >> (15 - bit) & 1 and self.x + bit < WIDTH:
+                        self.ink[y + k, self.x + bit] = True
+        self.x += self.font.width[code] + 2
+
+    def glyph(self, code):
+        width = self.font.width[code]
+        if self.pending is not None:
+            pending, self.pending = self.pending, None
+            self.edge = True
+            if self.x + self.font.width[pending] + width - 2 >= HARD:
+                self.newline()
+            self.put(pending)
+            self.put(code)
+        elif not self.edge:
+            self.edge = self.x + width - 1 >= SOFT
+            self.put(code)
+        else:
+            kind = layout_class(code)
+            if kind == 1:
+                self.pending = code
+            elif kind == 0:
+                self.put(code)
+                self.x = HANG
+            else:
+                if self.x + width - 1 >= HARD:
+                    self.newline()
+                self.put(code)
+
+    def flush(self, new_line_first):
+        if self.pending is not None:
+            pending, self.pending = self.pending, None
+            if new_line_first:
+                self.newline()
+            self.put(pending)
+
+    def run(self, token):
+        """One token; returns 'wait' when the runtime waits for a button."""
+        kind = token[0]
+        if kind == 'glyph':
+            self.glyph(token[1])
+        elif kind == 'name':
+            for code in self.names[token[1]]:
+                self.glyph(code)
+        elif kind == 'lf':
+            self.flush(False)
+            self.newline()
+        elif kind == 'para':
+            self.flush(False)
+            self.newline()
+            return 'wait'
+        elif kind == 'wait':
+            self.flush(True)
+            return 'wait'
+        elif kind == 'clear':
+            self.flush(True)
+            self.clear()
+        return None
+
+    def state(self):
+        return self.x, self.line, self.edge, self.pending
+
+    def restore(self, state):
+        self.x, self.line, self.edge, self.pending = state
+
+    def fits(self, tokens, start):
+        """Whether the text from tokens[start] up to the next wait or clear stays within the lines."""
+        saved = self.state()
+        self.measuring, self.overflow = True, False
+        k = start
+        while k < len(tokens) and tokens[k][0] not in ('para', 'wait', 'clear'):
+            self.run(tokens[k])
+            k += 1
+        if k < len(tokens) and tokens[k][0] in ('para', 'wait'):
+            self.flush(tokens[k][0] == 'wait')
+        fits = not self.overflow
+        self.restore(saved)
+        self.measuring, self.overflow = False, False
+        return fits
+
+
+def layout(tokens, font, names, screens=True):
+    """Run the whole text; returns the screens at every button wait (ink bitmaps) and a report."""
+    model = Layout(font, names, draw=screens)
+    cleared = 0
+    for k, token in enumerate(tokens):
+        if model.run(token) == 'wait':
+            if screens:
+                model.shots.append(model.ink[:, :WIDTH].copy())
+            if not model.fits(tokens, k + 1):
+                model.clear()
+                cleared += 1
+    waits = sum(1 for t in tokens if t[0] in ('para', 'wait')) + model.added
+    return model.shots, dict(waits=waits, added_waits=model.added, page_breaks=cleared)
+
+
+def build(source, output, rom):
+    tokens = route_text.load(source, ROOT)
+    names = route_text.default_names(rom)
+    glyphs = bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf')
+    used = {t[1] for t in tokens if t[0] == 'glyph'} | {c for n in names for c in n}
+    font = Font(glyphs, used)
+    data, text = font.data(), program(tokens, font)
+    _, report = layout(tokens, font, names, screens=False)
+    output.mkdir(parents=True, exist_ok=True)
+    (output / 'font.bin').write_bytes(data)
+    (output / 'text.bin').write_bytes(text)
+    result = dict(format='kamaitachi-gg-text', version=1, auto_frames=AUTO_FRAMES, glyphs=len(font.codes), font_bytes=len(data),
+                  program_bytes=len(text), tokens=len(tokens), names=[[font.index[c] for c in n] for n in names],
+                  pages=sum(1 for t in tokens if t[0] == 'clear'), **report)
+    (output / 'text.json').write_text(json.dumps(result, indent=2) + '\n')
+    return result
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source', type=Path, help='prepared source directory')
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    print(json.dumps(build(args.source, args.output, (args.source / 'original.smc').read_bytes()), indent=2))
