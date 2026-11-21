@@ -11,14 +11,24 @@ class CursorOverlay(unittest.TestCase):
             (p/'genesis.h').write_text('''#pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include <string.h>
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int16_t s16; typedef int32_t s32; typedef int VDPPlane;
 #define TRUE true
 #define FALSE false
 #define DMA_QUEUE 0
-#define TILE_ATTR_FULL(a,b,c,d,e) 0
-static int loadedTiles, loadCalls;
-void VDP_fillTileData() {} void VDP_fillTileMapRectInc() {}
-void VDP_loadTileData(const u32 *d, u16 index, u16 n, int mode) { loadedTiles += n; loadCalls++; }
+#define DMA_VRAM 0
+#define TILE_ATTR_FULL(a,b,c,d,e) (0x8000 | (e))
+static int loadedTiles, loadCalls, mapCalls;
+static u16 nameTable[32 * 32];          /* one 32x32 plane; queued writes land at once */
+static bool zeroTile[2048];             /* what each VRAM pattern last received */
+void VDP_fillTileData() {}
+void VDP_fillTileMapRectInc(VDPPlane plane, u16 base, u16 x, u16 y, u16 w, u16 h) {
+ for (u16 j = 0; j < h; j++) for (u16 i = 0; i < w; i++) nameTable[(y + j) * 32 + x + i] = base + j * w + i; }
+u16 VDP_getPlaneAddress(VDPPlane plane, u16 x, u16 y) { return (y * 32 + x) * 2; }
+bool DMA_queueDma(u8 location, void *from, u16 to, u16 len, u16 step) { memcpy(&nameTable[to / 2], from, len * 2); mapCalls++; return true; }
+void VDP_loadTileData(const u32 *d, u16 index, u16 n, int mode) {
+ loadedTiles += n; loadCalls++;
+ for (u16 t = 0; t < n; t++) { zeroTile[index + t] = true; for (int k = 0; k < 8; k++) if (d[t * 8 + k]) zeroTile[index + t] = false; } }
 void memsetU32(u32 *to, u32 value, u32 len) { while (len--) *to++ = value; }
 ''')
             (p/'resources.h').write_text('const u8 font12_4bpp[512]={0},font12_w[11280]={0},font12_idx[22560]={0};\n')
@@ -60,6 +70,35 @@ int main(void) {
  uploadTiles(0,0,TFB_WT-1,TFB_HT-1); TFB_clear(); int frames=0;
  while(TFB_isClearing()) { loadedTiles=0; TFB_service(); assert(loadedTiles<=TFB_CLEAR_TILES_PER_FRAME); frames++; }
  assert(frames>1 && frames<=(TFB_TILES+TFB_CLEAR_TILES_PER_FRAME-1)/TFB_WT);
+ // The cleared page vanishes in the first frame: what that frame cannot zero
+ // points at tile 0 until the frame that zeroes it, a run of rows per transfer.
+ TFB_init(0,0,0x100);
+ for(unsigned i=0;i<sizeof(tfbFb);i++) ((u8*)tfbFb)[i]=(i*71+3)|1;
+ uploadTiles(0,0,TFB_WT-1,TFB_HT-1); TFB_clear();
+ int hidden=0;
+ for(frames=0; TFB_isClearing(); frames++) {
+  mapCalls=0; TFB_service(); assert(mapCalls<=2);
+  for(u16 row=0;row<32;row++) for(u16 col=0;col<32;col++)
+   if(row<TFB_RY || row>=TFB_RY+TFB_HT || col<TFB_RX || col>=TFB_RX+TFB_WT) assert(nameTable[row*32+col]==0);
+  for(u16 cell=0;cell<TFB_TILES;cell++) {
+   u16 entry=nameTable[(TFB_RY+cell/TFB_WT)*32+TFB_RX+cell%TFB_WT];
+   assert(entry==0 || (entry==(0x8000|tileIndexForCell(cell)) && zeroTile[entry&0x7FF]));
+   if(frames==0 && entry==0) hidden++;
+  }
+ }
+ assert(hidden>0 && hidden<TFB_TILES && frames>1);
+ // Drawing on a hidden row, or setting the area up again, gives the row its own tiles back.
+ uploadTiles(0,0,TFB_WT-1,TFB_HT-1); TFB_clear(); TFB_service();
+ assert(nameTable[(TFB_RY+TFB_HT-1)*32+TFB_RX]==0);
+ uploadTiles(5,TFB_HT-1,5,TFB_HT-1);
+ assert(nameTable[(TFB_RY+TFB_HT-1)*32+TFB_RX]==(0x8000|tileIndexForCell((TFB_HT-1)*TFB_WT)));
+ assert(nameTable[(TFB_RY+TFB_HT-2)*32+TFB_RX]==0);
+ TFB_init(0,0,0x100);
+ for(u16 cell=0;cell<TFB_TILES;cell++)
+  assert(nameTable[(TFB_RY+cell/TFB_WT)*32+TFB_RX+cell%TFB_WT]==(0x8000|tileIndexForCell(cell)));
+ // Handing the plane over stops every later transfer of the clear.
+ uploadTiles(0,0,TFB_WT-1,TFB_HT-1); TFB_clear(); TFB_service(); TFB_release();
+ assert(!TFB_isClearing()); mapCalls=loadedTiles=0; TFB_service(); assert(mapCalls==0 && loadedTiles==0);
  return 0;
 }
 ''')
