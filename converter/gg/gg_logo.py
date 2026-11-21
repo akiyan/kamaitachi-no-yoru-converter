@@ -15,11 +15,9 @@ the top and bottom of the source do not fit with them and are left out.
   The Game Gear plane wraps at 256 pixels, so letters that the source keeps
   off-screen are removed from the tiles while they would wrap into view.
 
-gg_video.Encoder turns the frames into VRAM, CRAM and scroll writes that fit
-in each VBlank. See docs/gg.md.
+gg_boot.build encodes these frames with the copyright and title that follow
+(gg_video.Encoder) and checks the stream against expected(). See docs/gg.md.
 """
-import argparse
-import json
 from pathlib import Path
 import sys
 
@@ -234,43 +232,3 @@ def expected(rom, merges=None):
                 window = np.where(window == merged, kept, window)
         out.append(video.word_rgb(window))
     return np.array(out, dtype=np.uint8)
-
-
-def check(commands, wanted):
-    """Every frame of the stream, replayed on a VDP model, equals the expected picture."""
-    for i, (state, picture) in enumerate(zip(video.replay(commands), wanted)):
-        vram, cram, scroll = state
-        words = np.frombuffer(cram, dtype='<u2').astype(np.int64)
-        shown = video.word_rgb(words[video.render(vram, cram, scroll)])
-        if not np.array_equal(shown, picture):
-            bad = np.argwhere((shown != picture).any(axis=2))
-            raise ValueError(f'Logo frame {i} differs from the source at {len(bad)} pixels, first {bad[0].tolist()}')
-    return len(wanted)
-
-
-def build(source, output):
-    rom = (source / 'original.smc').read_bytes()
-    logo = convert(rom)
-    commands, costs = video.Encoder().encode(logo['frames'])
-    check(commands, expected(rom, logo['mark_merges']))
-    stream, offsets = video.serialize(commands)
-    output.mkdir(parents=True, exist_ok=True)
-    (output / 'logo.stream').write_bytes(stream)
-    uploads = [sum(len(c[1]) // 32 for c in cmds if not isinstance(c[0], str) and c[0] >> 14 == 1
-                   and (c[0] & 0x3FFF) < video.NAME_TABLE) for cmds in commands]
-    report = dict(format='kamaitachi-gg-logo', version=1, frames=len(commands), first_frame=logo['first_frame'],
-                  split=logo['split'], hold=logo['hold'], fade_start=logo['fade_start'], crop=[CROP_X, CROP_Y],
-                  stream_bytes=len(stream), max_vblank_cycles=max(costs), budget=video.VBLANK_BUDGET,
-                  tile_uploads=sum(uploads), max_tile_uploads=max(uploads), mark_palettes=logo['mark_palettes'],
-                  picture_palettes=logo['picture_palettes'],
-                  mark_merges={f'{k:03X}': f'{v:03X}' for k, v in logo['mark_merges'].items()})
-    (output / 'logo.json').write_text(json.dumps(report, indent=2) + '\n')
-    return report
-
-
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source', type=Path, help='prepared source directory with original.smc')
-    parser.add_argument('output', type=Path)
-    args = parser.parse_args()
-    print(json.dumps(build(args.source, args.output), indent=2))

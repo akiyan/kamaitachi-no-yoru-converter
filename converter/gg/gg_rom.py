@@ -119,10 +119,10 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('logo', type=Path, help='directory with logo.stream and logo.json (gg_logo.py)')
+    parser.add_argument('boot', type=Path, help='directory with boot.stream and boot.json (gg_boot.py)')
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
-    logo = json.loads((args.logo / 'logo.json').read_text())
-    streams = {'logo': ((args.logo / 'logo.stream').read_bytes(),
-                        {'LOGO_FRAMES': logo['frames'], 'LOGO_FIRST_FRAME': logo['first_frame']})}
+    boot = json.loads((args.boot / 'boot.json').read_text())
+    streams = {'boot': ((args.boot / 'boot.stream').read_bytes(),
+                        {'BOOT_FRAMES': boot['frames'], 'BOOT_FIRST_FRAME': boot['first_frame']})}
     print(json.dumps(build(args.output, streams), indent=2))

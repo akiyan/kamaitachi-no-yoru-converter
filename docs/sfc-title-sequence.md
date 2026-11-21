@@ -95,6 +95,8 @@ decoderの `tools/dump_blood_opening_data.py` が再構成した第1・第2段�
 
 ## MD版の再現
 
+ゲームギア版は [gg.md](gg.md#タイトル) を参照してください。
+
 タイトルの前のロゴと著作権表示は[boot-sequence.md](boot-sequence.md)にまとめる。
 その後、最初の明るさは原典と同じ691フレームに出す。以下のBからのフレームはそのまま変わらない。
 

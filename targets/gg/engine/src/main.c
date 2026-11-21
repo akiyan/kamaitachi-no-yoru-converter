@@ -1,4 +1,4 @@
-/* Game Gear runtime: power-on sequence.
+/* Game Gear runtime: power-on sequence (logo, copyright, title).
  *
  * The converter writes every VDP change as a command stream (player.s); this
  * file sets up the VDP and plays the stream's frames on the source's schedule.
@@ -15,7 +15,7 @@ volatile unsigned char vblank_flag;
 unsigned char line_scroll[194];         /* lines 0-192 and one spare */
 unsigned char player_bank;
 unsigned char *player_ptr;
-unsigned int logo_played;               /* logo frames played */
+unsigned int boot_played;               /* power-on frames played */
 unsigned int boot_frame;                /* power-on frame of the picture just shown */
 
 void player_frame(void);
@@ -54,19 +54,19 @@ void main(void)
     vdp_control = 0x00;                 /* sprite list ends at the first entry */
     vdp_control = 0x7F;
     vdp_data = 0xD0;
-    player_bank = LOGO_BANK;
+    player_bank = BOOT_BANK;
     player_ptr = (unsigned char *)0x8000;
     vdp_register(1, 0xE0);              /* display on */
     __asm__("ei");
     for (;;) {
         wait_vblank();
         boot_frame = vblank_count + BOOT_FRAME_OFFSET;
-        /* The frame played now is shown next: logo frame n at LOGO_FIRST_FRAME + n. */
-        if (logo_played < LOGO_FRAMES && boot_frame + 1 >= LOGO_FIRST_FRAME + logo_played) {
+        /* The frame played now is shown next: stream frame n at BOOT_FIRST_FRAME + n. */
+        if (boot_played < BOOT_FRAMES && boot_frame + 1 >= BOOT_FIRST_FRAME + boot_played) {
             __asm__("di");
             player_frame();
             __asm__("ei");
-            logo_played++;
+            boot_played++;
         }
     }
 }
