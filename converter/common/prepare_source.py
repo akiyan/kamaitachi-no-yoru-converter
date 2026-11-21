@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from extract_route import resolve, inventory
+from extract_route import inventory, picture_ids, resolve
 
 ROOT=Path(__file__).resolve().parents[2]
 SUPPORTED_SHA1='4c8f357bd86f9ed909d6a89afb0dbe74913fb333'
@@ -44,7 +44,7 @@ def prepare(rom_path,output,decode):
         (route_dir/'route.json').write_text(json.dumps(route,ensure_ascii=False,indent=2)+'\n')
         (route_dir/'inventory.json').write_text(json.dumps(inventory(route),indent=2)+'\n')
         run('decompress_backgrounds.py')
-        ids=sorted({i['event']['arguments'][1]['value'] for i in route['events'] if i['event'].get('token') in (0x1027,0x1029)})
+        ids=picture_ids(route)
         run('render_backgrounds.py',*[f'{i:02x}' for i in ids])
         run('decompress_silhouettes.py')
         run('render_silhouettes.py')

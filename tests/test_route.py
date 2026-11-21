@@ -23,7 +23,8 @@ class RouteTests(unittest.TestCase):
             dict(id='end', events=[event('control', 6, token=0x1025, arguments=[]),
                                    event('jump', 7, target=dict(target_node_id='bad'))]),
             dict(id='bad', events=[]),
-        ])
+            dict(id='launch', events=[event('control', 8, token=0x1027, arguments=[dict(value=122), dict(value=125)])]),
+        ], roots=[dict(role='launcher_path_0', node_id='launch'), dict(role='new_game_story', node_id='start')])
         self.profile = dict(format='kamaitachi-fixed-route', version=1, id='test', source_sha1='fixture', root='start',
             names={}, initial_persistent_flags=[], initial_working_flags=[],
             choices=[dict(node='choice', cursor=dict(bank=1, address=5, bit_buffer=1), option=1, target='end')],
@@ -37,6 +38,9 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(result['final_state']['route_fields'], {9: 2})
         self.assertEqual(result['final_state']['persistent'], [])
         self.assertEqual(result['final_state']['working'], [4])
+        # The power-on launcher (copyright picture, then the title) travels with the route.
+        self.assertEqual(result['boot']['node'], 'launch')
+        self.assertEqual([e['token'] for e in result['boot']['events']], [0x1027])
 
     def test_choice_preview_keeps_glyphs_and_skips_hidden_effects(self):
         from extract_route import choice_preview

@@ -18,7 +18,7 @@ PAGE_BYTES = 0x80000
 # Generated or machine-local engine paths are never copied into a build workspace.
 EXCLUDES = ['.git', '/vendor', '/out/', '/build/', '/assets/', '/res/*.bin', '/res/port_bgm/',
             '/res/sfx.res', '/src/port_title/', '/src/back_img.*', '/src/effect_img.*', '/src/silhouette_img.*',
-            '/src/script.h', '/src/profile_data.h', '/src/credits_data.h', '/src/title_img.*', '/src/bank_img.*']
+            '/src/script.h', '/src/profile_data.h', '/src/credits_data.h', '/src/title_img.*', '/src/bank_img.*', '/src/logo_data.h']
 
 
 def source_state():

@@ -45,6 +45,24 @@ def choice_preview(nodes, fallthrough, target, persistent, working):
     raise ValueError('Choice preview has no $1015 terminator')
 
 
+# The scenario root that runs at power-on after the Chunsoft logo: the copyright
+# picture with its fades, then engine service $02 starts the title.
+BOOT_ROOT = 'launcher_path_0'
+
+
+def boot_events(ir, nodes):
+    root = next((r for r in ir.get('roots', []) if r.get('role') == BOOT_ROOT), None)
+    if root is None or root['node_id'] not in nodes:
+        raise ValueError('Scenario IR has no power-on launcher root')
+    return dict(node=root['node_id'], events=nodes[root['node_id']]['events'])
+
+
+def picture_ids(route):
+    """Background pictures that BGTRANS loads on the route and in the power-on launcher."""
+    events = [e['event'] for e in route['events']] + list(route.get('boot', {}).get('events', []))
+    return sorted({e['arguments'][1]['value'] for e in events if e.get('token') in (0x1027, 0x1029)})
+
+
 def resolve(ir, profile):
     if ir.get('format') != 'kamaitachi-sfc-scenario-ir' or ir.get('version') != 0:
         raise ValueError('Unsupported scenario IR')
@@ -143,7 +161,7 @@ def resolve(ir, profile):
         raise ValueError('Resolved path differs from reviewed path')
     return dict(format='kamaitachi-resolved-route', version=1, route=profile['id'],
                 source_sha1=profile['source_sha1'], names=profile['names'], nodes=path,
-                decisions=decisions, events=events, endpoint=endpoint,
+                decisions=decisions, events=events, endpoint=endpoint, boot=boot_events(ir, nodes),
                 final_state=dict(persistent=sorted(persistent), working=sorted(working), route_fields=fields))
 
 

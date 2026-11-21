@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert only the resolved route's original backgrounds into MD tile resources."""
+"""Convert the resolved route's original backgrounds (and the power-on launcher's) into MD tile resources."""
 import argparse
 import hashlib
 import importlib.util
@@ -8,6 +8,9 @@ from pathlib import Path
 import struct
 import sys
 from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
+from extract_route import picture_ids  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/md/engine'
@@ -156,8 +159,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
     curtains = curtain_backgrounds(route)
     if len(curtains) > 1: raise ValueError(f'Picture effect $30 shown on several backgrounds: {sorted(curtains)}')
     curtain_md_id, curtain_data = None, None
-    ids = sorted({e['event']['arguments'][1]['value'] for e in route['events']
-                  if e['event'].get('token') in (0x1027, 0x1029)})
+    ids = picture_ids(route)
     spec = importlib.util.spec_from_file_location('genback', ENGINE / 'scripts/genback.py')
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
