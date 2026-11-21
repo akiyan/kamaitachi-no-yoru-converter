@@ -82,19 +82,28 @@ def allocation_blocks(rom, number):
     return min(4, (size + 127) // 128)
 
 
+# Curtain cels of picture effect $30 (decoder tools/picture_effect_30.py): blank, first, second.
+CURTAIN_LEFT, CURTAIN_RIGHT = (None, 0, 1), (None, 3, 4)
+EFFECT_CURTAINS, EFFECT_SNOW, EFFECT_STOP = 0x30, (0x08, 0x09), 0x00
+
+
 def scenes(tokens, animations, blocks):
-    """Replay the background and figure commands as the source does (and the Mega Drive's port_route):
-    a load needs a free run of the 4 graphics blocks and does nothing when the figure is loaded already;
-    a figure loaded while the screen is black shows with the next background; an animated figure steps
-    through its frames once. animations: {figure: [(frame, frames shown)]}; blocks: {figure: blocks}.
+    """Replay the background, figure and picture effect commands as the source does (and the Mega
+    Drive's port_route): a load needs a free run of the 4 graphics blocks and does nothing when the
+    figure is loaded already; a figure loaded while the screen is black shows with the next
+    background; an animated figure steps through its frames once. The curtains ($30) add the 9
+    combinations of their cels (CURTAIN_LEFT x CURTAIN_RIGHT, in that order) as states of the
+    background; the runtime steps through them. animations: {figure: [(frame, frames shown)]};
+    blocks: {figure: blocks}.
 
-    Returns the states [(background, ((figure, frame), ...))] in order of first use and, per 'bg' and
-    'figure' token, the states it shows: [(state, frames to stay before the next command)]."""
-    states, out = [], []
-    slots, active, pending, black, background = [None] * 4, {}, [], False, None
+    Returns the states [(background, ((figure, frame), ...), curtain cels or None)] in order of first
+    use, per 'bg', 'figure' and 'effect' token the states it shows ([(state, frames to stay before the
+    next command)]; for the curtains the first of their 9 states) and the backgrounds shown in snow."""
+    states, out, snowy = [], [], set()
+    slots, active, pending, black, background, snowing, curtains = [None] * 4, {}, [], False, None, False, False
 
-    def state():
-        key = (background, tuple(sorted(active.items())))
+    def state(cels=None):
+        key = (background, tuple(sorted(active.items())), cels)
         if key not in states:
             states.append(key)
         return states.index(key)
@@ -118,12 +127,33 @@ def scenes(tokens, animations, blocks):
             for figure in pending:
                 if len(animations[figure]) > 1:
                     steps += animate(figure)
-            pending, black = [], False
+            pending, black, curtains = [], False, False
+            if snowing:
+                snowy.add(background)
+            out.append(steps)
+        elif kind == 'effect':
+            steps = []
+            if token[1] == EFFECT_CURTAINS and background is not None:
+                blank = (background, tuple(sorted(active.items())), (None, None))
+                first = states.index(blank) if blank in states else len(states)
+                for left in CURTAIN_LEFT:
+                    for right in CURTAIN_RIGHT:
+                        if state((left, right)) != first + CURTAIN_LEFT.index(left) * 3 + CURTAIN_RIGHT.index(right):
+                            raise ValueError('The curtain states are not in order')
+                steps, curtains = [(first, 0)], True
+            elif token[1] in EFFECT_SNOW:
+                snowing = True
+                if background is not None and not black:
+                    snowy.add(background)
+            elif token[1] == EFFECT_STOP:
+                snowing = curtains = False
             out.append(steps)
         elif kind == 'bg_out':
             black, slots = True, [None] * 4
         elif kind == 'figure':
             figure, load, steps = token[1], token[2], []
+            if curtains:
+                raise ValueError('Figures change while the curtains move')
             if background is None:
                 pass
             elif load and figure not in slots:
@@ -144,7 +174,7 @@ def scenes(tokens, animations, blocks):
                     del active[figure]
                     steps = [(state(), 0)]
             out.append(steps)
-    return states, out
+    return states, out, snowy
 
 
 def plan(tokens, source, rom):
@@ -154,7 +184,7 @@ def plan(tokens, source, rom):
     sets = figure_sets(source)
     figures = {t[1] for t in tokens if t[0] == 'figure'}
     animations = {f: [(a['frame_id'], a['duration_frames']) for a in sets[f]['animation']] for f in figures}
-    states, steps = scenes(tokens, animations, {f: allocation_blocks(rom, f) for f in figures})
+    states, steps, snowy = scenes(tokens, animations, {f: allocation_blocks(rom, f) for f in figures})
     steps = iter(steps)
     out, current = [], None
     for token in tokens:
@@ -166,9 +196,9 @@ def plan(tokens, source, rom):
             # After a fade-in the source's palette is one level below its largest component.
             maximum = fade_maximum(rom, found[current]) - 1 if current is not None else 0
             out.append(dict(maximum=max(maximum, 0)))
-        elif token[0] == 'figure':
+        elif token[0] in ('figure', 'effect'):
             out.append(dict(steps=next(steps)))
-    return states, out
+    return states, out, snowy
 
 
 def commands(tokens, source, rom):
@@ -179,10 +209,19 @@ FIVE_OF_8BIT = np.zeros(256, dtype=np.int64)
 FIVE_OF_8BIT[video.sfc_8bit(np.arange(32))] = np.arange(32)
 
 
-def render(source, found, sets, state):
-    """A state at the source's size: the background with its figures subtracted, 8-bit RGB (224, 256, 3)."""
+def curtain_effect(source):
+    """The decoder's picture effect $30 module (tools/picture_effect_30.py of the prepared source)."""
+    if str(source / 'tools') not in sys.path:
+        sys.path.insert(0, str(source / 'tools'))
+    import picture_effect_30
+    return picture_effect_30
+
+
+def render(source, found, sets, state, rom=None):
+    """A state at the source's size: the background with its figures subtracted and the curtain
+    overlay ($30, with the snow fixed on the sill and the bed) over it, 8-bit RGB (224, 256, 3)."""
     from PIL import Image
-    background, figures = state
+    background, figures, cels = state
     five = FIVE_OF_8BIT[np.asarray(source_image(source, found[background]).convert('RGB'))[:224]]
     covered = np.zeros(five.shape[:2], dtype=bool)
     for figure, frame in figures:
@@ -192,14 +231,26 @@ def render(source, found, sets, state):
         new = mask & ~covered               # overlapping figures: the first one's color
         five[new] = np.maximum(five[new] - [color & 31, color >> 5 & 31, color >> 10 & 31], 0)
         covered |= mask
-    return Image.fromarray(video.sfc_8bit(five).astype(np.uint8))
+    rgb = video.sfc_8bit(five).astype(np.uint8)
+    if cels is not None:
+        effect = curtain_effect(source)
+        data = effect.load(rom)
+        rgb = effect.composite(rgb, data, cels[0], cels[1], effect.fixed_sprites(data, rom))
+    return Image.fromarray(rgb)
 
 
-def fit(images, maximum, reference=0):
+SLOT_SNOW = 12                  # palette slot of the falling snow (sprites use palette 1) in snowy backgrounds
+SNOW_COLOR = (24, 24, 26)       # 5-bit
+
+
+def fit(images, maximum, reference=0, snow=False):
     """The states of one background, reduced (144, 160, 3): (CRAM words (32), fade levels (32, 3),
     [(slots (144, 160), cell palettes (18, 20))]). Cells a state shows as images[reference] does keep
-    its tiles, so that they are shared."""
-    words, fitted = picture.fit(images, reserved=text_cram(), smoothness=2.0)
+    its tiles, so that they are shared. snow: keep SLOT_SNOW for the snow's color."""
+    reserved = text_cram()
+    if snow:
+        reserved[SLOT_SNOW] = tuple(int(v) for v in video.quantize(np.array(SNOW_COLOR)))
+    words, fitted = picture.fit(images, reserved=reserved, smoothness=2.0)
     cram = words[0] + words[1]
     levels = np.array([[gg_profile.FIVE_BIT[w >> shift & 15] for shift in (0, 4, 8)] for w in cram])
     base_slots, base_palette = fitted[reference]
@@ -243,14 +294,14 @@ def build(source, output, rom, tokens=None):
     tokens = route_text.load(source, ROOT) if tokens is None else tokens
     found = resources(source)
     sets = figure_sets(source)
-    states, _ = plan(tokens, source, rom)
+    states, _, snowy = plan(tokens, source, rom)
     fitted = [None] * len(states)
-    for background in dict.fromkeys(b for b, _ in states):
-        members = [k for k, (b, _) in enumerate(states) if b == background]
+    for background in dict.fromkeys(b for b, _, _ in states):
+        members = [k for k, (b, _, _) in enumerate(states) if b == background]
         # The cells the figures leave alone keep the tiles of the background alone (or of its first state).
-        reference = next((i for i, k in enumerate(members) if not states[k][1]), 0)
-        cram, levels, shown = fit([picture.shrink(render(source, found, sets, states[k])) for k in members],
-                                  fade_maximum(rom, found[background]), reference)
+        reference = next((i for i, k in enumerate(members) if not states[k][1] and states[k][2] is None), 0)
+        cram, levels, shown = fit([picture.shrink(render(source, found, sets, states[k], rom)) for k in members],
+                                  fade_maximum(rom, found[background]), reference, background in snowy)
         for k, (slots, palette) in zip(members, shown):
             fitted[k] = (cram, levels, slots, palette)
     records, tiles, count = pack(fitted)
@@ -260,8 +311,10 @@ def build(source, output, rom, tokens=None):
     np.savez_compressed(output / 'pictures.npz', **{f'slots_{k}': f[2] for k, f in enumerate(fitted)},
                         **{f'palette_{k}': f[3] for k, f in enumerate(fitted)},
                         **{f'cram_{k}': np.array(f[0]) for k, f in enumerate(fitted)})
-    report = dict(format='kamaitachi-gg-scene', version=2, states=[[b, [list(f) for f in figs]] for b, figs in states],
-                  backgrounds=len({b for b, _ in states}), tiles=count, tile_bytes=len(tiles),
+    script = curtain_effect(source).load(rom)['script'] if any(c for _, _, c in states) else []
+    report = dict(format='kamaitachi-gg-scene', version=3, curtain_script=[list(p) for p in script],
+                  states=[[b, [list(f) for f in figs], list(cels) if cels else None] for b, figs, cels in states],
+                  snowy=sorted(snowy), backgrounds=len({b for b, _, _ in states}), tiles=count, tile_bytes=len(tiles),
                   scene_bytes=len(records), record=RECORD, per_bank=PER_BANK)
     (output / 'scene.json').write_text(json.dumps(report, indent=2) + '\n')
     return report
@@ -282,7 +335,12 @@ def defines(report):
                 SCENE_FADE_OUT_DELAY=timing['fade_out_frames'],
                 SCENE_NEAREST='{' + ','.join(str(int(v)) for v in video.NEAREST) + '}', SCENE_TEXT_CRAM='{' + text + '}',
                 SCENE_TEXT_LEVELS='{' + ','.join(str(v) for s in (SLOT_SELECTED, SLOT_SHADOW, SLOT_TEXT)
-                                                 for v in TEXT_COLORS[s]) + '}')
+                                                 for v in TEXT_COLORS[s]) + '}',
+                # The curtains' script ($03:D575): frames to wait - 1, cel (0/1 left, 3/4 right).
+                SCENE_CURTAIN_STEPS=max(1, len(report['curtain_script'])),
+                SCENE_CURTAIN_SCRIPT='{' + ','.join(str(v) for pair in report['curtain_script'] or [[0, 0]]
+                                                    for v in pair) + '}',
+                SCENE_SNOW_SLOT=SLOT_SNOW)
 
 
 if __name__ == '__main__':

@@ -2,7 +2,7 @@
 """Convert a user-supplied SFC ROM into a fixed-route ROM for a target console.
 
 Targets: the Mega Drive (md) and, in progress, the Game Gear (gg, the power-on
-logo, copyright, title, bookmarks and name check, the route's text and backgrounds so far; docs/gg.md). Every asset except music is decoded from the SFC ROM.
+logo, copyright, title, bookmarks and name check, the route's text, backgrounds, figures and effects so far; docs/gg.md). Every asset except music is decoded from the SFC ROM.
 Music is arranged from the fan-made MIDI files named in
 data/audio/early-solution-music.json, with PCM drums taken from the SFC ROM.
 """
