@@ -23,6 +23,21 @@
     "drum_option": "--drum-samples"
   },
   "drums": {
+    "29": {
+      "sample": 33,
+      "pitch": 4115,
+      "name": "scratch push"
+    },
+    "30": {
+      "sample": 33,
+      "pitch": 3266,
+      "name": "scratch pull"
+    },
+    "31": {
+      "sample": 35,
+      "pitch": 4115,
+      "name": "sticks"
+    },
     "35": {
       "sample": 3,
       "pitch": 1995,
@@ -82,6 +97,11 @@
       "sample": 33,
       "pitch": 4115,
       "name": "claves"
+    },
+    "82": {
+      "sample": 5,
+      "pitch": 4115,
+      "name": "shaker"
     }
   },
   "method": "ROM note intervals and original-WAV pitch-class time series compared with the fan-made MIDI",
@@ -98,6 +118,14 @@
       "archive_sha256": "e63776772d948857c6dffa150a5c6fd5619538a4c8c157f23b64652b312cef72",
       "member": "kama01-kamaitachinoyoru-1.06.mid",
       "midi_sha256": "b07c4b3357dc5226a748625b3ff385250405bb476cded3bf73a3f2276e096768"
+    },
+    "2": {
+      "title": "Introduction",
+      "version": "1.10",
+      "archive": "https://kamamidi.otogirisou.com/kama02-110.lzh",
+      "archive_sha256": "543068be196d23ecb8286fdc9d20d51bb134d77db3a8cf2ad5498119bb2497a6",
+      "member": "kama02-Introduction-1.10.mid",
+      "midi_sha256": "bda09773158e544ebbcb7d189c6c2a2bc7534bbd9a0f69dfacf00393c98092a7"
     },
     "3": {
       "title": "ゲレンデの恋人たち",
@@ -229,6 +257,9 @@
     "51": 20,
     "62": 14
   },
+  "screens": {
+    "profile": 2
+  },
   "tempo": {
     "0": 130,
     "1": 80,
@@ -246,5 +277,6 @@
     "51": 110,
     "62": 60
   },
-  "drums_notes": "GM drum notes used by the mapped MIDI files, rendered from one-shot samples in the SFC sample table with their own envelopes. Pitches are the values the SFC music keys these samples with: kick 3, snare 6, hi-hats 5/14 and tambourine 17 from the route BGM; tom sample 4 follows its semitone tuning (1355 = note 45); side stick and claves have no SFC counterpart in these songs and use the short percussion samples 35 (sequence 29) and 33 (sequences 24/25)."
+  "drums_notes": "GM drum notes used by the mapped MIDI files, rendered from one-shot samples in the SFC sample table with their own envelopes. Pitches are the values the SFC music keys these samples with: kick 3, snare 6, hi-hats 5/14 and tambourine 17 from the route BGM; tom sample 4 follows its semitone tuning (1355 = note 45); side stick and claves have no SFC counterpart in these songs and use the short percussion samples 35 (sequence 29) and 33 (sequences 24/25). The name screens' Introduction also uses scratch push/pull (29/30, claves sample 33 at its pitch and four semitones lower), sticks (31, sample 35 like the side stick) and shaker (82, closed hi-hat sample 5); the source plays a different song there, so these have no SFC counterpart either.",
+  "screens_notes": "The source plays a song on the name check and name entry screens that none of the mapped fan-made MIDI files match (likely one of the site's unmade tracks). Introduction is used instead, as chosen by the user on 2026-11-21."
 }

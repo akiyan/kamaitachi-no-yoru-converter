@@ -13,6 +13,7 @@ typedef struct {
     void (*fadeOut)(u16 frames);
     u16 (*background)(const char *name);  /* index of a converted picture */
     bool (*resumable)(const SaveRecord *record);  /* the saved page exists in this ROM */
+    void (*music)(u16 fadeFrames);        /* 0: start the name screen music; else fade it out */
 } PrfHost;
 
 typedef struct {

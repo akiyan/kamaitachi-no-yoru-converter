@@ -2427,10 +2427,22 @@ static void portProfileFrame(void) { port_menu_checkpoint(); doVBlankFrame(); }
 static void portProfileFadeIn(u16 bg, u16 frames) { bgFadeStartIn(bg, frames); curBg = bg; bgFadeRun(); gScreenBlack = FALSE; }
 static void portProfileFadeOut(u16 frames) { bgFadeStartOut(curBg, frames); bgFadeRun(); gScreenBlack = TRUE; }
 static bool portResumable(const SaveRecord *record) { return portFindResume(&record->key) >= 0; }
+// The name screens play their own song (data/audio/early-solution-music.json "screens");
+// it fades out with the last profile screen before the story starts its music.
+static void portProfileMusic(u16 fadeFrames)
+{
+#if defined(PORT_PROFILE_BGM) && defined(PORT_BGM_CASES)
+    if (!fadeFrames) { playBgm(PORT_PROFILE_BGM); return; }
+    if (curBgmId == PORT_PROFILE_BGM) { portBgmFade(fadeFrames, FALSE); curBgmId = 0xFFFF; }
+#else
+    (void)fadeFrames;
+#endif
+}
 
 static u16 portBoot(void)
 {
-    static const PrfHost host = {portProfileFrame, portProfileFadeIn, portProfileFadeOut, findBgIndex, portResumable};
+    static const PrfHost host = {portProfileFrame, portProfileFadeIn, portProfileFadeOut, findBgIndex, portResumable,
+                                 portProfileMusic};
     PrfResult chosen;
 #ifdef PORT_PLAY_TITLE
     // AUTO continues from the title into the story with the first bookmark.
