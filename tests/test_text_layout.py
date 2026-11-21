@@ -65,6 +65,16 @@ int main(void) {
   assert(count==17);
   sourceGlyph(0x8141);
   assert(xs[17]==13 && ys[17]==36 && xs[18]==26 && ys[18]==36);
+  // The source wraps once pen + width reaches 0xF4 ($00:A15D).
+  count=0; NVL_showSourceSegment("",true);
+  for(int i=0;i<17;i++) sourceGlyph(0x8141);
+  sourceGlyph(0x8154); // width 9: 234 + 9 stays on the row
+  sourceGlyph(0x8150); // width 11 at 245: wraps
+  assert(xs[17]==234 && ys[17]==13 && xs[18]==13 && ys[18]==36);
+  count=0; NVL_showSourceSegment("",true);
+  for(int i=0;i<17;i++) sourceGlyph(0x8141);
+  sourceGlyph(0x8153); // width 10: 234 + 10 = 0xF4 wraps
+  assert(xs[17]==13 && ys[17]==36);
   NVL_showSourceSegment("",true);
   for(int i=0;i<8;i++) newLine(false);
   sourceGlyph(0x8141);

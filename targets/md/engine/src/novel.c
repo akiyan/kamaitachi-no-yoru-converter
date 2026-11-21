@@ -313,19 +313,19 @@ static void sourceGlyph(u16 code)
     if (sourcePending) {
         u16 pw = TFB_glyphWidth(sourcePending >> 8, sourcePending & 255);
         sourceRightEdge = TRUE;
-        if (nvlPenX + pw + width - 2 >= 244) newLine(FALSE);
+        if (nvlPenX + pw + width >= 244) newLine(FALSE);
         sourceDraw(sourcePending);
         sourcePending = 0;
         sourceDraw(code);
     } else if (!sourceRightEdge) {
-        sourceRightEdge = nvlPenX + width - 1 >= 227;
+        sourceRightEdge = nvlPenX + width >= 227;
         sourceDraw(code);
     } else {
         u8 category = TFB_glyphLayoutClass(code >> 8, code & 255);
         if (category == 1) sourcePending = code;
         else if (category == 0) { sourceDraw(code); nvlPenX = 246; }
         else {
-            if (nvlPenX + width - 1 >= 244) newLine(FALSE);
+            if (nvlPenX + width >= 244) newLine(FALSE);
             sourceDraw(code);
         }
     }
