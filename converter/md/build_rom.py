@@ -11,10 +11,14 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/md/engine'
+# Sega mapper: $000000-$37FFFF stay fixed, the last 512 KB window holds the
+# background pages (targets/md/engine/scripts/rom_banks.py, docs/rom-layout.md).
+FIXED_BYTES = 0x380000
+PAGE_BYTES = 0x80000
 # Generated or machine-local engine paths are never copied into a build workspace.
 EXCLUDES = ['.git', '/vendor', '/out/', '/build/', '/assets/', '/res/*.bin', '/res/port_bgm/',
             '/res/sfx.res', '/src/port_title/', '/src/back_img.*', '/src/effect_img.*', '/src/silhouette_img.*',
-            '/src/script.h', '/src/profile_data.h', '/src/credits_data.h', '/src/title_img.*']
+            '/src/script.h', '/src/profile_data.h', '/src/credits_data.h', '/src/title_img.*', '/src/bank_img.*']
 
 
 def source_state():
@@ -55,7 +59,14 @@ def build(run, route, assets, demo=False, jobs=2, title_art=None, title=True):
         subprocess.run(['bash', './build.sh', f'-j{jobs}'], cwd=work, env=env, stdout=log,
                        stderr=subprocess.STDOUT, check=True)
     rom = run / 'rom.bin'
-    shutil.copy2(work / 'out/rom.bin', rom)
+    linked = (work / 'out/rom.bin').read_bytes()
+    pages = (work / 'out/banks.bin').read_bytes()
+    if len(linked) > FIXED_BYTES:
+        raise RuntimeError(f'The fixed ROM area exceeds ${FIXED_BYTES:06X} by {len(linked) - FIXED_BYTES} bytes')
+    if not pages or len(pages) % PAGE_BYTES:
+        raise RuntimeError('Mapper pages are missing or not page aligned')
+    # The first page sits where the cartridge maps it at reset; the others follow.
+    rom.write_bytes(linked + b'\xff' * (FIXED_BYTES - len(linked)) + pages)
     shutil.copy2(work / 'out/symbol.txt', run / 'symbols.txt')
     shutil.copy2(work / 'out/port-source-map.json', run / 'port-source-map.json')
     # SGDK places code and C constants before _etext, then binary resources.
@@ -67,8 +78,6 @@ def build(run, route, assets, demo=False, jobs=2, title_art=None, title=True):
             symbols[fields[2]] = int(fields[0], 16)
     if symbols.get('_etext', 0x200000) >= 0x200000:
         raise RuntimeError('Code/C constants overlap the SRAM window')
-    if rom.stat().st_size > 0x400000:
-        raise RuntimeError('ROM exceeds the unmapped 4 MiB cartridge window')
     witness = symbols.get('port_compiled_font_bytes')
     if witness is None:
         raise RuntimeError('Missing compiled resource-size witness')
@@ -76,6 +85,7 @@ def build(run, route, assets, demo=False, jobs=2, title_art=None, title=True):
     if compiled != symbols.get('font12_4bpp_size'):
         raise RuntimeError('C compilation used a stale resource header')
     return dict(rom=str(rom), bytes=rom.stat().st_size, sha256=hashlib.sha256(rom.read_bytes()).hexdigest(),
+                fixed_bytes=len(linked), fixed_free_bytes=FIXED_BYTES - len(linked), bank_pages=len(pages) // PAGE_BYTES,
                 demo=demo, title=title,
                 route_sha256=hashlib.sha256(route.read_bytes()).hexdigest(), source=source_state())
 

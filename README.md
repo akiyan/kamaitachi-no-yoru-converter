@@ -102,6 +102,7 @@ python3 -m unittest discover -s tests
 - [表示と演出](docs/runtime.md)
 - [スタッフロール](docs/staff-roll.md)
 - [進行セーブの形式](docs/save-format.md)
+- [ROMの配置とマッパー](docs/rom-layout.md)
 - [実行確認](docs/verification.md)
 
 ## ライセンス

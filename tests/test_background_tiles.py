@@ -68,9 +68,12 @@ class BackgroundTileTests(unittest.TestCase):
                 value = re.search(rf'\b{name}\b[^=]*= ({{.*}});', source).group(1)
                 return json.loads(value.replace('{', '[').replace('}', ']'))
 
-            self.assertEqual(array('back_tileoffset'), [0, 2])
+            self.assertEqual([r['tile_offset'] for r in result['resources']], [0, 2])
             self.assertEqual(array('back_numtiles'), [2, 2])
             self.assertEqual(array('back_nsil'), [0, 3])
             self.assertEqual(array('back_pal'), [palette, palette])
-            self.assertEqual(array('back_map'), [[cell_attributes[0] | 1, cell_attributes[1] | 1,
-                                                  cell_attributes[2]] + [0] * 893] * 2)
+            # Maps go to the mapper pages as big-endian words.
+            expected = [cell_attributes[0] | 1, cell_attributes[1] | 1, cell_attributes[2]] + [0] * 893
+            self.assertEqual((assets / 'back_maps.bin').read_bytes(),
+                             b''.join(v.to_bytes(2, 'big') for v in expected) * 2)
+            self.assertNotIn('back_map', source)

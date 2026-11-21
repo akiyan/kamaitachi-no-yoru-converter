@@ -6,6 +6,7 @@
 #include "novel.h"
 #include "script.h"
 #include "silhouette_img.h"
+#include "bank_img.h"
 #include "fade_lut.h"
 #include "profile.h"
 #include "credits.h"
@@ -518,6 +519,20 @@ static void loadYield(bool yield, u16 row)
     if (yield && (row % BG_ROWS_PER_FRAME) == BG_ROWS_PER_FRAME - 1) { snowTick(FALSE); doVBlankFrame(); }
 }
 
+// 背景のタイル・マップと、その背景に焼く人物のマスクは、セガのマッパーの切り替え窓
+// （$380000〜$3FFFFF、$A130FF）に背景ごとのページとして置く（scripts/rom_banks.py）。
+// 窓を読むのはこの後の背景の読み込みとシルエットの焼き込みだけで、どちらも CPU で読む
+// （窓からの DMA はない）。SRAM を開いている間は窓が隠れるが、セーブ処理は割り込みを止めて
+// 開き、閉じるとカートリッジがこのページを戻す。
+static u8 gBankPage = BANK_FIRST;
+volatile u16 port_bank_miss;          // 窓にないマスクを焼こうとした回数（検証用。0 のはず）
+static void bankSelect(u8 bank)
+{
+    if (bank == gBankPage) return;
+    *(vu8 *)BANK_REGISTER = bank;
+    gBankPage = bank;
+}
+
 // 背景タイル/マップを VRAM へ転送する。背景パレットを黒にしてから読み込むので、途中の状態は見えない。
 // 本文も雪も出ていなければ、転送のあいだ表示をオフにして VRAM の帯域を使い切る。
 // 本文や雪が出ているときは表示を保つ（オフにすると本文が一瞬消えてちらつく）。
@@ -532,7 +547,8 @@ static void loadBackgroundTilesHidden(u16 i)
     // 旧タイルマップを空タイル(0)へクリア（旧 PAL0 セルが新タイルの index15＝予約白を拾う一瞬を防ぐ）。
     // 32x32 plane 全体を戻す（Exodus の巻き戻り行対策）。
     VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);
-    const u32 *src = (const u32 *)(back_tiles + (u32)back_tileoffset[i] * 32);
+    bankSelect(back_bank[i]);
+    const u32 *src = (const u32 *)back_tile_data[i];
 #ifdef BACK_PACKED_TILES
 #if PORT_CURTAIN_BG != 0xFFFF
     curtainStop();
@@ -1372,7 +1388,10 @@ static void resetRuntimeState(void)
 //     元背景タイル + （want に含まれ、そのセルを持つ全シルエットのマスク）を合成。
 //   旧のみのセルは元背景へ戻り（クリア）、重なるセルは複数マスクを合成。途中で
 //   「シルエット無し」を出さないのでちらつかない。完了後 gActive=want に更新する。
-static void applySilSet(const u16 *want, u16 wantN)
+// 合成の本体。ページの確認は外側（applySilSet）で行い、本体のループは変えない。
+// 背景タイルは 4 byte 境界に置く（rom_banks.py）。境界がずれるとタイルの複写が
+// 1 byte ずつになり、1 セルが約 1 割遅くなって場面の時間がずれる。
+static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wantN)
 {
     u16 nsil = back_nsil[curBg];
     if (nsil == 0)
@@ -1424,7 +1443,7 @@ static void applySilSet(const u16 *want, u16 wantN)
         u16 word = back_map[curBg][cy * BACK_W + cx];
         u16 li = word & 0x07FF;
         u16 g = word >> 13;
-        const u8 *src = back_tiles + (u32)(back_tileoffset[curBg] + li) * 32;
+        const u8 *src = back_tile_data[curBg] + (u32)li * 32;
         u32 t32[8];
         u8 *t = (u8 *)t32;
         for (u16 i = 0; i < 32; i++)
@@ -1465,6 +1484,23 @@ static void applySilSet(const u16 *want, u16 wantN)
     }
     gActiveN = wantN;
     for (u16 i = 0; i < wantN; i++) gActiveSil[i] = want[i];
+}
+
+// 背景のページを窓へ出し、変換時の組にないマスク（この窓に無い）を除いてから焼く。
+// 除いたマスクは旧集合にも残さない。
+static void applySilSet(const u16 *want, u16 wantN)
+{
+    if (back_nsil[curBg] == 0)
+        return;
+    bankSelect(back_bank[curBg]);                 // 背景と、そこに焼くマスクは同じページ
+    if (wantN > SIL_MAX_ACTIVE) wantN = SIL_MAX_ACTIVE;
+    u16 kept[SIL_MAX_ACTIVE], keptN = 0;
+    for (u16 j = 0; j < wantN; j++)
+    {
+        if (sil_bank[want[j]] == back_bank[curBg]) kept[keptN++] = want[j];
+        else port_bank_miss++;
+    }
+    applySilSetInPage(kept, keptN);
 }
 #endif
 

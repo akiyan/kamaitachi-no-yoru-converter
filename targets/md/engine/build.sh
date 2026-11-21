@@ -19,7 +19,8 @@ if [ -z "${PORT_IR:-}" ] || [ -z "${PORT_ASSETS:-}" ]; then
   echo "error: PORT_IR and PORT_ASSETS are required; run convert.py instead." >&2
   exit 1
 fi
-for f in manifest.json back_tiles.bin back_img.c back_img.h effect_img.c effect_img.h silhouettes.json silhouette_img.c silhouette_img.h \
+for f in manifest.json back_tiles.bin back_maps.bin back_img.c back_img.h effect_img.c effect_img.h \
+         silhouettes.json silhouette_masks.bin silhouette_img.c silhouette_img.h \
          font/kamaitachi_rom_font.bdf font/kamaitachi_font_metadata.json font/ui-glyphs.json; do
   if [ ! -f "${PORT_ASSETS}/${f}" ]; then
     echo "error: converted asset is missing: ${PORT_ASSETS}/${f}" >&2
@@ -31,7 +32,8 @@ mkdir -p out assets/font/charmap
 cp "${PORT_ASSETS}/font/kamaitachi_rom_font.bdf" assets/font/
 cp "${PORT_ASSETS}/font/kamaitachi_font_metadata.json" assets/font/
 cp "${PORT_ASSETS}/font/ui-glyphs.json" assets/font/charmap/kamaitachi_charmap_full.json
-cp "${PORT_ASSETS}/back_tiles.bin" res/back_tiles.bin
+# Background tiles, maps and silhouette masks go to the mapper pages (scripts/rom_banks.py,
+# run by compile_port.py): out/banks.bin follows the linked image in converter/md/build_rom.py.
 cp "${PORT_ASSETS}/back_img.c" src/back_img.c
 cp "${PORT_ASSETS}/back_img.h" src/back_img.h
 cp "${PORT_ASSETS}/effect_img.c" src/effect_img.c

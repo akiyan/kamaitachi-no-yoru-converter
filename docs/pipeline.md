@@ -27,7 +27,7 @@ ROMは3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333` の版に対応�
 | 7. 人物 | OAMのシルエットをMDのマスクへ変換する | `converter/md/build_route_silhouettes.py` |
 | 8. 効果音 | ROMのサウンドドライバをPythonのSPC700/S-DSPで動かして合成し、MDのPCMへ変換する | `converter/common/render_route_sfx.py`、`converter/md/build_route_sfx.py` |
 | 9. フォント | 原典の字形をそのまま使い、UI用の字形を加える | `targets/md/engine/scripts/port_font.py` |
-| 10. ビルド | ルートIRをランタイムのデータへ変換し、SGDKでROMを作る | `converter/md/build_rom.py`、`targets/md/engine/build.sh` |
+| 10. ビルド | ルートIRをランタイムのデータへ変換し、背景と人物をマッパーのページに詰め、SGDKでROMを作る（[rom-layout.md](rom-layout.md)） | `converter/md/build_rom.py`、`targets/md/engine/build.sh`、`targets/md/engine/scripts/rom_banks.py` |
 
 段階1の後に音楽を準備するのは、ネットワークやmidi2vgmの問題を時間のかかる変換より先に
 見つけるためです。段階8の合成結果は `OUTPUT/source/out/audio/route-renders.json` に
@@ -53,7 +53,7 @@ ROMは3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333` の版に対応�
 | `source/` | ROMの複製、解析ツールの複製、抽出した中間データ、ルートIR |
 | `music/` | 取得したアーカイブ、MIDI、VGM、ドラム波形、`manifest.json` |
 | `assets/` | MD用の背景・人物・タイトル・効果音・フォント |
-| `build/` | 生成ROMとビルド記録（ROMのサイズ、使用したソースの状態） |
+| `build/` | 生成ROMとビルド記録（ROMのサイズ、固定の部分の残り、ページ数、使用したソースの状態） |
 | `conversion.json` | 段階の成否、対象機種、エラー |
 
 生成物はROMやMIDI由来の内容を含むため、公開物に含めないでください。

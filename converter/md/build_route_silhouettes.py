@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import struct
 import numpy as np
 from PIL import Image
 
@@ -72,20 +73,21 @@ def build(route_path, decode, output):
             steps=[dict(md_id=frames[s['frame_id']], duration=s['duration_frames']) for s in source['animation']]))
     output.mkdir(parents=True, exist_ok=True)
     count = len(masks)
+    # The masks go to the mapper pages with the background they are drawn on
+    # (targets/md/engine/scripts/rom_banks.py), so they are written as data here:
+    # one big-endian SilCell {u16 cell; u16 rows[8]} after another.
+    blob = b''.join(struct.pack('>9H', cell, *rows) for mask in masks for cell, rows in mask)
     header = '#ifndef _SILHOUETTE_IMG_H_\n#define _SILHOUETTE_IMG_H_\n#include <genesis.h>\n'
     header += f'typedef struct {{ u16 cell; u16 rows[8]; }} SilCell;\n#define SIL_COUNT {count}\n'
-    header += 'extern const u16 sil_ncells[SIL_COUNT];\nextern const SilCell* const sil_cells[SIL_COUNT];\nextern const char* const sil_name[SIL_COUNT];\n#endif\n'
-    lines = ['#include "silhouette_img.h"']
-    for i, mask in enumerate(masks):
-        values = ','.join('{'+str(cell)+',{'+','.join(map(str,rows))+'}}' for cell,rows in mask) or '{0,{0}}'
-        lines.append(f'static const SilCell mask_{i}[] = {{{values}}};')
-    lines += ['const u16 sil_ncells[SIL_COUNT] = {'+','.join(str(len(m)) for m in masks)+'};',
-              'const SilCell* const sil_cells[SIL_COUNT] = {'+','.join(f'mask_{i}' for i in range(count))+'};',
-              'const char* const sil_name[SIL_COUNT] = {'+','.join(f'"OAM_{i}"' for i in range(count))+'};']
+    header += 'extern const u16 sil_ncells[SIL_COUNT];\nextern const char* const sil_name[SIL_COUNT];\n#endif\n'
+    lines = ['#include "silhouette_img.h"',
+             'const u16 sil_ncells[SIL_COUNT] = {'+','.join(str(len(m)) for m in masks)+'};',
+             'const char* const sil_name[SIL_COUNT] = {'+','.join(f'"OAM_{i}"' for i in range(count))+'};']
     (output/'silhouette_img.h').write_text(header)
     (output/'silhouette_img.c').write_text('\n'.join(lines)+'\n')
-    result = dict(format='kamaitachi-md-silhouettes', version=2, resources=resources,
-                  masks=count, mask_bytes=sum(len(m)*18 for m in masks),
+    (output/'silhouette_masks.bin').write_bytes(blob)
+    result = dict(format='kamaitachi-md-silhouettes', version=3, resources=resources,
+                  masks=count, mask_bytes=len(blob), mask_cells=[len(m) for m in masks],
                   limitations=['224-line viewport clips lower 32 OAM lines', 'MD blue palette approximates SFC color subtraction'])
     (output/'silhouettes.json').write_text(json.dumps(result, indent=2)+'\n')
     print(f'{len(ids)} controls, {count} unique masks, {result["mask_bytes"]} bytes')
