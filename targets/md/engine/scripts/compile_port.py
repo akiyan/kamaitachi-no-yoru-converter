@@ -467,6 +467,12 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             resumes.append((page, len(program)))
             program += [OPS["TEXT"], i]
         program += [OPS["RESTART"], 0]
+    if backgrounds is None or silhouettes is None:
+        raise ValueError('Mapper pages need the background and silhouette assets')
+    from rom_banks import build as build_banks
+    build_banks(backgrounds, silhouettes, program, OPS,
+                [(page['scene']['bg'], page['scene']['silhouettes']) for page, _ in resumes],
+                header.parent, header.parent.parent / 'out')
     lines += ["static const unsigned short NVL_PROG[] = {" + ','.join(map(str, program)) + "};",
               "#define NVL_PROG_LEN (sizeof(NVL_PROG)/sizeof(NVL_PROG[0]))",
               f"#define NVL_PAGE_COUNT {len(pages)}", "#define NVL_LABEL_COUNT 1",

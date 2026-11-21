@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import struct
 import sys
 from PIL import Image
 
@@ -275,25 +276,28 @@ def build(route_path, decode, output, background_art=None, extra=()):
     if len(blob)//32 > 65535: raise ValueError('Tile offsets exceed u16; change resource ABI first')
     count = len(entries)
     max_vram_tiles = max(entry['vram_tiles'] for entry in entries)
+    if any(len(m) != BACKGROUND_CELLS for m in maps): raise ValueError('Unexpected background map size')
+    for entry, offset in zip(entries, offsets): entry['tile_offset'] = offset
+    # Tiles and maps go to the mapper pages (targets/md/engine/scripts/rom_banks.py),
+    # which also declares back_tile_data[] and back_map[]; the small tables stay here.
     (output / 'back_tiles.bin').write_bytes(blob)
+    (output / 'back_maps.bin').write_bytes(b''.join(struct.pack(f'>{len(m)}H', *m) for m in maps))
     (output / 'back_img.h').write_text('#ifndef _BACK_IMG_H_\n#define _BACK_IMG_H_\n#include <genesis.h>\n'
         f'#define BACK_W 32\n#define BACK_H 28\n#define BACK_IMAGES {count}\n#define BACK_MAXTILES {max_vram_tiles}\n'
         '#define BACK_PACKED_TILES 1\n'
-        'extern const u16 back_map[BACK_IMAGES][BACK_W * BACK_H];\nextern const u16 back_pal[BACK_IMAGES][4][16];\n'
-        'extern const u16 back_numtiles[BACK_IMAGES], back_tileoffset[BACK_IMAGES], back_nsil[BACK_IMAGES];\n'
+        'extern const u16 back_pal[BACK_IMAGES][4][16];\n'
+        'extern const u16 back_numtiles[BACK_IMAGES], back_nsil[BACK_IMAGES];\n'
         'extern const char *const back_name[BACK_IMAGES];\n#endif\n')
     def numbers(values): return '{'+','.join(str(v) for v in values)+'}'
     lines = ['#include "back_img.h"', f'const u16 back_numtiles[BACK_IMAGES] = {numbers(counts)};',
-             f'const u16 back_tileoffset[BACK_IMAGES] = {numbers(offsets)};',
              f'const u16 back_nsil[BACK_IMAGES] = {numbers(nsils)};',
              'const char *const back_name[BACK_IMAGES] = {'+','.join(f'"{n}"' for n in names)+'};',
-             'const u16 back_pal[BACK_IMAGES][4][16] = {'+','.join('{'+','.join(numbers(r) for r in p)+'}' for p in pals)+'};',
-             'const u16 back_map[BACK_IMAGES][BACK_W * BACK_H] = {'+','.join(numbers(m) for m in maps)+'};']
+             'const u16 back_pal[BACK_IMAGES][4][16] = {'+','.join('{'+','.join(numbers(r) for r in p)+'}' for p in pals)+'};']
     (output / 'back_img.c').write_text('\n'.join(lines)+'\n')
     effect_h, effect_c = curtain_files(curtain_md_id, *(curtain_data or ({}, None, None)))
     (output / 'effect_img.h').write_text(effect_h)
     (output / 'effect_img.c').write_text(effect_c)
-    (output / 'manifest.json').write_text(json.dumps(dict(format='kamaitachi-md-backgrounds', version=3,
+    (output / 'manifest.json').write_text(json.dumps(dict(format='kamaitachi-md-backgrounds', version=4,
         tuning=tuning, route=route['route'], tiles_bytes=len(blob), resources=entries,
         command_load_frames=transition_timing.get('commands', {})), indent=2)+'\n')
 
