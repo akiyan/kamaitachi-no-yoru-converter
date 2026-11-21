@@ -40,7 +40,8 @@
     "74": 13,
     "121": 13,
     "122": 13,
-    "123": 13
+    "123": 13,
+    "125": 12
   },
   "commands_method": "Command-to-first-palette-step latency of individual commands where the per-background minimum does not apply: the staff roll pictures, measured once from a savestate before the ending (MesenCE, $B0D9/$B133 to $01:D2EC).",
   "commands": {

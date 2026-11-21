@@ -50,6 +50,7 @@ if [ -f "${PORT_ASSETS}/title/title.json" ] && [ "${PORT_NO_TITLE:-0}" != "1" ];
 fi
 if [ -f "${PORT_ASSETS}/profile/profile.json" ]; then port_args+=(--profile "${PORT_ASSETS}/profile/profile.json"); fi
 if [ -f "${PORT_ASSETS}/credits/staff-roll.json" ]; then port_args+=(--credits "${PORT_ASSETS}/credits/staff-roll.json"); fi
+if [ -f "${PORT_ASSETS}/logo/logo_data.h" ] && [ "${PORT_NO_TITLE:-0}" != "1" ]; then port_args+=(--logo "${PORT_ASSETS}/logo"); fi
 if [ "${PORT_TEST_PREFIX:-0}" = "1" ]; then port_args+=(--prepend-test-page); fi
 python3 scripts/compile_port.py "${PORT_IR}" src/script.h "${USED_GLYPHS}" "${port_args[@]}"
 

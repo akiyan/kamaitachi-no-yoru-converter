@@ -10,6 +10,9 @@
 #include "fade_lut.h"
 #include "profile.h"
 #include "credits.h"
+#ifdef PORT_LOGO
+#include "logo_data.h"
+#endif
 #if !NVL_SKIP_TITLE && defined(PORT_TITLE)
 // Only the conversion pipeline's title is played; legacy story builds skip it.
 #define PORT_PLAY_TITLE 1
@@ -2129,6 +2132,18 @@ static u16 gTitlePrevJoy;
 static bool gTitleMusic;
 static bool gTitleStartsStory;
 
+#ifdef PORT_LOGO
+// Frames are counted from power-on like the source's. vtimer starts after the console
+// setup and stops while the sound driver loads with interrupts off:
+// power-on frame = vtimer + BOOT_POWER_ON_LAG, measured in BlastEM. A change to the
+// start-up code needs a new measurement (kamaitachi-ops scripts/verify_boot_sequence.py).
+enum { BOOT_POWER_ON_LAG = 35 };
+static u32 bootFrame(void)
+{
+    return vtimer + BOOT_POWER_ON_LAG;
+}
+#endif
+
 static u16 titleScaleChannel(u16 value, u16 step, u16 steps)
 {
     if (!value || !step) return 0;
@@ -2209,7 +2224,14 @@ static void titleSequence(void)
     XGM2_load(bgmTrackById(PORT_TITLE_BGM));
 #endif
     port_title_phase = TITLE_OPENING;
+#ifdef PORT_LOGO
+    // After the power-on logo and copyright, the first step shows on the source's frame
+    // (queued two frames ahead, as the logo frames).
+    while (bootFrame() + 2 < BOOT_TITLE_FRAME)
+        if (titleStep()) goto leave;
+#else
     if (titleWait(TITLE_LEAD_IN)) goto leave;
+#endif
 
     // Each change is queued before the frame on which it becomes visible.
     port_title_phase = TITLE_SNOW;
@@ -2291,6 +2313,237 @@ leave:
     VDP_setEnable(TRUE);
     port_title_phase = 0;
 }
+
+#ifdef PORT_LOGO
+// Power-on sequence before the title (docs/boot-sequence.md in the conversion project):
+// the Chunsoft logo from the ROM's own logo engine, the copyright picture of the
+// power-on launcher, then the title at the source's frame. A button in the logo's
+// last hold or during the copyright goes to the bookmark screen instead.
+volatile u16 port_boot_phase;          // 1 logo, 2 copyright
+volatile u16 port_logo_frame;          // logo frame queued last (verification)
+volatile u16 port_logo_dropped;        // frames skipped to stay on the source's clock
+enum { BOOT_PROFILE_SETUP = 8 };       // PRF_run shows the bookmark screen 8 frames after its call (BlastEM)
+
+static void bootWaitFrame(u32 frame)
+{
+    while (bootFrame() < frame) doVBlankFrame();
+}
+
+static bool bootPressed(u16 *previous)
+{
+    u16 joy = JOY_readJoypad(JOY_1);
+    bool pressed = ((joy & ~*previous) & (BUTTON_A | BUTTON_B | BUTTON_C | BUTTON_START)) != 0;
+    *previous = joy;
+    return pressed;
+}
+
+// Same brightness steps as the title, from a table: 64 colors with three divisions
+// each do not fit a frame next to the other per-frame work.
+static u8 logoScale[TITLE_BRIGHTNESS + 1][8];
+
+static void logoSetColors(u16 palette, u16 brightness)
+{
+    const u16 *source = logo_palettes[palette];
+    if (brightness >= TITLE_BRIGHTNESS)
+    {
+        PAL_setColors(0, source, 64, DMA_QUEUE);
+        return;
+    }
+    const u8 *scale = logoScale[brightness];
+    u16 colors[64];
+    for (u16 k = 0; k < 64; k++)
+    {
+        u16 c = source[k];
+        colors[k] = (scale[(c >> 1) & 7] << 1) | (scale[(c >> 5) & 7] << 5) | (scale[(c >> 9) & 7] << 9);
+    }
+    PAL_setColors(0, colors, 64, DMA_QUEUE_COPY);
+}
+
+// Returns TRUE when a button ended the last hold (the source then skips the copyright).
+static bool logoPlay(u32 *blackFrame)
+{
+    const u16 markBase = TILE_USER_INDEX;
+    const u16 spriteTile = markBase + LOGO_MARK_W * LOGO_MARK_H;
+    const u16 pictureBase = spriteTile + 1;
+    u16 shown[LOGO_MARK_W * LOGO_MARK_H];
+    u16 palette = 0xFFFF, brightness = 0xFFFF, scroll = 0xFFFF, sprites = 0xFFFF;
+    bool skipped = FALSE;
+
+    port_boot_phase = 1;
+    for (u16 b = 0; b <= TITLE_BRIGHTNESS; b++)
+        for (u16 v = 0; v < 8; v++) logoScale[b][v] = titleScaleChannel(v, b, TITLE_BRIGHTNESS);
+    VDP_setEnable(FALSE);
+    PAL_setColors(0, palette_black, 64, CPU);
+    VDP_setPlaneSize(LOGO_PICTURE_W, 32, TRUE);          // BG1 is 512 pixels wide
+    VDP_setScrollingMode(HSCROLL_LINE, VSCROLL_PLANE);
+    VDP_clearPlane(BG_A, TRUE);
+    VDP_clearPlane(BG_B, TRUE);
+    VDP_setHorizontalScrollLine(BG_A, 0, (s16 *)logo_scrolls[0], 224, CPU);
+    VDP_setHorizontalScrollLine(BG_B, 0, (s16 *)logo_scrolls[0], 224, CPU);
+    VDP_setVerticalScroll(BG_A, 0);
+    VDP_setVerticalScroll(BG_B, 0);
+    VDP_loadTileData((const u32 *)logo_picture_tiles, pictureBase, LOGO_PICTURE_TILES, DMA);
+#if LOGO_HAS_SPRITE
+    VDP_loadTileData(logo_sprite_tile, spriteTile, 1, DMA);
+#endif
+    // The fixed picture goes in now: its palettes stay black until the split.
+    VDP_setTileMapDataRectEx(BG_B, &logo_picture_map[0][0], pictureBase, 0, 0,
+                             LOGO_PICTURE_W, LOGO_PICTURE_H, LOGO_PICTURE_W, CPU);
+    for (u16 k = 0; k < LOGO_MARK_W * LOGO_MARK_H; k++)
+    {
+        shown[k] = 0xFFFF;
+        VDP_setTileMapXY(BG_B, TILE_ATTR_FULL(PAL1, 0, 0, 0, markBase + k),
+                         LOGO_MARK_X + k % LOGO_MARK_W, LOGO_MARK_Y + k / LOGO_MARK_W);
+    }
+    VDP_setEnable(TRUE);
+
+    u16 previous = JOY_readJoypad(JOY_1);
+    for (u16 i = 0; i < LOGO_FRAMES; i++)
+    {
+        // Queued two frames ahead of its source frame: with one frame the sliding letters
+        // showed one frame late in BlastEM screenshots compared with the source's.
+        bootWaitFrame(LOGO_FIRST_FRAME + i - 2);
+        // A frame that is already due is dropped; the next one carries its changes
+        // (mark tiles are compared with what is shown, the rest is set per frame).
+        if (i != LOGO_SPLIT && i + 1 < LOGO_FRAMES && bootFrame() >= (u32)LOGO_FIRST_FRAME + i - 1)
+        {
+            port_logo_dropped++;
+            continue;
+        }
+        port_logo_frame = i;
+        if (i < LOGO_SPLIT)
+        {
+            for (u16 k = 0; k < LOGO_MARK_W * LOGO_MARK_H; k++)
+            {
+                u16 tile = logo_mark_cells[i][k];
+                if (tile == shown[k]) continue;
+                shown[k] = tile;
+                VDP_loadTileData(logo_mark_tiles[tile], markBase + k, 1, DMA_QUEUE);
+            }
+        }
+        else if (i == LOGO_SPLIT)
+        {
+            // The source rewrites its tile map here; the fixed picture replaces the mark cells.
+            VDP_setTileMapDataRectEx(BG_B, &logo_picture_map[LOGO_MARK_Y][LOGO_MARK_X], pictureBase,
+                                     LOGO_MARK_X, LOGO_MARK_Y, LOGO_MARK_W, LOGO_MARK_H, LOGO_PICTURE_W, DMA_QUEUE);
+            VDP_setVerticalScrollVSync(BG_B, 1);         // screen row y shows BG1 row y + 1
+        }
+        if (logo_scroll_of[i] != scroll)
+        {
+            scroll = logo_scroll_of[i];
+            VDP_setHorizontalScrollLine(BG_B, 0, (s16 *)logo_scrolls[scroll], 224, DMA_QUEUE);
+        }
+        if (logo_sprite_of[i] != sprites)
+        {
+            sprites = logo_sprite_of[i];
+            for (u16 k = 0; k < LOGO_SPRITES_MAX; k++)
+            {
+                bool on = k < logo_sprite_count[sprites];
+                VDP_setSpriteFull(k, on ? logo_sprites[sprites][k][0] : 0, on ? logo_sprites[sprites][k][1] : 240,
+                                  SPRITE_SIZE(1, 1), TILE_ATTR_FULL(PAL1, 1, 0, 0, spriteTile),
+                                  k + 1 < LOGO_SPRITES_MAX ? k + 1 : 0);
+            }
+            VDP_updateSprites(LOGO_SPRITES_MAX, DMA_QUEUE_COPY);
+        }
+        if (logo_palette_of[i] != palette || logo_brightness[i] != brightness)
+        {
+            palette = logo_palette_of[i];
+            brightness = logo_brightness[i];
+            logoSetColors(palette, brightness);
+        }
+        doVBlankFrame();
+        // The source's last hold ($02:D890) ends early on a button; the closing fade follows.
+        if (bootPressed(&previous) && i + 1 >= LOGO_FADE_START - LOGO_HOLD_FRAMES && i + 1 < LOGO_FADE_START)
+        {
+            skipped = TRUE;
+            u32 fadeAt = bootFrame() + BOOT_LOGO_SKIP_FADE;
+            for (u16 f = LOGO_FADE_START; f < LOGO_FRAMES; f++)
+            {
+                bootWaitFrame(fadeAt + (f - LOGO_FADE_START) - 2);
+                if (logo_palette_of[f] != palette || logo_brightness[f] != brightness)
+                {
+                    palette = logo_palette_of[f];
+                    brightness = logo_brightness[f];
+                    logoSetColors(palette, brightness);
+                }
+                doVBlankFrame();
+            }
+            break;
+        }
+    }
+    *blackFrame = bootFrame();
+    PAL_setColors(0, palette_black, 64, DMA_QUEUE);
+    doVBlankFrame();
+    VDP_setEnable(FALSE);
+    hideSnowSprites();
+    VDP_setPlaneSize(32, 32, TRUE);
+    VDP_setWindowOff();
+    VDP_setScrollingMode(HSCROLL_PLANE, VSCROLL_PLANE);
+    VDP_setHorizontalScroll(BG_A, 0);
+    VDP_setHorizontalScroll(BG_B, 0);
+    VDP_setVerticalScroll(BG_A, 0);
+    VDP_setVerticalScroll(BG_B, 0);
+    VDP_clearPlane(BG_A, TRUE);
+    VDP_clearPlane(BG_B, TRUE);
+    // The logo cleared the text plane: set the text frame buffer up again, as the title's end does.
+    TFB_init(BG_A, PAL_TEXT, TILE_USER_INDEX + BACK_MAXTILES);
+    setTextReservedColors();
+    VDP_setEnable(TRUE);
+    return skipped;
+}
+
+#ifdef PORT_BOOT
+// The power-on launcher before the title: the copyright picture (PORT_BOOT_PROG).
+// Returns TRUE when a button during its hold went to the bookmark screen.
+static bool bootCopyright(void)
+{
+    port_boot_phase = 2;
+    bootWaitFrame(BOOT_LAUNCHER_FRAME);
+    u16 previous = JOY_readJoypad(JOY_1);
+    for (u16 pc = 0; pc < PORT_BOOT_PROG_LEN; pc += 2)
+    {
+        u16 op = PORT_BOOT_PROG[pc], arg = PORT_BOOT_PROG[pc + 1];
+        if (op != NVL_OP_WAIT) { execAsyncOp(op, arg); continue; }
+        for (u16 i = 0; i < arg; i++)
+        {
+            bgFadeTick();
+            doVBlankFrame();
+            if (!bootPressed(&previous)) continue;
+            // The source cuts to black a few frames later and loads the bookmark screen.
+            u32 pressedAt = bootFrame();
+            bootWaitFrame(pressedAt + BOOT_LAUNCHER_SKIP_CUT);
+            VDP_setEnable(FALSE);
+            bgLoaded = FALSE;
+            gActiveN = 0;
+            bootWaitFrame(pressedAt + BOOT_LAUNCHER_SKIP_SCREEN - BOOT_PROFILE_SETUP);
+            VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);
+            VDP_setEnable(TRUE);
+            return TRUE;
+        }
+    }
+    bgLoaded = FALSE;
+    gActiveN = 0;
+    return FALSE;
+}
+#endif
+
+// Returns TRUE when a button skipped the title and the bookmark screen comes next.
+static bool bootSequence(void)
+{
+    u32 black;
+    if (logoPlay(&black))
+    {
+        bootWaitFrame(black + BOOT_LOGO_SKIP_SCREEN - BOOT_PROFILE_SETUP);
+        port_boot_phase = 0;
+        return TRUE;
+    }
+#ifdef PORT_BOOT
+    if (bootCopyright()) { port_boot_phase = 0; return TRUE; }
+#endif
+    port_boot_phase = 0;
+    return FALSE;
+}
+#endif // PORT_LOGO
 
 #endif // PORT_PLAY_TITLE
 
@@ -2611,13 +2864,20 @@ int main(bool hardReset)
     VDP_setEnable(TRUE);
 
     // XGM2 ドライバを準備（無限ループ）。
-    XGM2_loadDriver(TRUE);
+    // Through Z80_loadDriver so SGDK records the driver; XGM2_setFMVolume() would otherwise
+    // load it again with interrupts off for about ten frames at the title.
+    Z80_loadDriver(Z80_DRIVER_XGM2, TRUE);
     XGM2_setLoopNumber(-1);
 #ifdef PORT_BGM_CASES
     SYS_setVIntCallback(portBgmFadeTick);
 #endif
 
 #ifdef PORT_PLAY_TITLE
+#ifdef PORT_LOGO
+    if (bootSequence())      // 起動ロゴと著作権表示。ボタンで飛ばすとタイトルを出さずにしおり選択へ
+        gTitleStartsStory = FALSE;
+    else
+#endif
     titleSequence();         // 原典タイトル（雪→血飛沫→文字のパレット演出とタイトル曲）
 #endif
 #if !NVL_SKIP_INTRO

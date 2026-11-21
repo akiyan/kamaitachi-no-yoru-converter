@@ -25,6 +25,36 @@ def background_fade_arg(token, selector, maximum):
     return 0x4000 | (0x8000 if token in (0x1029, 0x102A) else 0) | maximum << 7 | selector
 
 
+def boot_program(boot, backgrounds, ops):
+    """Ops for the power-on launcher (route['boot']) up to engine service $02, the title.
+
+    The source shows the copyright picture here: BGTRANS fades it in, the CPU
+    sound command $01 n holds it for n frames, BGTRANS_PARAM fades it out and
+    SYNCWAIT n waits n x 10 frames. Sound selections and the other engine
+    services change nothing on screen. See docs/boot-sequence.md.
+    """
+    mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
+    fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
+    program, picture = [], None
+    for event in boot['events']:
+        token = event.get('token')
+        args = [a['value'] for a in event.get('arguments', [])]
+        if token == 0x1027:
+            picture = mapping[args[1]]
+            program += [ops['BG'], picture, ops['FADEIN'], background_fade_arg(token, args[0], fade_max[picture])]
+        elif token == 0x1028:
+            if picture is None:
+                raise ValueError('Launcher fades out before a picture')
+            program += [ops['FADEOUT'], background_fade_arg(token, args[0], max(0, fade_max[picture] - 1))]
+        elif token == 0x104E:
+            program += [ops['WAIT'], args[0]]
+        elif token == 0x1000:
+            program += [ops['WAIT'], 10 * args[0]]
+        elif token == 0x103B and args and args[0] == 2:
+            return program
+    raise ValueError('The power-on launcher does not reach the title')
+
+
 def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=None):
     current_effects = {}
     mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}

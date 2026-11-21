@@ -299,7 +299,7 @@ def credits_header(roll):
 
 
 def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silhouettes=None, audio=None,
-               title_art=None, title_source=None, profile=None, credits=None):
+               title_art=None, title_source=None, profile=None, credits=None, logo=None):
     ir = json.loads(ir_path.read_text())
     audio_config = json.loads(audio.read_text()) if audio else None
     route_mode = ir.get("format") == "kamaitachi-resolved-route"
@@ -310,9 +310,12 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         if not backgrounds or prefix: raise ValueError("Resolved route needs backgrounds and no synthetic prefix")
         from port_route import extract as extract_route
         pages, deferred, route_program, route_pcs, chapters = extract_route(ir, json.loads(backgrounds.read_text()), OPS, PUNCT, key, json.loads(silhouettes.read_text()) if silhouettes else None, audio_config)
+        from port_route import boot_program
+        boot_ops = boot_program(ir['boot'], json.loads(backgrounds.read_text()), OPS) if 'boot' in ir else None
     else:
         pages, deferred = extract(ir)
         chapters = []
+        boot_ops = None
     if prefix:
         pages.insert(0, dict(key=[0xFFFFFFFF, 0, 0, 0], text="再開位置の検証", source=[],
                              runs=["再開位置の検証"], scene=dict(bg=0, bgm=3, snow=0, silhouettes=[])))
@@ -473,6 +476,15 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     build_banks(backgrounds, silhouettes, program, OPS,
                 [(page['scene']['bg'], page['scene']['silhouettes']) for page, _ in resumes],
                 header.parent, header.parent.parent / 'out')
+    if logo is not None and (title_art is not None or title_source is not None):
+        # Power-on logo before the title (converter/md/build_logo.py).
+        import shutil
+        shutil.copy2(logo / 'logo_data.h', header.parent / 'logo_data.h')
+        lines.append('#define PORT_LOGO 1')
+    if boot_ops is not None:
+        # Power-on launcher before the title: the copyright picture (port_route.boot_program).
+        lines += ['#define PORT_BOOT 1', f'#define PORT_BOOT_PROG_LEN {len(boot_ops)}',
+                  'static const unsigned short PORT_BOOT_PROG[] = {' + ','.join(map(str, boot_ops)) + '};']
     lines += ["static const unsigned short NVL_PROG[] = {" + ','.join(map(str, program)) + "};",
               "#define NVL_PROG_LEN (sizeof(NVL_PROG)/sizeof(NVL_PROG[0]))",
               f"#define NVL_PAGE_COUNT {len(pages)}", "#define NVL_LABEL_COUNT 1",
@@ -519,6 +531,7 @@ if __name__ == "__main__":
     p.add_argument("--title-source", type=Path, help="title.json directory from the conversion pipeline")
     p.add_argument("--profile", type=Path, help="profile.json with the source names and name-entry table")
     p.add_argument("--credits", type=Path, help="staff-roll.json from converter/common/staff_roll.py")
+    p.add_argument("--logo", type=Path, help="logo directory from converter/md/build_logo.py")
     args = p.parse_args()
     compile_ir(args.ir, args.header, args.used_glyphs, args.prepend_test_page, args.backgrounds,
-               args.silhouettes, args.audio, args.title_art, args.title_source, args.profile, args.credits)
+               args.silhouettes, args.audio, args.title_art, args.title_source, args.profile, args.credits, args.logo)
