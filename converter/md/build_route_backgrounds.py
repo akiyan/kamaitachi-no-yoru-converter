@@ -294,7 +294,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
     (output / 'effect_img.h').write_text(effect_h)
     (output / 'effect_img.c').write_text(effect_c)
     (output / 'manifest.json').write_text(json.dumps(dict(format='kamaitachi-md-backgrounds', version=3,
-        tuning=tuning, route=route['route'], tiles_bytes=len(blob), resources=entries), indent=2)+'\n')
+        tuning=tuning, route=route['route'], tiles_bytes=len(blob), resources=entries,
+        command_load_frames=transition_timing.get('commands', {})), indent=2)+'\n')
 
 
 if __name__ == '__main__':

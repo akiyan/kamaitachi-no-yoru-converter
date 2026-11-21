@@ -16,7 +16,7 @@ NODES = ("n_05_fe6c_0054", "n_05_ff2c_03f4")
 OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
            WAIT=7, TEXT=8, RESTART=9, SILHOUETTE=10, UNSILHOUETTE=11, LABEL=12,
            CLEAR=13, ONTYPED=14, SNOWSTART=15, SNOWSTOP=16, SFX=17, GOTO=18,
-           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, DEMOWAIT=22, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37)
+           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, DEMOWAIT=22, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40)
 PUNCT = dict(zip(range(0x1058, 0x1062), "。」』、！？！？「『"))
 NAME_MAX = 6  # source name entry box
 
@@ -263,8 +263,43 @@ def profile_header(font, profile, chapters):
     return '\n'.join(lines) + '\n'
 
 
+def credits_header(roll):
+    """Data for credits.c: the source staff roll as 1bpp tiles and per-row line numbers."""
+    lines = ['#ifndef _CREDITS_DATA_H_', '#define _CREDITS_DATA_H_']
+    if roll is None:
+        return '\n'.join(lines + ['#define CRD_LINES 0', '#endif']) + '\n'
+    data = json.loads(roll.read_text())
+    if data.get('format') != 'kamaitachi-staff-roll' or data.get('version') != 1:
+        raise ValueError('Unsupported staff roll data')
+    if (data['columns'], data['line_rows'], data['row_pixels'], data['slots']) != (32, 3, 32, 8):
+        raise ValueError('The MD staff roll expects 8 slots of 32x3 tiles in a 256-line plane')
+    if len(data['rows']) > 255 or len(data['lines']) > 254:
+        raise ValueError('Staff roll too long for byte indices')
+    slot_tiles = max(len(line['tiles']) for line in data['lines'])
+    first, tiles = [], []
+    for line in data['lines']:
+        first.append(len(tiles))
+        tiles += [bytes.fromhex(t) for t in line['tiles']]
+    lines += [f'#define CRD_LINES {len(data["lines"])}', f'#define CRD_ROWS {len(data["rows"])}',
+              f'#define CRD_SLOT_TILES {slot_tiles}',
+              f'#define CRD_FRAMES_PER_PIXEL {data["frames_per_pixel"]}',
+              f'#define CRD_START_DELAY {data["start_delay_frames"]}',
+              f'#define CRD_FIRST_ROW_PIXELS {data["first_row_pixels"]}',
+              f'#define CRD_STOP_PIXELS {data["stop_pixels"]}',
+              'static const unsigned char CRD_ROW_LINE[] = {' +
+              ','.join('255' if v is None else str(v) for v in data['rows']) + '};',
+              'static const unsigned short CRD_LINE_FIRST[] = {' + ','.join(map(str, first)) + '};',
+              'static const unsigned char CRD_LINE_TILES[] = {' +
+              ','.join(str(len(line['tiles'])) for line in data['lines']) + '};',
+              'static const unsigned char CRD_LINE_MAP[][96] = {' +
+              ','.join('{' + ','.join(str(v) for row in line['map'] for v in row) + '}' for line in data['lines']) + '};',
+              'static const unsigned char CRD_TILES[] = {' + ','.join(str(b) for t in tiles for b in t) + '};',
+              '#endif']
+    return '\n'.join(lines) + '\n'
+
+
 def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silhouettes=None, audio=None,
-               title_art=None, title_source=None, profile=None):
+               title_art=None, title_source=None, profile=None, credits=None):
     ir = json.loads(ir_path.read_text())
     audio_config = json.loads(audio.read_text()) if audio else None
     route_mode = ir.get("format") == "kamaitachi-resolved-route"
@@ -448,6 +483,9 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     lines += ["};", "#endif"]
     header.write_text('\n'.join(lines) + '\n')
     (header.parent / 'profile_data.h').write_text(profile_header(font, profile, chapters))
+    if OPS['PORT_CREDITS'] in program[::2] and credits is None:
+        raise ValueError('The route starts the staff roll; pass --credits')
+    (header.parent / 'credits_data.h').write_text(credits_header(credits))
     font_report = font.write(header.parent.parent / "res")
     used_path.write_text(''.join(f"{g}\n" for g in sorted(font.used)))
     (header.parent.parent / "out/port-source-map.json").write_text(json.dumps(
@@ -472,6 +510,7 @@ if __name__ == "__main__":
     p.add_argument("--title-art", type=Path)
     p.add_argument("--title-source", type=Path, help="title.json directory from the conversion pipeline")
     p.add_argument("--profile", type=Path, help="profile.json with the source names and name-entry table")
+    p.add_argument("--credits", type=Path, help="staff-roll.json from converter/common/staff_roll.py")
     args = p.parse_args()
     compile_ir(args.ir, args.header, args.used_glyphs, args.prepend_test_page, args.backgrounds,
-               args.silhouettes, args.audio, args.title_art, args.title_source, args.profile)
+               args.silhouettes, args.audio, args.title_art, args.title_source, args.profile, args.credits)

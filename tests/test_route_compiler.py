@@ -30,6 +30,42 @@ class RouteCompiler(unittest.TestCase):
                          [(start if mode else stop, mode) for mode in modes])
         self.assertEqual([e['token'] for e in deferred], [0x103A])
 
+    def test_engine_service_1_starts_the_staff_roll_beside_the_pictures(self):
+        events = []
+        def add(token, *values):
+            cursor = dict(bank=10, address=0xB600 + len(events), bit_buffer=1)
+            events.append(dict(node='fixture', event=dict(op='control', token=token, source_ready_cursor=cursor,
+                                                          arguments=[dict(value=v) for v in values])))
+        add(0x103B, 1)
+        add(0x1000, 10)
+        add(0x1027, 100, 2)
+        add(0x103B, 7)
+        pages, deferred, program, _, _ = extract(dict(names={}, events=events),
+            dict(resources=[dict(sfc_id=1, md_id=0), dict(sfc_id=2, md_id=1)]), compile_port.OPS,
+            compile_port.PUNCT, compile_port.key)
+        ops = {v: k for k, v in compile_port.OPS.items()}
+        # Without audio the program starts with the fixed placeholder music.
+        self.assertEqual([ops[op] for op in program[::2]],
+                         ['BG', 'CUT', 'BGM', 'PORT_CREDITS', 'WAIT', 'BG', 'FADEIN', 'END'])
+        self.assertEqual(program[9], 100)
+        self.assertEqual([(e['token'], e['arguments'][0]['value']) for e in deferred], [(0x103B, 7)])
+
+    def test_command_load_latency_precedes_the_background(self):
+        events = []
+        for address, bg in ((0xB62C, 2), (0xB634, 2)):
+            cursor = dict(bank=10, address=address, bit_buffer=1, lorom=f'$0A:{address:04X}')
+            events.append(dict(node='fixture', event=dict(op='control', token=0x1027, source_ready_cursor=cursor,
+                                                          arguments=[dict(value=100), dict(value=bg)])))
+        backgrounds = dict(resources=[dict(sfc_id=1, md_id=0), dict(sfc_id=2, md_id=1)],
+                           command_load_frames={'$0A:B62C': 13})
+        _, _, program, _, _ = extract(dict(names={}, events=events), backgrounds, compile_port.OPS,
+                                      compile_port.PUNCT, compile_port.key)
+        pairs = list(zip(program[::2], program[1::2]))
+        latency = compile_port.OPS['PORT_BG_LATENCY']
+        self.assertEqual([arg for op, arg in pairs if op == latency], [13])
+        index = pairs.index((latency, 13))
+        self.assertEqual(pairs[index + 1], (compile_port.OPS['BG'], 1))
+
     def test_background_fades_preserve_selector_and_async_mode(self):
         for token in (0x1027, 0x1028, 0x1029, 0x102A):
             arg = background_fade_arg(token, 90, 27)
@@ -105,7 +141,8 @@ class RouteCompiler(unittest.TestCase):
         pages,deferred,program,pcs,_chapters=result
         self.assertEqual([p['scene']['silhouettes'] for p in pages], [[5],[],[6],[]])
         pairs=list(zip(program[::2],program[1::2]))
-        self.assertEqual(pairs[4:11],[(0,0),(10,4),(1,background_fade_arg(0x1027,122,31)),(10,4),(7,2),(10,5),(7,3)])
+        sil_wait=compile_port.OPS['PORT_SIL_WAIT']
+        self.assertEqual(pairs[4:11],[(0,0),(10,4),(1,background_fade_arg(0x1027,122,31)),(10,4),(sil_wait,2),(10,5),(sil_wait,3)])
         self.assertIn((11,5),pairs)
         self.assertEqual(deferred,[])
 

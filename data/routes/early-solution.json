@@ -246,10 +246,10 @@
     "node": "n_0a_b19a_018e",
     "cursor": {
       "bank": 10,
-      "address": 46628,
-      "bit_buffer": 23
+      "address": 46814,
+      "bit_buffer": 1
     },
-    "token": 4133
+    "token": 4120
   },
   "expected_nodes": [
     "n_05_fe32_0096",

@@ -14,7 +14,7 @@ ENGINE = ROOT / 'targets/md/engine'
 # Generated or machine-local engine paths are never copied into a build workspace.
 EXCLUDES = ['.git', '/vendor', '/out/', '/build/', '/assets/', '/res/*.bin', '/res/port_bgm/',
             '/res/sfx.res', '/src/port_title/', '/src/back_img.*', '/src/effect_img.*', '/src/silhouette_img.*',
-            '/src/script.h', '/src/profile_data.h', '/src/title_img.*']
+            '/src/script.h', '/src/profile_data.h', '/src/credits_data.h', '/src/title_img.*']
 
 
 def source_state():
@@ -29,7 +29,8 @@ def build(run, route, assets, demo=False, jobs=2, title_art=None, title=True):
     sgdk = ENGINE / 'vendor/sgdk'
     if not (sgdk / 'makefile.gen').is_file():
         raise ValueError('SGDK is missing; run targets/md/engine/scripts/setup-sgdk-linux.sh first')
-    for name in ('font/ui-glyphs.json', 'audio.json', 'manifest.json', 'silhouettes.json', 'profile/profile.json'):
+    for name in ('font/ui-glyphs.json', 'audio.json', 'manifest.json', 'silhouettes.json', 'profile/profile.json',
+                 'credits/staff-roll.json'):
         if not (assets / name).is_file():
             raise ValueError(f'Converted assets are incomplete: {name}')
     if 'bgm_files' not in json.loads((assets / 'audio.json').read_text()):
