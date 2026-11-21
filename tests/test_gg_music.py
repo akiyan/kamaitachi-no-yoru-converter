@@ -1,0 +1,89 @@
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/gg')]
+import gg_music  # noqa: E402
+import gg_text  # noqa: E402
+
+
+def vgm(*commands):
+    """A synthetic VGM: header with the data at 0x40, then the commands."""
+    header = bytearray(0x40)
+    header[:4] = b'Vgm '
+    header[0x34:0x38] = (0x40 - 0x34).to_bytes(4, 'little')
+    return bytes(header) + bytes(commands) + b'\x66'
+
+
+def wait(samples):
+    return (0x61, samples & 0xFF, samples >> 8)
+
+
+FRAME = round(44100 / gg_music.FPS)     # VGM samples in a Game Gear frame
+
+
+class MusicTest(unittest.TestCase):
+    def test_registers(self):
+        # Tone 0 period 0x1A5 (latch + data), attenuation 3; noise control; a lone data byte keeps the latch.
+        self.assertEqual(gg_music.registers([0x85, 0x1A, 0x93, 0xE4]), {0: 0x1A5, 1: 3, 6: 4})
+        self.assertEqual(gg_music.registers([0xA1, 0x02, 0x03]), {2: 0x031})
+
+    def test_frames_keep_changes_and_noise(self):
+        song = vgm(0x50, 0x9F, 0x50, 0xE4,             # frame 0: tone 0 off, noise
+                   *wait(FRAME), 0x50, 0x9F, 0x50, 0xE4,  # frame 1: the same attenuation (dropped), noise again
+                   *wait(FRAME), 0x50, 0x80, 0x50, 0x10)  # frame 2: tone 0 period 0x100
+        frames = gg_music.frames(song)
+        self.assertEqual(frames, [{1: 15, 6: 4}, {6: 4}, {0: 0x100}])
+
+    def test_items_and_waits(self):
+        items = gg_music.items([{1: 15}, {}, {}, {0: 0x1A5}] + [{}] * 200 + [{7: 2}])
+        self.assertEqual(items, [b'\x9f', 3, b'\x85\x1a', 126, 75, b'\xf2', 1, gg_music.LOOP])
+
+    def test_pack_keeps_items_in_banks(self):
+        song = [b'\x85\x1a', 1] * 6000
+        data, starts = gg_music.pack([[b'\x9f', 1, gg_music.LOOP], song])
+        self.assertEqual(starts, [(0, 0), (0, 3)])
+        # The item that would cross $4000 moves to the next bank after the bank code.
+        end = gg_music.BANK - 1
+        self.assertEqual(data[end], gg_music.NEXT_BANK)
+        self.assertEqual(data[gg_music.BANK:gg_music.BANK + 2], b'\x85\x1a')
+        self.assertEqual(data.count(gg_music.NEXT_BANK), 1)
+
+    def test_fade_table(self):
+        table = gg_music.fade_table()
+        self.assertEqual(len(table), 129)
+        self.assertEqual((table[0], table[128], table[64], table[32]), (15, 0, 3, 6))
+        self.assertTrue(all(a >= b for a, b in zip(table[1:], table[2:])))
+
+    def test_fade_frames(self):
+        # docs/music.md: rate 10 at tempo 128 is 240 frames.
+        self.assertEqual(gg_music.fade_frames(10, 128), 240)
+        self.assertEqual(gg_music.fade_frames(127, 128), 5)
+
+    def test_commands(self):
+        report = dict(bgm={'3': 4, '45': 14}, tempo={'3': 80, '45': 108},
+                      controls={'33': dict(kind='ramp', rate=-20, target=56), '28': dict(kind='level', target=36)})
+        tokens = [('audio', 0x1041, [3]), ('glyph', 1), ('audio', 0x1041, [3]),      # again: no restart
+                  ('audio', 0x1047, [33, 3]), ('audio', 0x1047, [28, 3]),
+                  ('audio', 0x1041, [90]),                                           # a sound effect
+                  ('audio', 0x1042, [45]),                                           # not playing
+                  ('audio', 0x1042, [3]), ('audio', 0x1043, [15, 45]), ('audio', 0x1044, [20, 45])]
+        self.assertEqual(gg_music.commands(tokens, report), [
+            ('play', 4, 0), None, ('fade', 56, gg_music.fade_frames(20, 80), 0), ('fade', 36, 0, 0), None, None,
+            ('fade', 0, 0, 1), ('play', 14, gg_music.fade_frames(15, 108)), ('fade', 0, gg_music.fade_frames(20, 108), 1)])
+
+    def test_program_music_ops(self):
+        font = gg_text.Font({1: (8, [0] * 16), gg_text.CURSOR_ARROW: (6, [0] * 16), gg_text.CURSOR_PAGE: (9, [0] * 16)},
+                            {1, gg_text.CURSOR_ARROW, gg_text.CURSOR_PAGE})
+        tokens = [('audio', 0x1041, [3]), ('glyph', 1), ('audio', 0x1044, [20, 3])]
+        data = gg_text.program(tokens, font, music=[('play', 4, 300), ('fade', 0, 192, 1)])
+        index = font.index[1]
+        self.assertEqual(data, bytes([gg_text.MUSIC, 4, 1, 44, gg_text.GLYPH | index >> 8, index & 0xFF,
+                                      gg_text.MUSIC_FADE, 0, 0, 192, 1, gg_text.END]))
+        # Without the songs the audio tokens leave nothing.
+        self.assertEqual(gg_text.program(tokens, font), bytes([gg_text.GLYPH | index >> 8, index & 0xFF, gg_text.END]))
+
+
+if __name__ == '__main__':
+    unittest.main()

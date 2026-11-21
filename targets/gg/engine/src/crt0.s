@@ -4,7 +4,8 @@
 ; - line interrupts (enabled while a frame uses per-line scroll): write the next
 ;   line's horizontal scroll from (HL') and advance HL'.
 ; - the frame interrupt at the start of VBlank: write line 0's scroll, point HL'
-;   at line 1, count the frame and set vblank_flag.
+;   at line 1, count the frame, set vblank_flag and play a frame of the music
+;   (music.s).
 ; The main program does not use the alternate registers.
 
 	.module crt0
@@ -12,6 +13,7 @@
 	.globl	_vblank_count
 	.globl	_vblank_flag
 	.globl	_line_scroll
+	.globl	_music_frame
 
 	.area	_HEADER (ABS)
 	.org	0x0000
@@ -86,6 +88,13 @@ vblank:
 	pop	hl
 	ld	a, #1
 	ld	(_vblank_flag), a
+	push	bc
+	push	de
+	push	hl
+	call	_music_frame
+	pop	hl
+	pop	de
+	pop	bc
 	ex	af, af'
 	ei
 	reti

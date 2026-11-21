@@ -2,9 +2,11 @@
 """Convert a user-supplied SFC ROM into a fixed-route ROM for a target console.
 
 Targets: the Mega Drive (md) and, in progress, the Game Gear (gg, the power-on
-logo, copyright, title, bookmarks and name check, the route's text, backgrounds, figures and effects so far; docs/gg.md). Every asset except music is decoded from the SFC ROM.
+logo, copyright, title, bookmarks and name check, the route's text, backgrounds, figures and effects, and
+the music on the PSG so far; docs/gg.md). Every asset except music is decoded from the SFC ROM.
 Music is arranged from the fan-made MIDI files named in
-data/audio/early-solution-music.json, with PCM drums taken from the SFC ROM.
+data/audio/early-solution-music.json, with PCM drums taken from the SFC ROM
+(on the Game Gear, PSG only with the drums on the noise channel).
 """
 import argparse
 import json
@@ -28,6 +30,7 @@ from link_route_music import link  # noqa: E402
 from prepare_music import DEFAULT_CONVERTER, prepare as prepare_music  # noqa: E402
 from build_rom import build as build_md, source_state  # noqa: E402
 import gg_boot  # noqa: E402
+import gg_music  # noqa: E402
 import gg_profile  # noqa: E402
 import gg_scene  # noqa: E402
 import gg_text  # noqa: E402
@@ -49,7 +52,7 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
     prepare(rom, source, ROOT / 'decoder')
     report = dict(status='running', target=target, source=source_state())
     if target == 'gg':
-        return convert_gg(source, output, report, demo)
+        return convert_gg(source, output, report, demo, download_cache)
     try:
         if music is None:
             # Fetch the mapped fan-made MIDI files and convert them with ROM drums.
@@ -84,11 +87,13 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
     return report
 
 
-def convert_gg(source, output, report, demo=False):
-    """The Game Gear ROM: the power-on logo, copyright and title, then the route's text (docs/gg.md)."""
+def convert_gg(source, output, report, demo=False, download_cache=None):
+    """The Game Gear ROM: the power-on logo, copyright and title, then the route's text, with
+    the mapped MIDI songs on the PSG (docs/gg.md)."""
     try:
+        music = gg_music.build(output / 'assets/music', (source / 'original.smc').read_bytes(), cache=download_cache)
         boot = gg_boot.build(source, output / 'assets/boot')
-        text = gg_text.build(source, output / 'assets/text', (source / 'original.smc').read_bytes())
+        text = gg_text.build(source, output / 'assets/text', (source / 'original.smc').read_bytes(), music)
         profile = gg_profile.build(source, output / 'assets/profile', (source / 'original.smc').read_bytes())
         scene = gg_scene.build(source, output / 'assets/scene', (source / 'original.smc').read_bytes())
         streams = {'boot': ((output / 'assets/boot/boot.stream').read_bytes(),
@@ -97,9 +102,10 @@ def convert_gg(source, output, report, demo=False):
                    'text': ((output / 'assets/text/text.bin').read_bytes(), {}),
                    'profile': ((output / 'assets/profile/profile.bin').read_bytes(), {}),
                    'scene': ((output / 'assets/scene/scene.bin').read_bytes(), {}),
-                   'tiles': ((output / 'assets/scene/tiles.bin').read_bytes(), {})}
+                   'tiles': ((output / 'assets/scene/tiles.bin').read_bytes(), {}),
+                   'music': ((output / 'assets/music/music.bin').read_bytes(), {})}
         defines = {**gg_rom.text_defines(text, demo), **gg_profile.defines(profile, boot['last_frame']),
-                   **gg_scene.defines(scene)}
+                   **gg_scene.defines(scene), **gg_music.defines(music, boot['title']['first'], boot['title']['black'])}
         report['result'] = gg_rom.build(output / 'build', streams, defines=defines)
         report['status'] = 'passed'
     except BaseException as exc:

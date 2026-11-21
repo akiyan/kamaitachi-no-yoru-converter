@@ -1,0 +1,24 @@
+{
+  "format": "kamaitachi-gg-psg",
+  "version": 1,
+  "method": "Game Gear BGM: every song of early-solution-music.json is converted by midi2vgm scripts/genpsg.py with these options. toneN puts MIDI channels (1-based, '+' merges parts, the highest note sounding) on PSG square N; decay shapes the volume (pluck fast, soft slow, sustain none), oct moves octaves, vib adds a light vibrato, atten lowers the volume. noise=drums plays the drum channel on the noise channel.",
+  "notes": "Songs 1, 2, 3, 4, 5, 7 and 29 start from the examples in midi2vgm assets/vgm/psg.txt. The others were chosen from the parts' ranges and note counts (2026-11-22) and are to be tuned by ear.",
+  "songs": {
+    "1": {"tone0": "1:decay=soft:vib", "tone1": "4:decay=soft", "tone2": "7:decay=pluck", "noise": "drums"},
+    "2": {"tone0": "1:decay=pluck", "tone1": "3:decay=soft", "tone2": "6:decay=sustain:oct=+1", "noise": "drums"},
+    "3": {"tone0": "1+4+5:decay=soft:vib", "tone1": "7:decay=soft", "tone2": "8:decay=sustain"},
+    "4": {"tone0": "1:decay=soft:vib", "tone1": "2:decay=pluck", "tone2": "3:decay=pluck:oct=+1", "noise": "drums"},
+    "5": {"tone0": "1+3+4+6:decay=soft", "tone1": "5+6:decay=soft", "tone2": "8:decay=pluck:oct=+1", "noise": "drums"},
+    "7": {"tone0": "1:decay=soft", "tone1": "4:decay=pluck", "tone2": "5:decay=pluck:oct=+1", "noise": "drums"},
+    "9": {"tone0": "2+1:decay=soft:vib", "tone1": "4:decay=pluck", "tone2": "5:decay=pluck", "noise": "drums"},
+    "10": {"tone0": "1:decay=pluck", "tone1": "2:decay=pluck", "tone2": "6:decay=pluck", "noise": "drums"},
+    "11": {"tone0": "1:decay=pluck", "tone1": "2+4:decay=soft", "tone2": "9:decay=soft", "noise": "drums"},
+    "12": {"tone0": "3:decay=pluck", "tone1": "1:decay=pluck", "tone2": "2:decay=pluck", "noise": "drums"},
+    "14": {"tone0": "1:decay=pluck", "tone1": "3:decay=sustain"},
+    "17": {"tone0": "1:decay=pluck", "tone1": "2:decay=pluck", "tone2": "5:decay=pluck", "noise": "drums"},
+    "20": {"tone0": "1:decay=soft", "tone1": "2:decay=soft", "tone2": "5:decay=sustain"},
+    "23": {"tone0": "1:decay=soft:vib", "tone1": "2:decay=soft", "tone2": "4:decay=sustain"},
+    "29": {"tone0": "1+2:decay=soft:vib", "tone1": "4:decay=pluck", "tone2": "6:decay=sustain:oct=+1"},
+    "42": {"tone0": "1+4+7:decay=soft", "tone1": "2+5+8:decay=soft", "tone2": "3+6+9:decay=soft", "noise": "drums"}
+  }
+}

@@ -42,7 +42,7 @@ FRAMES = dict(bookmarks_after_black=51, cut=4, fade_in=44, text=74, clear=2, fad
 FADE_IN_ACC, FADE_IN_SELECTOR = 19120, 122
 FADE_OUT_ZERO, FADE_OUT_SELECTOR = 21, 100
 AUTO_FRAMES = 120               # AUTO (--demo): each screen answers after this many frames, like the MD build
-CELLS_PER_FRAME = 24            # screen cells the runtime uploads per frame (about 1,500 cycles each)
+CELLS_PER_FRAME = 20            # screen cells the runtime uploads per frame (about 1,500 cycles each)
 BLINK_FRAMES = 16               # the cursor blinks every 16 frames
 SLOT_NAME, SLOT_SELECTED, SLOT_SHADOW, SLOT_TEXT = 12, 13, 14, 15
 TEXT_COLORS = {SLOT_NAME: (16, 29, 28), SLOT_SELECTED: (27, 15, 19), SLOT_SHADOW: (0, 0, 0), SLOT_TEXT: (31, 31, 31)}

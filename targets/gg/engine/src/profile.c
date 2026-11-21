@@ -17,6 +17,7 @@
 #include "layout.h"
 #include "text.h"
 #include "profile.h"
+#include "sound.h"
 #include <string.h>
 
 __sfr __at 0xBF vdp_control;
@@ -178,7 +179,9 @@ void profile_run(void)
         tick();
     }
 
-    /* The choice cuts the screen; the pension fades in, then the text appears. */
+    /* The choice starts the name screens' song, cuts the screen; the pension fades in,
+     * then the text appears. */
+    music_play(MUSIC_PROFILE, 0);
     until(chosen + PROFILE_CUT);
     cram(PROFILE_CRAM_BLACK);
     display(0);
@@ -234,6 +237,7 @@ void profile_run(void)
     for (k = 0; k < PROFILE_FADE_OUT_STEPS; k++) {
         until(start + PROFILE_FADE_OUT + k);
         cram(PROFILE_CRAM_FADE_OUT + k);
+        if (!k) music_fade(0, PROFILE_FADE_OUT_STEPS, 1);   /* the song fades with the pension */
     }
     until(start + PROFILE_STORY);
     profile_screen = 0xFF;

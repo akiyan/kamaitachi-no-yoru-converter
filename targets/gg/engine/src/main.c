@@ -1,4 +1,4 @@
-/* Game Gear runtime: power-on sequence (logo, copyright, title), bookmarks and name check, then the text.
+/* Game Gear runtime: power-on sequence (logo, copyright, title and its song), bookmarks and name check, then the text.
  *
  * The converter writes every VDP change as a command stream (player.s); this
  * file sets up the VDP and plays the stream's frames on the source's schedule.
@@ -8,6 +8,7 @@
 #include "layout.h"
 #include "text.h"
 #include "profile.h"
+#include "sound.h"
 
 __sfr __at 0xBF vdp_control;
 __sfr __at 0xBE vdp_data;
@@ -49,7 +50,7 @@ void wait_vblank(void)
 
 void main(void)
 {
-    unsigned char i;
+    unsigned char i, title_music = 0;
     for (i = 0; i < sizeof(registers); i++) vdp_register(i, registers[i]);
     vdp_fill(0x4000, 0x4000);           /* VRAM */
     vdp_fill(0xC000, 64);               /* CRAM: black */
@@ -60,9 +61,15 @@ void main(void)
     player_ptr = (unsigned char *)0x8000;
     vdp_register(1, 0xE0);              /* display on */
     __asm__("ei");
+    music_stop();                       /* the PSG's channels may start loud */
     while (boot_played < BOOT_FRAMES) {
         wait_vblank();
         boot_frame = vblank_count + BOOT_FRAME_OFFSET;
+        /* Music started now plays its first frame in the next VBlank. */
+        if (!title_music && boot_frame + 1 >= MUSIC_TITLE_START) {
+            music_play(MUSIC_TITLE, 0);
+            title_music = 1;
+        }
         /* The frame played now is shown next: stream frame n at BOOT_FIRST_FRAME + n. */
         if (boot_frame + 1 >= BOOT_FIRST_FRAME + boot_played) {
             __asm__("di");
@@ -71,6 +78,9 @@ void main(void)
             boot_played++;
         }
     }
+    /* The title's song fades out from the frame after its black. */
+    while (vblank_count + BOOT_FRAME_OFFSET + 1 < MUSIC_TITLE_FADE) wait_vblank();
+    music_fade(0, MUSIC_TITLE_FADE_FRAMES, 1);
     profile_run();
     text_run();
 }
