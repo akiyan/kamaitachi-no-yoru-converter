@@ -2130,7 +2130,6 @@ enum { TITLE_OPENING = 1, TITLE_SNOW, TITLE_SPLASH_1, TITLE_SPLASH_2,
 volatile u16 port_title_phase;
 static u16 gTitlePrevJoy;
 static bool gTitleMusic;
-static bool gTitleStartsStory;
 
 #ifdef PORT_LOGO
 // Frames are counted from power-on like the source's. vtimer starts after the console
@@ -2273,12 +2272,11 @@ static void titleSequence(void)
 
     port_title_phase = TITLE_HOLD_PHASE;
     // The source title leaves by itself after this hold; without a demo, the
-    // next screen is the start menu, or the story in AUTO mode.
+    // next screen is the start menu (in AUTO too, where it answers itself).
     pressed = titleWait(TITLE_HOLD - 1);
 
 leave:
     port_title_phase = TITLE_LEAVING;
-    gTitleStartsStory = NVL_isAuto();
     while (brightness)
     {
         titleSetColors(snow, logo, --brightness);
@@ -2300,12 +2298,6 @@ leave:
         }
         doVBlankFrame();
     }
-    // The story's first song must not interrupt the title fade.
-#ifdef PORT_BGM_CASES
-    while (gTitleStartsStory && port_bgm_fade_active) doVBlankFrame();
-#else
-    while (gTitleStartsStory && XGM2_isProcessingFade()) doVBlankFrame();
-#endif
     VDP_setEnable(FALSE);
     VDP_setBGAAddress(textMap);
     VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);
@@ -2734,20 +2726,15 @@ static u16 portBoot(void)
                                  portProfileMusic};
     PrfResult chosen;
 #ifdef PORT_PLAY_TITLE
-    // AUTO continues from the title into the story with the first bookmark.
-    // A damaged or incompatible save still needs an explicit choice.
-    chosen.book = 0;
-    chosen.status = savegame_load(0, &chosen.record);
-    if (chosen.status == SAVE_VALID && !portResumable(&chosen.record)) chosen.status = SAVE_INCOMPATIBLE;
-    if (gTitleStartsStory && (chosen.status == SAVE_VALID || chosen.status == SAVE_EMPTY)) {
-        chosen.resume = chosen.status == SAVE_VALID;
-        PRF_setNames(chosen.resume ? (const u16 (*)[SAVE_NAME_MAX])chosen.record.names : NULL);
-    } else
-#endif
+    // The bookmark and name screens come after the title, also in AUTO (they answer themselves).
+    port_boot_state = 1;
+    PRF_run(&host, &chosen);
+#else
     {
         port_boot_state = 1;
         PRF_run(&host, &chosen);
     }
+#endif
     bool resume = chosen.resume && chosen.status == SAVE_VALID;
     s16 page = resume ? portFindResume(&chosen.record.key) : -1;
     if (page < 0) resume = FALSE;
@@ -2856,6 +2843,13 @@ int main(bool hardReset)
 #ifdef DEMO
     NVL_setAuto(TRUE);       // 録画用 DEMO ビルドは起動時から AUTO 送り ON
 #endif
+    // AUTO from power-on is a demo: the bookmark and name screens answer themselves
+    // with empty bookmarks, and SRAM is neither read nor written.
+    if (NVL_isAuto())
+    {
+        savegame_disable();
+        PRF_setAuto(TRUE);
+    }
 
 #ifndef TFB_SPRITE
     hideSnowSprites();       // TFB_SPRITE 時は text がスプライト 0..47 を使うので潰さない（雪未併用）
@@ -2874,9 +2868,7 @@ int main(bool hardReset)
 
 #ifdef PORT_PLAY_TITLE
 #ifdef PORT_LOGO
-    if (bootSequence())      // 起動ロゴと著作権表示。ボタンで飛ばすとタイトルを出さずにしおり選択へ
-        gTitleStartsStory = FALSE;
-    else
+    if (!bootSequence())     // 起動ロゴと著作権表示。ボタンで飛ばすとタイトルを出さずにしおり選択へ
 #endif
     titleSequence();         // 原典タイトル（雪→血飛沫→文字のパレット演出とタイトル曲）
 #endif

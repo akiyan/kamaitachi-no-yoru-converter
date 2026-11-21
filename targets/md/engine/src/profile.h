@@ -29,6 +29,10 @@ void PRF_setNames(const u16 names[2][SAVE_NAME_MAX]);
 /* The names in effect, as source glyph codes. */
 void PRF_names(u16 names[2][SAVE_NAME_MAX]);
 
+/* AUTO from power-on: each screen answers itself with A after a while
+ * (the first bookmark, then "start as is"). */
+void PRF_setAuto(bool on);
+
 /* Bookmark selection through the start of the story. */
 void PRF_run(const PrfHost *host, PrfResult *result);
 

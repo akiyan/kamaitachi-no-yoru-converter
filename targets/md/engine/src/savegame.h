@@ -6,4 +6,6 @@
 enum SaveStatus savegame_load(uint16_t book, SaveRecord *record);
 enum SaveStatus savegame_write(uint16_t book, const SaveRecord *record, int new_game);
 void savegame_erase(uint16_t book);
+/* Leave SRAM alone from now on: loads report empty bookmarks, writes SAVE_DISABLED. */
+void savegame_disable(void);
 #endif

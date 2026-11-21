@@ -37,18 +37,27 @@ static void write_block(uint16_t offset, const uint8_t *bytes, uint16_t length)
 }
 
 static const SaveIO io = {read_block, write_block};
+static bool disabled;
+
+void savegame_disable(void)
+{
+    disabled = TRUE;
+}
 
 enum SaveStatus savegame_load(uint16_t book, SaveRecord *record)
 {
+    if (disabled) return SAVE_EMPTY;
     return save_store_load(&io, book, SAVE_TITLE_ID, SAVE_ROUTE_ID, record);
 }
 
 enum SaveStatus savegame_write(uint16_t book, const SaveRecord *record, int new_game)
 {
+    if (disabled) return SAVE_DISABLED;
     return save_store_write(&io, book, SAVE_TITLE_ID, SAVE_ROUTE_ID, record, new_game);
 }
 
 void savegame_erase(uint16_t book)
 {
+    if (disabled) return;
     save_store_erase(&io, book);
 }

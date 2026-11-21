@@ -53,7 +53,7 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 - `--download-cache DIR`: MIDIアーカイブの取得結果を別ディレクトリに置き、次回の変換で再利用する
 - `--music DIR`: 準備済みの音楽ディレクトリ（`converter/md/prepare_music.py` の出力）を使う
 - `--midi2vgm PATH`: `scripts/genvgm.py` の場所を指定する
-- `--demo`: タイトル後に自動で本編を進めるAUTO版を作る
+- `--demo`: 起動から自動で進めるAUTO版（デモ）を作る。ロゴ、タイトル、しおりと名前の画面を自動で進めて本編をスタッフロールまで流し、SRAMは読み書きしない
 - `--no-title` / `--title-art DIR`: タイトル演出を省く、または自作画像に差し替える
 
 生成物はROM由来の内容を含むため、`out/` など管理外の場所に置き、公開しないでください。
