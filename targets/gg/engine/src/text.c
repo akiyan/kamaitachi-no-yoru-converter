@@ -331,9 +331,11 @@ void text_run(void)
     /* Blank the window first (from the next VBlank): the last power-on frame is still on screen. */
     clear_screen();
     /* Palette 0: black background, black shadow (14), white text (15). */
+    __asm__("di");
     vdp_control = 0x00;
     vdp_control = 0xC0;
     for (k = 0; k < 64; k++) vdp_data = k == 30 ? 0xFF : k == 31 ? 0x0F : 0x00;
+    __asm__("ei");
     text_bank = TEXT_BANK;
     map_text();
     text_ptr = (const unsigned char *)0x8000;

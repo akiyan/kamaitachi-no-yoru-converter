@@ -1,4 +1,4 @@
-/* Game Gear runtime: power-on sequence (logo, copyright, title), then the text.
+/* Game Gear runtime: power-on sequence (logo, copyright, title), bookmarks and name check, then the text.
  *
  * The converter writes every VDP change as a command stream (player.s); this
  * file sets up the VDP and plays the stream's frames on the source's schedule.
@@ -7,6 +7,7 @@
  */
 #include "layout.h"
 #include "text.h"
+#include "profile.h"
 
 __sfr __at 0xBF vdp_control;
 __sfr __at 0xBE vdp_data;
@@ -70,5 +71,6 @@ void main(void)
             boot_played++;
         }
     }
+    profile_run();
     text_run();
 }
