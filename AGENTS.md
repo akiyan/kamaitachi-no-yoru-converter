@@ -29,7 +29,8 @@ SFC版『かまいたちの夜』のROMから他機種向けROMを作る変換�
 
 ## 実行確認
 
-- 生成ROMの実行確認は [BlastEMのフォーク](https://github.com/akiyan/blastem)（`akiyan` ブランチ）を前提にする。
+- MD版の生成ROMの実行確認は [BlastEMのフォーク](https://github.com/akiyan/blastem)（`akiyan` ブランチ）、
+  GG版は [MesenCEのフォーク](https://github.com/akiyan/MesenCE)（`akiyan` ブランチ）のヘッドレス実行を前提にする。
   エミュレーター本体にタイトル固有の知識を入れない。
 - 変更後は `python3 -m unittest discover -s tests` を実行する。変換やランタイムに触れた場合は
   ROMから一括変換して、ビルドが通ることと実行結果を確認する。
