@@ -56,10 +56,19 @@ def gg_8bit(v4):
 GG_LEVELS = gg_8bit(np.arange(16))
 
 
-def quantize(rgb5, brightness=15):
-    """SFC 5-bit RGB (..., 3) at a screen brightness (0-15) as the nearest 4-bit Game Gear RGB."""
-    shown = sfc_8bit(np.asarray(rgb5, dtype=np.int64) * brightness // 15)
-    return np.abs(shown[..., None] - GG_LEVELS).argmin(-1)
+def levels():
+    """The nearest 4-bit level of every 5-bit SFC value as Mesen shows them, as a list to adjust."""
+    return [int(np.abs(v - GG_LEVELS).argmin()) for v in sfc_8bit(np.arange(32))]
+
+
+NEAREST = np.array(levels())
+
+
+def quantize(rgb5, brightness=15, table=None):
+    """SFC 5-bit RGB (..., 3) at a screen brightness (0-15, Mesen's c * b / 15) as 4-bit Game Gear RGB,
+    by default the nearest level."""
+    scaled = np.asarray(rgb5, dtype=np.int64) * brightness // 15
+    return (NEAREST if table is None else np.asarray(table))[scaled]
 
 
 def color_word(rgb4):
@@ -100,6 +109,9 @@ def tile_pixels(data):
     return (bits * (1 << np.arange(4))[None, :, None]).sum(axis=1)
 
 
+_CELLS = {}     # normalized cell maps by the caller's map, so frames built from one map share it
+
+
 class Frame:
     """What one frame shows: name table cells, 32 CRAM words and per-line scroll.
 
@@ -107,7 +119,10 @@ class Frame:
     left out are blank. scroll is 144 values (one per window line) or one value.
     """
     def __init__(self, cells, cram, scroll=0):
-        self.cells = {k: v for k, v in cells.items() if v[0] != BLANK or v[1]}
+        self.cells = _CELLS.get(id(cells))
+        if self.cells is None or self.cells[0] is not cells:
+            self.cells = _CELLS[id(cells)] = (cells, {k: v for k, v in cells.items() if v[0] != BLANK or v[1]})
+        self.cells = self.cells[1]
         self.cram = tuple(int(w) for w in cram)
         if len(self.cram) != 32:
             raise ValueError('A frame needs 32 CRAM words')
@@ -120,7 +135,13 @@ class Frame:
         self.scroll = scroll
 
     def tiles(self):
-        return {tile for tile, _ in self.cells.values() if tile != BLANK}
+        cached = _TILES.get(id(self.cells))
+        if cached is None or cached[0] is not self.cells:
+            cached = _TILES[id(self.cells)] = (self.cells, frozenset(t for t, _ in self.cells.values() if t != BLANK))
+        return cached[1]
+
+
+_TILES = {}     # tile sets of shared cell maps (frames that only change the palette share them)
 
 
 def _runs(items, gap=2):
@@ -242,10 +263,15 @@ class Encoder:
                 raise ValueError(f'Frame {i} needs {spent} cycles of VBlank (budget {self.budget})')
 
             # Upload tiles of the coming frames with the rest of the budget.
-            ahead = []
+            ahead, seen, previous = [], set(), None
             for g in range(i + 1, min(len(frames), i + 1 + self.lookahead)):
-                for t in sorted(frames[g].tiles() - where.keys() - {u for _, u in ahead}):
+                tiles = frames[g].tiles()
+                if tiles is previous:
+                    continue
+                previous = tiles
+                for t in sorted(tiles - where.keys() - seen):
                     ahead.append((g, t))
+                    seen.add(t)
             for g, t in ahead:
                 extra = _cost(32, 1)
                 if spent + extra > self.budget:

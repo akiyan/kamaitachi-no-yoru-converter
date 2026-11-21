@@ -2,7 +2,7 @@
 """Convert a user-supplied SFC ROM into a fixed-route ROM for a target console.
 
 Targets: the Mega Drive (md) and, in progress, the Game Gear (gg, the power-on
-logo so far; docs/gg.md). Every asset except music is decoded from the SFC ROM.
+logo, copyright and title so far; docs/gg.md). Every asset except music is decoded from the SFC ROM.
 Music is arranged from the fan-made MIDI files named in
 data/audio/early-solution-music.json, with PCM drums taken from the SFC ROM.
 """
@@ -27,7 +27,7 @@ from build_route_sfx import build as sound_effects  # noqa: E402
 from link_route_music import link  # noqa: E402
 from prepare_music import DEFAULT_CONVERTER, prepare as prepare_music  # noqa: E402
 from build_rom import build as build_md, source_state  # noqa: E402
-import gg_logo  # noqa: E402
+import gg_boot  # noqa: E402
 import gg_rom  # noqa: E402
 
 TARGETS = ('md', 'gg')
@@ -82,11 +82,11 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
 
 
 def convert_gg(source, output, report):
-    """The Game Gear ROM: the power-on logo so far (docs/gg.md)."""
+    """The Game Gear ROM: the power-on logo, copyright and title so far (docs/gg.md)."""
     try:
-        logo = gg_logo.build(source, output / 'assets/logo')
-        streams = {'logo': ((output / 'assets/logo/logo.stream').read_bytes(),
-                            {'LOGO_FRAMES': logo['frames'], 'LOGO_FIRST_FRAME': logo['first_frame']})}
+        boot = gg_boot.build(source, output / 'assets/boot')
+        streams = {'boot': ((output / 'assets/boot/boot.stream').read_bytes(),
+                            {'BOOT_FRAMES': boot['frames'], 'BOOT_FIRST_FRAME': boot['first_frame']})}
         report['result'] = gg_rom.build(output / 'build', streams)
         report['status'] = 'passed'
     except BaseException as exc:
