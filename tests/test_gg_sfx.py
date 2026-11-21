@@ -31,8 +31,10 @@ class TraitsTest(unittest.TestCase):
         rng = np.random.default_rng(1)
         noise = (rng.standard_normal(4096) * 4000).astype(int).tolist()
         self.assertTrue(gg_sfx.sample_traits(noise, None)['noise'])
-        # A loop of noise repeats itself, but is still noise.
+        # A loop of noise repeats itself, but is still noise, even when coloured (low flatness).
         self.assertTrue(gg_sfx.sample_traits(noise[:1800], 0)['noise'])
+        smooth = np.convolve(rng.standard_normal(1777), np.ones(24) / 24, 'same') * 8000
+        self.assertTrue(gg_sfx.sample_traits(smooth.astype(int).tolist(), 0)['noise'])
 
 
 class PsgTest(unittest.TestCase):

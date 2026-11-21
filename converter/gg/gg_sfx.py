@@ -43,6 +43,7 @@ PSG_CLOCK = 3579545
 MAX_SECONDS = 12.0
 TRACE_VERSION = 1                       # change when trace() records something else
 FLOOR = 24.0                            # voice level (mean |output|) below which a voice is silent
+MAX_LAG = 800                           # longest period of a tone at 32 kHz (40 Hz)
 NOISE_RATES = [PSG_CLOCK / 512, PSG_CLOCK / 1024, PSG_CLOCK / 2048]    # noise shift rates 0-2
 # S-DSP noise clock (FLG bits 0-4): samples per step (sdsp.RATES).
 DSP_NOISE_STEP = (0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128, 96, 80,
@@ -99,13 +100,15 @@ def sample_traits(data, loop):
     freqs = np.fft.rfftfreq(len(tiled), 1 / 32000)
     flatness = float(np.exp(np.mean(np.log(spectrum))) / np.mean(spectrum))
     brightness = float((spectrum * freqs).sum() / spectrum.sum())
-    # The fundamental: the highest autocorrelation after it first falls below 0 (16 Hz - 4 kHz).
+    # The fundamental: the highest autocorrelation after it first falls below 0, from 40 Hz to 4 kHz.
+    # A looped noise sample repeats at its loop length too (the wind's 1,777 samples, 18 Hz): that is
+    # not a tone, and as one it became a steady hum once moved up by octaves.
     corr = np.correlate(tiled, tiled, 'full')[len(tiled) - 1:]
     corr = corr / corr[0]
-    below = np.flatnonzero(corr[:2001] < 0)
+    below = np.flatnonzero(corr[:MAX_LAG + 1] < 0)
     lag, periodic = None, False
     if len(below):
-        low, high = max(8, int(below[0])), min(len(corr), 2001)
+        low, high = max(8, int(below[0])), min(len(corr), MAX_LAG + 1)
         if high > low + 1:
             lag = low + int(np.argmax(corr[low:high]))
             periodic = corr[lag] > 0.5
