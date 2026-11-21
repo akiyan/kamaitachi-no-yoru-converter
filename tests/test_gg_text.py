@@ -103,12 +103,15 @@ class LayoutTests(unittest.TestCase):
                                                                               ('bg_out', 100, False)] + line + [('wait',)]
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
         self.assertEqual(report['pictures'], [None, 7, 7])
-        scene = [dict(picture=3, maximum=19, load=14), dict(maximum=18)]
+        scene = [dict(steps=[(3, 0), (4, 6)], maximum=19, load=14), dict(maximum=18)]
         data = gg_text.program(tokens, self.font, scene)
         picture = data.index(gg_text.PICTURE)
-        self.assertEqual(list(data[picture:picture + 6]), [gg_text.PICTURE, 0, 3, 14, 122, 19 | 0x80])
+        self.assertEqual(list(data[picture:picture + 10]), [gg_text.PICTURE, 0, 3, 14, 122, 19 | 0x80,
+                                                            gg_text.SHOW, 0, 4, 6])
         fade = data.index(gg_text.FADE_OUT)
         self.assertEqual(list(data[fade:fade + 3]), [gg_text.FADE_OUT, 100, 18])
+        shots, report = gg_text.layout(tokens, self.font, [[1], [1]], scene=scene)
+        self.assertEqual(report['pictures'], [None, 4, 4])
 
 
 if __name__ == '__main__':
