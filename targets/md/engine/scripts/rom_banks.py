@@ -16,7 +16,7 @@ MAX_BANK = 63                       # the page registers have six bits
 NO_BANK = 0xFF
 TILE_BYTES = 32
 MAP_BYTES = 32 * 28 * 2
-CELL_BYTES = 18                     # SilCell {u16 cell; u16 rows[8]}
+CELL_BYTES = 10                     # SilCell {u16 cell; u8 rows[8]}
 SIL_ID_MASK = 0x3FFF
 # The silhouette burn copies a tile with long moves only when the source is
 # long aligned (otherwise byte by byte, about 9% slower per cell), so every
@@ -154,8 +154,8 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out):
     if [e['md_id'] for e in entries] != list(range(len(entries))):
         raise ValueError('Background IDs are not contiguous')
     silhouettes = json.loads(silhouettes_path.read_text())
-    if silhouettes.get('version', 0) < 3:
-        raise ValueError('Stale silhouette assets: rebuild them for the mapper pages')
+    if silhouettes.get('version', 0) < 4:
+        raise ValueError('Stale silhouette assets: rebuild them for the checkerboard masks')
     pages, back, sil = pack([e['tiles'] for e in entries], [e['tile_offset'] for e in entries],
                             (assets / 'back_tiles.bin').read_bytes(), (assets / 'back_maps.bin').read_bytes(),
                             silhouettes['mask_cells'], (assets / 'silhouette_masks.bin').read_bytes(),

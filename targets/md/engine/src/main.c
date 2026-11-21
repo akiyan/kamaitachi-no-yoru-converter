@@ -1400,22 +1400,28 @@ static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wan
     if (nsil == 0)
         return;                                   // _S 背景でなければ何もしない
     if (wantN > SIL_MAX_ACTIVE) wantN = SIL_MAX_ACTIVE;
-    // 焼き込みレベルを事前計算（背景輝度を (2*nsil-1) 段のバケットへ）。偶数段は実際の
-    // 予約色そのもの、奇数段は隣接 2 色の市松ディザ（=実色の間を 1 段補間）。nsil=3 なら
-    // 5 段になり、実色が段1/3/5、ディザが段2(=色1+2)/段4(=色2+3) を担う。
+    // Each background colour burns to the reserved colour of its luminance bucket. A byte
+    // holds two pixels, so the table maps a whole byte of the picture to its burned byte;
+    // a row is then one masked 32-bit write instead of eight pixel steps.
+    static u8 burnByte[BG_PAL_COUNT][256];
     u16 nlev = (u16)(2 * nsil - 1);
-    u8 silLvl[BG_PAL_COUNT][16];                   // 各背景色の焼き込みレベル 0..nlev-1
-    u8 silBase[BG_PAL_COUNT];                      // 各パレットの予約色先頭 index
     for (u16 g = 0; g < BG_PAL_COUNT; g++)
     {
-        silBase[g] = (u8)((g == 0) ? (13 - nsil) : (16 - nsil));
+        u8 base = (u8)((g == 0) ? (13 - nsil) : (16 - nsil));
+        u8 nib[16];
         for (u16 i = 0; i < 16; i++)
         {
             u16 c = back_pal[curBg][g][i];
             u16 lum = ((c >> 1) & 7) * 77 + ((c >> 5) & 7) * 151 + ((c >> 9) & 7) * 28;
             u16 b = (lum * nlev) / 1793;
             if (b >= nlev) b = nlev - 1;
-            silLvl[g][i] = (u8)b;
+            nib[i] = (u8)(base + (b >> 1));
+        }
+        u8 *row = burnByte[g];
+        for (u16 hi = 0; hi < 16; hi++)
+        {
+            u8 h = (u8)(nib[hi] << 4);
+            for (u16 lo = 0; lo < 16; lo++) *row++ = h | nib[lo];
         }
     }
     // 走査集合（旧 ∪ want）と、各要素が want に含まれるか（=マスクを焼くか）を作る。
@@ -1430,6 +1436,12 @@ static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wan
         for (u16 k = 0; k < sN; k++) if (scan[k] == want[j]) { inWant[k] = TRUE; found = TRUE; break; }
         if (!found) { scan[sN] = want[j]; inWant[sN] = TRUE; ptr[sN] = 0; sN++; }
     }
+    // Burned cells that follow each other on a row have consecutive VRAM tiles; they go
+    // out in one DMA instead of one per cell.
+#ifdef BACK_PACKED_TILES
+    static u32 burnRun[32][8];
+    u16 runStart = 0, runLen = 0;
+#endif
     // セル番号でストリーミング k-way マージ（各 sil_cells は昇順前提）。
     for (;;)
     {
@@ -1442,49 +1454,58 @@ static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wan
             }
         if (cell == 0xFFFF) break;
 
+        // The wanted masks of this cell: one bit per pixel and row, the checkerboard
+        // already applied by the converter. Old masks only send the picture's tile again.
+        u8 bits[8] = {0};
+        for (u16 i = 0; i < sN; i++)
+        {
+            const SilCell *sc = &sil_cells[scan[i]][ptr[i]];
+            if (ptr[i] >= sil_ncells[scan[i]] || sc->cell != cell)
+                continue;
+            if (inWant[i])
+                for (u16 r = 0; r < 8; r++) bits[r] |= sc->rows[r];
+            ptr[i]++;
+        }
+
         u16 cx = cell & 31, cy = cell >> 5;
         u16 word = back_map[curBg][cy * BACK_W + cx];
         u16 li = word & 0x07FF;
-        u16 g = word >> 13;
-        const u8 *src = back_tile_data[curBg] + (u32)li * 32;
-        u32 t32[8];
-        u8 *t = (u8 *)t32;
-        for (u16 i = 0; i < 32; i++)
-            t[i] = src[i];                          // まず元背景タイル
-        for (u16 i = 0; i < sN; i++)
-        {
-            if (ptr[i] >= sil_ncells[scan[i]] || sil_cells[scan[i]][ptr[i]].cell != cell)
-                continue;
-            if (inWant[i])
-            {
-                const u16 *rows = sil_cells[scan[i]][ptr[i]].rows;   // want のマスクを合成
-                for (u16 r = 0; r < 8; r++)
-                {
-                    u16 rb = rows[r];
-                    for (u16 p = 0; p < 8; p++)
-                    {
-                        if (!((rb >> (2 * (7 - p))) & 3))
-                            continue;
-                        u16 bi = r * 4 + (p >> 1);
-                        u8 bgidx = (p & 1) ? (t[bi] & 0x0F) : (t[bi] >> 4);
-                        // 偶数段=予約色そのもの／奇数段=隣接 2 色を市松((p^r)&1)でディザ。
-                        // タイル境界は 8px 整列なので (p^r)&1 で全画面一貫した市松になる。
-                        u8 lvl = silLvl[g][bgidx];
-                        u8 v = (u8)(silBase[g] + (lvl >> 1));
-                        if ((lvl & 1) && ((p ^ r) & 1)) v++;
-                        if (p & 1) t[bi] = (t[bi] & 0xF0) | v;
-                        else       t[bi] = (u8)(v << 4) | (t[bi] & 0x0F);
-                    }
-                }
-            }
-            ptr[i]++;
-        }
+        const u8 *lut = burnByte[word >> 13];
+        const u32 *src = (const u32 *)(back_tile_data[curBg] + (u32)li * 32);
 #ifdef BACK_PACKED_TILES
-        VDP_loadTileData(t32, TILE_USER_INDEX + cell, 1, DMA);
+        if (runLen && (cell != runStart + runLen || runLen == 32))
+        {
+            VDP_loadTileData(burnRun[0], TILE_USER_INDEX + runStart, runLen, DMA);
+            runLen = 0;
+        }
+        if (!runLen) runStart = cell;
+        u32 *t32 = burnRun[runLen++];
 #else
+        u32 t32[8];
+#endif
+        for (u16 r = 0; r < 8; r++) t32[r] = src[r];
+        // A byte holds two pixels (left in the high nibble): replace the burned ones.
+        u8 *t = (u8 *)t32;
+        for (u16 r = 0; r < 8; r++, t += 4)
+        {
+            u8 b = bits[r];
+            if (!b) continue;
+            for (u16 k = 0; k < 4; k++, b <<= 2)
+            {
+                u8 pair = b & 0xC0;
+                if (!pair) continue;
+                u8 v = t[k], burned = lut[v];
+                t[k] = pair == 0xC0 ? burned : pair == 0x80 ? (u8)((burned & 0xF0) | (v & 0x0F))
+                                                            : (u8)((v & 0xF0) | (burned & 0x0F));
+            }
+        }
+#ifndef BACK_PACKED_TILES
         VDP_loadTileData(t32, TILE_USER_INDEX + li, 1, DMA);
 #endif
     }
+#ifdef BACK_PACKED_TILES
+    if (runLen) VDP_loadTileData(burnRun[0], TILE_USER_INDEX + runStart, runLen, DMA);
+#endif
     gActiveN = wantN;
     for (u16 i = 0; i < wantN; i++) gActiveSil[i] = want[i];
 }

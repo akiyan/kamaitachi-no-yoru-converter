@@ -33,14 +33,21 @@ def allocation_slots(rom, control_id):
     return slots
 
 
+# The source draws the figures translucent; the MD burns every other pixel of them (a
+# checkerboard over the screen, (x + y) even) and keeps the picture in between.
+CHECKER = np.indices((256, 256)).sum(0) % 2 == 0
+
+
 def cells(alpha):
+    """Cells with burned pixels: [cell, 8 rows of 8 bits, bit 7 = left pixel]."""
     if alpha.shape != (256, 256): raise ValueError('Expected original 256x256 OAM image')
+    burn = (alpha != 0) & CHECKER
     result = []
     for y in range(28):
         for x in range(32):
-            tile = alpha[y*8:y*8+8, x*8:x*8+8] != 0
+            tile = burn[y*8:y*8+8, x*8:x*8+8]
             if tile.any():
-                rows = [sum(int(tile[r,p]) << (2*(7-p)) for p in range(8)) for r in range(8)]
+                rows = [sum(int(tile[r,p]) << (7-p) for p in range(8)) for r in range(8)]
                 result.append([y*32+x, rows])
     return result
 
@@ -75,18 +82,19 @@ def build(route_path, decode, output):
     count = len(masks)
     # The masks go to the mapper pages with the background they are drawn on
     # (targets/md/engine/scripts/rom_banks.py), so they are written as data here:
-    # one big-endian SilCell {u16 cell; u16 rows[8]} after another.
-    blob = b''.join(struct.pack('>9H', cell, *rows) for mask in masks for cell, rows in mask)
+    # one big-endian SilCell {u16 cell; u8 rows[8]} after another.
+    blob = b''.join(struct.pack('>H8B', cell, *rows) for mask in masks for cell, rows in mask)
     header = '#ifndef _SILHOUETTE_IMG_H_\n#define _SILHOUETTE_IMG_H_\n#include <genesis.h>\n'
-    header += f'typedef struct {{ u16 cell; u16 rows[8]; }} SilCell;\n#define SIL_COUNT {count}\n'
-    header += 'extern const u16 sil_ncells[SIL_COUNT];\nextern const char* const sil_name[SIL_COUNT];\n#endif\n'
+    header += f'typedef struct {{ u16 cell; u8 rows[8]; }} SilCell;\n#define SIL_COUNT {count}\n'
+    header += 'extern const u16 sil_ncells[SIL_COUNT];\nextern const char* const sil_name[SIL_COUNT];\n'
+    header += '#endif\n'
     lines = ['#include "silhouette_img.h"',
              'const u16 sil_ncells[SIL_COUNT] = {'+','.join(str(len(m)) for m in masks)+'};',
              'const char* const sil_name[SIL_COUNT] = {'+','.join(f'"OAM_{i}"' for i in range(count))+'};']
     (output/'silhouette_img.h').write_text(header)
     (output/'silhouette_img.c').write_text('\n'.join(lines)+'\n')
     (output/'silhouette_masks.bin').write_bytes(blob)
-    result = dict(format='kamaitachi-md-silhouettes', version=3, resources=resources,
+    result = dict(format='kamaitachi-md-silhouettes', version=4, resources=resources,
                   masks=count, mask_bytes=len(blob), mask_cells=[len(m) for m in masks],
                   limitations=['224-line viewport clips lower 32 OAM lines', 'MD blue palette approximates SFC color subtraction'])
     (output/'silhouettes.json').write_text(json.dumps(result, indent=2)+'\n')
