@@ -224,6 +224,60 @@ static bool tfbBlank = TRUE;
 #define TFB_CLEAR_TILES_PER_FRAME 96
 static s16 tfbDirtyLo[TFB_HT], tfbDirtyHi[TFB_HT], tfbPendLo[TFB_HT], tfbPendHi[TFB_HT];
 static bool tfbClearing;
+
+// Zeroing row by row showed the clear as a wipe from the top. The first
+// service after a clear therefore points the rows it cannot zero yet at tile 0
+// (transparent), so the old page vanishes in one frame. Hidden rows get their
+// own tiles back in the frame that has zeroed every pending row above them,
+// or when something is drawn there first. Hidden rows that were not pending
+// already hold zeroed tiles.
+//
+// Both maps keep the plane's row stride, so a run of rows is a single
+// transfer: one queue entry per frame instead of one per row, which pushed the
+// clearing frame past its VBlank. The cells between rows lie outside the area
+// and stay tile 0, as the plane has them.
+#define TFB_PLANE_W 32                       // VDP_setPlaneSize(32, 32) in main.c
+typedef char tfbAreaFitsPlane[TFB_RX + TFB_WT <= TFB_PLANE_W ? 1 : -1];
+static u16 tfbMap[TFB_HT * TFB_PLANE_W];     // the area's name table: each cell's own tile
+static const u16 tfbBlankMap[TFB_HT * TFB_PLANE_W] = {0};
+static bool tfbHidden[TFB_HT];
+static bool tfbHideDue;
+
+// Zero n mirror tiles from the end, one 32-byte movem per tile: 82 cycles a
+// tile against 106 with memsetU32. The page clear zeroes up to 26 KB here in
+// one frame, and that frame also queues the hide, so it must not get slower.
+static void zeroTiles(u8 (*tile)[32], u16 n)
+{
+    if (!n) return;
+#ifdef __m68k__
+    u8 (*end)[32] = tile + n;
+    n--;
+    __asm__ volatile (
+        "moveq #0,%%d1\n\t"
+        "moveq #0,%%d2\n\t"
+        "moveq #0,%%d3\n\t"
+        "moveq #0,%%d4\n\t"
+        "moveq #0,%%d5\n\t"
+        "moveq #0,%%d6\n\t"
+        "moveq #0,%%d7\n\t"
+        "movea.l %%d1,%%a1\n"
+        "1:\n\t"
+        "movem.l %%d1-%%d7/%%a1,-(%0)\n\t"
+        "dbra %1,1b"
+        : "+a"(end), "+d"(n)
+        :
+        : "d1", "d2", "d3", "d4", "d5", "d6", "d7", "a1", "memory");
+#else
+    memsetU32((u32 *)tile, 0, (u32)n * 8);
+#endif
+}
+
+// Rows r0..r1 of the area take their entries from map.
+static void queueRows(u16 r0, u16 r1, const u16 *map)
+{
+    DMA_queueDma(DMA_VRAM, (void *)&map[r0 * TFB_PLANE_W + TFB_RX], VDP_getPlaneAddress(tfbPlane, TFB_RX, TFB_RY + r0),
+                 (r1 - r0) * TFB_PLANE_W + TFB_WT, 2);
+}
 #endif
 
 bool TFB_isBlank(void)
@@ -276,6 +330,11 @@ static void uploadTiles(s16 tc0, s16 tr0, s16 tc1, s16 tr1)
         if (hi > tfbDirtyHi[tr]) tfbDirtyHi[tr] = hi;
         u16 cell = tr * TFB_WT + lo;
         VDP_loadTileData((const u32 *)tfbFb[cell], tileIndexForCell(cell), hi - lo + 1, DMA_QUEUE);
+        if (tfbHidden[tr])
+        {
+            queueRows(tr, tr, tfbMap);
+            tfbHidden[tr] = FALSE;
+        }
     }
 #endif
 }
@@ -290,21 +349,55 @@ void TFB_service(void)
 {
     if (!tfbClearing) return;
     u16 budget = TFB_CLEAR_TILES_PER_FRAME;
-    tfbClearing = FALSE;
-    for (u16 tr = 0; tr < TFB_HT; tr++)
+    u16 tr = 0;
+    for (; tr < TFB_HT; tr++)
     {
         if (tfbPendLo[tr] > tfbPendHi[tr]) continue;
         u16 n = tfbPendHi[tr] - tfbPendLo[tr] + 1;
-        if (n > budget) { tfbClearing = TRUE; break; }
+        if (n > budget) break;
         u16 cell = tr * TFB_WT + tfbPendLo[tr];
         VDP_loadTileData((const u32 *)tfbFb[cell], tileIndexForCell(cell), n, DMA_QUEUE);
         tfbPendLo[tr] = TFB_WT; tfbPendHi[tr] = -1;
         budget -= n;
     }
+    tfbClearing = tr < TFB_HT;
+
+    // Every row above tr is clear now. Rewriting a shown row's own entries is harmless.
+    s16 first = -1;
+    for (u16 r = 0; r < tr; r++)
+        if (tfbHidden[r])
+        {
+            if (first < 0) first = r;
+            tfbHidden[r] = FALSE;
+        }
+    if (first >= 0) queueRows(first, tr - 1, tfbMap);
+
+    if (tfbClearing && tfbHideDue)
+    {
+        u16 last = tr;
+        for (u16 r = tr; r < TFB_HT; r++)
+            if (tfbPendLo[r] <= tfbPendHi[r]) last = r;
+        for (u16 r = tr; r <= last; r++) tfbHidden[r] = TRUE;
+        queueRows(tr, last, tfbBlankMap);
+    }
+    tfbHideDue = FALSE;
+}
+
+void TFB_release(void)
+{
+    for (u16 tr = 0; tr < TFB_HT; tr++)
+    {
+        tfbHidden[tr] = FALSE;
+        tfbDirtyLo[tr] = tfbPendLo[tr] = TFB_WT;
+        tfbDirtyHi[tr] = tfbPendHi[tr] = -1;
+    }
+    tfbClearing = FALSE;
+    tfbHideDue = FALSE;
 }
 #else
 bool TFB_isClearing(void) { return FALSE; }
 void TFB_service(void) {}
+void TFB_release(void) {}
 #endif
 
 #ifdef TFB_SPRITE
@@ -344,6 +437,8 @@ void TFB_init(VDPPlane plane, u16 pal, u16 baseTile)
     for (u16 tr = 0; tr < TFB_HT; tr++)
     {
         u16 attrBase = TILE_ATTR_FULL(pal, TRUE, FALSE, FALSE, tileIndexForCell(tr * TFB_WT));
+        u16 *entry = &tfbMap[tr * TFB_PLANE_W + TFB_RX];
+        for (u16 tc = 0; tc < TFB_WT; tc++) entry[tc] = attrBase + tc;   // no division per cell: init is timed
         VDP_fillTileMapRectInc(plane, attrBase, TFB_RX, TFB_RY + tr, TFB_WT, 1);
     }
     TFB_clearNow();
@@ -366,12 +461,18 @@ void TFB_clearNow(void)
     VDP_fillTileData(0, TFB_TAIL_TILE_BASE, TFB_TAIL_TILES, TRUE);
 #endif
 #ifndef TFB_SPRITE
+    // A hide queued in this frame would land after a map written by the CPU.
+    bool hidden = FALSE;
     for (u16 tr = 0; tr < TFB_HT; tr++)
     {
+        hidden |= tfbHidden[tr];
+        tfbHidden[tr] = FALSE;
         tfbDirtyLo[tr] = tfbPendLo[tr] = TFB_WT;
         tfbDirtyHi[tr] = tfbPendHi[tr] = -1;
     }
+    if (hidden) queueRows(0, TFB_HT - 1, tfbMap);
     tfbClearing = FALSE;
+    tfbHideDue = FALSE;
 #endif
 }
 
@@ -388,11 +489,11 @@ void TFB_clear(void)
         // Only those columns hold pixels, so only they are zeroed in RAM.
         if (tfbDirtyLo[tr] <= tfbDirtyHi[tr])
         {
-            memsetU32((u32 *)tfbFb[tr * TFB_WT + tfbDirtyLo[tr]], 0,
-                      (u32)(tfbDirtyHi[tr] - tfbDirtyLo[tr] + 1) * 8);
+            zeroTiles(&tfbFb[tr * TFB_WT + tfbDirtyLo[tr]], tfbDirtyHi[tr] - tfbDirtyLo[tr] + 1);
             if (tfbDirtyLo[tr] < tfbPendLo[tr]) tfbPendLo[tr] = tfbDirtyLo[tr];
             if (tfbDirtyHi[tr] > tfbPendHi[tr]) tfbPendHi[tr] = tfbDirtyHi[tr];
             tfbClearing = TRUE;
+            tfbHideDue = TRUE;
         }
         tfbDirtyLo[tr] = TFB_WT; tfbDirtyHi[tr] = -1;
     }

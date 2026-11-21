@@ -3030,6 +3030,7 @@ int main(bool hardReset)
                     // Engine service $01: the story is over; the staff roll runs beside the
                     // ending pictures that follow in the program.
                     portFinishStory();
+                    TFB_release();         // the roll clears BG_A and reuses the text tiles
                     CRD_start(BG_A, TILE_USER_INDEX + BACK_MAXTILES, PAL_TEXT);
                     break;
 #endif
