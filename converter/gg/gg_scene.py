@@ -280,7 +280,9 @@ def defines(report):
     return dict(SCENE_RECORD=report['record'], SCENE_PER_BANK=report['per_bank'], SCENE_CELL_ROWS=rows,
                 SCENE_NT_ADDRESSES=names,
                 SCENE_FADE_OUT_DELAY=timing['fade_out_frames'],
-                SCENE_NEAREST='{' + ','.join(str(int(v)) for v in video.NEAREST) + '}', SCENE_TEXT_CRAM='{' + text + '}')
+                SCENE_NEAREST='{' + ','.join(str(int(v)) for v in video.NEAREST) + '}', SCENE_TEXT_CRAM='{' + text + '}',
+                SCENE_TEXT_LEVELS='{' + ','.join(str(v) for s in (SLOT_SELECTED, SLOT_SHADOW, SLOT_TEXT)
+                                                 for v in TEXT_COLORS[s]) + '}')
 
 
 if __name__ == '__main__':

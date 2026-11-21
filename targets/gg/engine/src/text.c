@@ -46,7 +46,8 @@ __sfr __at 0x7E vcount_port;
 #define CELLS (ROWS * COLUMNS)
 #define REFRESH_STOP 0xB0                       /* refresh() stops at this display line (VBlank at $C0) */
 
-enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW };
+enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
+       OP_FLASH, OP_GRAY, OP_DARKEN };
 
 extern volatile unsigned int vblank_count;
 
@@ -89,6 +90,8 @@ static const unsigned char row_of[CELLS] = SCENE_CELL_ROWS;
 static unsigned char black = 1;                 /* the background colors are black */
 
 static unsigned char fade_active, fade_in, cram_due;
+static unsigned char text_dark;                 /* the text's colors are black (after DARKEN, until a picture) */
+static const unsigned char text_levels[9] = SCENE_TEXT_LEVELS;  /* 5-bit levels of slots 13, 14, 15 */
 static unsigned int fade_ready, fade_delta, fade_maximum, fade_step, fade_count;
 static unsigned char cram_buffer[64];
 static const unsigned char nearest[32] = SCENE_NEAREST;
@@ -179,8 +182,12 @@ static void fade_colors(unsigned int loss)
     for (k = 0; k < 32; k++, level += 3, out += 2) {
         unsigned char slot = k & 15;
         if (slot >= 13) {
-            out[0] = text_colors[(slot - 13) * 2];
-            out[1] = text_colors[(slot - 13) * 2 + 1];
+            if (text_dark) {
+                out[0] = out[1] = 0;
+            } else {
+                out[0] = text_colors[(slot - 13) * 2];
+                out[1] = text_colors[(slot - 13) * 2 + 1];
+            }
         } else if (black) {
             out[0] = out[1] = 0;
         } else if (!loss) {
@@ -363,6 +370,7 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
     finish_fade();
     issued = vblank_count;
     black = 1;
+    text_dark = 0;
     fade_colors(0);
     *(volatile unsigned char *)0xFFFE = SCENE_BANK + index / SCENE_PER_BANK;
     record = (const unsigned char *)0x4000 + (index % SCENE_PER_BANK) * SCENE_RECORD;
@@ -409,6 +417,89 @@ static void show(unsigned int index, unsigned char stay)
     }
     stale_next = 0;
     while (stay--) frame();
+}
+
+/* $11: a camera flash, from white back to the picture in 16 steps (the text keeps its colors). */
+static void flash(void)
+{
+    unsigned char k, s;
+    finish_fade();
+    for (k = 16; k; k--) {
+        const unsigned char *level = pic_levels;
+        unsigned char *out = cram_buffer;
+        for (s = 0; s < 32; s++, level += 3, out += 2) {
+            unsigned char r, g, b;
+            if ((s & 15) >= 13) {
+                out[0] = text_colors[((s & 15) - 13) * 2];
+                out[1] = text_colors[((s & 15) - 13) * 2 + 1];
+                continue;
+            }
+            r = nearest[level[0] + (((31 - level[0]) * k) >> 4)];
+            g = nearest[level[1] + (((31 - level[1]) * k) >> 4)];
+            b = nearest[level[2] + (((31 - level[2]) * k) >> 4)];
+            out[0] = r | (g << 4);
+            out[1] = b;
+        }
+        cram_due = 1;
+        frame();
+    }
+    fade_colors(0);
+}
+
+/* $01: the picture in gray (its luma) until the next picture. */
+static void gray(void)
+{
+    unsigned char s, *level = pic_levels;
+    for (s = 0; s < 32; s++, level += 3) {
+        unsigned char v, n;
+        if ((s & 15) >= 13) continue;
+        v = (unsigned char)(((unsigned int)level[0] * 77 + (unsigned int)level[1] * 150 + (unsigned int)level[2] * 29) >> 8);
+        level[0] = level[1] = level[2] = v;
+        n = nearest[v];
+        pic_cram[s * 2] = n | (n << 4);
+        pic_cram[s * 2 + 1] = n;
+    }
+    if (!black && !fade_active) fade_colors(0);
+}
+
+/* Effects that end black ($1E, $22, $45, $06): the whole screen, text too, darkens over `frames` like
+ * the source's master brightness (every color scaled by brightness / 15). */
+static void darken(unsigned char frames)
+{
+    static unsigned char scaled[32];
+    unsigned char i, s;
+    finish_fade();
+    for (i = 1; i <= frames; i++) {
+        unsigned char brightness = 15 - (unsigned char)((15 * (unsigned int)i) / frames);
+        const unsigned char *level = pic_levels;
+        unsigned char *out = cram_buffer;
+        {
+            /* scaled[v] = nearest[v * brightness / 15], the quotient kept as a running sum */
+            unsigned char quotient = 0, rest = 0;
+            for (s = 0; s < 32; s++) {
+                scaled[s] = nearest[quotient];
+                rest += brightness;
+                while (rest >= 15) {
+                    rest -= 15;
+                    quotient++;
+                }
+            }
+        }
+        for (s = 0; s < 32; s++, level += 3, out += 2) {
+            const unsigned char *l = (s & 15) >= 13 ? text_levels + ((s & 15) - 13) * 3 : level;
+            if (((s & 15) < 13 && black) || text_dark) {
+                out[0] = out[1] = 0;
+                continue;
+            }
+            out[0] = scaled[l[0]] | (scaled[l[1]] << 4);
+            out[1] = scaled[l[2]];
+        }
+        cram_due = 1;
+        frame();
+    }
+    black = 1;
+    text_dark = 1;
+    fade_colors(0);
 }
 
 static void fade_out(unsigned char speed, unsigned char arg)
@@ -519,6 +610,7 @@ static unsigned char fits(void)
         else if (op == OP_PICTURE) text_ptr += 5;
         else if (op == OP_FADE_OUT) text_ptr += 2;
         else if (op == OP_SHOW) text_ptr += 3;
+        else if (op == OP_DARKEN) text_ptr += 1;
         else if (op == OP_NEXT_BANK) { text_bank++; map_text(); text_ptr = (const unsigned char *)0x8000; }
         else {
             if (op == OP_PARA || op == OP_WAIT) flush(op == OP_WAIT);
@@ -611,6 +703,15 @@ void text_run(void)
             show(index, next_byte());
             break;
         }
+        case OP_FLASH:
+            flash();
+            break;
+        case OP_GRAY:
+            gray();
+            break;
+        case OP_DARKEN:
+            darken(next_byte());
+            break;
         case OP_NEXT_BANK:
             text_bank++;
             map_text();
