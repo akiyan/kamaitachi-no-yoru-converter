@@ -227,7 +227,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
             candidates = []
             pal0 = settings['palette']
             for use_pal0 in ((False,) if pal0 == 'off' else (True,) if pal0 == 'on' else (False, True)):
-                kwargs = {k: settings[k] for k in ('resampling', 'flatramp', 'flat_thr', 'ramp_lam', 'ramp_sat', 'neutralize') if k in settings}
+                kwargs = {k: settings[k] for k in ('resampling', 'flatramp', 'flat_thr', 'ramp_lam', 'ramp_sat', 'neutralize', 'levels') if k in settings}
                 if variants:
                     tb, tm, pal, vt = gen.process(str(source), settings['darken'], sil_colors=sil_colors, use_pal0=use_pal0,
                                                   variants=[(str(path), cells) for path, cells in variants], **kwargs)

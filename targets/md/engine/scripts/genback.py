@@ -175,6 +175,15 @@ TEXT_SHADOW_VDP = 0x0000
 TEXT_WHITE_VDP = 0x0EEE
 CHOICE_VDP = 0x086C          # 選んだ選択肢のピンク（SFC (222,123,156)、PAL0 index13）
 MD_LEVELS = np.array([round(i * 255 / 7) for i in range(8)], dtype=np.int32)
+# What the 3-bit levels look like on the console's DAC (BlastEM vdp.c levels[2*v]); the dark
+# steps are brighter than the even spacing above. levels="dac" remaps the source through the
+# inverse so that a picture's dark tones land between the levels they are shown with.
+DAC_LEVELS = np.array([0, 49, 87, 119, 146, 174, 206, 255], dtype=np.float32)
+
+
+def dac_compensate(arr):
+    """Source RGB -> the evenly spaced level scale the quantizer assumes, through the DAC's inverse."""
+    return np.interp(arr.astype(np.float32), DAC_LEVELS, MD_LEVELS.astype(np.float32)).round().astype(np.uint8)
 
 def md_color(rgb):
     r, g, b = (int(rgb[0]) >> 5), (int(rgb[1]) >> 5), (int(rgb[2]) >> 5)
@@ -650,7 +659,7 @@ def neutralize_pal(pal, cool_only):
 
 
 def process(path, darken, sky=0, sil_colors=None, use_pal0=True, resampling="dither",
-            flatramp=0, flat_thr=7.0, ramp_lam=8.0, ramp_sat=40.0, neutralize="off", variants=None):
+            flatramp=0, flat_thr=7.0, ramp_lam=8.0, ramp_sat=40.0, neutralize="off", variants=None, levels="linear"):
     """1 画像 → (タイルバイト列, map[768], pals[4][16])。
     sky は旧実装の空ランプ固定用パラメータで、現在は使わない。
     sil_colors: シルエット用 _S 素材では各パレットから予約色数ぶん背景色を減らす。
@@ -668,7 +677,8 @@ def process(path, darken, sky=0, sil_colors=None, use_pal0=True, resampling="dit
               タイルを差し替えるアニメーション（同じセルの別の絵）に使う。"""
     def load_rgb(source):
         img = Image.open(source).convert("RGB").resize((W, H), Image.LANCZOS)
-        return (np.asarray(img, dtype=np.float32) * darken).clip(0, 255).astype(np.uint8)
+        arr = (np.asarray(img, dtype=np.float32) * darken).clip(0, 255).astype(np.uint8)
+        return dac_compensate(arr) if levels == "dac" else arr
     arr = load_rgb(path)
     tiles = arr.reshape(TH, 8, TW, 8, 3).transpose(0, 2, 1, 3, 4).reshape(TH * TW, 64, 3)
     ntile = tiles.shape[0]
