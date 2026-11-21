@@ -58,6 +58,13 @@ ROMは3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333` の版に対応�
 
 生成物はROMやMIDI由来の内容を含むため、公開物に含めないでください。
 
+## ゲームギア
+
+`--target gg` は段階1の後に、起動時のロゴをGGのVDPへの書き込み列にし（`converter/gg/gg_logo.py`）、
+SDCCでランタイムをビルドしてROMにします（`converter/gg/gg_rom.py`）。音楽の準備と段階3〜10は行いません。
+出力は `assets/logo/`（書き込み列と記録）と `build/`（`rom.gg`、`symbols.txt`、`build.json`）。
+詳しくは [gg.md](gg.md) を参照してください。
+
 ## 機種の追加
 
 機種に依存しない処理は `converter/common/` にあります。ゲームギアなど次の対象では、
