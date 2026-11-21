@@ -6,6 +6,13 @@ from copy import deepcopy
 SNOW_WIND_PHASES = {(6, 0xC080): 6, (6, 0xC6DA): 36}
 # Control bytes for the source name tokens $101B/$101C; novel.c expands them.
 NAME_MARKERS = {0x101B: "\x0e", 0x101C: "\x0f"}
+# The page clear $1025 waits for input with the page cursor after the text
+# ($00:AC7F) when text appeared since the last wait. A punctuation wait right
+# before it is skipped ($00:A197/$A272); novel.c NVL_PAGEWAIT.
+PAGE_WAIT = "\x10"
+# A line wait right before a text choice: the source has the pen at x=16 there
+# (its choice labels start at x=16, $00:A5D5); novel.c NVL_CHOICEWAIT.
+CHOICE_WAIT = "\x11"
 
 
 def music_fade_frames(rate, tempo):
@@ -86,6 +93,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     text, runs, sources = '', [], []
     screen_runs = []
     hidden, fresh, quote, suppress = False, True, 0, False
+    skip_line_feed = False
+    # Text shown since the last input wait; $103B/7 sets $15F2.0, which skips
+    # the next clear's wait.
+    unwaited, skip_clear_wait = False, False
 
     def emit(op, arg=0):
         program.extend([ops[op], arg])
@@ -138,7 +149,37 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # The source animation driver shows each step for its duration.
             if len(steps) > 1 and not first_only: emit('PORT_SIL_WAIT', step['duration'])
 
-    for item in route['events']:
+    events = route['events']
+
+    def following(index):
+        # The source reads past jumps before its punctuation looks ahead.
+        for item in events[index + 1:]:
+            if item['event']['op'] not in ('jump', 'conditional_jump'): return item['event']
+        return {}
+
+    def next_token(index):
+        event = following(index)
+        return event.get('token') if event.get('op') == 'control' else None
+
+    def text_choice(event):
+        options = event.get('options', [])
+        return event.get('op') == 'choice' and options and all(o.get('preview') for o in options)
+
+    def wait_chars(index, wait):
+        # Before $1025 the clear waits instead. Before $100E the source breaks
+        # the line and then waits ($00:A29F, $A1C7).
+        nonlocal skip_line_feed, unwaited
+        if next_token(index) == 0x1025:
+            unwaited = True
+            return ''
+        unwaited = False
+        if wait == '\x0b' and next_token(index) == 0x100E:
+            skip_line_feed = True
+            return '\n'
+        if wait == '\n' and text_choice(following(index)): return CHOICE_WAIT
+        return wait
+
+    for index, item in enumerate(events):
         event = item['event']
         op = event['op']
         if op == 'choice':
@@ -146,7 +187,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             options = event.get('options', [])
             # The name-entry dispatch has no textual alternatives ($103B/33).
             # Its empty previews must not be replaced by invented menu labels.
-            if options and all(o.get('preview') for o in options):
+            unwaited = False
+            if text_choice(event):
                 choice_runs = []
                 for option in options:
                     # Native A-E glyphs, source table $01:AC41.
@@ -184,6 +226,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         if op in ('jump', 'conditional_jump'): continue
         if op == 'text':
             if not hidden:
+                unwaited = True
                 text += event['text']
                 runs.append(event['glyph_codes'])
                 sources.append(dict(cursor=event['source_ready_cursor'], glyph_codes=event['glyph_codes']))
@@ -197,6 +240,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             scene['chapter'] = len(chapters)
             continue
         if token == 0x1025:
+            if unwaited and not hidden and not skip_clear_wait:
+                text += PAGE_WAIT; runs.append(PAGE_WAIT)
+                sources.append(dict(cursor=event['source_ready_cursor'], control=token))
+            unwaited = skip_clear_wait = False
             flush(); hidden = False; fresh = True; screen_runs.clear()
             emit('CLEAR')
             continue
@@ -217,23 +264,27 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # confirmed at the $01:D2EC input in both dark-BG transitions.
             if effect in (8, 9, 37): overlay_fade_max = 27
             elif effect in (0, 36): overlay_fade_max = 0
+        if token == 0x103B and event['arguments'][0]['value'] == 7: skip_clear_wait = True
         chars = None
         if token in (0x101B, 0x101C):
             # The runtime inserts the player's names (novel.c NVL_NAME_0/1).
-            chars = NAME_MARKERS[token]
+            chars = NAME_MARKERS[token]; unwaited = True
         elif token in punctuation:
             if token == 0x1059: quote &= ~1
             if token == 0x105A: quote &= ~2
             if token == 0x1060: quote |= 1
             if token == 0x1061: quote |= 2
-            chars = punctuation[token]
+            chars = punctuation[token]; unwaited = True
+            wait = ''
             if not suppress:
-                if token == 0x1058: chars += '\n' if not quote else '\x0b'
-                elif not quote and token in (0x1059, 0x105C, 0x105D): chars += '\n'
-                elif not quote and token == 0x105A: chars += '\x0b'
+                if token == 0x1058: wait = '\n' if not quote else '\x0b'
+                elif not quote and token in (0x1059, 0x105C, 0x105D): wait = '\n'
+                elif not quote and token == 0x105A: wait = '\x0b'
+            chars += wait_chars(index, wait) if wait else ''
             if token not in (0x105E, 0x105F): suppress = False
         elif token == 0x100E:
-            chars = '\x01'
+            chars = None if skip_line_feed else '\x01'
+            skip_line_feed = False
         elif token in (0x1002, 0x1003): suppress = True
         elif token in (0x1027, 0x1029):
             flush()
@@ -380,7 +431,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                     del active_controls[raw_id]
                     sync_silhouettes()
         elif token == 0x100D:
-            chars = '\x0b'
+            chars = wait_chars(index, '\x0b') or None
         elif token not in (0x1016, 0x1022, 0x1023):
             deferred.append(dict(node=item['node'], cursor=event['source_ready_cursor'], token=token,
                                  name=event.get('name'), arguments=event.get('arguments', [])))
