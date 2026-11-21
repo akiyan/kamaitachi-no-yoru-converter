@@ -87,8 +87,23 @@ static u16 joyPrevious;
 static u16 cardTile;
 static bool cardShown;
 
+static bool autoInput;
+static u16 autoFrames;
+enum { PRF_AUTO_FRAMES = 120 };      /* each screen stays this long before the automatic A */
+
+void PRF_setAuto(bool on)
+{
+    autoInput = on;
+    autoFrames = 0;
+}
+
 static u16 pressed(void)
 {
+    if (autoInput) {
+        if (++autoFrames < PRF_AUTO_FRAMES) return 0;
+        autoFrames = 0;
+        return BUTTON_A;
+    }
     u16 joy = JOY_readJoypad(JOY_1);
     u16 edge = joy & ~joyPrevious;
     joyPrevious = joy;

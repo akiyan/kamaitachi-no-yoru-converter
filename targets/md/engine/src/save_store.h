@@ -31,7 +31,7 @@ typedef struct {
     uint16_t chapter;   /* source chapter number of the resume page, 0 if unknown */
 } SaveRecord;
 
-enum SaveStatus { SAVE_EMPTY, SAVE_VALID, SAVE_DAMAGED, SAVE_INCOMPATIBLE, SAVE_WRITE_FAILED };
+enum SaveStatus { SAVE_EMPTY, SAVE_VALID, SAVE_DAMAGED, SAVE_INCOMPATIBLE, SAVE_WRITE_FAILED, SAVE_DISABLED };
 #define SAVE_BOOKS 3
 #define SAVE_SLOT_SIZE 128
 #define SAVE_BOOK_SIZE (2 * SAVE_SLOT_SIZE)
