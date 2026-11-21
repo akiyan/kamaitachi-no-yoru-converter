@@ -13,192 +13,17 @@ its own font slots.
 import argparse
 import json
 from pathlib import Path
+import sys
 
 from PIL import Image
 
-DEFAULT_NAMES = 0x01AC6D        # protagonist, $FFFF, heroine, $FFFF ($01:DD3C copies them)
-DIGITS = 0x01AC29               # 0-9 and a single "10" glyph
-CARD_GLYPHS = 0x01AC5B          # "to", "kai" (times), "dai", "shou" (chapter)
-PLACEHOLDER = 0x01B12D          # unused name position in the name box
-HIRAGANA = 0x01B13B             # 9 rows of 10; 0 is an empty cell
-KATAKANA = 0x01B1EF
-KANJI = 0x01B2A3                # rows of 10; a row that starts with kana begins a reading
-KANJI_END = 0x01BBB3            # the line-layout class table follows
-ROW = 10
-NAME_MAX = 6
-
-# Menu text strips: 2bpp tiles, a top row then a bottom row of the same width.
-# (address, tiles, column, row); a column of None follows the name drawn before it.
-STRIPS = {
-    'welcome': (0x04A824, 29, 2, 3),
-    'guest': (0x04ABC4, 14, 2, 6),
-    'guest_suffix': (0x04AD84, 3, None, 6),
-    'companion': (0x04ADE4, 9, 2, 9),
-    'companion_suffix': (0x04AF04, 8, None, 9),
-    'start': (0x04B004, 12, 8, 14),
-    'rename': (0x04B184, 10, 8, 17),
-    'erase': (0x04B2C4, 10, 8, 20),
-    'where': (0x04B404, 19, 6, 6),
-    'continue': (0x04B664, 7, 10, 12),
-    'restart': (0x04B744, 8, 10, 15),
-    'erase_notice': (0x04BA04, 14, 8, 6),
-    'erase_confirm': (0x04BBC4, 14, 8, 9),
-    'yes': (0x04BDC4, 4, 12, 15),
-    'no': (0x04BE44, 6, 12, 18),
-}
-CURSOR = 0x04BD84               # 2x2 tiles, left of the selected option
-# Frames and labels of the name entry: 2bpp tiles that $04:872D expands into
-# BG2 planes 2-3 (and the green cursor sprites use with another palette).
-UI_TILES, UI_TILE_BYTES = 0x01BDDB, 0xF10
-
-BOOKMARK_GFX, PENSION_GFX = 0x66, 0x02
-GFX_POINTERS = 0x128000         # 9-byte records: palette, tilemap, tileset
-BLEND_TABLE = 0x5FE19A          # signed component table of the 32-step morph
-PENSION_MORPH = 20              # $103F argument before the name screens
-# BG2 shows the stack 1 pixel down; BG1 shows the bright card of the selected
-# bookmark at these offsets (source BG1HOFS/BG1VOFS per selection).
-STACK_OFFSET = (0, 1)
-PENSION_OFFSET = (0, 1)         # BG1VOFS -1 on the name screens, like BG3 text
-CARD_OFFSETS = [(-8, 1), (0, 57), (8, 113)]
-BOOKMARK_BACKDROP = 0x0800      # CGRAM color 0 on the bookmark screen
-# Rows 5 and 6 are the edges of the first and second card next to the card
-# above them. They show the darker colors only for these selections (CGRAM
-# measured on the source); otherwise they repeat row 2.
-SHADOW_ROWS = [(5, 6), (6,), (6,)]
-SHADOW_FIRST, SHADOW_STEP = 6, 6  # colors 6-15 of row 2, darker by 6 per component
-
-
-def file_offset(address):
-    return (address >> 16 & 0x7F) * 0x8000 + (address & 0x7FFF)
-
-
-def words(rom, address, count):
-    offset = file_offset(address)
-    return [int.from_bytes(rom[offset + 2 * i:offset + 2 * i + 2], 'little') for i in range(count)]
-
-
-def word_lists(rom, address, count):
-    """Read count lists terminated by $FFFF."""
-    result, current = [], []
-    while len(result) < count:
-        value = words(rom, address, 1)[0]
-        address += 2
-        if value == 0xFFFF:
-            result.append(current)
-            current = []
-        else:
-            current.append(value)
-    return result
-
-
-def names(rom):
-    result = word_lists(rom, DEFAULT_NAMES, 2)
-    if not all(1 <= len(name) <= NAME_MAX for name in result):
-        raise ValueError('Unexpected default names')
-    return result
-
-
-def table(rom):
-    hiragana, katakana = words(rom, HIRAGANA, 9 * ROW), words(rom, KATAKANA, 9 * ROW)
-    kanji = words(rom, KANJI, (KANJI_END - KANJI) // 2)
-    if len(kanji) % ROW:
-        raise ValueError('Kanji table is not made of whole rows')
-    glyphs = hiragana + katakana + kanji
-    if any(code > 0x74E for code in glyphs):
-        raise ValueError('Name-entry table contains a non-glyph value')
-    kana = {code for code in hiragana if code}
-    readings = [row for row in range(len(kanji) // ROW) if kanji[row * ROW] in kana]
-    if not readings or readings[0] != 0:
-        raise ValueError('Kanji table must start with a reading')
-    return dict(placeholder=words(rom, PLACEHOLDER, 1)[0], hiragana=hiragana, katakana=katakana,
-                kanji=kanji, kanji_readings=readings)
-
-
-def card_glyphs(rom):
-    digits = word_lists(rom, DIGITS, 1)[0]
-    to, times, ordinal, chapter = word_lists(rom, CARD_GLYPHS, 1)[0][:4]
-    if len(digits) != 11:
-        raise ValueError('Unexpected digit glyphs')
-    return dict(digits=digits, to=to, times=times, ordinal=ordinal, chapter=chapter)
-
-
-def strips(rom):
-    """Validate the contiguous strip area and return the raw 2bpp tiles."""
-    result, end = {}, None
-    for name, (address, tiles, column, row) in sorted(STRIPS.items(), key=lambda item: item[1][0]):
-        if end is not None and address < end:
-            raise ValueError(f'Overlapping strip {name}')
-        data = rom[file_offset(address):file_offset(address) + 32 * tiles]
-        if not any(data):
-            raise ValueError(f'Empty strip {name}')
-        result[name] = dict(tiles=tiles, column=column, row=row, data=data.hex())
-        end = address + 32 * tiles
-    return result
-
-
-def gfx_record(rom, gfx):
-    offset = GFX_POINTERS + gfx * 9
-    return [int.from_bytes(rom[offset + 3 * i:offset + 3 * i + 3], 'little') for i in range(3)]
-
-
-def palette(rom, gfx):
-    """CGRAM rows of a background record: {row: 16 BGR15 colors}."""
-    pointer = file_offset(gfx_record(rom, gfx)[0])
-    mask, rows = rom[pointer], {}
-    position = pointer + 1
-    for row in range(8):
-        if mask & (0x80 >> row):
-            rows[row] = [0] + [int.from_bytes(rom[position + 2 * i:position + 2 * i + 2], 'little') for i in range(15)]
-            position += 30
-    return rows
-
-
-def blend(start, end, step, blend_table):
-    """The $03:C97D morph of one color at step/31 (see build_title.py)."""
-    if start == end:
-        return start
-    color = 0
-    for shift in (0, 5, 10):
-        a, b = start >> shift & 31, end >> shift & 31
-        delta = blend_table[step << 6 | (b - a + 32)]
-        color |= (a + (delta - 256 if delta > 127 else delta)) << shift
-    return color
-
-
-def rgb(color):
-    return tuple(((color >> shift) & 31) * 255 // 31 for shift in (0, 5, 10))
-
-
-def decoded(source, gfx, index=0):
-    root = source / 'out/backgrounds/rom_decompressed_v000'
-    tileset = sorted((root / 'tilesets').glob(f'{gfx:02X}_*.bin'))
-    tilemap = sorted((root / 'tilemaps').glob(f'{gfx:02X}_{index:02d}_*.bin'))
-    if not tileset or not tilemap:
-        raise ValueError(f'Missing decompressed background {gfx:02X}/{index}')
-    return tileset[0].read_bytes(), tilemap[0].read_bytes()
-
-
-def draw(image, tileset, tilemap, colors, offset):
-    """Draw one 32x28 SNES 4bpp layer over image (color 0 is transparent)."""
-    pixels = image.load()
-    for cell in range(len(tilemap) // 2):
-        entry = int.from_bytes(tilemap[2 * cell:2 * cell + 2], 'little')
-        tile, row = entry & 0x3FF, entry >> 10 & 7
-        if not tile:
-            continue
-        base = tile * 32
-        for y in range(8):
-            planes = [tileset[base + 2 * y], tileset[base + 2 * y + 1], tileset[base + 16 + 2 * y], tileset[base + 17 + 2 * y]]
-            for x in range(8):
-                bit = 7 - x
-                value = sum(((planes[p] >> bit) & 1) << p for p in range(4))
-                if not value:
-                    continue
-                sx = (7 - x if entry & 0x4000 else x) + (cell % 32) * 8 + offset[0]
-                sy = (7 - y if entry & 0x8000 else y) + (cell // 32) * 8 + offset[1]
-                if 0 <= sx < 256 and 0 <= sy < 224:
-                    pixels[sx, sy] = rgb(colors[row][value])
-
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
+from profile_source import (  # noqa: E402,F401
+    DEFAULT_NAMES, DIGITS, CARD_GLYPHS, PLACEHOLDER, HIRAGANA, KATAKANA, KANJI, KANJI_END, ROW, NAME_MAX,
+    STRIPS, CURSOR, UI_TILES, UI_TILE_BYTES, BOOKMARK_GFX, PENSION_GFX, GFX_POINTERS, BLEND_TABLE,
+    PENSION_MORPH, STACK_OFFSET, PENSION_OFFSET, CARD_OFFSETS, BOOKMARK_BACKDROP, SHADOW_ROWS, SHADOW_FIRST,
+    SHADOW_STEP, file_offset, words, word_lists, names, table, card_glyphs, strips, gfx_record, palette,
+    blend, rgb, decoded, draw, bookmark_screens, pension_screen)
 
 CARD_ROWS = (1, 13)              # tilemap rows of the bright card in tilemap 0
 CARD_COLUMNS = 30
@@ -332,34 +157,14 @@ def card_sprites(rom, source):
 
 
 def bookmark_images(rom, source, output):
-    source_rows = palette(rom, BOOKMARK_GFX)
-    base = source_rows[2]
-    shadow = base[:SHADOW_FIRST] + [
-        sum(max(0, (color >> shift & 31) - SHADOW_STEP) << shift for shift in (0, 5, 10))
-        for color in base[SHADOW_FIRST:]]
-    tileset, card = decoded(source, BOOKMARK_GFX, 0)
-    _, stack = decoded(source, BOOKMARK_GFX, 1)
-    paths = []
-    for index, offset in enumerate(CARD_OFFSETS):
-        rows = dict(source_rows)
-        for row in (5, 6):
-            rows[row] = shadow if row in SHADOW_ROWS[index] else base
-        image = Image.new('RGB', (256, 224), rgb(BOOKMARK_BACKDROP))
-        draw(image, tileset, stack, rows, STACK_OFFSET)
-        draw(image, tileset, card, rows, offset)
+    for index, image in enumerate(bookmark_screens(rom, source)):
         image.save(output / f'reference-bookmark-{index}.png')   # the whole source screen, for checks
-    return paths
+    return []
 
 
 def pension_image(rom, source, output):
-    table_ = rom[file_offset(BLEND_TABLE):file_offset(BLEND_TABLE) + 32 * 64]
-    rows = {row: [blend(0, color, PENSION_MORPH, table_) for color in colors]
-            for row, colors in palette(rom, PENSION_GFX).items()}
-    tileset, tilemap = decoded(source, PENSION_GFX)
-    image = Image.new('RGB', (256, 224), (0, 0, 0))
-    draw(image, tileset, tilemap, rows, PENSION_OFFSET)
     path = output / 'pension.png'
-    image.save(path)
+    pension_screen(rom, source).save(path)
     return path
 
 

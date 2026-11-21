@@ -27,7 +27,6 @@ PUNCTUATION = dict(zip(range(0x1058, 0x1062), '。」』、！？！？「『'))
 SYNCWAIT, LINE_FEED, KEY_WAIT, NAME_0, NAME_1 = 0x1000, 0x100E, 0x100D, 0x101B, 0x101C
 HIDDEN, PAGE_CLEAR = 0x1024, 0x1025
 SUPPRESS = (0x1002, 0x1003)
-DEFAULT_NAMES = 0x01AC6D            # protagonist, $FFFF, heroine, $FFFF ($01:DD3C copies them)
 
 
 def punctuation_glyphs(root):
@@ -37,20 +36,9 @@ def punctuation_glyphs(root):
 
 
 def default_names(rom):
-    """The two default names as glyph code lists."""
-    offset = (DEFAULT_NAMES >> 16 & 0x7F) * 0x8000 + (DEFAULT_NAMES & 0x7FFF)
-    names, current = [], []
-    while len(names) < 2:
-        value = int.from_bytes(rom[offset:offset + 2], 'little')
-        offset += 2
-        if value == 0xFFFF:
-            names.append(current)
-            current = []
-        else:
-            current.append(value)
-    if not all(1 <= len(n) <= 6 for n in names):
-        raise ValueError('Unexpected default names')
-    return names
+    """The two default names as glyph code lists (profile_source.names)."""
+    import profile_source
+    return profile_source.names(rom)
 
 
 def tokens(route, punctuation):
