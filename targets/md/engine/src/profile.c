@@ -76,6 +76,12 @@ void PRF_names(u16 names[2][SAVE_NAME_MAX])
 #define SHADOW_COLOR   RGB24_TO_VDPCOLOR(0x000000)
 #define FADE_FRAMES  16
 #define BLINK_FRAMES 16                            /* cursor on, then off */
+/* Starting a new story, the source ($05:FE2A) fades the name screen out with BGTRANS_PARAM 100.
+ * Over the pension's palette (component 19 at most after the morph) that takes 97 frames. The
+ * story's first command follows 237 frames after the deciding press (MesenCE, presses at
+ * frames 2100 and 2160); the story program issues its first command 1 frame after PRF_run returns. */
+#define START_FADE_FRAMES 97
+#define START_STORY_FRAMES 236
 
 /* Which screen waits for input, for the verification scripts (never saved). */
 enum { SCREEN_NONE, SCREEN_BOOKMARK, SCREEN_WELCOME, SCREEN_RESUME, SCREEN_ERASE, SCREEN_NAME };
@@ -755,6 +761,7 @@ void PRF_run(const PrfHost *h, PrfResult *result)
     joyPrevious = JOY_readJoypad(JOY_1);
     VDP_setVerticalScroll(BG_A, -1);   /* source BG3VOFS: text one line down */
     u16 book = 0;
+    u32 decided = 0;
 bookmarks:
     for (u16 b = 0; b < SAVE_BOOKS; b++) {
         status[b] = savegame_load(b, &record[b]);
@@ -771,6 +778,7 @@ bookmarks:
         drawWelcome();
         port_profile_screen = SCREEN_WELCOME;
         u16 choice = runMenu(&menu, FALSE);
+        decided = vtimer;
         if (choice == WELCOME_RENAME) {
             nameEntry();
             menu.selected = WELCOME_START;
@@ -788,6 +796,7 @@ bookmarks:
         result->resume = FALSE;
         if (saved) {
             u16 where = chooseResume();
+            decided = vtimer;
             if (where == 0xFFFF) continue;
             result->resume = where == 0;
         }
@@ -797,7 +806,12 @@ bookmarks:
     while (TFB_isClearing()) host->frame();
     port_profile_screen = SCREEN_NONE;
     host->music(2 * FADE_FRAMES);
-    host->fadeOut(2 * FADE_FRAMES);
+    if (result->resume) {
+        host->fadeOut(2 * FADE_FRAMES);
+    } else {
+        host->fadeOut(START_FADE_FRAMES);
+        while (vtimer - decided < START_STORY_FRAMES) host->frame();
+    }
     VDP_setVerticalScroll(BG_A, 0);
     result->book = book;
     result->status = status[book];
