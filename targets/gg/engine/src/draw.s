@@ -1,0 +1,231 @@
+; The text's inner loops for text.c (SDCC's C makes variable shifts and 2-D
+; array indexing slow). Arguments come in globals; IX and IY are kept.
+	.module draw
+	.area	_DATA
+_draw_src::	.ds	2		; glyph rows: 14 big-endian 16-bit rows
+_draw_dst::	.ds	2		; ink bitmap byte of the first row (20 bytes a line)
+_draw_shift::	.ds	1		; pixel offset in that byte (0-7)
+_draw_bytes::	.ds	1		; bytes left in the line (1-3 written)
+_cp_ink::	.ds	2		; ink bitmap byte of the cell's first row
+_cp_bg::	.ds	2		; the picture's tile of the cell (32 bytes)
+_cp_out::	.ds	2		; the composed tile (32 bytes)
+_cp_flags::	.ds	1		; bit 0: a cell to the left, bit 1: a row above the cell
+draw_count:	.ds	1
+
+	.area	_CODE
+
+; void draw_rows(void): OR the glyph's 14 rows, shifted right by draw_shift, into
+; the ink bitmap.
+_draw_rows::
+	push	ix
+	ld	ix, (_draw_dst)
+	ld	de, (_draw_src)
+	ld	a, #14
+	ld	(draw_count), a
+1$:	ld	a, (de)
+	ld	h, a
+	inc	de
+	ld	a, (de)
+	ld	l, a
+	inc	de
+	or	h
+	jr	z, 4$			; an empty row
+	ld	c, #0
+	ld	a, (_draw_shift)
+	or	a
+	jr	z, 3$
+	ld	b, a
+2$:	srl	h
+	rr	l
+	rr	c
+	djnz	2$
+3$:	ld	a, 0 (ix)
+	or	h
+	ld	0 (ix), a
+	ld	a, (_draw_bytes)
+	cp	#2
+	jr	c, 4$
+	ld	a, 1 (ix)
+	or	l
+	ld	1 (ix), a
+	ld	a, (_draw_bytes)
+	cp	#3
+	jr	c, 4$
+	ld	a, 2 (ix)
+	or	c
+	ld	2 (ix), a
+4$:	ld	bc, #20
+	add	ix, bc
+	ld	hl, #draw_count
+	dec	(hl)
+	jr	nz, 1$
+	pop	ix
+	ret
+
+; void compose_cell(void): the cell's tile, the picture's with the text (color
+; 15) and its shadow (color 14: 1 pixel right, down and down-right of the ink)
+; over it.
+_compose_cell::
+	push	ix
+	push	iy
+	ld	ix, (_cp_ink)
+	ld	iy, (_cp_out)
+	ld	hl, (_cp_bg)
+	ld	a, (_cp_flags)
+	ld	c, a
+	ld	b, #8
+1$:	ld	d, 0 (ix)		; d: the ink
+	xor	a
+	bit	1, c
+	jr	z, 2$
+	ld	a, -20 (ix)		; the row above
+	ld	e, a
+	srl	a
+	or	e
+	bit	0, c
+	jr	z, 2$
+	ld	e, a
+	ld	a, -21 (ix)		; above, to the left: its last pixel
+	rrca
+	and	#0x80
+	or	e
+2$:	ld	e, a
+	ld	a, d
+	srl	a
+	or	e
+	ld	e, a
+	bit	0, c
+	jr	z, 3$
+	ld	a, -1 (ix)		; to the left: its last pixel
+	rrca
+	and	#0x80
+	or	e
+	ld	e, a
+3$:	ld	a, d
+	or	e
+	ld	e, a			; e: ink or shadow
+	cpl
+	and	(hl)
+	or	d
+	ld	0 (iy), a		; plane 0: the picture's, 1 under the ink, 0 under the shadow
+	inc	hl
+	ld	a, (hl)
+	or	e
+	ld	1 (iy), a
+	inc	hl
+	ld	a, (hl)
+	or	e
+	ld	2 (iy), a
+	inc	hl
+	ld	a, (hl)
+	or	e
+	ld	3 (iy), a
+	inc	hl
+	ld	de, #4
+	add	iy, de
+	ld	de, #20
+	add	ix, de
+	set	1, c
+	djnz	1$
+	pop	iy
+	pop	ix
+	ret
+
+; void write_cell(unsigned int cell, const unsigned char *tile): HL = cell, DE =
+; its tile (32 bytes). Writes the tile to the cell's VRAM tile (1 + cell) and the
+; cell's name table entry with the picture's palette, interrupts off, at the pace
+; upload_tile keeps (so during the display too).
+_write_cell::
+	di
+	push	hl
+	inc	hl			; tile 1 + cell at (1 + cell) * 32
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	ld	a, l
+	out	(0xBF), a
+	ld	a, h
+	or	#0x40
+	out	(0xBF), a
+	ex	de, hl
+	ld	c, #0xBE
+	ld	b, #32
+1$:	outi
+	jp	nz, 1$
+	pop	hl
+	jr	name_of
+
+; void write_picture_cell(unsigned int cell): HL = cell. As write_cell, with the
+; picture's own tile of the cell (from the tile pool through slot 1).
+_write_picture_cell::
+	push	hl
+	add	hl, hl
+	ld	de, #_pic_cells
+	add	hl, de
+	ld	e, (hl)
+	inc	hl
+	ld	d, (hl)			; de: tile index | palette << 15
+	ld	a, d
+	and	#0x7F
+	srl	a			; index >> 9
+	ld	b, a
+	ld	a, (_tiles_bank)
+	add	a, b
+	ld	(0xFFFE), a
+	ld	a, d
+	and	#0x01
+	ld	h, a
+	ld	l, e
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	ld	a, h
+	or	#0x40
+	ld	h, a			; hl: 0x4000 + (index & 511) * 32
+	ex	de, hl
+	pop	hl
+	jr	_write_cell
+
+; The name table entry of cell HL: its tile 1 + cell, the picture's palette bit.
+; The VDP holds one written byte until its next free access slot (during the
+; display every 26 cycles or so, as upload_tile paces), so the two data bytes
+; are written well apart and the address is set long after the tile's last byte.
+name_of:
+	push	hl
+	add	hl, hl
+	push	hl
+	ld	de, #_pic_cells + 1
+	add	hl, de
+	ld	a, (hl)			; palette << 7
+	rlca
+	rlca
+	rlca
+	rlca
+	and	#0x08
+	ld	b, a
+	pop	hl
+	ld	de, #_nt_address
+	add	hl, de
+	ld	e, (hl)
+	inc	hl
+	ld	d, (hl)			; de: the entry's address
+	pop	hl
+	inc	hl			; tile 1 + cell
+	ld	a, e
+	out	(0xBF), a
+	ld	a, d
+	or	#0x40
+	out	(0xBF), a
+	ld	a, l
+	out	(0xBE), a
+	ex	(sp), hl		; 38 cycles for the VDP to take the first byte
+	ex	(sp), hl
+	ld	a, h
+	or	b
+	out	(0xBE), a
+	ei
+	ret

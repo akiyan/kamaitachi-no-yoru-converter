@@ -8,17 +8,26 @@
  * the text up to the next wait does not fit in the lines left, it clears first.
  * gg_text.Layout is the same algorithm in Python; keep the two in step.
  *
- * Every window cell has its own VRAM tile. Glyphs are drawn into a 1-bit RAM
- * bitmap; changed cells are composed with the shadow and uploaded in VBlank.
- * A page clear points the window's name table at the blank tile 0.
+ * Every window cell has its own VRAM tile: the cell of the picture behind the
+ * text (converter/gg/gg_scene.py) with the text and its shadow drawn over it.
+ * Glyphs are drawn into a 1-bit RAM bitmap; changed cells are composed and
+ * uploaded in VBlank. A new picture or a page clear over a picture marks cells
+ * stale; refresh() writes them during the display, from the top, until the VDP's
+ * line counter nears VBlank. A page clear over black points the window's name
+ * table at the blank tile 0 instead.
+ * The background colors fade like the source's (CRAM computed every frame); the
+ * text's colors (slots 13-15 of both palettes) never fade.
  */
 #include "layout.h"
 #include "text.h"
+#include "profile.h"
+#include <string.h>
 
 __sfr __at 0xBF vdp_control;
 __sfr __at 0xBE vdp_data;
 __sfr __at 0xDC pad_port;
 __sfr __at 0x00 start_port;
+__sfr __at 0x7E vcount_port;
 
 #define X0 4
 #define Y0 1
@@ -34,8 +43,21 @@ __sfr __at 0x00 start_port;
 #define WINDOW_COLUMN 6
 #define FIRST_SLOT 1
 #define QUEUE 16
+#define CELLS (ROWS * COLUMNS)
+#define REFRESH_STOP 0xB0                       /* refresh() stops at this display line (VBlank at $C0) */
 
-enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK };
+enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT };
+
+extern volatile unsigned int vblank_count;
+
+/* draw.s */
+extern const unsigned char *draw_src, *cp_bg;
+extern unsigned char *draw_dst, *cp_ink, *cp_out;
+extern unsigned char draw_shift, draw_bytes, cp_flags;
+void draw_rows(void);
+void compose_cell(void);
+void write_cell(unsigned int cell, const unsigned char *tile);
+void write_picture_cell(unsigned int cell);
 
 static unsigned char ink[HEIGHT][COLUMNS];
 static const unsigned int names[2][7] = TEXT_NAMES;
@@ -53,6 +75,24 @@ static unsigned int queue_cell[QUEUE];
 static unsigned char queue_tile[QUEUE][32];
 static unsigned char clear_rows;                /* name table rows still to blank (2 frames) */
 static unsigned char buttons;
+
+unsigned int pic_cells[CELLS];                  /* tile | palette << 15 of the picture's cells (0: none) */
+unsigned char tiles_bank = TILES_BANK;          /* for draw.s */
+const unsigned int nt_address[CELLS] = SCENE_NT_ADDRESSES;      /* name table address of every cell */
+static unsigned char pic_cram[64];              /* the picture's colors */
+static unsigned char pic_levels[96];            /* their 5-bit levels (r, g, b), where the fades start */
+static unsigned char stale[CELLS / 8];          /* cells to write again */
+static unsigned char inked[CELLS / 8];          /* cells drawn into since the last clear */
+unsigned int text_stale;                        /* stale cells (verification: the screen is settled at 0) */
+static unsigned int stale_next;
+static const unsigned char row_of[CELLS] = SCENE_CELL_ROWS;
+static unsigned char black = 1;                 /* the background colors are black */
+
+static unsigned char fade_active, fade_in, cram_due;
+static unsigned int fade_ready, fade_delta, fade_maximum, fade_step, fade_count;
+static unsigned char cram_buffer[64];
+static const unsigned char nearest[32] = SCENE_NEAREST;
+static const unsigned char text_colors[6] = SCENE_TEXT_CRAM;    /* slots 13, 14, 15 */
 
 unsigned int text_waits;                        /* button waits reached */
 unsigned char text_waiting;
@@ -80,24 +120,116 @@ static unsigned char glyph_width(unsigned int index)
     return glyph_record(index)[0] & 0x3F;
 }
 
-/* Frames and input ------------------------------------------------------------------ */
+/* Pictures -------------------------------------------------------------------------- */
+static const unsigned char *pool_tile(unsigned int cell)
+{
+    unsigned int index = pic_cells[cell] & 0x7FFF;
+    *(volatile unsigned char *)0xFFFE = TILES_BANK + (index >> 9);
+    return (const unsigned char *)(0x4000 + ((index & 511) << 5));
+}
+
+static const unsigned char bit_of[8] = {1, 2, 4, 8, 16, 32, 64, 128};
+#define IS_SET(bits, cell) ((bits)[(cell) >> 3] & bit_of[(cell) & 7])
+
+/* The cell's tile: the picture's, with the text (color 15) and its shadow (color 14) over it
+ * (draw.s compose_cell). */
 static void compose(unsigned int cell, unsigned char *out)
 {
-    unsigned char r = cell / COLUMNS, c = cell % COLUMNS, j;
-    for (j = 0; j < 8; j++) {
-        unsigned char y = r * 8 + j;
-        unsigned char i = ink[y][c];
-        unsigned char left = c ? ink[y][c - 1] : 0;
-        unsigned char up = y ? ink[y - 1][c] : 0;
-        unsigned char upleft = (y && c) ? ink[y - 1][c - 1] : 0;
-        unsigned char shadow = (unsigned char)((i >> 1) | (left << 7) | up | (up >> 1) | (upleft << 7)) & ~i;
-        unsigned char both = i | shadow;
-        *out++ = i;                             /* ink: color 15, shadow: color 14 */
-        *out++ = both;
-        *out++ = both;
-        *out++ = both;
+    unsigned char r = row_of[cell], c = cell - (r << 4) - (r << 2);
+    cp_bg = pool_tile(cell);
+    cp_ink = &ink[0][0] + (unsigned int)r * (8 * COLUMNS) + c;
+    cp_out = out;
+    cp_flags = (c ? 1 : 0) | (r ? 2 : 0);
+    compose_cell();
+}
+
+/* Write stale cells (during the display: upload_tile keeps the VDP's pace), all of them or until the
+ * display nears its end. */
+static void refresh(unsigned char all)
+{
+    static unsigned char tile[32];
+    static unsigned int cell;
+    while (text_stale) {
+        if (!all) {
+            unsigned char line = vcount_port;
+            if (line >= REFRESH_STOP && line < 0xC0) break;
+        }
+        cell = stale_next;
+        while (!IS_SET(stale, cell)) if (++cell == CELLS) cell = 0;
+        stale[cell >> 3] &= ~bit_of[cell & 7];
+        text_stale--;
+        stale_next = cell;
+        if (IS_SET(inked, cell)) {
+            compose(cell, tile);
+            write_cell(cell, tile);
+        } else {
+            write_picture_cell(cell);
+        }
     }
 }
+
+/* CRAM with the background colors lowered by `loss` (1/1024 levels, gg_boot.fade_color); the text's
+ * slots keep their colors. */
+static void fade_colors(unsigned int loss)
+{
+    unsigned char whole = loss >> 10, eighths = (loss >> 7) & 7, k;
+    unsigned char red = whole + (eighths >= 2), green = whole + (eighths >= 5);
+    const unsigned char *level = pic_levels;
+    unsigned char *out = cram_buffer;
+    for (k = 0; k < 32; k++, level += 3, out += 2) {
+        unsigned char slot = k & 15;
+        if (slot >= 13) {
+            out[0] = text_colors[(slot - 13) * 2];
+            out[1] = text_colors[(slot - 13) * 2 + 1];
+        } else if (black) {
+            out[0] = out[1] = 0;
+        } else if (!loss) {
+            out[0] = pic_cram[k * 2];
+            out[1] = pic_cram[k * 2 + 1];
+        } else {
+            unsigned char r = level[0] > red ? nearest[level[0] - red] : 0;
+            unsigned char g = level[1] > green ? nearest[level[1] - green] : 0;
+            unsigned char b = level[2] > whole ? nearest[level[2] - whole] : 0;
+            out[0] = r | (g << 4);
+            out[1] = b;
+        }
+    }
+    cram_due = 1;
+}
+
+/* The fade's colors for this frame (written in the next VBlank). */
+static void fade_frame(void)
+{
+    unsigned int done, loss;
+    if (!fade_active || (int)(vblank_count - fade_ready) < 0) return;
+    done = (fade_step + 1) * fade_delta;
+    if (fade_in) {
+        loss = done >= fade_maximum ? 0 : fade_maximum - done;
+        black = 0;
+        fade_colors(loss);
+    } else if (fade_step + 1 >= fade_count) {
+        black = 1;
+        fade_colors(0);
+    } else {
+        fade_colors(done);
+    }
+    if (++fade_step >= fade_count) fade_active = 0;
+}
+
+static void start_fade(unsigned char in, unsigned char speed, unsigned char maximum, unsigned int delay)
+{
+    fade_in = in;
+    fade_delta = (unsigned int)(32768UL / (1 + 6 * (127 - speed)));
+    fade_maximum = (unsigned int)maximum << 10;
+    /* As the source: the first step comes at once; in ends past zero, out on reaching the maximum. */
+    fade_count = in ? fade_maximum / fade_delta + 1 : (fade_maximum + fade_delta - 1) / fade_delta;
+    if (!fade_count) fade_count = 1;
+    fade_step = 0;
+    fade_ready = vblank_count + delay;
+    fade_active = 1;
+}
+
+/* Frames and input ------------------------------------------------------------------ */
 
 static void frame(void);
 
@@ -106,8 +238,9 @@ static void mark(unsigned char r0, unsigned char r1, unsigned char c0, unsigned 
     unsigned char r, c, k;
     for (r = r0; r <= r1 && r < ROWS; r++)
         for (c = c0; c <= c1 && c < COLUMNS; c++) {
-            unsigned int cell = r * COLUMNS + c;
+            unsigned int cell = (r << 4) + (r << 2) + c;
             for (k = 0; k < dirty_count && dirty[k] != cell; k++) {}
+            inked[cell >> 3] |= bit_of[cell & 7];
             if (k == dirty_count) {
                 if (dirty_count == QUEUE) frame();      /* upload what is waiting first */
                 dirty[dirty_count++] = cell;
@@ -128,28 +261,22 @@ static void queue_dirty(void)
 
 static void upload(void)
 {
-    unsigned char k, j;
-    for (k = 0; k < queued; k++) {
-        unsigned int cell = queue_cell[k];
-        unsigned int slot = FIRST_SLOT + cell;
-        unsigned int address = slot << 5;
-        const unsigned char *p = queue_tile[k];
-        vdp_control = address & 0xFF;
-        vdp_control = 0x40 | (address >> 8);
-        for (j = 0; j < 32; j++) vdp_data = *p++;
-        address = 0x3800 + (((WINDOW_ROW + cell / COLUMNS) << 5) + WINDOW_COLUMN + cell % COLUMNS) * 2;
-        vdp_control = address & 0xFF;
-        vdp_control = 0x40 | (address >> 8);
-        vdp_data = slot & 0xFF;
-        vdp_data = slot >> 8;
+    unsigned char k;
+    if (cram_due) {
+        const unsigned char *p = cram_buffer;
+        vdp_control = 0x00;
+        vdp_control = 0xC0;
+        for (k = 0; k < 64; k++) vdp_data = *p++;
+        cram_due = 0;
     }
+    for (k = 0; k < queued; k++) write_cell(queue_cell[k], queue_tile[k]);
     queued = 0;
     while (clear_rows) {
         unsigned char row = ROWS - clear_rows;
         unsigned int address = 0x3800 + (((WINDOW_ROW + row) << 5) + WINDOW_COLUMN) * 2;
         vdp_control = address & 0xFF;
         vdp_control = 0x40 | (address >> 8);
-        for (j = 0; j < 2 * COLUMNS; j++) vdp_data = 0;
+        for (k = 0; k < 2 * COLUMNS; k++) vdp_data = 0;
         clear_rows--;
         if (clear_rows == ROWS / 2) break;      /* half the rows per frame */
     }
@@ -159,6 +286,8 @@ static void frame(void)
 {
     unsigned char now;
     queue_dirty();
+    fade_frame();
+    refresh(0);
     wait_vblank();
     __asm__("di");
     upload();
@@ -189,18 +318,85 @@ static void wait_button(void)
 /* Layout ------------------------------------------------------------------------------- */
 static void clear_screen(void)
 {
-    unsigned char *p = &ink[0][0];
-    unsigned int n;
-    for (n = 0; n < sizeof(ink); n++) *p++ = 0;
+    unsigned char k;
+    memset(ink, 0, sizeof(ink));
     pen_x = X0;
     line = 0;
     edge = 0;
     pending = 0;
     dirty_count = 0;
     queued = 0;
-    clear_rows = ROWS;
-    frame();
-    frame();
+    if (black && !fade_active) {
+        /* Nothing behind the text shows: blank the window's name table (2 frames). */
+        memset(inked, 0, sizeof(inked));
+        clear_rows = ROWS;
+        frame();
+        frame();
+        return;
+    }
+    /* Write the cells with text again from the picture, from the top, before the next text. */
+    for (k = 0; k < sizeof(inked); k++) {
+        unsigned char add = inked[k] & ~stale[k], b;
+        for (b = add; b; b &= b - 1) text_stale++;
+        stale[k] |= inked[k];
+        inked[k] = 0;
+    }
+    stale_next = 0;
+    while (text_stale) {
+        frame();
+        refresh(0);                             /* from VBlank on, too */
+    }
+}
+
+/* Background commands ---------------------------------------------------------------------- */
+static void finish_fade(void)
+{
+    while (fade_active) frame();
+}
+
+/* Load a picture (its colors black) and fade it in after `load` frames, as the source. */
+static void picture(unsigned int index, unsigned char load, unsigned char speed, unsigned char arg)
+{
+    const unsigned char *record;
+    unsigned int issued, elapsed;
+    unsigned char k, any = 0;
+    finish_fade();
+    issued = vblank_count;
+    black = 1;
+    fade_colors(0);
+    *(volatile unsigned char *)0xFFFE = SCENE_BANK + index / SCENE_PER_BANK;
+    record = (const unsigned char *)0x4000 + (index % SCENE_PER_BANK) * SCENE_RECORD;
+    memcpy(pic_cram, record, sizeof(pic_cram));
+    memcpy(pic_levels, record + 64, sizeof(pic_levels));
+    memcpy(pic_cells, record + 160, sizeof(pic_cells));
+    memset(stale, 0xFF, sizeof(stale));
+    text_stale = CELLS;
+    stale_next = 0;
+    for (k = 0; k < sizeof(inked); k++) any |= inked[k];
+    if (!any) {
+        /* No text on screen: write every cell at once with the display off. */
+        frame();                                /* the black colors first */
+        __asm__("di");
+        vdp_control = 0xA0;
+        vdp_control = 0x81;
+        __asm__("ei");
+        refresh(1);
+        __asm__("di");
+        vdp_control = 0xE0;
+        vdp_control = 0x81;
+        __asm__("ei");
+    }
+    elapsed = vblank_count - issued;
+    start_fade(1, speed, arg & 0x7F, elapsed >= load ? 0 : load - elapsed);
+    if (arg & 0x80) finish_fade();
+}
+
+static void fade_out(unsigned char speed, unsigned char arg)
+{
+    finish_fade();
+    if (black) return;
+    start_fade(0, speed, arg & 0x7F, SCENE_FADE_OUT_DELAY);
+    if (arg & 0x80) finish_fade();
 }
 
 static void newline(void)
@@ -212,17 +408,16 @@ static void newline(void)
 
 static void draw(unsigned int index)
 {
-    const unsigned char *g = glyph_record(index) + 2;
-    unsigned char y = Y0 + line * PITCH, xb = pen_x >> 3, sh = pen_x & 7, k;
-    for (k = 0; k < 14; k++, g += 2) {
-        unsigned int row = (g[0] << 8) | g[1];
-        unsigned char *p = &ink[y + k][xb];
-        if (!row) continue;
-        p[0] |= row >> (8 + sh);
-        if (xb + 1 < COLUMNS) p[1] |= (unsigned char)(row >> sh);
-        if (xb + 2 < COLUMNS) p[2] |= (unsigned char)(row << (8 - sh));
-    }
-    mark(y >> 3, (y + 14) >> 3, xb, xb + 2);
+    unsigned char y = Y0 + line * PITCH, xb = pen_x >> 3;
+    const unsigned char *record = glyph_record(index);
+    /* The cells the glyph and its shadow (1 pixel right and down) reach. */
+    unsigned char last = (pen_x + (record[0] & 0x3F)) >> 3;
+    draw_src = record + 2;
+    draw_dst = &ink[y][xb];
+    draw_shift = pen_x & 7;
+    draw_bytes = COLUMNS - xb > 3 ? 3 : COLUMNS - xb;
+    draw_rows();
+    mark(y >> 3, (y + 14) >> 3, xb, last);
 }
 
 static void put(unsigned int index)
@@ -301,6 +496,8 @@ static unsigned char fits(void)
         if (op == OP_NAME) name(next_byte(), 0);
         else if (op == OP_LF) { flush(0); newline(); }
         else if (op == OP_SYNC) next_byte();
+        else if (op == OP_PICTURE) text_ptr += 5;
+        else if (op == OP_FADE_OUT) text_ptr += 2;
         else if (op == OP_NEXT_BANK) { text_bank++; map_text(); text_ptr = (const unsigned char *)0x8000; }
         else {
             if (op == OP_PARA || op == OP_WAIT) flush(op == OP_WAIT);
@@ -330,12 +527,9 @@ void text_run(void)
     unsigned char k;
     /* Blank the window first (from the next VBlank): the last power-on frame is still on screen. */
     clear_screen();
-    /* Palette 0: black background, black shadow (14), white text (15). */
-    __asm__("di");
-    vdp_control = 0x00;
-    vdp_control = 0xC0;
-    for (k = 0; k < 64; k++) vdp_data = k == 30 ? 0xFF : k == 31 ? 0x0F : 0x00;
-    __asm__("ei");
+    /* Black background colors, the text's colors in both palettes. */
+    fade_colors(0);
+    frame();
     text_bank = TEXT_BANK;
     map_text();
     text_ptr = (const unsigned char *)0x8000;
@@ -375,6 +569,21 @@ void text_run(void)
         case OP_NAME:
             name(next_byte(), 1);
             break;
+        case OP_PICTURE: {
+            unsigned int index = next_byte() << 8;
+            unsigned char load, speed;
+            index |= next_byte();
+            load = next_byte();
+            speed = next_byte();
+            picture(index, load, speed, next_byte());
+            map_text();
+            break;
+        }
+        case OP_FADE_OUT: {
+            unsigned char speed = next_byte();
+            fade_out(speed, next_byte());
+            break;
+        }
         case OP_NEXT_BANK:
             text_bank++;
             map_text();

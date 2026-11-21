@@ -95,7 +95,7 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
                                    + ''.join(f'#define {k} {v}\n' for k, v in defines.items()))
     asm, cc = tool('sdasz80'), tool('sdcc')
     objects = []
-    for source in ('crt0.s', 'player.s', 'upload.s'):
+    for source in ('crt0.s', 'player.s', 'upload.s', 'draw.s'):
         target = work / source.replace('.s', '.rel')
         subprocess.run([asm, '-plosgff', '-o', str(target), str(ENGINE / 'src' / source)], check=True)
         objects.append(target)
@@ -129,18 +129,23 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
 
 if __name__ == '__main__':
     import gg_profile
+    import gg_scene
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('assets', type=Path, help='OUTPUT/assets of convert.py --target gg (boot, text, profile)')
+    parser.add_argument('assets', type=Path, help='OUTPUT/assets of convert.py --target gg (boot, text, profile, scene)')
     parser.add_argument('output', type=Path)
     parser.add_argument('--demo', action='store_true', help='AUTO: waits and menus go on by themselves')
     args = parser.parse_args()
     boot = json.loads((args.assets / 'boot/boot.json').read_text())
     text = json.loads((args.assets / 'text/text.json').read_text())
     profile = json.loads((args.assets / 'profile/profile.json').read_text())
+    scene = json.loads((args.assets / 'scene/scene.json').read_text())
     streams = {'boot': ((args.assets / 'boot/boot.stream').read_bytes(),
                         {'BOOT_FRAMES': boot['frames'], 'BOOT_FIRST_FRAME': boot['first_frame']}),
                'font': ((args.assets / 'text/font.bin').read_bytes(), {}),
                'text': ((args.assets / 'text/text.bin').read_bytes(), {}),
-               'profile': ((args.assets / 'profile/profile.bin').read_bytes(), {})}
-    defines = {**text_defines(text, args.demo), **gg_profile.defines(profile, boot['last_frame'])}
+               'profile': ((args.assets / 'profile/profile.bin').read_bytes(), {}),
+               'scene': ((args.assets / 'scene/scene.bin').read_bytes(), {}),
+               'tiles': ((args.assets / 'scene/tiles.bin').read_bytes(), {})}
+    defines = {**text_defines(text, args.demo), **gg_profile.defines(profile, boot['last_frame']),
+               **gg_scene.defines(scene)}
     print(json.dumps(build(args.output, streams, defines=defines), indent=2))

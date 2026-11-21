@@ -24,6 +24,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 import route_text  # noqa: E402
+import gg_scene  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 X0, Y0, PITCH, LINES = 4, 1, 18, 8
@@ -37,7 +38,7 @@ SOURCE_OPEN = {0x6EB, 0x6DB, 0x6ED, 0x6EF}
 SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 
 # Text program bytes.
-END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK = range(8)
+END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT = range(10)
 GLYPH = 0x80                    # 0x80 | index >> 8, index & 0xFF
 RECORD = 32                     # bytes per glyph in the font banks: width | class << 6, 0, 14 rows of 2 bytes
 AUTO_FRAMES = 45                # AUTO (--demo): frames before a button wait goes on by itself
@@ -88,9 +89,12 @@ class Font:
         return bytes(out)
 
 
-def program(tokens, font):
-    """Text program bytes, no instruction across a bank boundary."""
+def program(tokens, font, scene=()):
+    """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
+    'bg' / 'bg_out' token: PICTURE picture (2 bytes), load frames, speed, maximum | sync << 7 and
+    FADE_OUT speed, maximum | sync << 7."""
     out = bytearray()
+    scene = iter(scene)
 
     def emit(*values):
         if len(out) % BANK + len(values) + 1 > BANK:
@@ -106,6 +110,12 @@ def program(tokens, font):
             emit(NAME, token[1])
         elif kind == 'sync':
             emit(SYNC, min(token[1], 255))
+        elif kind == 'bg':
+            command = next(scene)
+            emit(PICTURE, command['picture'] >> 8, command['picture'] & 0xFF, min(command['load'], 255), token[2],
+                 command['maximum'] | token[3] << 7)
+        elif kind == 'bg_out':
+            emit(FADE_OUT, token[1], next(scene)['maximum'] | token[2] << 7)
         else:
             emit(dict(lf=LF, para=PARA, wait=WAIT, clear=CLEAR)[kind])
     emit(END)
@@ -118,6 +128,8 @@ class Layout:
         self.font, self.names, self.drawing = font, names, draw
         self.ink = np.zeros((HEIGHT, WIDTH + 16), dtype=bool)
         self.measuring, self.added, self.shots = False, 0, []
+        self.picture, self.pictures = None, []          # the picture loaded last, and at every shot
+        self.scene = None
         self.home()
 
     def home(self):
@@ -140,6 +152,7 @@ class Layout:
                 self.added += 1
                 if self.drawing:
                     self.shots.append(self.ink[:, :WIDTH].copy())
+                    self.pictures.append(self.picture)
                 self.ink[:] = False
                 self.line, self.x, self.edge = 0, X0, False
         if self.drawing and not self.measuring:
@@ -202,6 +215,8 @@ class Layout:
         elif kind == 'clear':
             self.flush(True)
             self.clear()
+        elif kind == 'bg' and not self.measuring:
+            self.picture = token[1]
         return None
 
     def state(self):
@@ -227,18 +242,23 @@ class Layout:
 
 
 def layout(tokens, font, names, screens=True):
-    """Run the whole text; returns the screens at every button wait (ink bitmaps) and a report."""
+    """Run the whole text; returns the screens at every button wait (ink bitmaps) and a report whose
+    'pictures' holds the source background loaded last at every wait (None before the first)."""
     model = Layout(font, names, draw=screens)
     cleared = 0
     for k, token in enumerate(tokens):
         if model.run(token) == 'wait':
             if screens:
                 model.shots.append(model.ink[:, :WIDTH].copy())
+                model.pictures.append(model.picture)
             if not model.fits(tokens, k + 1):
                 model.clear()
                 cleared += 1
     waits = sum(1 for t in tokens if t[0] in ('para', 'wait')) + model.added
-    return model.shots, dict(waits=waits, added_waits=model.added, page_breaks=cleared)
+    report = dict(waits=waits, added_waits=model.added, page_breaks=cleared)
+    if screens:
+        report['pictures'] = model.pictures
+    return model.shots, report
 
 
 def build(source, output, rom):
@@ -247,7 +267,7 @@ def build(source, output, rom):
     glyphs = bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf')
     used = {t[1] for t in tokens if t[0] == 'glyph'} | {c for n in names for c in n}
     font = Font(glyphs, used)
-    data, text = font.data(), program(tokens, font)
+    data, text = font.data(), program(tokens, font, gg_scene.commands(tokens, source, rom))
     _, report = layout(tokens, font, names, screens=False)
     output.mkdir(parents=True, exist_ok=True)
     (output / 'font.bin').write_bytes(data)

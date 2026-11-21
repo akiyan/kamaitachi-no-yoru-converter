@@ -87,15 +87,28 @@ class LayoutTests(unittest.TestCase):
     def test_pages_break_at_waits(self):
         line = [('glyph', 1)] * 5
         tokens = (line + [('para',)]) * 7 + line + line + [('para',)]
-        shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
+        shots, report = gg_text.layout(tokens, self.font, [[1], [1]], screens=False)
         self.assertEqual(report, dict(waits=8, added_waits=0, page_breaks=0))
         tokens = (line + [('para',)]) * 7 + [('glyph', 1)] * 20 + [('para',)]
-        shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
+        shots, report = gg_text.layout(tokens, self.font, [[1], [1]], screens=False)
         self.assertEqual(report, dict(waits=8, added_waits=0, page_breaks=1))
         tokens = [('glyph', 1)] * 100 + [('para',)]               # more than a screen between waits
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
         self.assertEqual(report['added_waits'], 1)
         self.assertEqual(len(shots), 2)
+
+    def test_pictures_at_waits_and_program(self):
+        line = [('glyph', 1)] * 5
+        tokens = line + [('para',), ('bg', 7, 122, True, '$06:8146')] + line + [('para',),
+                                                                              ('bg_out', 100, False)] + line + [('wait',)]
+        shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
+        self.assertEqual(report['pictures'], [None, 7, 7])
+        scene = [dict(picture=3, maximum=19, load=14), dict(maximum=18)]
+        data = gg_text.program(tokens, self.font, scene)
+        picture = data.index(gg_text.PICTURE)
+        self.assertEqual(list(data[picture:picture + 6]), [gg_text.PICTURE, 0, 3, 14, 122, 19 | 0x80])
+        fade = data.index(gg_text.FADE_OUT)
+        self.assertEqual(list(data[fade:fade + 3]), [gg_text.FADE_OUT, 100, 18])
 
 
 if __name__ == '__main__':
