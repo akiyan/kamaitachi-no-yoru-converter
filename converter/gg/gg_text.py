@@ -14,6 +14,15 @@ other glyphs wrap when they would cross the hard edge. Pages break only at the
 source's waits: after a wait, when the text up to the next wait does not fit in
 the lines left, the screen is cleared first. Only text that does not fit a whole
 screen between two waits gets a wait of its own when it reaches the bottom.
+
+A button wait shows the source's blinking cursor: when the screen is cleared next,
+the page glyph right after the last glyph (on the next line after hanging
+punctuation); otherwise the arrow at the pen (at the label's column when a choice
+follows; after the last glyph when the pen is below the last line). Choices (decided 2026-11-22) show every alternative as
+the source does, the label at LABEL_X and the text from OPTION_X; alternatives that
+do not fit below the text before them start a new screen after a wait, and when the
+fixed route's alternative is not on the last screen it is shown again on its own.
+It is then drawn in the selected color with the arrow left of its label.
 """
 import argparse
 import json
@@ -39,7 +48,12 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
-    STILL = range(17)
+    STILL, CHOICE, OPTION, CHOOSE = range(20)
+# The source's cursor glyphs at a button wait ($00:ADC0 draws them; they blink every 15 frames).
+CURSOR_ARROW, CURSOR_PAGE = 0x6F4, 0x6E4
+# Choices: the cursor, the A-E label and the text of every alternative (the source: 7, 16 and 32 with
+# the text at 13). The source leaves 30 frames between alternatives.
+CURSOR_X, LABEL_X, OPTION_X = 0, 8, 20
 # Picture effects ($103A) the runtime shows: the camera flash ($11), the luma transform ($01) and the
 # effects that end black, as a fade of the whole screen over the frames the source's effect runs
 # (decoder docs/scenario_presentation_runtime_v000.md): the four-blade iris ($1E), the fast and slow
@@ -53,6 +67,8 @@ EFFECT_CURTAINS, EFFECT_SNOW, EFFECT_STOP = 0x30, (0x08, 0x09), 0x00
 GLYPH = 0x80                    # 0x80 | index >> 8, index & 0xFF
 RECORD = 32                     # bytes per glyph in the font banks: width | class << 6, 0, 14 rows of 2 bytes
 AUTO_FRAMES = 45                # AUTO (--demo): frames before a button wait goes on by itself
+CHOICE_FRAMES = 135             # AUTO: frames before a choice goes on (as the Mega Drive's)
+TEXT_KINDS = ('glyph', 'name', 'lf', 'para', 'wait', 'clear', 'choice')
 BANK = 0x4000
 
 
@@ -73,6 +89,18 @@ def bdf(path):
             rows.append(int(line, 16))
     glyphs.setdefault(0, (8, [0] * 16))     # code 0 is the space (8 pixels, as in the MD font)
     return glyphs
+
+
+def codes(tokens, names):
+    """Every glyph the text uses: the route's, the names', the choices' and the cursors."""
+    used = {CURSOR_ARROW, CURSOR_PAGE} | {c for n in names for c in n}
+    for token in tokens:
+        if token[0] == 'glyph':
+            used.add(token[1])
+        elif token[0] == 'choice':
+            for label, body in token[2]:
+                used |= {label} | {t[1] for t in body if t[0] == 'glyph'}
+    return used
 
 
 def layout_class(code):
@@ -104,7 +132,9 @@ def program(tokens, font, scene=()):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
     FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
-    CURTAINS first state (2 bytes); SNOW kind; STILL."""
+    CURTAINS first state (2 bytes); SNOW kind; STILL. A choice is CHOICE count, selected; for every
+    alternative OPTION and its label's glyph index (2 bytes), then its glyphs, names and line feeds;
+    then CHOOSE."""
     out = bytearray()
     scene = iter(scene)
 
@@ -120,6 +150,19 @@ def program(tokens, font, scene=()):
             emit(GLYPH | index >> 8, index & 0xFF)
         elif kind == 'name':
             emit(NAME, token[1])
+        elif kind == 'choice':
+            emit(CHOICE, len(token[2]), token[1])
+            for label, body in token[2]:
+                emit(OPTION, font.index[label] >> 8, font.index[label] & 0xFF)
+                for part in body:
+                    if part[0] == 'glyph':
+                        index = font.index[part[1]]
+                        emit(GLYPH | index >> 8, index & 0xFF)
+                    elif part[0] == 'name':
+                        emit(NAME, part[1])
+                    else:
+                        emit(LF)
+            emit(CHOOSE)
         elif kind == 'sync':
             emit(SYNC, min(token[1], 255))
         elif kind == 'bg':
@@ -155,18 +198,31 @@ def program(tokens, font, scene=()):
     return bytes(out)
 
 
+def stamp(font, ink, code, x, line):
+    """Draw glyph `code` into the ink bitmap at (x, line)."""
+    y = Y0 + PITCH * line
+    for k, row in enumerate(font.rows[code]):
+        for bit in range(16):
+            if row >> (15 - bit) & 1 and x + bit < ink.shape[1]:
+                ink[y + k, x + bit] = True
+
+
 class Layout:
     """The runtime's layout (text.c): pen, line, right-edge state and a deferred opening bracket."""
     def __init__(self, font, names, draw=True):
         self.font, self.names, self.drawing = font, names, draw
         self.ink = np.zeros((HEIGHT, WIDTH + 16), dtype=bool)
-        self.measuring, self.added, self.shots = False, 0, []
+        self.measuring, self.added, self.waits = False, 0, 0
+        self.shots, self.highlights = [], []            # every wait's screen and selected rows (or None)
+        self.cursors = []                               # every wait's cursor: (glyph, x, line)
         self.picture, self.pictures = None, []          # the picture shown last, and at every shot
         self.scene = None                               # gg_scene.commands() as an iterator
+        self.indent = X0                                # where a new line starts (OPTION_X in a choice)
         self.home()
 
     def home(self):
         self.x, self.line, self.edge, self.pending = X0, 0, False, None
+        self.end = (X0, 0)                              # the pen after the last glyph drawn
         self.overflow = False
 
     def clear(self):
@@ -175,26 +231,45 @@ class Layout:
 
     def newline(self):
         self.line += 1
-        self.x, self.edge = X0, False
+        self.x, self.edge = self.indent, False
+
+    def stamp(self, ink, code, x, line):
+        stamp(self.font, ink, code, x, line)
+
+    def cursor(self, page, following=None):
+        """Where the wait's cursor goes (see the module docstring); following: the next text token's kind."""
+        if page or self.line >= LINES:
+            x, line = self.end
+            return (X0, line + 1) if x == HANG and line + 1 < LINES else (x, line)
+        return (LABEL_X if following == 'choice' and self.x == X0 else self.x), self.line
+
+    def wait(self, page, cursor=None, highlight=None, added=False, following=None):
+        """A button wait: its screen with the cursor, the page glyph when the screen is cleared next."""
+        self.waits += 1
+        self.added += added
+        if not self.drawing:
+            return
+        if cursor is None:
+            cursor = self.cursor(page, following)
+        self.shots.append(self.ink[:, :WIDTH].copy())
+        self.cursors.append((CURSOR_PAGE if page else CURSOR_ARROW, *cursor))
+        self.pictures.append(self.picture)
+        self.highlights.append(highlight)
 
     def put(self, code):
         if self.line >= LINES:
             # The text up to the next wait does not fit even a fresh screen: wait here, then clear.
             self.overflow = True
             if not self.measuring:
-                self.added += 1
-                if self.drawing:
-                    self.shots.append(self.ink[:, :WIDTH].copy())
-                    self.pictures.append(self.picture)
+                self.wait(True, added=True)
                 self.ink[:] = False
                 self.line, self.x, self.edge = 0, X0, False
+                self.end = (X0, 0)
         if self.drawing and not self.measuring:
-            y = Y0 + PITCH * self.line
-            for k, row in enumerate(self.font.rows[code]):
-                for bit in range(16):
-                    if row >> (15 - bit) & 1 and self.x + bit < WIDTH:
-                        self.ink[y + k, self.x + bit] = True
+            self.stamp(self.ink, code, self.x, self.line)
         self.x += self.font.width[code] + 2
+        if not self.measuring:
+            self.end = (self.x, self.line)
 
     def glyph(self, code):
         width = self.font.width[code]
@@ -215,6 +290,8 @@ class Layout:
             elif kind == 0:
                 self.put(code)
                 self.x = HANG
+                if not self.measuring:
+                    self.end = (HANG, self.line)
             else:
                 if self.x + width - 1 >= HARD:
                     self.newline()
@@ -259,46 +336,114 @@ class Layout:
         return None
 
     def state(self):
-        return self.x, self.line, self.edge, self.pending
+        return self.x, self.line, self.edge, self.pending, self.indent, self.end, self.overflow, self.measuring
 
     def restore(self, state):
-        self.x, self.line, self.edge, self.pending = state
+        self.x, self.line, self.edge, self.pending, self.indent, self.end, self.overflow, self.measuring = state
+
+    def option(self, label, body):
+        """An alternative: its label at LABEL_X, its text from OPTION_X; ends on the line after it."""
+        self.x, self.edge = LABEL_X, False
+        self.put(label)
+        self.x, self.indent = OPTION_X, OPTION_X
+        for token in body:
+            self.run(token)
+        self.flush(False)
+        self.newline()
+
+    def lines(self, options):
+        """The lines the alternatives take from the pen's line."""
+        saved = self.state()
+        self.measuring = True
+        first = self.line
+        for label, body in options:
+            self.option(label, body)
+        count = self.line - first
+        self.restore(saved)
+        return count
+
+    def start_choice(self):
+        self.flush(False)
+        if self.x != X0:
+            self.newline()
+
+    def choice(self, token):
+        """A choice: the alternatives, then the fixed route's in the selected color, and a wait."""
+        _, selected, options = token
+        self.start_choice()
+        if self.line and self.line + self.lines(options) > LINES:
+            self.wait(True, added=True)
+            self.clear()
+        shown = None
+        for k, option in enumerate(options):
+            if self.line and self.line + self.lines([option]) > LINES:
+                self.wait(True, added=True)
+                self.clear()
+                shown = None
+            first = self.line
+            self.option(*option)
+            if k == selected:
+                shown = first, self.line - 1
+        if shown is None:
+            self.wait(True, added=True)
+            self.clear()
+            first = self.line
+            self.option(*options[selected])
+            shown = first, self.line - 1
+        self.indent = self.x = X0
+        top, bottom = Y0 + PITCH * shown[0], Y0 + PITCH * shown[1] + GLYPH_ROWS
+        self.wait(False, cursor=(CURSOR_X, shown[0]), highlight=(top, bottom))
+        self.clear()
 
     def fits(self, tokens, start):
-        """Whether the text from tokens[start] up to the next wait or clear stays within the lines."""
+        """Whether the text from tokens[start] up to the next wait or clear (a choice's alternatives
+        included) stays within the lines."""
         saved = self.state()
         self.measuring, self.overflow = True, False
         k = start
-        while k < len(tokens) and tokens[k][0] not in ('para', 'wait', 'clear'):
+        while k < len(tokens) and tokens[k][0] not in ('para', 'wait', 'clear', 'choice'):
             self.run(tokens[k])
             k += 1
         if k < len(tokens) and tokens[k][0] in ('para', 'wait'):
             self.flush(tokens[k][0] == 'wait')
+        elif k < len(tokens) and tokens[k][0] == 'choice':
+            self.start_choice()
+            for option in tokens[k][2]:
+                self.option(*option)
         fits = not self.overflow
         self.restore(saved)
-        self.measuring, self.overflow = False, False
         return fits
 
 
+def following(tokens, start):
+    """The kind of the next text token from tokens[start] (None: the text ends)."""
+    return next((t[0] for t in tokens[start:] if t[0] in TEXT_KINDS), None)
+
+
 def layout(tokens, font, names, screens=True, scene=None):
-    """Run the whole text; returns the screens at every button wait (ink bitmaps) and a report whose
-    'pictures' holds the picture shown at every wait (None before the first): the state of
-    gg_scene.commands() `scene`, or without it the source background loaded last."""
+    """Run the whole text; returns the screens at every button wait (ink bitmaps, without the blinking
+    cursor) and a report whose 'pictures' holds the picture shown at every wait (None before the first):
+    the state of gg_scene.commands() `scene`, or without it the source background loaded last;
+    'highlights' the pixel rows drawn in the selected color (top, bottom) or None; 'cursors' the
+    cursor (glyph, x, line) to stamp() while it shows."""
     model = Layout(font, names, draw=screens)
     model.scene = None if scene is None else iter(scene)
-    cleared = 0
+    cleared = choices = 0
     for k, token in enumerate(tokens):
-        if model.run(token) == 'wait':
-            if screens:
-                model.shots.append(model.ink[:, :WIDTH].copy())
-                model.pictures.append(model.picture)
-            if not model.fits(tokens, k + 1):
+        if token[0] == 'choice':
+            model.choice(token)
+            choices += 1
+        elif model.run(token) == 'wait':
+            fits, kind = model.fits(tokens, k + 1), following(tokens, k + 1)
+            model.wait(not fits or kind in ('clear', None), following=kind)
+            if not fits:
                 model.clear()
                 cleared += 1
-    waits = sum(1 for t in tokens if t[0] in ('para', 'wait')) + model.added
-    report = dict(waits=waits, added_waits=model.added, page_breaks=cleared)
+    report = dict(waits=model.waits, added_waits=model.added, page_breaks=cleared, choices=choices)
     if screens:
         report['pictures'] = model.pictures
+        report['highlights'] = model.highlights
+        report['cursors'] = model.cursors
     return model.shots, report
 
 
@@ -306,14 +451,14 @@ def build(source, output, rom):
     tokens = route_text.load(source, ROOT)
     names = route_text.default_names(rom)
     glyphs = bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf')
-    used = {t[1] for t in tokens if t[0] == 'glyph'} | {c for n in names for c in n}
-    font = Font(glyphs, used)
+    font = Font(glyphs, codes(tokens, names))
     data, text = font.data(), program(tokens, font, gg_scene.commands(tokens, source, rom))
     _, report = layout(tokens, font, names, screens=False)
     output.mkdir(parents=True, exist_ok=True)
     (output / 'font.bin').write_bytes(data)
     (output / 'text.bin').write_bytes(text)
-    result = dict(format='kamaitachi-gg-text', version=1, auto_frames=AUTO_FRAMES, glyphs=len(font.codes), font_bytes=len(data),
+    result = dict(format='kamaitachi-gg-text', version=2, auto_frames=AUTO_FRAMES, choice_frames=CHOICE_FRAMES,
+                  cursors=[font.index[CURSOR_ARROW], font.index[CURSOR_PAGE]], glyphs=len(font.codes), font_bytes=len(data),
                   program_bytes=len(text), tokens=len(tokens), names=[[font.index[c] for c in n] for n in names],
                   pages=sum(1 for t in tokens if t[0] == 'clear'), **report)
     (output / 'text.json').write_text(json.dumps(result, indent=2) + '\n')

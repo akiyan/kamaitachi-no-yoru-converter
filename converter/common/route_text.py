@@ -13,7 +13,9 @@ docs/runtime.md):
 - ('para',): new line and wait for a button: 。 outside quotes, and 」！？
   closing a quote level 0 ($1058, $1059, $105C, $105D).
 - ('wait',): wait without a new line ($100D, 。 inside quotes, 』 outside).
-- ('clear',): page clear ($1025). It does not wait by itself.
+- ('clear',): page clear ($1025). When glyphs were drawn since the last wait (their
+  punctuation kept from waiting by $1002 / $1003), the source waits first: ('wait',)
+  comes before it (observed in MesenCE, 4 places on the route).
 - ('sync', n): n x 10 frames ($1000 SYNCWAIT).
 - ('bg', picture, selector, sync, cursor): load background `picture` and fade it
   in ($1027 waits for the fade, $1029 does not and adds 1 to the speed). cursor
@@ -23,6 +25,11 @@ docs/runtime.md):
   ($102B-$1036; number = argument + 256 x bank, as the Mega Drive's
   build_route_silhouettes.control).
 - ('effect', n): picture effect n ($103A; decoder docs/scenario_presentation_runtime_v000.md).
+- ('choice', selected, options): a text choice. options are (label, tokens) for every
+  alternative: the source's A-E glyph ($01:AC41) and the preview the source shows
+  ($0097DE: the target up to its $1015 marker, extract_route.choice_preview) as glyphs,
+  names and line feeds; punctuation there neither waits nor breaks the line. selected is
+  the fixed route's option. The name-entry dispatch ($103B/33, no previews) is left out.
 
 Hidden blocks ($1024 up to the next $1025: chapter titles the source keeps for
 the bookmarks) are left out. A $1002 / $1003 before a punctuation token keeps
@@ -38,6 +45,7 @@ BG_IN, BG_OUT, BG_IN_ASYNC, BG_OUT_ASYNC = 0x1027, 0x1028, 0x1029, 0x102A
 FIGURE_FIRST, FIGURE_LAST = 0x102B, 0x1036
 EFFECT = 0x103A
 SUPPRESS = (0x1002, 0x1003)
+CHOICE_LABELS = (0x678, 0x68F, 0x6A0, 0x6A1, 0x690)    # Ａ-Ｅ, source table $01:AC41
 
 
 def punctuation_glyphs(root):
@@ -52,11 +60,43 @@ def default_names(rom):
     return profile_source.names(rom)
 
 
+def preview(events, punctuation):
+    """The tokens of a choice's preview: glyphs, names and line feeds."""
+    out = []
+    for event in events:
+        token = event.get('token')
+        if event['op'] == 'text':
+            out += [('glyph', code) for code in event.get('glyph_codes', [])]
+        elif token in punctuation:
+            out.append(('glyph', punctuation[token]))
+        elif token in (NAME_0, NAME_1):
+            out.append(('name', token - NAME_0))
+        elif token == LINE_FEED:
+            out.append(('lf',))
+    return out
+
+
+def drawn(out):
+    """Whether glyphs were drawn since the last wait, clear or choice."""
+    for token in reversed(out):
+        if token[0] in ('glyph', 'name'):
+            return True
+        if token[0] in ('para', 'wait', 'clear', 'choice'):
+            return False
+    return False
+
+
 def tokens(route, punctuation):
     """The route's text tokens in order (see the module docstring)."""
     out, quote, suppress, hidden = [], 0, False, False
     for item in route['events']:
         event = item['event']
+        if event['op'] == 'choice':
+            options = event.get('options', [])
+            if options and all(o.get('preview') for o in options) and not hidden:
+                out.append(('choice', event['selected_option'],
+                            [(CHOICE_LABELS[o['option_index']], preview(o['preview'], punctuation)) for o in options]))
+            continue
         if event['op'] == 'text':
             if not hidden:
                 out += [('glyph', code) for code in event.get('glyph_codes', [])]
@@ -68,6 +108,8 @@ def tokens(route, punctuation):
             hidden = True
             continue
         if token == PAGE_CLEAR:
+            if drawn(out):
+                out.append(('wait',))
             hidden = False
             out.append(('clear',))
             continue

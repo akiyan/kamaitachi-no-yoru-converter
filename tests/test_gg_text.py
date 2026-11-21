@@ -2,6 +2,8 @@ from pathlib import Path
 import sys
 import unittest
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/gg')]
 import route_text  # noqa: E402
@@ -19,9 +21,17 @@ def control(token, *values):
 
 
 def font(widths):
-    """A synthetic font: code -> width, one ink pixel per glyph."""
+    """A synthetic font: code -> width, one ink pixel per glyph (the cursors' in their second row)."""
+    widths = {gg_text.CURSOR_ARROW: 6, gg_text.CURSOR_PAGE: 9, **widths}
     rows = {c: (w, [0, 0, 0x8000] + [0] * 13) for c, w in widths.items()}
+    rows[gg_text.CURSOR_ARROW] = (6, [0, 0, 0, 0x8000] + [0] * 12)
+    rows[gg_text.CURSOR_PAGE] = (9, [0, 0, 0, 0x4000] + [0] * 12)
     return gg_text.Font(rows, set(widths))
+
+
+def choice_event(selected, *previews):
+    options = [dict(option_index=k, preview=p) for k, p in enumerate(previews)]
+    return dict(event=dict(op='choice', token=0x1054, options=options, selected_option=selected))
 
 
 class TokenTests(unittest.TestCase):
@@ -33,7 +43,9 @@ class TokenTests(unittest.TestCase):
             control(0x1002), control(0x1058),                    # suppressed 。: no wait
             control(0x100E), control(0x100D), control(0x101C), control(0x1000, 3),
             control(0x1024), text(9), control(0x1058),           # hidden block
-            control(0x1025), text(4)])
+            control(0x1025), text(4),
+            control(0x1061), control(0x1002), control(0x105A),   # a suppressed 』, then a page clear: a wait
+            control(0x1025), control(0x1025)])
         tokens = route_text.tokens(route, PUNCT)
         self.assertEqual(tokens, [
             ('glyph', 1), ('glyph', 2), ('glyph', PUNCT[0x1058]), ('para',),
@@ -41,7 +53,19 @@ class TokenTests(unittest.TestCase):
             ('glyph', PUNCT[0x1059]), ('para',),
             ('glyph', PUNCT[0x1058]),
             ('lf',), ('wait',), ('name', 1), ('sync', 3),
-            ('clear',), ('glyph', 4)])
+            ('wait',), ('clear',), ('glyph', 4),
+            ('glyph', PUNCT[0x1061]), ('glyph', PUNCT[0x105A]), ('wait',), ('clear',), ('clear',)])
+
+    def test_choices(self):
+        preview = [dict(op='text', glyph_codes=[5, 6]), dict(op='control', token=0x1058),   # 。 neither waits
+                   dict(op='control', token=0x100E), dict(op='control', token=0x101B),    # nor breaks
+                   dict(op='control', token=0x1015)]
+        route = dict(events=[choice_event(1, preview, [dict(op='text', glyph_codes=[7])]),
+                             dict(event=dict(op='choice', token=0x1054, selected_option=0,  # the name entry
+                                             options=[dict(option_index=0, preview=[])]))])
+        self.assertEqual(route_text.tokens(route, PUNCT), [('choice', 1, [
+            (0x678, [('glyph', 5), ('glyph', 6), ('glyph', PUNCT[0x1058]), ('lf',), ('name', 0)]),
+            (0x68F, [('glyph', 7)])])])
 
     def test_default_names(self):
         rom = bytearray(0x20000)
@@ -56,10 +80,15 @@ class ProgramTests(unittest.TestCase):
     def test_encoding_and_bank_boundary(self):
         f = font({5: 10, 6: 10})
         data = gg_text.program([('glyph', 6), ('name', 1), ('sync', 2), ('para',), ('clear',)], f)
-        self.assertEqual(data, bytes([0x80, 1, gg_text.NAME, 1, gg_text.SYNC, 2, gg_text.PARA, gg_text.CLEAR, gg_text.END]))
+        index = f.index[6]
+        self.assertEqual(data, bytes([0x80, index, gg_text.NAME, 1, gg_text.SYNC, 2, gg_text.PARA, gg_text.CLEAR,
+                                      gg_text.END]))
+        data = gg_text.program([('choice', 1, [(5, [('glyph', 6), ('lf',)]), (6, [('name', 0)])])], f)
+        self.assertEqual(data, bytes([gg_text.CHOICE, 2, 1, gg_text.OPTION, 0, f.index[5], 0x80, index, gg_text.LF,
+                                      gg_text.OPTION, 0, index, gg_text.NAME, 0, gg_text.CHOOSE, gg_text.END]))
         long = gg_text.program([('glyph', 5)] * 8200, f)
         self.assertEqual(long[gg_text.BANK - 2], gg_text.NEXT_BANK)
-        self.assertEqual(long[gg_text.BANK:gg_text.BANK + 2], bytes([0x80, 0]))
+        self.assertEqual(long[gg_text.BANK:gg_text.BANK + 2], bytes([0x80, f.index[5]]))
 
 
 class LayoutTests(unittest.TestCase):
@@ -88,10 +117,10 @@ class LayoutTests(unittest.TestCase):
         line = [('glyph', 1)] * 5
         tokens = (line + [('para',)]) * 7 + line + line + [('para',)]
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]], screens=False)
-        self.assertEqual(report, dict(waits=8, added_waits=0, page_breaks=0))
+        self.assertEqual(report, dict(waits=8, added_waits=0, page_breaks=0, choices=0))
         tokens = (line + [('para',)]) * 7 + [('glyph', 1)] * 20 + [('para',)]
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]], screens=False)
-        self.assertEqual(report, dict(waits=8, added_waits=0, page_breaks=1))
+        self.assertEqual(report, dict(waits=8, added_waits=0, page_breaks=1, choices=0))
         tokens = [('glyph', 1)] * 100 + [('para',)]               # more than a screen between waits
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
         self.assertEqual(report['added_waits'], 1)
@@ -112,6 +141,51 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(list(data[fade:fade + 3]), [gg_text.FADE_OUT, 100, 18])
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]], scene=scene)
         self.assertEqual(report['pictures'], [None, 4, 4])
+
+    def test_cursors(self):
+        line = [('glyph', 1)] * 5
+        end = gg_text.X0 + 5 * 13
+        tokens = line + [('para',)] + line + [('wait',), ('sync', 1), ('clear',)] + line + [('para',), ('clear',)]
+        tokens += line + [('para',), ('choice', 0, [(1, [('glyph', 1)])])]
+        tokens += [('glyph', 1)] * 10 + [('glyph', 0x6E0), ('para',), ('clear',)]     # 。 hangs at the edge
+        shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
+        arrow, page = gg_text.CURSOR_ARROW, gg_text.CURSOR_PAGE
+        self.assertEqual(report['cursors'], [
+            (arrow, gg_text.X0, 1),             # the arrow: the next line's start
+            (page, end, 1),                     # cleared next: the page, after the text
+            (page, end, 0),                     # before the line feed
+            (arrow, gg_text.LABEL_X, 1),        # a choice follows
+            (arrow, gg_text.CURSOR_X, 1),       # the choice's, at its label
+            (page, gg_text.X0, 1)])             # after hanging punctuation: the next line
+        ink = shots[0].copy()
+        gg_text.stamp(self.font, ink, *report['cursors'][0])
+        self.assertTrue(ink[gg_text.Y0 + gg_text.PITCH + 1, gg_text.X0])
+
+    def test_choices(self):
+        def option(glyphs):
+            return (1, [("glyph", 1)] * glyphs)
+        one, three = option(5), option(25)                     # 1 and 3 lines from OPTION_X (9 a line)
+        model = gg_text.Layout(self.font, [[1], [1]])
+        self.assertEqual(model.lines([one, three]), 4)
+        # Fits below a line of text: the selected one (the second) in the selected color.
+        tokens = [('glyph', 1), ('lf',), ('choice', 1, [one, three]), ('glyph', 1), ('para',)]
+        shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
+        self.assertEqual((report['waits'], report['added_waits'], report['choices']), (2, 0, 1))
+        top = gg_text.Y0 + 2 * gg_text.PITCH
+        self.assertEqual(report['highlights'][0], (top, top + 2 * gg_text.PITCH + gg_text.GLYPH_ROWS))
+        self.assertEqual(report['cursors'][0], (gg_text.CURSOR_ARROW, gg_text.CURSOR_X, 2))
+        self.assertTrue(shots[0][gg_text.Y0 + gg_text.PITCH, gg_text.LABEL_X])  # the first label
+        self.assertTrue(shots[1][gg_text.Y0, gg_text.X0])                       # cleared after the choice
+        # 3 + 3 + 3 lines: the third starts a new screen; the first (selected) is shown again on its own.
+        tokens = [('choice', 0, [three, three, three])]
+        shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
+        self.assertEqual((report['waits'], report['added_waits']), (3, 2))
+        self.assertEqual(report['highlights'], [None, None, (gg_text.Y0, gg_text.Y0 + 2 * gg_text.PITCH + 14)])
+        # Text before that does not fit with them: a wait after it, the alternatives on a new screen.
+        tokens = [('glyph', 1)] * 60 + [('choice', 0, [three, three])]
+        shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
+        self.assertEqual((report['waits'], report['added_waits']), (2, 1))
+        self.assertEqual(report['highlights'][1][0], gg_text.Y0)
 
     def test_effects(self):
         tokens = [('effect', 0x11), ('effect', 0x01), ('effect', 0x22), ('effect', 0x30), ('effect', 0x00), ('wait',)]
