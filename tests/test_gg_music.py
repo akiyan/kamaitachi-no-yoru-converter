@@ -81,6 +81,9 @@ class MusicTest(unittest.TestCase):
         index = font.index[1]
         self.assertEqual(data, bytes([gg_text.MUSIC, 4, 1, 44, gg_text.GLYPH | index >> 8, index & 0xFF,
                                       gg_text.MUSIC_FADE, 0, 0, 192, 1, gg_text.END]))
+        # A pause (an omitted effect's wait) is a SYNC of tens of frames.
+        self.assertEqual(gg_text.program([('audio', 0x1046, [146])], font, music=[('pause', 284)]),
+                         bytes([gg_text.SYNC, 28, gg_text.END]))
         # Without the songs the audio tokens leave nothing.
         self.assertEqual(gg_text.program(tokens, font), bytes([gg_text.GLYPH | index >> 8, index & 0xFF, gg_text.END]))
 
