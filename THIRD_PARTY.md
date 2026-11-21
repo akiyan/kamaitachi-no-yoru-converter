@@ -5,6 +5,8 @@ Original converter, runtime, extraction tools and orchestration code authored by
 - SGDK v2.11 is a separate dependency. Its MIT notice is preserved in licenses/SGDK-MIT.txt, including for the SGDK-derived ROM header and build scaffolding. SGDK bundled components retain their individual notices.
 - The GCC runtime has its own license and exception; licenses/GCC-RUNTIME-EXCEPTION.txt preserves the exception text. Compiler/toolchain dependencies are installed separately.
 - BlastEM (akiyan/blastem, akiyan branch) is a separate GPLv3-or-later verification dependency, including its MCP server under mcp/ (MIT) and vendored yyjson (MIT). See licenses/GPL-3.0.txt; the upstream fork's separate dedication is preserved in licenses/BlastEM-fork.txt. Neither the emulator, its MCP server, nor their binaries are included in the converter source package.
+- SDCC builds the Game Gear runtime and is installed separately. The runtime currently links no SDCC library code; if SDCC's Z80 library routines are linked into a ROM, they keep SDCC's library license and its linking exception.
+- MesenCE (akiyan/MesenCE, akiyan branch) is a separate GPLv3 verification dependency for Game Gear builds and for observing the SFC source. Neither the emulator nor its binaries are included in the converter source package.
 - ffmpeg, Python, numpy, Pillow, and midi2vgm are separate runtime/build dependencies. They are not included in this source package and retain their own licenses. Keep their upstream notices when redistributing them.
 - Fan-made MIDI files are downloaded at conversion time from the site named in data/audio/early-solution-music.json and stay in the user's output directory. Their distribution terms are the site's; this repository does not include or relicense them.
 

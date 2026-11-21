@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Convert a user-supplied SFC ROM into a fixed-route ROM for a target console.
 
-Only the Mega Drive target exists today. Every asset except music is decoded
-from the SFC ROM. Music is arranged from the fan-made MIDI files named in
+Targets: the Mega Drive (md) and, in progress, the Game Gear (gg, the power-on
+logo so far; docs/gg.md). Every asset except music is decoded from the SFC ROM.
+Music is arranged from the fan-made MIDI files named in
 data/audio/early-solution-music.json, with PCM drums taken from the SFC ROM.
 """
 import argparse
@@ -12,7 +13,7 @@ import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parent
-sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/md')]
+sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/md'), str(ROOT / 'converter/gg')]
 
 from prepare_source import prepare  # noqa: E402
 from render_route_sfx import record  # noqa: E402
@@ -26,8 +27,10 @@ from build_route_sfx import build as sound_effects  # noqa: E402
 from link_route_music import link  # noqa: E402
 from prepare_music import DEFAULT_CONVERTER, prepare as prepare_music  # noqa: E402
 from build_rom import build as build_md, source_state  # noqa: E402
+import gg_logo  # noqa: E402
+import gg_rom  # noqa: E402
 
-TARGETS = ('md',)
+TARGETS = ('md', 'gg')
 
 
 def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=None, title_art=None, title=True,
@@ -42,6 +45,8 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
     # prepare validates the ROM before creating directories.
     prepare(rom, source, ROOT / 'decoder')
     report = dict(status='running', target=target, source=source_state())
+    if target == 'gg':
+        return convert_gg(source, output, report)
     try:
         if music is None:
             # Fetch the mapped fan-made MIDI files and convert them with ROM drums.
@@ -67,6 +72,22 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
         link(assets, music)
         report['result'] = build_md(output / 'build', route, assets, demo, jobs,
                                     title_art=title_art if title else None, title=title)
+        report['status'] = 'passed'
+    except BaseException as exc:
+        report.update(status='failed', error=str(exc))
+        raise
+    finally:
+        (output / 'conversion.json').write_text(json.dumps(report, indent=2) + '\n')
+    return report
+
+
+def convert_gg(source, output, report):
+    """The Game Gear ROM: the power-on logo so far (docs/gg.md)."""
+    try:
+        logo = gg_logo.build(source, output / 'assets/logo')
+        streams = {'logo': ((output / 'assets/logo/logo.stream').read_bytes(),
+                            {'LOGO_FRAMES': logo['frames'], 'LOGO_FIRST_FRAME': logo['first_frame']})}
+        report['result'] = gg_rom.build(output / 'build', streams)
         report['status'] = 'passed'
     except BaseException as exc:
         report.update(status='failed', error=str(exc))

@@ -1,7 +1,8 @@
 # kamaitachi-no-yoru-converter
 
 利用者が所有するスーパーファミコン版『かまいたちの夜』のROMから、他機種向けの
-ROMを生成する変換環境です。現在の対象はメガドライブで、次にゲームギアを予定しています。
+ROMを生成する変換環境です。現在の対象はメガドライブで、ゲームギア版を作り始めています
+（今は起動時のロゴまで。[docs/gg.md](docs/gg.md)）。
 
 このリポジトリにはROM、ROMから取り出した本文・画像・音声、生成したROM、MIDIデータを
 含めません。変換は毎回、利用者のROMと、下記のファンメイドMIDIの配布元から行います。
@@ -55,6 +56,7 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 - `--midi2vgm PATH`: `scripts/genvgm.py` の場所を指定する
 - `--demo`: 起動から自動で進めるAUTO版（デモ）を作る。ロゴ、タイトル、しおりと名前の画面を自動で進めて本編をスタッフロールまで流し、SRAMは読み書きしない
 - `--no-title` / `--title-art DIR`: タイトル演出を省く、または自作画像に差し替える
+- `--target gg`: ゲームギア用ROM（`build/rom.gg`）を作る。SDCC（`sdcc`、`sdasz80`）が必要で、音楽とSGDKは使わない
 
 生成物はROM由来の内容を含むため、`out/` など管理外の場所に置き、公開しないでください。
 
@@ -78,6 +80,7 @@ SHA-256の対応表を [data/audio/early-solution-music.json](data/audio/early-s
 | `converter/common/` | 機種に依存しない処理（ROM検証、ルート解決、効果音合成、LHA展開） |
 | `converter/md/` | メガドライブ向けの素材変換とビルド |
 | `targets/md/engine/` | メガドライブ側のランタイム（SGDK） |
+| `converter/gg/`、`targets/gg/engine/` | ゲームギア向けの変換とランタイム（SDCC） |
 | `decoder/` | SFC ROMの解析ツールと解析文書。SPC700/S-DSPの再現もここにある |
 | `data/` | ルート定義、音楽対応表、効果音のループ位置などの手作業データ |
 | `docs/` | 変換の仕組みと形式の説明 |
@@ -91,6 +94,7 @@ python3 -m unittest discover -s tests
 
 生成したROMの実行確認には、録画・音声取得・SRAM保存の制御を追加した
 [BlastEMのフォーク](https://github.com/akiyan/blastem)（`akiyan` ブランチ）を使います。
+ゲームギア版は [MesenCEのフォーク](https://github.com/akiyan/MesenCE)（`akiyan` ブランチ）のヘッドレス実行で確かめます。
 変換処理自体はエミュレーターに依存しません。手順は [docs/verification.md](docs/verification.md) を参照してください。
 
 ## 文書
@@ -106,6 +110,7 @@ python3 -m unittest discover -s tests
 - [進行セーブの形式](docs/save-format.md)
 - [ROMの配置とマッパー](docs/rom-layout.md)
 - [実行確認](docs/verification.md)
+- [ゲームギア版](docs/gg.md)
 
 ## ライセンス
 
