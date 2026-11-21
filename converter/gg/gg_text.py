@@ -38,7 +38,13 @@ SOURCE_OPEN = {0x6EB, 0x6DB, 0x6ED, 0x6EF}
 SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 
 # Text program bytes.
-END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW = range(11)
+END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN = range(14)
+# Picture effects ($103A) the runtime shows: the camera flash ($11), the luma transform ($01) and the
+# effects that end black, as a fade of the whole screen over the frames the source's effect runs
+# (decoder docs/scenario_presentation_runtime_v000.md): the four-blade iris ($1E), the fast and slow
+# brightness fades ($22, $45) and the vertical stretch ($06, which the Game Gear cannot scroll per line).
+EFFECT_DARKEN = {0x1E: 89, 0x22: 46, 0x45: 121, 0x06: 151}
+EFFECT_FLASH, EFFECT_GRAY = 0x11, 0x01
 GLYPH = 0x80                    # 0x80 | index >> 8, index & 0xFF
 RECORD = 32                     # bytes per glyph in the font banks: width | class << 6, 0, 14 rows of 2 bytes
 AUTO_FRAMES = 45                # AUTO (--demo): frames before a button wait goes on by itself
@@ -92,7 +98,7 @@ class Font:
 def program(tokens, font, scene=()):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
-    FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay."""
+    FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames."""
     out = bytearray()
     scene = iter(scene)
 
@@ -122,6 +128,13 @@ def program(tokens, font, scene=()):
         elif kind == 'figure':
             for state, stay in next(scene)['steps']:
                 emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))
+        elif kind == 'effect':
+            if token[1] == EFFECT_FLASH:
+                emit(FLASH)
+            elif token[1] == EFFECT_GRAY:
+                emit(GRAY)
+            elif token[1] in EFFECT_DARKEN:
+                emit(DARKEN, EFFECT_DARKEN[token[1]])
         else:
             emit(dict(lf=LF, para=PARA, wait=WAIT, clear=CLEAR)[kind])
     emit(END)

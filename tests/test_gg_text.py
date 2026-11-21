@@ -113,6 +113,11 @@ class LayoutTests(unittest.TestCase):
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]], scene=scene)
         self.assertEqual(report['pictures'], [None, 4, 4])
 
+    def test_effects(self):
+        tokens = [('effect', 0x11), ('effect', 0x01), ('effect', 0x22), ('effect', 0x30), ('effect', 0x00), ('wait',)]
+        data = gg_text.program(tokens, self.font)
+        self.assertEqual(list(data[:5]), [gg_text.FLASH, gg_text.GRAY, gg_text.DARKEN, 46, gg_text.WAIT])
+
 
 if __name__ == '__main__':
     unittest.main()
