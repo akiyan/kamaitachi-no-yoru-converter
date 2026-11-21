@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Build the Game Gear ROM: the runtime (SDCC) in banks 0-1, the streams after it.
 
-The runtime in targets/gg/engine/src is compiled with SDCC's Z80 port. The
-converter's data goes into 16 KiB banks from bank 2 on, read through slot 2;
-layout.h tells the runtime where. The ROM carries the "TMR SEGA" header with
-the checksum of the first 32 KiB. See docs/gg.md.
+The runtime in targets/gg/engine/src is compiled with SDCC's Z80 port and must
+end below $4000: slot 1 maps the font banks. The converter's data goes into 16
+KiB banks from bank 2 on (streams and text through slot 2, the font through
+slot 1); layout.h tells the runtime where. The ROM carries the "TMR SEGA" header
+with the checksum of the first 32 KiB. See docs/gg.md.
 """
 import argparse
 import json
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/gg/engine'
 BANK = 0x4000
 HEADER = 0x7FF0
+CODE_LIMIT = 0x4000             # slot 1 maps the font banks
 FIRST_DATA_BANK = 2
 # Power-on frames that pass before the runtime counts its first VBlank (setting
 # up the VDP and clearing VRAM with interrupts off), measured in MesenCE: in the
@@ -69,12 +71,20 @@ def header(rom):
     rom[HEADER + 15] = 0x7C
 
 
-def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET):
-    """streams: {name: (stream bytes, {define: value})}. Returns the build report."""
+def text_defines(text, demo):
+    """layout.h values of the text (gg_text.json): default names as glyph indices and AUTO."""
+    names = ','.join('{' + ','.join(str(v) for v in n + [0xFFFF]) + '}' for n in text['names'])
+    return {'TEXT_NAMES': '{' + names + '}', 'TEXT_AUTO': int(demo), 'TEXT_AUTO_FRAMES': text['auto_frames']}
+
+
+def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
+    """streams: {name: (bytes, {define: value})}, each from a new bank with NAME_BANK defined;
+    defines: further layout.h values. Returns the build report."""
     output.mkdir(parents=True, exist_ok=False)
     work = output / 'obj'
     work.mkdir()
-    banks, defines, bank = [], {'BOOT_FRAME_OFFSET': boot_frame_offset}, FIRST_DATA_BANK
+    banks, bank = [], FIRST_DATA_BANK
+    defines = {'BOOT_FRAME_OFFSET': boot_frame_offset, **(defines or {})}
     for name, (data, values) in streams.items():
         defines[f'{name.upper()}_BANK'] = bank
         defines.update(values)
@@ -89,7 +99,7 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET):
         target = work / source.replace('.s', '.rel')
         subprocess.run([asm, '-plosgff', '-o', str(target), str(ENGINE / 'src' / source)], check=True)
         objects.append(target)
-    for source in ('main.c',):
+    for source in ('main.c', 'text.c'):
         target = work / source.replace('.c', '.rel')
         subprocess.run([cc, '-mz80', '-c', '--opt-code-speed', '-I', str(work), '-o', str(target),
                         str(ENGINE / 'src' / source)], check=True)
@@ -98,8 +108,8 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET):
     subprocess.run([cc, '-mz80', '--no-std-crt0', '--code-loc', '0x0100', '--data-loc', '0xC000',
                     '-o', str(ihx)] + [str(o) for o in objects], check=True)
     code = read_ihx(ihx)
-    if len(code) > HEADER:
-        raise ValueError(f'The runtime needs {len(code)} bytes, more than the {HEADER} before the header')
+    if len(code) > CODE_LIMIT:
+        raise ValueError(f'The runtime needs {len(code)} bytes, more than the {CODE_LIMIT} of slot 0')
     rom = code + bytes(FIRST_DATA_BANK * BANK - len(code))
     header(rom)
     for data in banks:
@@ -120,9 +130,14 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('boot', type=Path, help='directory with boot.stream and boot.json (gg_boot.py)')
+    parser.add_argument('text', type=Path, help='directory with font.bin, text.bin and text.json (gg_text.py)')
     parser.add_argument('output', type=Path)
+    parser.add_argument('--demo', action='store_true', help='AUTO: waits go on by themselves')
     args = parser.parse_args()
     boot = json.loads((args.boot / 'boot.json').read_text())
+    text = json.loads((args.text / 'text.json').read_text())
     streams = {'boot': ((args.boot / 'boot.stream').read_bytes(),
-                        {'BOOT_FRAMES': boot['frames'], 'BOOT_FIRST_FRAME': boot['first_frame']})}
-    print(json.dumps(build(args.output, streams), indent=2))
+                        {'BOOT_FRAMES': boot['frames'], 'BOOT_FIRST_FRAME': boot['first_frame']}),
+               'font': ((args.text / 'font.bin').read_bytes(), {}),
+               'text': ((args.text / 'text.bin').read_bytes(), {})}
+    print(json.dumps(build(args.output, streams, defines=text_defines(text, args.demo)), indent=2))
