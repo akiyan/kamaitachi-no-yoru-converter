@@ -19,8 +19,8 @@ BACKGROUND_CELLS = 32 * 28
 
 
 def silhouette_backgrounds(route):
-    """Reserve ink whenever a source load can draw onto a background; ('vignette', id) is the
-    copy shown while the flashback vignette is on (vignette_backgrounds)."""
+    """Reserve ink whenever a source load can draw onto a background; ('vignette', id, variant) is
+    the copy shown while that flashback vignette is on (vignette_backgrounds)."""
     required = set()
     for events in route_paths(route):
         required |= _silhouette_backgrounds(events)
@@ -28,15 +28,15 @@ def silhouette_backgrounds(route):
 
 
 def _silhouette_backgrounds(events):
-    required, current, black, pending, vignette = set(), 1, False, False, False
+    required, current, black, pending, vignette = set(), 1, False, False, None
     for item in events:
         e = item['event']; t = e.get('token', 0)
-        if t == 0x103A and e['arguments'][0]['value'] in VIGNETTE_EFFECTS: vignette = True
-        elif t == 0x103A and e['arguments'][0]['value'] == 0: vignette = False
+        if t == 0x103A and e['arguments'][0]['value'] in VIGNETTE_EFFECTS: vignette = VIGNETTE_EFFECTS[e['arguments'][0]['value']]
+        elif t == 0x103A and e['arguments'][0]['value'] == 0: vignette = None
         elif t in (0x1028, 0x102A): black = True
         elif t in (0x1027, 0x1029):
             current = e['arguments'][1]['value']
-            if vignette: current = ('vignette', current)
+            if vignette is not None: current = ('vignette', current, vignette)
             if pending: required.add(current)
             pending, black = False, False
         elif 0x102B <= t <= 0x1036:
@@ -67,8 +67,9 @@ VIGNETTE_EFFECTS = {11: 0, 55: 1}
 
 
 def vignette_backgrounds(route):
-    """{background: overlay variant} for the transitions made while the vignette is on."""
-    shown = {}
+    """{(background, overlay variant)} for the transitions made while a vignette is on: one picture
+    can be shown with both vignettes."""
+    shown = set()
     for events in route_paths(route):
         variant = None
         for item in events:
@@ -79,8 +80,7 @@ def vignette_backgrounds(route):
                 elif effect == 0: variant = None
             elif t in (0x1027, 0x1029) and variant is not None:
                 raw = e['arguments'][1]['value']
-                if shown.setdefault(raw, variant) != variant:
-                    raise ValueError(f'Background {raw} is shown with two vignettes')
+                shown.add((raw, variant))
     return shown
 
 
@@ -330,7 +330,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
     previews.mkdir(exist_ok=True)
     blob, maps, pals, offsets, entries, counts, nsils = bytearray(), [], [], [], [], [], []
     names = []
-    items = [(raw_id, None) for raw_id in ids] + sorted(vignettes.items())
+    items = [(raw_id, None) for raw_id in ids] + sorted(vignettes)
     for raw_id, vignette in items + [((name, Path(path)), None) for name, path in extra]:
         if isinstance(raw_id, tuple):
             # An extra picture: no silhouettes, no user art, never the PAL0 colors.
@@ -343,7 +343,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
             names.append(f'SFC_{raw_id:03d}' + (f'_V{vignette}' if vignette is not None else ''))
             primary = next(v for v in resources[raw_id]['variants'] if v['role'] == 'primary')
             source = decode / primary['output'][0]
-            needs = (raw_id if vignette is None else ('vignette', raw_id)) in needs_silhouette
+            needs = (raw_id if vignette is None else ('vignette', raw_id, vignette)) in needs_silhouette
             settings = conversion_settings(tuning, raw_id, needs)
             source_kind = 'rom'
         name = settings.get('name')
