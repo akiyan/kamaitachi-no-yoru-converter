@@ -140,8 +140,10 @@ static void snowTick(bool force60);
 // TILE_USER_INDEX + c and the swap needs no extra VRAM.
 static bool gCurtainActive;
 static u16 gCurtainFrames, gCurtainEntry;
+static u16 gCurtainRight = 1;   // the right side's state: 0 blank, 1 first cel, 2 second
 static void curtainShow(u16 side, u16 state)
 {
+    if (side) gCurtainRight = state;
     u16 offset = 0;
     for (u16 r = 0; r < curtain_run_count[side]; r++)
     {
@@ -190,21 +192,35 @@ static void snowMove(u16 i)
     else respawn = y >= 0xE0 || (snowRandom() & 0x80);
     if (respawn) snowSpawn(i);
 }
+// The source draws the right curtain again in front of the particles ($03:D49C); a particle
+// whose middle is under it is not drawn.
+static bool snowHidden(u16 x, u16 y)
+{
+    if (x < SNOW_HIDE_X || y < SNOW_HIDE_Y) return FALSE;
+    u16 column = (x - SNOW_HIDE_X) >> 3, row = y - SNOW_HIDE_Y;
+    if (column >= SNOW_HIDE_WIDTH || row >= SNOW_HIDE_HEIGHT) return FALSE;
+    return (snow_hide[gCurtainRight][row][column] & (0x80 >> ((x - SNOW_HIDE_X) & 7))) != 0;
+}
 static void snowParticlesDraw(void)
 {
     for (u16 i = 0; i < SNOW_PARTICLES; i++)
     {
         u16 x = gSnowPos[i] & 0xFF, y = (gSnowPos[i] >> 8) + 1;   // SNES sprites appear one line lower
-        if (y >= 224) y = 240;                                     // off screen
+        u16 cx = x + 1, cy = y + 1;                                // the middle of the particle
+        // The SFC adds the particles to the picture: the tiles of the room's color cluster
+        // under the particle, in PAL0 colors that fade with the picture.
+        u16 tile = gSnowTile[i];
+        if (cy < 224 && cx < 256) tile += SNOW_TILES_PER_CLASS * snow_class[cy >> 2][cx >> 2];
+        if (y >= 224 || snowHidden(cx, cy)) y = 240;               // off screen
         VDP_setSpriteFull(i, x, y, SPRITE_SIZE(1, 1),
-                          TILE_ATTR_FULL(PAL_TEXT, FALSE, FALSE, FALSE, SNOW_PARTICLE_TILE + gSnowTile[i]),
+                          TILE_ATTR_FULL(PAL_TEXT, FALSE, FALSE, FALSE, SNOW_PARTICLE_TILE + tile),
                           i + 1 < SNOW_PARTICLES ? i + 1 : 0);
     }
     VDP_updateSprites(SNOW_PARTICLES, DMA_QUEUE);
 }
 static void curtainStart(void)
 {
-    gCurtainFrames = 0; gCurtainEntry = 0; gCurtainActive = TRUE;
+    gCurtainFrames = 0; gCurtainEntry = 0; gCurtainActive = TRUE; gCurtainRight = 1;
     VDP_loadTileData(snow_tiles[0], SNOW_PARTICLE_TILE, SNOW_PARTICLE_TILES, DMA_QUEUE);
     // Like $03:D5C4: random free spots, and a list end so the first move picks a list.
     for (u16 i = 0; i < SNOW_PARTICLES; i++) { snowSpawn(i); gSnowStep[i] = snow_motion_start[1] - 1; }
@@ -2224,6 +2240,13 @@ static void execAsyncOp(u16 op, u16 arg)
         {
             static const u16 blackScreen[64] = {[15] = RGB24_TO_VDPCOLOR(0xFFFFFF)};
             if (gFadeActive) bgFadeRun();
+            // Ending picture effect $30 the source blanks the screen this long after the input.
+            if (gSourceNextInputDelay != 0xFFFF)
+            {
+                while ((s32)(NVL_inputAt() + gSourceNextInputDelay - 1 - vtimer) > 0)
+                    { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
+                gSourceNextInputDelay = 0xFFFF;
+            }
             PAL_setColors(0, blackScreen, 64, DMA_QUEUE);
             doVBlankFrame();
             gScreenBlack = TRUE;

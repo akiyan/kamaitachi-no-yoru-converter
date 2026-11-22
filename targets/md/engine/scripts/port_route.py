@@ -301,7 +301,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 palette_full = True
             elif effect == 0:
                 if picture_effect == 48:
-                    flush(); emit('PORT_BLANK'); black = True
+                    flush(); input_delay(event); emit('PORT_BLANK'); black = True
                 picture_effect = None
             # Overlay driver $03:DDF8 selects palette rows 0 and 8 as well as
             # the BG rows. The retained row-0 colors reach component 27;

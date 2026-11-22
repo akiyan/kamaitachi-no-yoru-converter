@@ -46,6 +46,82 @@ def curtain_backgrounds(route):
     return shown
 
 
+# The particles of picture effect $30 are added to the screen on the SFC (OBJ palette 4,
+# gray 32..131 out of 255). The MD gives them colors of their own in the PAL0 slots the
+# room picture leaves free (1-12), which fade with the picture: for each of SNOW_CLASSES
+# clusters of the room's colors (4x4-pixel cells), the cluster color plus each gray.
+SNOW_CLASSES = 3
+SNOW_COLORS = 12
+SNOW_REGION = (0x60, 0xE0, 0x00, 0xF0)            # rows and columns the particles cross
+SNOW_HIDE_SPRITES = 0x03D49C                      # 28 8x8 sprites: the right curtain in front
+SNOW_HIDE_COUNT = 28
+MD_DAC = (0, 49, 87, 119, 146, 174, 206, 255)
+
+
+def snow_colors(np, image, adds):
+    """Cluster the 4x4 cells of the room, then the color of each cluster plus each gray, as
+    at most SNOW_COLORS MD colors. Returns (cell classes 56x64, MD words, [class][add] index)."""
+    cells = image.reshape(56, 4, 64, 4, 3).mean(axis=(1, 3))
+    top, bottom, left, right = SNOW_REGION
+    region = cells[top // 4:bottom // 4, left // 4:right // 4].reshape(-1, 3)
+    # Deterministic k-means: start from the darkest, the median and the brightest cell.
+    order = np.argsort(region.sum(axis=1))
+    centers = region[order[[0, len(order) // 2, -1]]].astype(float)
+    for _ in range(50):
+        labels = ((region[:, None] - centers[None]) ** 2).sum(-1).argmin(1)
+        centers = np.array([region[labels == k].mean(0) if (labels == k).any() else centers[k]
+                            for k in range(SNOW_CLASSES)])
+    centers = centers[np.argsort(centers.sum(axis=1))]
+    classes = ((cells[:, :, None] - centers[None, None]) ** 2).sum(-1).argmin(-1)
+    targets = [[np.clip(c + a, 0, 255) for a in adds] for c in centers]
+    # Merge the closest colors until they fit.
+    groups = [[(k, i)] for k in range(SNOW_CLASSES) for i in range(len(adds))]
+    color = lambda g: np.mean([targets[k][i] for k, i in g], axis=0)
+    level = lambda v: tuple(int(np.abs(np.array(MD_DAC) - c).argmin()) for c in v)
+    while True:
+        merged = {}
+        for g in groups: merged.setdefault(level(color(g)), []).extend(g)
+        groups = list(merged.values())
+        if len(groups) <= SNOW_COLORS: break
+        a, b = min(((a, b) for a in range(len(groups)) for b in range(a + 1, len(groups))),
+                   key=lambda ab: ((color(groups[ab[0]]) - color(groups[ab[1]])) ** 2).sum())
+        groups[a] += groups.pop(b)
+    words, index = [], [[0] * len(adds) for _ in range(SNOW_CLASSES)]
+    for n, g in enumerate(groups):
+        r, gr, b = level(color(g))
+        words.append(b << 9 | gr << 5 | r << 1)
+        for k, i in g: index[k][i] = 1 + n
+    return classes.astype(int).tolist(), words, index
+
+
+def snow_hide_masks(np, effect, rom, data):
+    """Pixels of the sprites that draw the right curtain over the particles ($03:D49C), for
+    the right side blank, first and second cel: (x, y, bytes per row, [rows of bytes] per state)."""
+    table = rom[effect.lorom(SNOW_HIDE_SPRITES):effect.lorom(SNOW_HIDE_SPRITES) + 4 * SNOW_HIDE_COUNT]
+    sprites = [tuple(table[i:i + 4]) for i in range(0, len(table), 4)]
+    masks = []
+    for cel in (None, 3, 4):
+        vram = bytearray(data['tiles'][:0x800]) + bytearray(0xD4 * 32 - 0x800)
+        if cel is not None:
+            tiles, size = effect.SIDES['right']
+            vram[tiles.start * 32:tiles.stop * 32] = data['tiles'][effect.CELS[cel]:effect.CELS[cel] + size]
+        mask = np.zeros((224, 256), bool)
+        for x, y, tile, attribute in sprites:
+            pixels = effect._tile(vram[tile * 32:tile * 32 + 32])
+            if attribute & 0x40: pixels = pixels[:, ::-1]
+            if attribute & 0x80: pixels = pixels[::-1]
+            top = y + 1                                  # SNES sprites show one line lower
+            mask[top:top + 8, x:x + 8] |= (pixels > 0)[:max(0, min(8, 224 - top)), :max(0, min(8, 256 - x))]
+        masks.append(mask)
+    union = np.logical_or.reduce(masks)
+    ys, xs = np.nonzero(union)
+    x0, y0 = int(xs.min()) & ~7, int(ys.min())
+    width, height = (int(xs.max()) - x0) // 8 + 1, int(ys.max()) - y0 + 1
+    rows = [[[int(np.packbits(m[y0 + r, x0 + 8 * c:x0 + 8 * c + 8])[0]) for c in range(width)] for r in range(height)]
+            for m in masks]
+    return x0, y0, width, rows
+
+
 def curtain_sources(decode, rom, picture_path, output):
     """Room picture with the $30 overlay: the base image and one image per cel state.
 
@@ -69,10 +145,20 @@ def curtain_sources(decode, rom, picture_path, output):
                 for side in ('left', 'right') for index, cels in enumerate(states[side])]
     info = effect.snow(rom)
     tiles = sorted({entry & 0xFF for entry in info['tiles']})
+    gray = info['palettes'][4]
+    used = sorted({int(v) for t in tiles for v in effect.particle_tile(data, t).flat if v})
+    if any(gray[v][0] != gray[v][1] or gray[v][1] != gray[v][2] for v in used):
+        raise ValueError('Curtain snow particles are not gray')
+    adds = [gray[v][0] for v in used]
+    classes, colors, index = snow_colors(np, effect.composite(picture, data, 0, 3, fixed).astype(float), adds)
+    hide_x, hide_y, hide_width, hide = snow_hide_masks(np, effect, rom, data)
     particles = dict(masks=info['masks'], motion=info['motion'],
                      tile_index=[tiles.index(entry & 0xFF) for entry in info['tiles']],
-                     # Particles are added to the picture on the SFC; keep their bright pixels in white.
-                     tiles=[[[15 if v >= 0xD else 0 for v in row] for row in effect.particle_tile(data, t)] for t in tiles])
+                     # One set of tiles per color cluster of the room (snow_colors).
+                     tiles=[[[index[k][used.index(v)] if v else 0 for v in row] for row in effect.particle_tile(data, t)]
+                            for k in range(SNOW_CLASSES) for t in tiles],
+                     tiles_per_class=len(tiles), classes=classes, colors=colors,
+                     hide_x=hide_x, hide_y=hide_y, hide_width=hide_width, hide=hide)
     return base, variants, sides, (data['script'], particles)
 
 
@@ -98,9 +184,14 @@ def curtain_files(md_id, sides, variant_tiles, effect_data):
                'extern const u32 curtain_tiles[2][3][CURTAIN_MAX_CELLS * 8];',
                'extern const u8 curtain_script[CURTAIN_SCRIPT_LEN][2];',
                f'#define SNOW_PARTICLE_TILES {len(particles["tiles"])}',
+               f'#define SNOW_TILES_PER_CLASS {particles["tiles_per_class"]}',
+               f'#define SNOW_HIDE_X {particles["hide_x"]}', f'#define SNOW_HIDE_Y {particles["hide_y"]}',
+               f'#define SNOW_HIDE_WIDTH {particles["hide_width"]}', f'#define SNOW_HIDE_HEIGHT {len(particles["hide"][0])}',
                'extern const u16 snow_masks[192], snow_motion[], snow_motion_start[8];',
                'extern const u8 snow_tile_index[8];',
-               'extern const u32 snow_tiles[SNOW_PARTICLE_TILES][8];', '#endif']
+               'extern const u32 snow_tiles[SNOW_PARTICLE_TILES][8];',
+               'extern const u8 snow_class[56][64];',
+               'extern const u8 snow_hide[3][SNOW_HIDE_HEIGHT][SNOW_HIDE_WIDTH];', '#endif']
     def numbers(values): return '{' + ','.join(str(v) for v in values) + '}'
     def padded(values, size):
         values = list(values)
@@ -131,7 +222,10 @@ def curtain_files(md_id, sides, variant_tiles, effect_data):
              'const u16 snow_motion[] = ' + numbers(motion) + ';',
              'const u16 snow_motion_start[8] = ' + numbers(starts) + ';',
              'const u8 snow_tile_index[8] = ' + numbers(particles['tile_index']) + ';',
-             'const u32 snow_tiles[SNOW_PARTICLE_TILES][8] = {' + ','.join(numbers(tile_words(t)) for t in particles['tiles']) + '};']
+             'const u32 snow_tiles[SNOW_PARTICLE_TILES][8] = {' + ','.join(numbers(tile_words(t)) for t in particles['tiles']) + '};',
+             'const u8 snow_class[56][64] = {' + ','.join(numbers(row) for row in particles['classes']) + '};',
+             'const u8 snow_hide[3][SNOW_HIDE_HEIGHT][SNOW_HIDE_WIDTH] = {' +
+             ','.join('{' + ','.join(numbers(row) for row in state) + '}' for state in particles['hide']) + '};']
     return '\n'.join(header) + '\n', '\n'.join(body) + '\n'
 
 
@@ -244,6 +338,12 @@ def build(route_path, decode, output, background_art=None, extra=()):
             cache.write_text(json.dumps(record))
         if variants:
             curtain_md_id, curtain_data = len(entries), (sides, variant_tiles, effect_data)
+            # The curtain snow takes PAL0 1-12, which this picture must leave unused.
+            colors = effect_data[1]['colors']
+            if any(cell >> 13 & 3 == 0 for cell in tilemap) or any(palette[0][1:13]):
+                raise ValueError('The curtain room uses PAL0; its snow colors need PAL0 1-12')
+            palette = [list(row) for row in palette]
+            palette[0][1:1 + len(colors)] = colors
         # Keep all cell attributes, including flip bits, independent of the shared ROM pattern.
         indices = [word & TILE_INDEX_MASK for word in tilemap]
         tiles, indices = gen.dedup_tiles(tiles, indices)

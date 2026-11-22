@@ -45,8 +45,14 @@ class CurtainAsset(unittest.TestCase):
             for state in range(3):
                 tiles.append({cell: bytes([state * 16 + n for n in range(32)]) for cell in sides[side]})
         particles = dict(masks=[0] * 192, motion=[[0x01FF], [0x0100]] * 4, tile_index=[0, 1] * 4,
-                         tiles=[[[15 if x == y == 1 else 0 for x in range(8)] for y in range(8)]] * 2)
+                         tiles=[[[15 if x == y == 1 else 0 for x in range(8)] for y in range(8)]] * 2,
+                         tiles_per_class=1, classes=[[r % 2] * 64 for r in range(56)], colors=[2, 4],
+                         hide_x=144, hide_y=99, hide_width=1, hide=[[[0]], [[128]], [[1]]])
         header, body = curtain_files(3, sides, tiles, ([(2, 0), (4, 1)], particles))
+        self.assertIn('#define SNOW_TILES_PER_CLASS 1', header)
+        self.assertIn('#define SNOW_HIDE_X 144', header)
+        self.assertIn('snow_hide[3][SNOW_HIDE_HEIGHT][SNOW_HIDE_WIDTH] = {{{0}},{{128}},{{1}}}', body)
+        self.assertIn('snow_class[56][64] = {{0,0,', body)
         self.assertIn('#define PORT_CURTAIN_BG 3', header)
         self.assertIn('#define CURTAIN_MAX_RUNS 2', header)
         self.assertIn('curtain_run_first[2][CURTAIN_MAX_RUNS] = {{5,40},{7,0}}', body)
@@ -58,6 +64,25 @@ class CurtainAsset(unittest.TestCase):
         none_header, none_body = curtain_files(None, {}, None, None)
         self.assertIn('#define PORT_CURTAIN_BG 65535', none_header)
         self.assertNotIn('curtain_tiles', none_body)
+
+
+class CurtainSnow(unittest.TestCase):
+    def test_colors_fit_the_free_slots_and_follow_the_room(self):
+        import numpy as np
+        from build_route_backgrounds import snow_colors, SNOW_COLORS
+        image = np.zeros((224, 256, 3))
+        image[:, :80] = (10, 10, 40)        # a dark window
+        image[:, 80:160] = (110, 80, 30)    # brown wood
+        image[:, 160:] = (200, 190, 150)    # a bright curtain
+        classes, words, index = snow_colors(np, image, [32, 57, 82, 106, 131])
+        self.assertLessEqual(len(words), SNOW_COLORS)
+        self.assertEqual({classes[30][5], classes[30][30], classes[30][50]}, {0, 1, 2})
+        dark, bright = classes[30][5], classes[30][50]
+        level = lambda word: max((word >> 1) & 7, (word >> 5) & 7, (word >> 9) & 7)
+        # Added to the dark window the grays stay dark; on the bright curtain they near white.
+        self.assertLess(level(words[index[dark][0] - 1]), level(words[index[bright][0] - 1]))
+        self.assertEqual(level(words[index[bright][-1] - 1]), 7)
+        self.assertTrue(all(1 <= i <= len(words) for row in index for i in row))
 
 
 if __name__ == '__main__':
