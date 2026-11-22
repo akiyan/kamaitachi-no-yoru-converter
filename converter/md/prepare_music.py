@@ -2,8 +2,8 @@
 """Fetch the mapped fan-made MIDI archives and convert them to Mega Drive VGM.
 
 The song table in data/audio/early-solution-music.json names, for every BGM
-control number, the archive on the MIDI site, the member file and SHA-256
-values. Archives and MIDI files are verified and kept only in the output
+control number and every jingle, the archive on the MIDI site, the member file
+and SHA-256 values. Archives and MIDI files are verified and kept only in the output
 directory; they are never added to the repository or the generated ROM alone.
 PCM drums are rendered from the original percussion samples in the SFC ROM.
 """
@@ -43,6 +43,20 @@ def fetch(url, cache):
     return data
 
 
+def edited(midi, entry):
+    """The table's corrections of a MIDI file's bytes, which its SHA-256 pins."""
+    if not entry.get('edits'):
+        return midi
+    data = bytearray(midi)
+    for edit in entry['edits']:
+        if data[edit['offset']] != edit['from']:
+            raise ValueError(f'MIDI edit does not fit {entry["member"]} at byte {edit["offset"]}')
+        data[edit['offset']] = edit['to']
+    if sha256(data) != entry['edited_sha256']:
+        raise ValueError(f'Unexpected result of the MIDI edits: {entry["member"]}')
+    return bytes(data)
+
+
 def converter_revision(converter):
     result = subprocess.run(['git', '-C', str(converter.parent), 'rev-parse', 'HEAD'],
                             capture_output=True, text=True)
@@ -74,7 +88,12 @@ def prepare(output, converter=DEFAULT_CONVERTER, mapping=MAPPING, cache=None, fe
     if not fetch_only and not converter.is_file():
         raise ValueError(f'midi2vgm is missing: {converter} (git clone {table["converter"]["repository"]})')
     tracks = []
-    for song, entry in sorted(table['songs'].items(), key=lambda item: int(item[0])):
+    songs = dict(table['songs'])
+    for jingle in table.get('jingles', {}).values():
+        if str(jingle['song']) in songs:
+            raise ValueError(f'Song number {jingle["song"]} is mapped twice')
+        songs[str(jingle['song'])] = jingle
+    for song, entry in sorted(songs.items(), key=lambda item: int(item[0])):
         archive = fetch(entry['archive'], cache)
         if sha256(archive) != entry['archive_sha256']:
             raise ValueError(f'Archive changed on the MIDI site: {entry["archive"]}')
@@ -83,13 +102,16 @@ def prepare(output, converter=DEFAULT_CONVERTER, mapping=MAPPING, cache=None, fe
             raise ValueError(f'Unexpected MIDI member for song {song}: {entry["member"]}')
         identity = f'{int(song):02d}'
         source = output / f'{identity}.mid'
-        source.write_bytes(midi)
+        source.write_bytes(edited(midi, entry))
+        options = flags + entry.get('flags', [])
         row = dict(id=identity, title=entry['title'], midi_sha256=entry['midi_sha256'],
-                   flags=[flag.split('=')[0] if flag.startswith('--drum-samples') else flag for flag in flags])
+                   flags=[flag.split('=')[0] if flag.startswith('--drum-samples') else flag for flag in options])
+        if entry.get('edits'):
+            row['edited_sha256'] = entry['edited_sha256']
         if not fetch_only:
             vgm = output / f'{identity}.vgm'
             subprocess.run([sys.executable, str(converter.resolve()), str(source.resolve()), str(vgm.resolve()),
-                            *flags], check=True, stdout=subprocess.DEVNULL)
+                            *options], check=True, stdout=subprocess.DEVNULL)
             if not vgm.read_bytes().startswith(b'Vgm '):
                 raise ValueError(f'midi2vgm did not produce VGM for song {song}')
             row['vgm_sha256'] = sha256(vgm.read_bytes())

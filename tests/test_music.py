@@ -77,6 +77,33 @@ class PrepareMusic(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Archive changed'):
             prepare_music.prepare(self.output, self.converter, self.mapping, self.cache)
 
+    def jingle(self, edits, edited):
+        song = dict(self.table['songs']['7'], song=203, flags=['--no-bass', '--no-loop'], edits=edits,
+                    edited_sha256=hashlib.sha256(edited).hexdigest())
+        self.table['jingles'] = {'58': song}
+        self.mapping.write_text(json.dumps(self.table))
+
+    def test_jingle_is_edited_and_converted_with_its_own_flags(self):
+        fixed = bytearray(MIDI)
+        fixed[13] = 0x78
+        self.jingle([{'offset': 13, 'from': 0x60, 'to': 0x78}], fixed)
+        manifest = prepare_music.prepare(self.output, self.converter, self.mapping, self.cache)
+        song, jingle = manifest['tracks']
+        self.assertEqual(((self.output / '07.mid').read_bytes(), song['flags']), (MIDI, ['--pcm-drums', '--atten=6']))
+        self.assertEqual((jingle['id'], (self.output / '203.mid').read_bytes()), ('203', bytes(fixed)))
+        self.assertEqual(jingle['flags'], ['--pcm-drums', '--atten=6', '--no-bass', '--no-loop'])
+        self.assertEqual((self.output / '203.vgm.args').read_text().splitlines(), jingle['flags'])
+        self.assertEqual(jingle['edited_sha256'], hashlib.sha256(fixed).hexdigest())
+
+    def test_misplaced_edit_and_duplicate_song_are_rejected(self):
+        self.jingle([{'offset': 12, 'from': 0x60, 'to': 0x78}], MIDI)
+        with self.assertRaisesRegex(ValueError, 'does not fit'):
+            prepare_music.prepare(self.output, self.converter, self.mapping, self.cache)
+        self.table['jingles']['58'].update(song=7, edits=[])
+        self.mapping.write_text(json.dumps(self.table))
+        with self.assertRaisesRegex(ValueError, 'mapped twice'):
+            prepare_music.prepare(self.output, self.converter, self.mapping, self.cache)
+
     def test_drums_are_rendered_from_the_rom(self):
         self.table['converter']['drum_option'] = '--drum-samples'
         self.table['drums'] = {'54': dict(sample=0, pitch=0x1000, name='tambourine')}

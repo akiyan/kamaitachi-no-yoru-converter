@@ -332,6 +332,25 @@ def credits_header(roll):
     return '\n'.join(lines) + '\n'
 
 
+PCM_RATES = (13300, 6650)           # XGM2's PCM rate, full and half
+FRAME_RATE = 53693175 / (3420 * 262)
+
+
+def jingle_cases(effects, jingles):
+    """PORT_JINGLE_CASES: the effects that a song plays (audio.json "jingles"), with the frames that
+    their PCM lasts, which a marker wait for the sound keeps."""
+    cases = []
+    for index, effect in enumerate(effects):
+        entry = jingles.get(str(effect['logical_id']))
+        if entry is None:
+            continue
+        if effect['loop'] or effect.get('transition') or effect.get('marker_frames') or effect.get('ambience'):
+            raise ValueError(f'A jingle replaces a plain one-shot only: logical {effect["logical_id"]}')
+        frames = int(effect['bytes'] / PCM_RATES[bool(effect['half'])] * FRAME_RATE) + 1
+        cases.append(f'case {index}: *frames = {frames}; return {entry["song"]};')
+    return [f'#define PORT_JINGLE_CASES {" ".join(cases)}'] if cases else []
+
+
 def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silhouettes=None, audio=None,
                title_art=None, title_source=None, profile=None, credits=None, logo=None):
     ir = json.loads(ir_path.read_text())
@@ -379,7 +398,9 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                   f'#define PORT_SNOW_HEAVY_FRAMES {HEAVY_FRAMES}',
                   f'#define PORT_SNOW_HEAVY_FRAME_BYTES {HEAVY_FRAME_BYTES}']
     if audio_config:
-        tracks = sorted(set(audio_config['bgm'].values()) | set(audio_config.get('screens', {}).values()))
+        jingles = audio_config.get('jingles', {})
+        tracks = sorted(set(audio_config['bgm'].values()) | set(audio_config.get('screens', {}).values())
+                        | {entry['song'] for entry in jingles.values()})
         # Art titles keep their earlier track number; source titles name the original sound.
         track = title_music if title_art is not None else audio_config['bgm'].get(str(title_music))
         if title_music is not None and track in tracks:
@@ -436,6 +457,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             phases = effect.get('release_phases', [])
             if phases:
                 lines.append(f'static const unsigned long PORT_RELEASE_PHASES_{i}[] = {{'+','.join(map(str,phases))+'};')
+        lines += jingle_cases(effects, audio_config.get('jingles', {}))
         lines.append('static const PortSfx PORT_SFX[] = {')
         for i,effect in enumerate(effects):
             symbol = resources[effect['file']]

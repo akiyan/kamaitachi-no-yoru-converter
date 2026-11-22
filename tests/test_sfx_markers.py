@@ -9,7 +9,16 @@ class SoundMarkers(unittest.TestCase):
     def test_repeated_markers_slow_reader_and_restart(self):
         source=(ROOT/'targets/md/engine/src/main.c').read_text()
         begin=source.index('volatile u16 port_sfx_started')
-        code=source[begin:source.index('#endif',begin)]
+        # The effects' code ends at the #endif of their own block, after any nested ones.
+        code,depth=[],0
+        for line in source[begin:].splitlines(True):
+            if line.startswith('#endif'):
+                if not depth:break
+                depth-=1
+            elif line.startswith('#if'):
+                depth+=1
+            code.append(line)
+        code=''.join(code)
         harness=r'''
 #include <stdint.h>
 #include <stdbool.h>
@@ -19,7 +28,8 @@ typedef uint8_t u8; typedef volatile u8 vu8; typedef uint16_t u16;
 typedef uint32_t u32; typedef unsigned SoundPCMChannel;
 #define TRUE true
 #define FALSE false
-#define PORT_SFX_COUNT 6
+#define PORT_SFX_COUNT 7
+#define PORT_JINGLE_CASES case 6: *frames = 125; return 203;
 #define SOUND_PCM_CH1 0
 #define SOUND_PCM_CH2 1
 #define SOUND_PCM_CH3 2
@@ -43,8 +53,13 @@ static const PortSfx PORT_SFX[]={
   {.data=pcm,.size=1024,.half=1,.transition=1,
     .release_parent=1,.release_count=2,.release_bytes=512,.release_phases=releasePhases},
   {.data=pcm,.size=256,.half=1,.ambience=1,.transition=1,.marker_min_frames=61,
-    .switch_period=120,.switch_count=1,.switch_first=85,.switch_points=firstSwitchPoint}
+    .switch_period=120,.switch_count=1,.switch_first=85,.switch_points=firstSwitchPoint},
+  {.data=pcm,.size=256,.half=1}
 };
+static u16 curBgmId=0xFFFF, port_bgm_fade_active;
+static unsigned songPlays,lastSong,musicStops,pcmPlays;
+static void playBgm(u16 song) { songPlays++;lastSong=song;curBgmId=song; }
+void XGM2_stop(void) { musicStops++; }
 static u32 vtimer,pcmEnd; static bool blocked, serviceDuringWait;
 static unsigned doubled,lastChannel; static bool lastLoop;
 static const void *lastData;
@@ -56,7 +71,7 @@ static void portServiceSfx(void);
 void doVBlankFrame(void) { assert(blocked);vtimer++;if(serviceDuringWait)portServiceSfx(); }
 bool XGM2_isPlayingPCM(unsigned mask) { return vtimer<pcmEnd; }
 bool XGM2_playPCMEx(const void *p,unsigned long size,unsigned c,unsigned pr,bool h,bool l) {
- lastChannel=c;lastLoop=l;lastData=p;lastSize=size;zram[0x100]|=1<<c;return true;
+ pcmPlays++;lastChannel=c;lastLoop=l;lastData=p;lastSize=size;zram[0x100]|=1<<c;return true;
 }
 void XGM2_stopPCM(unsigned c) {}
 bool Z80_isBusTaken(void) { return false; }
@@ -112,6 +127,20 @@ int main(void) {
  assert(vtimer==4146 && portSfxPlaying[1]==0xffff && !blocked);
  vtimer=5000;portPlaySfx(1);vtimer+=31;portPlaySfx(5);
  assert(port_sfx_switch_delay==4 && portSfxPlaying[1]==1);
+ // A jingle: the song where no BGM is, waited for as long as its PCM; else the PCM.
+ serviceDuringWait=false;pcmEnd=0;vtimer=6000;pcmPlays=0;
+ portPlaySfx(6);
+ assert(songPlays==1 && lastSong==203 && !pcmPlays && curBgmId==0xffff && portSfxPlaying[0]==6);
+ portWaitSfx(6);assert(vtimer==6125 && portSfxPlaying[0]==0xffff);
+ curBgmId=7;portPlaySfx(6);
+ assert(songPlays==1 && pcmPlays==1 && curBgmId==7);
+ vtimer=6200;pcmEnd=6230;portWaitSfx(6);assert(vtimer==6230);      // the PCM's own end
+ portPlaySfx(6);portStopSfx(6);assert(!musicStops && curBgmId==7); // the BGM goes on
+ curBgmId=0xffff;port_bgm_fade_active=1;portPlaySfx(6);
+ assert(songPlays==1 && pcmPlays==3);                              // not during a fade either
+ port_bgm_fade_active=0;portPlaySfx(6);portPlaySfx(6);
+ assert(songPlays==3 && pcmPlays==3);                              // again, from its start
+ portStopSfx(6);assert(musicStops==1);
  return 0;
 }
 '''
