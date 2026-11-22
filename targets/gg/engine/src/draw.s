@@ -13,6 +13,7 @@ _cp_flags::	.ds	1		; bit 0: a cell to the left, bit 1: a row above the cell
 _cp_select::	.ds	1		; rows (bit 7: the first) whose ink is color 13, not 15
 _write_names::	.ds	1		; 0: write_cell leaves the name table entry (it is right)
 draw_count:	.ds	1
+rf_select:	.ds	1		; refresh_cell: the selected rows (bit 7: the first)
 
 	.area	_CODE
 
@@ -229,8 +230,203 @@ _write_cell::
 	pop	hl
 	ld	a, (_write_names)
 	or	a
-	jr	nz, name_of
+	jp	nz, name_of
 	ei				; the name table entry is already right
+	ret
+
+; void refresh_cell(unsigned int cell): HL = an inked cell. Composes it as
+; compose_cell does (the picture's tile from the pool, the ink in 15, or 13 in the
+; rows from select_top to select_bottom right of column 0, the shadow in 14) and
+; writes each row to the cell's VRAM tile as it is made, then the name table
+; entry as write_cell does. About 3,000 cycles, where compose() and write_cell()
+; from C take about 8,400. Interrupts are off for the cell; the planes are written
+; at least 28 cycles apart (the VDP's pace during the display).
+_refresh_cell::
+	push	ix
+	push	hl			; the cell
+	ld	de, #_row_of
+	add	hl, de
+	ld	b, (hl)			; b: its row r
+	pop	hl
+	push	hl
+	ld	a, b
+	add	a, a
+	add	a, a
+	ld	c, a
+	add	a, a
+	add	a, a
+	add	a, c			; 20 r, its low byte
+	ld	c, a
+	ld	a, l
+	sub	c
+	ld	c, a			; c: its column
+	push	bc
+	ld	l, b			; ix: the ink of its first row, ink + 160 r + column
+	ld	h, #0
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	ld	d, h
+	ld	e, l
+	add	hl, hl
+	add	hl, hl
+	add	hl, de
+	ld	e, c
+	ld	d, #0
+	add	hl, de
+	ld	de, #_ink
+	add	hl, de
+	push	hl
+	pop	ix
+	xor	a			; rf_select: rows 8 r.. inside select_top..select_bottom - 1
+	ld	(rf_select), a
+	ld	a, (_select_bottom)
+	or	a
+	jr	z, 6$
+	ld	a, c
+	or	a
+	jr	z, 6$
+	ld	a, (_select_top)
+	ld	d, a
+	ld	a, (_select_bottom)
+	ld	c, a
+	ld	a, b
+	add	a, a
+	add	a, a
+	add	a, a			; a: the row's display line
+	ld	b, #8
+	ld	e, #0
+5$:	sla	e
+	cp	d
+	jr	c, 4$
+	cp	c
+	jr	nc, 4$
+	inc	e
+4$:	inc	a
+	djnz	5$
+	ld	a, e
+	ld	(rf_select), a
+6$:	pop	bc
+	ld	a, c			; c: bit 0 a cell to the left, bit 1 a row above
+	or	a
+	ld	c, #0
+	jr	z, 7$
+	inc	c
+7$:	ld	a, b
+	or	a
+	jr	z, 8$
+	set	1, c
+8$:	pop	hl			; hl: the picture's tile through slot 1 (write_picture_cell)
+	push	hl
+	add	hl, hl
+	ld	de, #_pic_cells
+	add	hl, de
+	ld	e, (hl)
+	inc	hl
+	ld	d, (hl)
+	ld	a, d
+	and	#0x7F
+	srl	a
+	ld	b, a
+	ld	a, (_tiles_bank)
+	add	a, b
+	ld	(0xFFFE), a
+	ld	a, d
+	and	#0x01
+	ld	h, a
+	ld	l, e
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	ld	a, h
+	or	#0x40
+	ld	h, a
+	ex	(sp), hl		; hl: the cell, the tile on the stack
+	push	hl
+	inc	hl			; its VRAM tile 1 + cell
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	add	hl, hl
+	di
+	ld	a, l
+	out	(0xBF), a
+	ld	a, h
+	or	#0x40
+	out	(0xBF), a
+	pop	de
+	pop	hl
+	push	de			; the cell, for the name table
+	ld	b, #8
+1$:	ld	d, 0 (ix)		; d: the ink (compose_cell's rows)
+	xor	a
+	bit	1, c
+	jr	z, 2$
+	ld	a, -20 (ix)
+	ld	e, a
+	srl	a
+	or	e
+	bit	0, c
+	jr	z, 2$
+	ld	e, a
+	ld	a, -21 (ix)
+	rrca
+	and	#0x80
+	or	e
+2$:	ld	e, a
+	ld	a, d
+	srl	a
+	or	e
+	ld	e, a
+	bit	0, c
+	jr	z, 3$
+	ld	a, -1 (ix)
+	rrca
+	and	#0x80
+	or	e
+	ld	e, a
+3$:	ld	a, d
+	or	e
+	ld	e, a			; e: ink or shadow
+	cpl
+	and	(hl)
+	or	d
+	out	(0xBE), a		; plane 0
+	inc	hl
+	ld	a, (rf_select)
+	rlca
+	ld	(rf_select), a
+	ld	a, (hl)
+	jr	nc, 9$
+	or	e
+	xor	d			; a selected row: no plane 1 under the ink
+	jr	10$
+9$:	or	e
+10$:	out	(0xBE), a		; plane 1
+	inc	hl
+	ld	a, (hl)
+	or	e
+	out	(0xBE), a		; plane 2
+	inc	hl
+	ld	a, (hl)
+	or	e
+	out	(0xBE), a		; plane 3
+	inc	hl
+	ld	de, #20
+	add	ix, de
+	set	1, c
+	djnz	1$
+	pop	hl			; the cell
+	pop	ix
+	ld	a, (_write_names)
+	or	a
+	jp	nz, name_of
+	ei
 	ret
 
 ; void write_picture_cell(unsigned int cell): HL = cell. As write_cell, with the
@@ -264,7 +460,7 @@ _write_picture_cell::
 	ld	h, a			; hl: 0x4000 + (index & 511) * 32
 	ex	de, hl
 	pop	hl
-	jr	_write_cell
+	jp	_write_cell
 
 ; The name table entry of cell HL: its tile 1 + cell, the picture's palette bit.
 ; The VDP holds one written byte until its next free access slot (during the
