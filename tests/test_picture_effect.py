@@ -1,4 +1,4 @@
-"""Picture effect $30 decoding and the curtain asset layout, on synthetic data."""
+"""Picture effects $30 (curtains) and $0B (vignette), on synthetic data."""
 from pathlib import Path
 import sys
 import unittest
@@ -6,7 +6,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'decoder/tools'), str(ROOT / 'converter/md')]
 import picture_effect_30 as effect  # noqa: E402
-from build_route_backgrounds import curtain_backgrounds, curtain_files  # noqa: E402
+import picture_effect_0b as vignette  # noqa: E402
+from build_route_backgrounds import curtain_backgrounds, curtain_files, vignette_backgrounds  # noqa: E402
 
 
 class Decompress(unittest.TestCase):
@@ -83,6 +84,32 @@ class CurtainSnow(unittest.TestCase):
         self.assertLess(level(words[index[dark][0] - 1]), level(words[index[bright][0] - 1]))
         self.assertEqual(level(words[index[bright][-1] - 1]), 7)
         self.assertTrue(all(1 <= i <= len(words) for row in index for i in row))
+
+
+
+class Vignette(unittest.TestCase):
+    def test_route_detection(self):
+        def event(token, *values):
+            return dict(event=dict(token=token, arguments=[dict(value=v) for v in values]))
+        route = dict(events=[event(0x1027, 122, 3), event(0x103A, 11), event(0x1027, 122, 54),
+                             event(0x103A, 0), event(0x103A, 11), event(0x1027, 127, 36),
+                             event(0x103A, 0), event(0x1027, 122, 4), event(0x103A, 55), event(0x1029, 122, 9)])
+        self.assertEqual(vignette_backgrounds(route), {54: 0, 36: 0, 9: 1})
+
+    def test_one_picture_with_two_vignettes_is_rejected(self):
+        def event(token, *values):
+            return dict(event=dict(token=token, arguments=[dict(value=v) for v in values]))
+        route = dict(events=[event(0x103A, 11), event(0x1027, 122, 5), event(0x103A, 55), event(0x1027, 122, 5)])
+        with self.assertRaises(ValueError):
+            vignette_backgrounds(route)
+
+    def test_subtraction_in_source_levels(self):
+        import numpy as np
+        levels = np.array([[[31, 16, 2], [10, 10, 10]]], np.int16)
+        picture = np.rint(levels * 255 / 31).astype(np.uint8)
+        subtract = np.array([[[1, 1, 1], [31, 31, 31]]], np.int16)
+        out = vignette.apply(picture, subtract)
+        self.assertEqual(np.rint(out.astype(float) * 31 / 255).astype(int).tolist(), [[[30, 15, 1], [0, 0, 0]]])
 
 
 if __name__ == '__main__':

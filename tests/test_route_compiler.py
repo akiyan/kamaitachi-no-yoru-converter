@@ -14,7 +14,7 @@ class RouteCompiler(unittest.TestCase):
             events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
 
         for address, effect in [(0x834C, 8), (0x8446, 0), (0xC080, 9),
-                                (0xC2B8, 0), (0xC6DA, 9), (0xC87E, 0), (0xD000, 11)]:
+                                (0xC2B8, 0), (0xC6DA, 9), (0xC87E, 0), (0xD000, 20)]:
             add('control', address, token=0x103A, arguments=[dict(value=effect)])
             add('text', address + 1, text='x', glyph_codes=[1])
             add('control', address + 2, token=0x1025)
@@ -429,6 +429,19 @@ class RouteCompiler(unittest.TestCase):
         first=pairs.index((blind,2<<8|3))
         self.assertEqual(pairs[first+1][0],compile_port.OPS['UNSILHOUETTE'])
         self.assertEqual(pairs[pairs.index((blind,32<<8|3))+1],(compile_port.OPS['SILHOUETTE'],248))
+
+    def test_vignette_shows_the_copy_of_the_picture_until_effect_0(self):
+        events=[]
+        def cmd(token,*args):
+            events.append(dict(event=dict(op='control',token=token,arguments=[dict(value=v) for v in args],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+        def text():
+            events.append(dict(event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+        cmd(0x1028,122);cmd(0x103A,11);cmd(0x1027,122,5);text();cmd(0x1025)
+        cmd(0x1028,122);cmd(0x103A,0);cmd(0x1027,122,5);text()
+        backgrounds=dict(resources=[dict(sfc_id=5,md_id=0),dict(vignette_of=5,vignette=0,md_id=1)])
+        pages,deferred,_,_,_=extract(dict(names={},events=events),backgrounds,compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        self.assertEqual([p['scene']['bg'] for p in pages],[1,0])
+        self.assertEqual(deferred,[])
 
     def test_finite_sound_marker_barrier_keeps_command_order(self):
         def event(token, *args):

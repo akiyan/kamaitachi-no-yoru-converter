@@ -37,6 +37,11 @@ def background_fade_arg(token, selector, maximum):
     return 0x4000 | (0x8000 if token in (0x1029, 0x102A) else 0) | maximum << 7 | selector
 
 
+# Picture effects that subtract the flashback vignette, and their overlay variant
+# (converter/md/build_route_backgrounds.py VIGNETTE_EFFECTS).
+VIGNETTE_EFFECTS = {11: 0, 55: 1}
+
+
 # A blind (speed 80) on the source, measured on the route's 44 blinds (MesenCE, 2026-11-22):
 # eight phases three frames apart, phase k the lines with y % 8 == k. The first comes two
 # frames after a free, and after a load once the graphics are unpacked: 9, 16-18, 22-26
@@ -84,6 +89,9 @@ def boot_program(boot, backgrounds, ops):
 def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=None):
     current_effects = {}
     mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
+    # Copies with the flashback vignette subtracted (build_route_backgrounds.vignette_backgrounds).
+    vignette_map = {(e['vignette_of'], e['vignette']): e['md_id'] for e in backgrounds['resources'] if 'vignette_of' in e}
+    vignette = vignette_ended = None
     fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
     fade_luma_max = {e['md_id']: e.get('source_fade_luma_max', fade_max[e['md_id']]) for e in backgrounds['resources']}
     # Load latency of individual commands that differ from the per-background value.
@@ -310,6 +318,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             continue
         if token == 0x103A:
             effect = event['arguments'][0]['value']
+            # $0B/$37 turn the vignette on and $00 off, all on a black screen: the next
+            # transitions show the vignette copy of their picture.
+            vignette_ended = effect == 0 and vignette is not None
+            if effect in VIGNETTE_EFFECTS: vignette = VIGNETTE_EFFECTS[effect]
+            elif effect == 0: vignette = None
             if effect == 48:
                 picture_effect = effect
                 palette_full = True
@@ -359,7 +372,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 emit('PORT_BG_LATENCY', latency)
             scene['palette_mode'] = 0
             palette_full = False
-            scene['bg'] = mapping[event['arguments'][1]['value']]
+            raw_bg = event['arguments'][1]['value']
+            scene['bg'] = mapping[raw_bg] if vignette is None else vignette_map[(raw_bg, vignette)]
             emit('BG', scene['bg'])
             scene['silhouettes'] = []; active_controls.clear()
             if not pending_sil: silhouette_slots[:] = [None]*4
@@ -398,6 +412,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush()
             scene['snow'] = 0
             emit('SNOWSTOP')
+        elif token == 0x103A and (effect in VIGNETTE_EFFECTS or vignette_ended):
+            pass
         elif token == 0x103B and event['arguments'][0]['value'] == 4:
             # The MD shows the entry and goes on only with a name that leads to the
             # route's branch (list << 8 | branch).
