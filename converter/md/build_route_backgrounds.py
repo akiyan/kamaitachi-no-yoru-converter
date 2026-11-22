@@ -46,6 +46,43 @@ def curtain_backgrounds(route):
     return shown
 
 
+# Picture effect $0B (and $37) subtracts a round vignette from the picture until $103A 0
+# (decoder/tools/picture_effect_0b.py). It starts and ends on a black screen before the
+# transition that shows the picture, so the MD shows a copy of that picture with the
+# vignette already subtracted.
+VIGNETTE_EFFECTS = {11: 0, 55: 1}
+
+
+def vignette_backgrounds(route):
+    """{background: overlay variant} for the transitions made while the vignette is on."""
+    shown, variant = {}, None
+    for item in route['events']:
+        e = item['event']; t = e.get('token', 0)
+        if t == 0x103A:
+            effect = e['arguments'][0]['value']
+            if effect in VIGNETTE_EFFECTS: variant = VIGNETTE_EFFECTS[effect]
+            elif effect == 0: variant = None
+        elif t in (0x1027, 0x1029) and variant is not None:
+            raw = e['arguments'][1]['value']
+            if shown.setdefault(raw, variant) != variant:
+                raise ValueError(f'Background {raw} is shown with two vignettes')
+    return shown
+
+
+def vignette_source(decode, rom, picture_path, variant, output):
+    """The picture with the overlay subtracted, as the source shows it."""
+    if str(decode / 'tools') not in sys.path: sys.path.insert(0, str(decode / 'tools'))
+    import numpy as np
+    import picture_effect_0b as effect
+    picture = np.asarray(Image.open(picture_path).convert('RGB'))
+    if picture.shape != (224, 256, 3):
+        raise ValueError(f'The vignette needs a 256x224 picture: {picture_path}')
+    output.mkdir(parents=True, exist_ok=True)
+    path = output / f'{picture_path.stem}-vignette{variant}.png'
+    Image.fromarray(effect.apply(picture, effect.overlay(rom, variant))).save(path)
+    return path
+
+
 # The particles of picture effect $30 are added to the screen on the SFC (OBJ palette 4,
 # gray 32..131 out of 255). The MD gives them colors of their own in the PAL0 slots the
 # room picture leaves free (1-12), which fade with the picture: for each of SNOW_CLASSES
@@ -251,6 +288,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
     tuning = json.loads((ROOT / 'data/config/background-tuning.json').read_text())
     needs_silhouette = silhouette_backgrounds(route)
     curtains = curtain_backgrounds(route)
+    vignettes = vignette_backgrounds(route)
     if len(curtains) > 1: raise ValueError(f'Picture effect $30 shown on several backgrounds: {sorted(curtains)}')
     curtain_md_id, curtain_data = None, None
     ids = picture_ids(route)
@@ -277,7 +315,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
     previews.mkdir(exist_ok=True)
     blob, maps, pals, offsets, entries, counts, nsils = bytearray(), [], [], [], [], [], []
     names = []
-    for raw_id in ids + [(name, Path(path)) for name, path in extra]:
+    items = [(raw_id, None) for raw_id in ids] + sorted(vignettes.items())
+    for raw_id, vignette in items + [((name, Path(path)), None) for name, path in extra]:
         if isinstance(raw_id, tuple):
             # An extra picture: no silhouettes, no user art, never the PAL0 colors.
             names.append(raw_id[0])
@@ -286,7 +325,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
             settings['darken'] *= settings.pop('gain', 1.0)
             source_kind = 'profile'
         else:
-            names.append(f'SFC_{raw_id:03d}')
+            names.append(f'SFC_{raw_id:03d}' + (f'_V{vignette}' if vignette is not None else ''))
             primary = next(v for v in resources[raw_id]['variants'] if v['role'] == 'primary')
             source = decode / primary['output'][0]
             settings = conversion_settings(tuning, raw_id, raw_id in needs_silhouette)
@@ -300,7 +339,10 @@ def build(route_path, decode, output, background_art=None, extra=()):
                     break
         variants = None
         label = raw_id.lower() if source_kind == 'profile' else f'{raw_id:03d}'
-        if raw_id in curtains:
+        if vignette is not None:
+            source = vignette_source(decode, rom, source, vignette, output / 'effect-0b')
+            label += f'-vignette{vignette}'
+        elif raw_id in curtains:
             # Picture effect $30: quantize the curtain overlay with the room and
             # every cel state of the moving cells with the same palettes.
             source, variants, sides, effect_data = curtain_sources(decode, rom, source, output / f'effect-{raw_id:03d}')
@@ -373,7 +415,9 @@ def build(route_path, decode, output, background_art=None, extra=()):
                                 source_kind=source_kind, source_file=source.name, md_id=len(entries), source_sha256=source_sha,
                                 tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
         else:
-            entries.append(dict(source_load_frames=transition_timing['backgrounds'].get(str(raw_id), 14), source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, sfc_id=raw_id, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
+            # A vignette copy keeps the source picture's fade levels; the overlay is subtracted after them.
+            key = dict(sfc_id=raw_id) if vignette is None else dict(vignette_of=raw_id, vignette=vignette)
+            entries.append(dict(source_load_frames=transition_timing['backgrounds'].get(str(raw_id), 14), source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, **key, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
         print(f'BG {label}: {len(tiles)} bytes', flush=True)
     if len(blob)//32 > 65535: raise ValueError('Tile offsets exceed u16; change resource ABI first')
     count = len(entries)
