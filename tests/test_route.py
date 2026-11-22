@@ -135,3 +135,26 @@ class RouteTests(unittest.TestCase):
         from extract_route import route_paths
         paths = [[e['event']['source_ready_cursor']['address'] for e in path] for path in route_paths(result)]
         self.assertEqual(paths[2], [1, 2, 4, 5, 10, 13, 14, 6])
+
+    def test_branch_to_its_own_ending(self):
+        # An ending branch may leave the route's flags: nothing of the route runs after it.
+        self.branch_fixture([event('control', 10, token=0x1022, arguments=[dict(value=2)]),
+                             event('control', 11, token=0x103B, arguments=[dict(value=36)]),
+                             event('control', 12, token=0x1018, arguments=[]),
+                             event('text', 13, text='x', glyph_codes=[1])])
+        spec = self.profile['branches'][0]
+        del spec['merge']
+        spec['endpoint'] = dict(node='side', cursor=dict(bank=1, address=12, bit_buffer=1), token=0x1018)
+        result = resolve(self.ir, self.profile)
+        branch, = result['branches']
+        self.assertEqual([e['event']['source_ready_cursor']['address'] for e in branch['events']], [10, 11, 12])
+        self.assertIsNone(branch['merge'])
+        from extract_route import route_paths
+        paths = [[e['event']['source_ready_cursor']['address'] for e in path] for path in route_paths(result)]
+        self.assertEqual(paths[1], [1, 2, 4, 5, 10, 11, 12])
+        for mutation in ('both', 'neither', 'token'):
+            p = copy.deepcopy(self.profile)
+            if mutation == 'both': p['branches'][0]['merge'] = 'end'
+            elif mutation == 'neither': del p['branches'][0]['endpoint']
+            else: p['branches'][0]['endpoint']['token'] = 0
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError): resolve(self.ir, p)

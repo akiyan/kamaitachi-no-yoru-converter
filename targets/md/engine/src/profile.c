@@ -284,7 +284,7 @@ static void drawCardText(u16 book, const SaveRecord *record)
     drawText(line, ox + 223 - textWidth(line), oy + 33);
     if (record->chapter && record->chapter <= PRF_CHAPTERS) {
         end = putCode(line, PRF_GLYPH_ORDINAL);
-        end = putNumber(end, record->chapter);
+        end = putNumber(end, PRF_CHAPTER_NUMBERS[record->chapter - 1]);
         putCode(end, PRF_GLYPH_CHAPTER);
         drawText(line, ox + 132 - textWidth(line) / 2, oy + 56);
         const char *title = PRF_CHAPTER_TITLES[record->chapter - 1];

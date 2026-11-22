@@ -181,7 +181,16 @@ def grid_strips(font, table, ui):
     return lines
 
 
-def profile_header(font, profile, chapters):
+def chapter_numbers(pages, count):
+    """The number shown for each title: a branch's title counts from the chapters on its own way."""
+    numbers = list(range(1, count + 1))
+    for page in reversed(pages):
+        scene = page.get('scene', {})
+        if scene.get('chapter'): numbers[scene['chapter'] - 1] = scene['chapter_number']
+    return numbers
+
+
+def profile_header(font, profile, chapters, numbers=()):
     """Data for profile.c: names, bookmark glyphs, menu strips and chapter titles."""
     data = json.loads(profile.read_text()) if profile is not None else None
     defaults, name_glyphs = name_data(font, profile)
@@ -195,6 +204,7 @@ def profile_header(font, profile, chapters):
              ','.join(c_words(name + [0xFFFF] * (NAME_MAX - len(name))) for name in defaults) + '};']
     titles = [font.encode_runs(runs) for runs in chapters]
     lines += [f'#define PRF_CHAPTERS {len(titles)}',
+              f'static const unsigned char PRF_CHAPTER_NUMBERS[] = {c_words(numbers or [0])};',
               'static const char *const PRF_CHAPTER_TITLES[] = {' + (','.join(titles) or '""') + '};']
     if data is None:
         lines += ['#define PRF_SCREENS 0', '#endif']
@@ -522,7 +532,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                      f"}}, {pc}, {scene['bg']}, {scene['bgm']}, {scene['snow']}, {len(sils)}, {{{','.join(map(str,sils)) or '0'}}}, {scene.get('ambience', 65535)}, {scene.get('ambience_layer', 65535)}, {scene.get('text_y', 65535)}, {scene.get('palette_mode', 0)}, {scene.get('bgm_level', 128)}, {scene.get('chapter', 0)}" + "},")
     lines += ["};", "#endif"]
     header.write_text('\n'.join(lines) + '\n')
-    (header.parent / 'profile_data.h').write_text(profile_header(font, profile, chapters))
+    (header.parent / 'profile_data.h').write_text(profile_header(font, profile, chapters, chapter_numbers(pages, len(chapters))))
     if OPS['PORT_CREDITS'] in program[::2] and credits is None:
         raise ValueError('The route starts the staff roll; pass --credits')
     (header.parent / 'credits_data.h').write_text(credits_header(credits))

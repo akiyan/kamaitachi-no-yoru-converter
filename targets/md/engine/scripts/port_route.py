@@ -141,10 +141,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     palette_full = False
     silhouette_slots = [None] * 4
     pages, deferred, program, pcs = [], [], [], []
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0)
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0)
     # The hidden $1024 blocks hold the chapter titles that the source shows on
     # the bookmarks; pages after the n-th title belong to chapter n.
     chapters = []
+    title_ids = {}   # source cursor of a title -> its place in chapters (the bookmark's chapter)
     program.extend([ops['BG'], scene['bg'], ops['CUT'], 0])
     if not audio: program.extend([ops['BGM'], 3])
     text, runs, sources = '', [], []
@@ -370,9 +371,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); hidden = True
             # A branch that runs on in the route's events passes the route's titles again: it keeps
             # the route's chapter numbers and does not collect the title twice.
-            scene['chapter'] += 1
-            title = scene['chapter'] > len(chapters)
-            if title: chapters.append([])
+            cursor = event['source_ready_cursor']
+            at = (cursor['bank'], cursor['address'], cursor['bit_buffer'])
+            title = seq is events or at not in title_ids
+            if title:
+                chapters.append([])
+                title_ids[at] = len(chapters)
+            scene['chapter'] = title_ids[at]
+            scene['chapter_number'] += 1
             return
         if token == 0x1025:
             if unwaited and not hidden and not skip_clear_wait:
@@ -651,7 +657,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     route_future = futures(events, 0) if branches else None
     # Code that a branch may jump into: (the events ahead, the state) -> program position. The route
     # is offered from each merge on; each compiled branch offers all of its positions.
-    window = {i for b in branches for i in range(b['merge']['index'], min(len(events), b['merge']['index'] + BRANCH_SYNC_EVENTS))}
+    window = {i for b in branches if b['merge']
+              for i in range(b['merge']['index'], min(len(events), b['merge']['index'] + BRANCH_SYNC_EVENTS))}
     entries = {}
     for index, item in enumerate(events):
         if index in window: entries.setdefault(route_future[index], []).append((snapshot(), len(program)))
@@ -660,16 +667,21 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     emit('END')
     # Each branch goes after the route: from the state after its choice through its events and the
     # route from the merge, until the events ahead and the state are those of code already compiled
-    # (the route, or another branch that rejoins the same way); then it jumps there.
+    # (the route, or another branch that rejoins the same way); then it jumps there. A branch with
+    # an ending of its own has only its events ahead and ends with them.
     for branch in branches:
         here = (branch['choice']['node'], tuple(branch['choice']['cursor']))
         if here not in branch_states: raise ValueError(f'Branch choice {here} is not compiled')
         restore(branch_states[here])
         context = branch_context(route, branch)
         program[branch_jumps[here][branch['option']]] = len(program)
-        merge = branch['merge']['index']
-        seq = branch['events'] + events[merge:]
-        ahead = futures(branch['events'], route_future[merge])[:-1] + route_future[merge:]
+        if branch['merge']:
+            merge = branch['merge']['index']
+            seq = branch['events'] + events[merge:]
+            ahead = futures(branch['events'], route_future[merge])[:-1] + route_future[merge:]
+        else:
+            seq = list(branch['events'])
+            ahead = futures(seq, 0)
         for index, item in enumerate(seq):
             state = snapshot()
             target = next((pc for other, pc in entries.get(ahead[index], []) if same(state, other)), None)
@@ -679,7 +691,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             entries.setdefault(ahead[index], []).append((state, len(program)))
             compile_event(index, item)
         else:
-            raise ValueError(f"Branch to {branch['target']} never reaches the route's state")
+            if branch['merge']: raise ValueError(f"Branch to {branch['target']} never reaches the route's state")
+            flush()
+            emit('END')
         seq = events
     ids = [tuple(p['key']) for p in pages]
     if len(ids) != len(set(ids)): raise ValueError('Duplicate route resume key')
