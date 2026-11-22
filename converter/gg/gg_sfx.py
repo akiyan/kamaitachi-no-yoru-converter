@@ -46,6 +46,7 @@ TRACE_VERSION = 1                       # change when trace() records something 
 FLOOR = 24.0                            # voice level (mean |output|) below which a voice is silent
 MAX_LAG = 800                           # longest period of a tone at 32 kHz (40 Hz)
 PEAK_MERGE = 100                        # Hz: spectral peaks closer than this are one partial
+LOOP_SECONDS = 3.5                      # of a looping effect without a window in the map
 PARTIAL_MAX = 4000                      # Hz: highest partial played on a square (higher ones are shrill)
 CLICK_RISE = 1.4                        # a voice this much louder than the frame before is struck again
 CLICK_FLOOR = 0.25                      # of the effect's loudest voice: quieter rises make no click
@@ -366,8 +367,8 @@ def plays(tokens):
         if token[1] in (0x1042, 0x1044) and logical in group:
             group = []                  # stopped: what starts next does not join it
             continue
-        if token[1] not in (0x1041, 0x1043) or logical not in config:
-            continue
+        if token[1] not in (0x1041, 0x1043) or logical not in config or config[logical].get('silent'):
+            continue                    # (silent: the ROM's sequence outputs nothing)
         if not config[logical]['loop']:
             out[k] = [logical]
         elif group and group_run == run and logical not in group:
@@ -410,13 +411,26 @@ def traces(source, keys, jobs=None):
     return {key: with_traits(cache['traces'][name(key)]) for key in keys}
 
 
-def build(source, output, tokens, jobs=None):
-    """Trace the route's effects, write sfx.bin (gg_music's stream format) and sfx.json."""
+def loop_window(sound):
+    """(start, end) of a looping effect's window in samples at OUTPUT_RATE: the map's, else the first
+    loop_seconds (3.5), as the Mega Drive's build_route_sfx does."""
+    window = sound.get('loop_window')
+    if window:
+        return window['start_frame'], window['end_frame']
+    return 0, round(sound.get('loop_seconds', LOOP_SECONDS) * OUTPUT_RATE)
+
+
+def build(source, output, tokens, jobs=None, others=()):
+    """Trace the effects of the route and of the other ways' tokens (route_text.ways), write sfx.bin
+    (gg_music's stream format) and sfx.json. The route's come first and alone set the reference of the
+    levels, so that other ways leave the route's effects as they are."""
     sounds = {s['logical_id']: s for s in json.loads(SOUNDS.read_text())['sounds']}
     voices = json.loads(VOICES.read_text())['sounds'] if VOICES.exists() else {}
     keys = route_effects(tokens)
-    found = traces(source, keys, jobs)
     played = [key for key in keys if not voices.get(name(key), {}).get('omit')]
+    for more in others:
+        keys += [key for key in route_effects(more) if key not in keys]
+    found = traces(source, keys, jobs)
     reference = float(np.percentile([amplitude(f, v) for key in played for f in found[key] for v in f['voices']
                                      if amplitude(f, v) >= FLOOR], 99.5))
     streams, report, omitted = [], [], {}
@@ -436,11 +450,11 @@ def build(source, output, tokens, jobs=None):
         if len(key) > 1:
             # Sounds started together: from the last of their loop starts to the trace's end (the
             # driver keeps each looping), so every one of them sounds in the loop.
-            loop = (max(to_frame(e['loop_window']['start_frame']) for e in entries), len(frames))
+            loop = (max(to_frame(loop_window(e)[0]) for e in entries), len(frames))
             body = frames[start:]
         elif entries[0]['loop']:
-            window = entries[0]['loop_window']
-            loop = (to_frame(window['start_frame']), min(len(frames), to_frame(window['end_frame'])))
+            first, end = loop_window(entries[0])
+            loop = (to_frame(first), min(len(frames), to_frame(end)))
             body = frames[start:loop[1]]
         else:
             body = frames[start:last + 1]
@@ -451,6 +465,8 @@ def build(source, output, tokens, jobs=None):
         streams.append(stream_items(changes, loop_frame, silence))
         report.append(dict(logical=key[0], logicals=list(key), frames=len(changes), loop=loop_frame,
                            start_frame=start, channels=channels_of(changes), tones=settings.get('tones', 1),
+                           stops=sorted({int(c) for e in entries for c, rule in e.get('controls', {}).items()
+                                         if rule.get('stop')}),
                            markers=entries[0].get('marker_frames') if len(key) == 1 else None,
                            marker_min_frames=entries[0].get('marker_min_frames') if len(key) == 1 else None))
     data, starts = pack(streams)
@@ -517,7 +533,8 @@ def commands(tokens, report):
     """One entry per 'audio' token (route_text): ('sound', effect), ('sound_stop', effect),
     ('sound_wait', effect, frames), ('pause', frames) or None (songs and what the effects leave alone:
     the volume controls and the switches of 149 are not reproduced). Looping effects the source starts
-    together are one effect (plays()); a stop of any of them stops it. A wait ($1046) on a one-shot
+    together are one effect (plays()); a stop of any of them stops it, as does a control ($1047) that
+    the map says ends it. A wait ($1046) on a one-shot
     lasts to its end, or to its next marker for the effects whose driver signals markers (the clock's
     chimes); a wait on a looping effect is left out. An omitted effect (data/audio/gg-sfx.json) is not
     played; a wait for it is a silent pause of its length."""
@@ -543,7 +560,9 @@ def commands(tokens, report):
                 waits[logical] = 0
                 if report['sounds'][k]['loop'] is not None:
                     looping = (k, set(key))
-        elif code in (0x1042, 0x1044) and looping and logical in looping[1]:
+        elif looping and logical in looping[1] and (
+                code in (0x1042, 0x1044)
+                or code == 0x1047 and args[0] in report['sounds'][looping[0]].get('stops', ())):
             command = ('sound_stop', looping[0])
             looping = None
         elif code in (0x1042, 0x1044) and (logical,) in index:

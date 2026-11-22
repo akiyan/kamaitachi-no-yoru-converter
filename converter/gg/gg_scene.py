@@ -11,7 +11,8 @@ that they share their palettes. Slots 13-15 of both palettes belong to the text
 (the selected choice, the shadow, the text), so a picture has 13 colors a palette.
 
 A state's record holds its CRAM, the 5-bit levels its fades start from and its
-360 cells (tile index | palette << 15); the tiles of all states share one pool,
+360 cells (tile index | palette << 15) and the first bank of their tile pool; the states of a
+background share a pool, and pools are as large as the 15-bit index allows,
 tile 0 blank. commands() gives every 'bg', 'bg_out' and 'figure' token
 (route_text) what the runtime needs: the states it shows (and the frames each
 animation frame stays), the largest 5-bit component of the source palette (the
@@ -19,7 +20,9 @@ range of the source's fades, as the Mega Drive's source_fade_max) and the frames
 the source takes to load a background (data/config/background-transition-timing.json).
 """
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -35,7 +38,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SLOT_SELECTED, SLOT_SHADOW, SLOT_TEXT = 13, 14, 15
 TEXT_COLORS = {SLOT_SELECTED: (27, 15, 19), SLOT_SHADOW: (0, 0, 0), SLOT_TEXT: (31, 31, 31)}   # 5-bit SFC
 CELLS = 360
-RECORD = 896                    # CRAM 64, fade levels 96, cells 720, padding
+RECORD = 896                    # CRAM 64, fade levels 96, cells 720, the tile pool's bank, padding
+POOL = 880                      # in a record: the pool's first bank from TILES_BANK
+POOL_TILES = 0x8000             # a cell's index is 15 bits
 PER_BANK = 0x4000 // RECORD
 TILES_PER_BANK = 0x4000 // 32
 
@@ -85,22 +90,49 @@ def allocation_blocks(rom, number):
 # Curtain cels of picture effect $30 (decoder tools/picture_effect_30.py): blank, first, second.
 CURTAIN_LEFT, CURTAIN_RIGHT = (None, 0, 1), (None, 3, 4)
 EFFECT_CURTAINS, EFFECT_SNOW, EFFECT_STOP = 0x30, (0x08, 0x09), 0x00
+# $1D dissolves from black into red noise with the figures loaded meanwhile as dark shapes on it (stands
+# until the next fade; the text goes over it). A procedural noise in the colors of the source's screen
+# stands for the source's: a state of its own background number, and it comes as a fade.
+EFFECT_RED_NOISE, RED_NOISE = 0x1D, 0x100 | 0x1D
+RED_GROUND = (7, 1, 4)                                  # 5-bit, as the next
+RED_SPECKS = ((10, 2, 6), (13, 3, 7), (4, 1, 2), (2, 0, 1), (0, 0, 0))
+RED_SHAPES = (0, 0, 3)
+RED_LOAD = 40                                           # frames before it starts to come
+# $0E lets blood run down from the top of the black screen until it is flat red (216 frames, measured;
+# the text of the ending goes over it). Stages of a procedural picture stand for the source's: the
+# band and its drips over the first 100 frames, then the gaps fill and the screen turns red.
+EFFECT_BLOOD, BLOOD = 0x0E, 0x100 | 0x0E
+BLOOD_STAGE = 0x10000 | 0x0E                            # in a state's figures: (BLOOD_STAGE, stage)
+BLOOD_STAYS = (9, 9, 9, 9, 9, 9, 9, 9, 9, 10, 55, 60)   # frames each stage stands
+BLOOD_DRIPS = ((.13, .05, 1.0), (.27, .03, .55), (.42, .055, 1.0), (.56, .03, .62), (.7, .035, .5),
+               (.87, .05, 1.0), (.97, .03, .7))         # middle, half width (of the screen), length
+BLOOD_DARK, BLOOD_BAND, BLOOD_FULL, BLOOD_RED = (8, 0, 2), (11, 0, 3), (17, 0, 1), (25, 0, 0)     # 5-bit
+# $4B writes the end's glyph (終: 32x32 of 2bpp at $04:BF04, $03:851A) at the lower right in sparkles
+# (here in three steps).
+EFFECT_END_GLYPH, END_GLYPH = 0x4B, 0x10000 | 0x4B      # END_GLYPH: in a state's figures (with its step)
+END_GLYPH_DATA, END_GLYPH_AT = 4 * 0x8000 + 0x3F04, (208, 168)
+END_GLYPH_STEPS = ((.2, 18), (.55, 18), (1, 30))        # the part of its dots, frames it stands
+# $103C-$103E give the next figure another color to subtract (route_text 'tint').
+TINT = 0x20000                                          # in a state's figures: (TINT | figure, bgr15)
+# $0C closes a round iris on the picture; the text stays. Here the picture fades out.
+EFFECT_IRIS = 0x0C
 
 
-def scenes(tokens, animations, blocks):
+def scenes(tokens, animations, blocks, states=None):
     """Replay the background, figure and picture effect commands as the source does (and the Mega
     Drive's port_route): a load needs a free run of the 4 graphics blocks and does nothing when the
     figure is loaded already; a figure loaded while the screen is black shows with the next
     background; an animated figure steps through its frames once. The curtains ($30) add the 9
     combinations of their cels (CURTAIN_LEFT x CURTAIN_RIGHT, in that order) as states of the
     background; the runtime steps through them. animations: {figure: [(frame, frames shown)]};
-    blocks: {figure: blocks}.
+    blocks: {figure: blocks}. states: the states so far of other ways, extended (they share the records).
 
     Returns the states [(background, ((figure, frame), ...), curtain cels or None)] in order of first
     use, per 'bg', 'figure' and 'effect' token the states it shows ([(state, frames to stay before the
     next command)]; for the curtains the first of their 9 states) and the backgrounds shown in snow."""
-    states, out, snowy = [], [], set()
+    states, out, snowy = [] if states is None else states, [], set()
     slots, active, pending, black, background, snowing, curtains = [None] * 4, {}, [], False, None, False, False
+    tint, tints = None, {}              # for the next figure loaded; of the figures loaded
 
     def state(cels=None):
         key = (background, tuple(sorted(active.items())), cels)
@@ -110,6 +142,8 @@ def scenes(tokens, animations, blocks):
 
     def animate(figure):
         steps = []
+        if figure in tints:
+            active[TINT | figure] = tints[figure]
         for frame, frames in animations[figure]:
             active[figure] = frame
             steps.append((state(), frames if len(animations[figure]) > 1 else 0))
@@ -123,6 +157,8 @@ def scenes(tokens, animations, blocks):
                 slots = [None] * 4
             for figure in pending:
                 active[figure] = animations[figure][0][0]
+                if figure in tints:
+                    active[TINT | figure] = tints[figure]
             steps = [(state(), 0)]
             for figure in pending:
                 if len(animations[figure]) > 1:
@@ -147,11 +183,30 @@ def scenes(tokens, animations, blocks):
                     snowy.add(background)
             elif token[1] == EFFECT_STOP:
                 snowing = curtains = False
+            elif token[1] == EFFECT_RED_NOISE:
+                background, active = RED_NOISE, {f: animations[f][0][0] for f in pending}
+                steps, pending, black, curtains = [(state(), 0)], [], False, False
+            elif token[1] == EFFECT_BLOOD:
+                background, active, pending, black, curtains = BLOOD, {}, [], False, False
+                for stage, stay in enumerate(BLOOD_STAYS):
+                    active[BLOOD_STAGE] = stage
+                    steps.append((state(), stay))
+            elif token[1] == EFFECT_END_GLYPH and background is not None and not black:
+                for step, (_, stay) in enumerate(END_GLYPH_STEPS):
+                    active[END_GLYPH] = step
+                    steps.append((state(), stay))
             out.append(steps)
         elif kind == 'bg_out':
             black, slots = True, [None] * 4
+        elif kind == 'tint':
+            tint = token[1]
         elif kind == 'figure':
             figure, load, steps = token[1], token[2], []
+            if load:
+                if tint is not None:
+                    tints[figure], tint = tint, None
+                elif figure not in slots:
+                    tints.pop(figure, None)
             if curtains:
                 raise ValueError('Figures change while the curtains move')
             if background is None:
@@ -172,32 +227,62 @@ def scenes(tokens, animations, blocks):
                     pending.remove(figure)
                 if figure in active:
                     del active[figure]
+                    active.pop(TINT | figure, None)
                     steps = [(state(), 0)]
             out.append(steps)
     return states, out, snowy
 
 
-def plan(tokens, source, rom):
+def plan(tokens, source, rom, states=None):
     """(states, per 'bg' / 'bg_out' / 'figure' token: dict(steps, maximum, load) / dict(maximum) / dict(steps))."""
     timing = json.loads((ROOT / 'data/config/background-transition-timing.json').read_text())
     found = resources(source)
     sets = figure_sets(source)
     figures = {t[1] for t in tokens if t[0] == 'figure'}
     animations = {f: [(a['frame_id'], a['duration_frames']) for a in sets[f]['animation']] for f in figures}
-    states, steps, snowy = scenes(tokens, animations, {f: allocation_blocks(rom, f) for f in figures})
+    states, steps, snowy = scenes(tokens, animations, {f: allocation_blocks(rom, f) for f in figures}, states)
     steps = iter(steps)
     out, current = [], None
     for token in tokens:
         if token[0] == 'bg':
             current = token[1]
             load = timing['commands'].get(token[4], timing['backgrounds'].get(str(current), 14))
-            out.append(dict(steps=next(steps), maximum=fade_maximum(rom, found[current]), load=load))
+            out.append(dict(steps=next(steps), maximum=largest(current, rom, found), load=load))
         elif token[0] == 'bg_out':
             # After a fade-in the source's palette is one level below its largest component.
-            maximum = fade_maximum(rom, found[current]) - 1 if current is not None else 0
+            maximum = largest(current, rom, found) - 1 if current is not None else 0
             out.append(dict(maximum=max(maximum, 0)))
         elif token[0] in ('figure', 'effect'):
-            out.append(dict(steps=next(steps)))
+            command = dict(steps=next(steps))
+            if token[0] == 'effect' and token[1] == EFFECT_RED_NOISE:
+                current = RED_NOISE
+                command.update(maximum=largest(current, rom, found), load=RED_LOAD)
+            elif token[0] == 'effect' and token[1] == EFFECT_BLOOD:
+                current = BLOOD
+                command.update(maximum=largest(current, rom, found), load=0)
+            elif token[0] == 'effect' and token[1] == EFFECT_IRIS and current is not None:
+                command.update(maximum=max(largest(current, rom, found) - 1, 0))
+            out.append(command)
+    return states, out, snowy
+
+
+def largest(background, rom, found):
+    """fade_maximum of a background, also of the effects' pictures."""
+    if background == RED_NOISE:
+        return max(max(RED_GROUND), *map(max, RED_SPECKS))
+    if background == BLOOD:
+        return 31                       # the glyph on it is white
+    return fade_maximum(rom, found[background])
+
+
+def plans(ways, source, rom):
+    """plan() of every way (route_text.ways) with one list of states, the route's first: (states, the
+    commands of each way, the backgrounds shown in snow on any)."""
+    states, out, snowy = [], [], set()
+    for way in ways:
+        _, steps, snow = plan(way.tokens, source, rom, states)
+        out.append(steps)
+        snowy |= snow
     return states, out, snowy
 
 
@@ -217,17 +302,77 @@ def curtain_effect(source):
     return picture_effect_30
 
 
+def blood(stage):
+    """$0E's screen at a stage (224, 256, 3), 5-bit."""
+    last = len(BLOOD_STAYS) - 1
+    five = np.zeros((224, 256, 3), dtype=np.int64)
+    if stage == last:
+        five[:] = BLOOD_RED
+        return five
+    if stage == last - 1:
+        five[:] = BLOOD_FULL
+        return five
+    grown = stage / (last - 2)          # 0..1 over the stages of the band and the drips
+    x = (np.arange(256) + .5) / 256
+    band = min(grown / .55, 1) * (78 + 8 * np.sin(2 * np.pi * 3.3 * x) + 5 * np.sin(2 * np.pi * 8.1 * x + 1))
+    drips = np.zeros(256)
+    for middle, half, length in BLOOD_DRIPS:
+        shape = np.clip(1 - (abs(x - middle) / half) ** 3, 0, 1)
+        drips = np.maximum(drips, shape * length * max(grown - .45, 0) / .55 * 170)
+    rows = np.arange(224)[:, None]
+    five[rows < band + drips] = BLOOD_DARK
+    five[rows < band * .55] = BLOOD_BAND
+    return five
+
+
+def end_glyph(rom, step):
+    """(32, 32) whether a dot of the end's glyph shows at a step."""
+    data = np.frombuffer(rom[END_GLYPH_DATA:END_GLYPH_DATA + 256], np.uint8).reshape(4, 4, 8, 2)
+    dots = np.unpackbits(data.max(axis=3)[..., None], axis=3).transpose(0, 2, 1, 3).reshape(32, 32).astype(bool)
+    return dots & (np.random.default_rng(EFFECT_END_GLYPH).random((32, 32)) < END_GLYPH_STEPS[step][0])
+
+
+def red_noise():
+    """$1D's ground at the source's size (224, 256, 3), 5-bit: noise mirrored in both directions, as it is."""
+    rng = np.random.default_rng(EFFECT_RED_NOISE)
+    colors = np.array([RED_GROUND, *RED_SPECKS])
+    quarter = colors[rng.choice(len(colors), (56, 64), p=(.6, .1, .06, .1, .08, .06))].repeat(2, 0).repeat(2, 1)
+    half = np.concatenate((quarter, quarter[:, ::-1]), axis=1)
+    return np.concatenate((half, half[::-1]))
+
+
 def render(source, found, sets, state, rom=None):
     """A state at the source's size: the background with its figures subtracted and the curtain
     overlay ($30, with the snow fixed on the sill and the bed) over it, 8-bit RGB (224, 256, 3)."""
     from PIL import Image
     background, figures, cels = state
+    marks = dict(figures)
+    if background == BLOOD or END_GLYPH in marks:
+        if background == BLOOD:
+            five = blood(marks.get(BLOOD_STAGE, len(BLOOD_STAYS) - 1))
+        else:
+            rest = tuple(f for f in figures if f[0] != END_GLYPH)
+            five = FIVE_OF_8BIT[np.asarray(render(source, found, sets, (background, rest, cels), rom))]
+        if END_GLYPH in marks:
+            x, y = END_GLYPH_AT
+            five[y:y + 32, x:x + 32][end_glyph(rom, marks[END_GLYPH])] = (31, 31, 31)
+        return Image.fromarray(video.sfc_8bit(five).astype(np.uint8))
+    if background == RED_NOISE:
+        five = red_noise()
+        for figure, frame in figures:
+            if figure & TINT:
+                continue
+            entry = next(f for f in sets[figure]['frames'] if f['frame_id'] == frame)
+            five[np.asarray(Image.open(source / entry['output']).convert('RGBA'))[:224, :, 3] > 0] = RED_SHAPES
+        return Image.fromarray(video.sfc_8bit(five).astype(np.uint8))
     five = FIVE_OF_8BIT[np.asarray(source_image(source, found[background]).convert('RGB'))[:224]]
     covered = np.zeros(five.shape[:2], dtype=bool)
     for figure, frame in figures:
+        if figure & TINT:
+            continue                    # the color of the figure it names
         entry = next(f for f in sets[figure]['frames'] if f['frame_id'] == frame)
         mask = np.asarray(Image.open(source / entry['output']).convert('RGBA'))[:224, :, 3] > 0
-        color = sets[figure]['silhouette_color_bgr15']
+        color = marks.get(TINT | figure, sets[figure]['silhouette_color_bgr15'])
         new = mask & ~covered               # overlapping figures: the first one's color
         five[new] = np.maximum(five[new] - [color & 31, color >> 5 & 31, color >> 10 & 31], 0)
         covered |= mask
@@ -243,14 +388,19 @@ SLOT_SNOW = 12                  # palette slot of the falling snow (sprites use 
 SNOW_COLOR = (24, 24, 26)       # 5-bit
 
 
-def fit(images, maximum, reference=0, snow=False):
+def fit(images, maximum, reference=0, snow=False, more=()):
     """The states of one background, reduced (144, 160, 3): (CRAM words (32), fade levels (32, 3),
     [(slots (144, 160), cell palettes (18, 20))]). Cells a state shows as images[reference] does keep
-    its tiles, so that they are shared. snow: keep SLOT_SNOW for the snow's color."""
+    its tiles, so that they are shared. snow: keep SLOT_SNOW for the snow's color. more: states after
+    the images that only use their palettes (those of the other ways, so that they leave the route's
+    pictures as they are)."""
     reserved = text_cram()
     if snow:
         reserved[SLOT_SNOW] = tuple(int(v) for v in video.quantize(np.array(SNOW_COLOR)))
     words, fitted = picture.fit(images, reserved=reserved, smoothness=2.0)
+    if len(more):
+        fitted = fitted + picture.fit(more, reserved=reserved, smoothness=2.0, words=words)[1]
+        images = [*images, *more]
     cram = words[0] + words[1]
     levels = np.array([[gg_profile.FIVE_BIT[w >> shift & 15] for shift in (0, 4, 8)] for w in cram])
     base_slots, base_palette = fitted[reference]
@@ -263,26 +413,45 @@ def fit(images, maximum, reference=0, snow=False):
     return cram, np.minimum(levels, maximum), shared
 
 
-def pack(fitted):
-    """Records and the tile pool of fitted pictures [(cram, levels, slots, palette)]."""
-    pool = {video.BLANK: 0}
+def pack(fitted, backgrounds=None):
+    """Records and the tiles of fitted pictures [(cram, levels, slots, palette)]. backgrounds: the
+    pictures' backgrounds: those of one share a pool (the runtime compares cell indices between a
+    background's states only, gg_text SHOW). A pool takes backgrounds while the 15-bit index holds
+    their tiles; the next starts a bank, which the records of its pictures name (POOL)."""
+    backgrounds = [0] * len(fitted) if backgrounds is None else backgrounds
+    pools, where = [{video.BLANK: 0}], {}
+    for background in dict.fromkeys(backgrounds):
+        members = [k for k, b in enumerate(backgrounds) if b == background]
+        tiles = {}
+        for k in members:
+            ring = video.ring_tiles(fitted[k][2])
+            tiles[k] = [ring[row, column].tobytes() for row in range(video.HEIGHT // 8)
+                        for column in range(video.WIDTH // 8)]
+        new = dict.fromkeys(t for k in members for t in tiles[k])
+        if len(pools[-1]) + sum(1 for t in new if t not in pools[-1]) > POOL_TILES:
+            pools.append({video.BLANK: 0})
+            if len(pools[-1]) + sum(1 for t in new if t not in pools[-1]) > POOL_TILES:
+                raise ValueError(f'The picture tiles of background {background} exceed the 15-bit cell index')
+        pool = pools[-1]
+        for k in members:
+            where[k] = len(pools) - 1, [pool.setdefault(t, len(pool)) for t in tiles[k]]
+    data, banks = bytearray(), []
+    for pool in pools:
+        data += bytes(-len(data) % 0x4000)
+        banks.append(len(data) // 0x4000)
+        data += b''.join(pool)
     records = bytearray()
-    for cram, levels, slots, palette in fitted:
-        tiles = video.ring_tiles(slots)
-        cells = []
-        for row in range(video.HEIGHT // 8):
-            for column in range(video.WIDTH // 8):
-                index = pool.setdefault(tiles[row, column].tobytes(), len(pool))
-                cells.append(index | int(palette[row, column]) << 15)
+    for k, (cram, levels, slots, palette) in enumerate(fitted):
+        number, indices = where[k]
         record = b''.join(int(w).to_bytes(2, 'little') for w in cram)
         record += bytes(int(v) for v in levels.reshape(-1))
-        record += b''.join(c.to_bytes(2, 'little') for c in cells)
+        record += b''.join((index | int(high) << 15).to_bytes(2, 'little')
+                           for index, high in zip(indices, palette.reshape(-1)))
+        record += bytes((banks[number],))
         records += record + bytes(RECORD - len(record))
         if len(records) % 0x4000 == PER_BANK * RECORD:      # the next record starts a bank
             records += bytes(-len(records) % 0x4000)
-    if len(pool) > 0x7FFF:
-        raise ValueError('The picture tiles exceed the 15-bit cell index')
-    return bytes(records), b''.join(pool), len(pool)
+    return bytes(records), bytes(data), sum(len(pool) for pool in pools)
 
 
 def expected(cram, slots, palette):
@@ -290,21 +459,29 @@ def expected(cram, slots, palette):
     return picture.render([list(cram[:16]), list(cram[16:])], slots, palette)
 
 
-def build(source, output, rom, tokens=None):
-    tokens = route_text.load(source, ROOT) if tokens is None else tokens
+def build(source, output, rom, tokens=None, jobs=None):
+    ways = route_text.load_ways(source, ROOT) if tokens is None else [route_text.Way(tokens)]
     found = resources(source)
     sets = figure_sets(source)
-    states, _, snowy = plan(tokens, source, rom)
+    states, _, snowy = plans(ways, source, rom)
+    route_states = len(plan(ways[0].tokens, source, rom)[0])
     fitted = [None] * len(states)
-    for background in dict.fromkeys(b for b, _, _ in states):
-        members = [k for k, (b, _, _) in enumerate(states) if b == background]
-        # The cells the figures leave alone keep the tiles of the background alone (or of its first state).
-        reference = next((i for i, k in enumerate(members) if not states[k][1] and states[k][2] is None), 0)
-        cram, levels, shown = fit([picture.shrink(render(source, found, sets, states[k], rom)) for k in members],
-                                  fade_maximum(rom, found[background]), reference, background in snowy)
-        for k, (slots, palette) in zip(members, shown):
-            fitted[k] = (cram, levels, slots, palette)
-    records, tiles, count = pack(fitted)
+    with ProcessPoolExecutor(jobs or os.cpu_count()) as executor:
+        waiting = []
+        for background in dict.fromkeys(b for b, _, _ in states):
+            members = [k for k, (b, _, _) in enumerate(states) if b == background]
+            # A background of the route has the route's states' palettes; its states on other ways keep to them.
+            own = sum(1 for k in members if k < route_states) or len(members)
+            # The cells the figures leave alone keep the tiles of the background alone (or of its first state).
+            reference = next((i for i, k in enumerate(members[:own]) if not states[k][1] and states[k][2] is None), 0)
+            images = [picture.shrink(render(source, found, sets, states[k], rom)) for k in members]
+            waiting.append((members, executor.submit(fit, images[:own], largest(background, rom, found),
+                                                     reference, background in snowy, images[own:])))
+        for members, future in waiting:
+            cram, levels, shown = future.result()
+            for k, (slots, palette) in zip(members, shown):
+                fitted[k] = (cram, levels, slots, palette)
+    records, tiles, count = pack(fitted, [b for b, _, _ in states])
     output.mkdir(parents=True, exist_ok=True)
     (output / 'scene.bin').write_bytes(records)
     (output / 'tiles.bin').write_bytes(tiles)
@@ -330,7 +507,7 @@ def defines(report):
     rows = '{' + ','.join(str(cell // columns) for cell in range(CELLS)) + '}'
     # Name table entries of the window: 32 a row from $3800, the window at row 3, column 6.
     names = '{' + ','.join(str(0x3800 + ((3 + cell // columns) * 32 + 6 + cell % columns) * 2) for cell in range(CELLS)) + '}'
-    return dict(SCENE_RECORD=report['record'], SCENE_PER_BANK=report['per_bank'], SCENE_CELL_ROWS=rows,
+    return dict(SCENE_RECORD=report['record'], SCENE_POOL=POOL, SCENE_PER_BANK=report['per_bank'], SCENE_CELL_ROWS=rows,
                 SCENE_NT_ADDRESSES=names,
                 SCENE_FADE_OUT_DELAY=timing['fade_out_frames'],
                 SCENE_NEAREST='{' + ','.join(str(int(v)) for v in video.NEAREST) + '}', SCENE_TEXT_CRAM='{' + text + '}',

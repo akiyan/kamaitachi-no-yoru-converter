@@ -96,7 +96,9 @@ def convert_gg(source, output, report, demo=False, download_cache=None):
     the mapped MIDI songs on the PSG (docs/gg.md)."""
     try:
         music = gg_music.build(output / 'assets/music', (source / 'original.smc').read_bytes(), cache=download_cache)
-        sfx = gg_sfx.build(source, output / 'assets/sfx', route_text.load(source, ROOT))
+        ways = route_text.load_ways(source, ROOT)
+        sfx = gg_sfx.build(source, output / 'assets/sfx', ways[0].tokens,
+                           others=[way.tokens for way in ways[1:]])
         credits = gg_credits.build(source, output / 'assets/credits')
         snow = gg_snow.build(output / 'assets/snow')
         boot = gg_boot.build(source, output / 'assets/boot')

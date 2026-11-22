@@ -58,7 +58,10 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
-    STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT, HELD = range(28)
+    STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT, HELD, \
+    BRANCH, DELAY, LINE = range(31)
+SELECTED_BITS = 3               # of a CHOICE's second byte; the alternatives with a branch above them
+LINE_PAUSE = 100                # frames before a LINE's page clears by itself (text.c)
 SOUND_HOLD = 0x1046             # the source's wait for a sound effect's end or next marker
 # The runtime's buttons (profile.c), for the culprit's name that AUTO types.
 BUTTON_BITS = dict(up=0x01, down=0x02, left=0x04, right=0x08, one=0x10, two=0x20, pause=0x80)
@@ -72,8 +75,10 @@ ELLIPSIS = 0x6EA                # … ends an alternative cut to one line
 # Picture effects ($103A) the runtime shows: the camera flash ($11), the luma transform ($01) and the
 # effects that end black, as a fade of the whole screen over the frames the source's effect runs
 # (decoder docs/scenario_presentation_runtime_v000.md): the four-blade iris ($1E), the fast and slow
-# brightness fades ($22, $45) and the vertical stretch ($06, which the Game Gear cannot scroll per line).
-EFFECT_DARKEN = {0x1E: 89, 0x22: 46, 0x45: 121, 0x06: 151}
+# brightness fades ($22, $45), the vertical stretch ($06, which the Game Gear cannot scroll per line)
+# and the shutter of lines from the bottom ($07). $0C's iris, $1D's red noise, $0E's blood and $4B's
+# end glyph: gg_scene.
+EFFECT_DARKEN = {0x1E: 89, 0x22: 46, 0x45: 121, 0x06: 151, 0x07: 240}
 EFFECT_FLASH, EFFECT_GRAY = 0x11, 0x01
 # The curtains ($30: the runtime steps through the 9 states of their cels from the first), the snow
 # ($08 at the pension, $09 in the forest) and the end of both ($00; after the curtains the source
@@ -143,7 +148,7 @@ class Font:
         return bytes(out)
 
 
-def program(tokens, font, scene=(), music=None, culprit=None, places=None):
+def program(tokens, font, scene=(), music=None, culprit=None, places=None, branches=()):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
     FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
@@ -156,95 +161,148 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None):
     CREDITS starts the staff roll (gg_credits). CULPRIT list, branch, count, buttons: the culprit's name
     entry (profile.c) with the buttons AUTO types, culprit[(list, branch)] (gg_names.culprit_keys).
     places: gets (kind, offset) of every CHOICE and CULPRIT (where a check can start the text,
-    scripts/verify_gg_culprit.py and verify_gg_choice.py)."""
+    scripts/verify_gg_culprit.py and verify_gg_choice.py).
+    branches: [(way, scene, music)] of the ways that leave the route (route_text.Way; the commands of
+    their whole tokens), in ways()' order. Their own tokens follow the route's END, each to an END. A
+    choice they leave from has its alternatives with a branch as bits from SELECTED_BITS of CHOICE's
+    second byte, and after CHOOSE, for each, BRANCH alternative, bank from TEXT_BANK, address (2
+    bytes): the runtime goes on there when the cursor took that alternative."""
     out = bytearray()
-    scene = iter(scene)
-    music = iter(music or ())
+    leaving = {}                        # (way, its choice's token): [(alternative, way leaving there)]
+    for number, (way, _, _) in enumerate(branches, 1):
+        if way.option >> 8 - SELECTED_BITS:
+            raise ValueError('An alternative does not fit the choice\'s byte')
+        leaving.setdefault((way.parent, way.start - 1), []).append((way.option, number))
+    jumps = {}                          # way: where its BRANCH has the bank and the address
 
     def emit(*values):
         if len(out) % BANK + len(values) + 1 > BANK:
             out.append(NEXT_BANK)
             out.extend(bytes(-len(out) % BANK))
         out.extend(values)
-    for token in tokens:
-        kind = token[0]
-        if kind == 'glyph':
-            index = font.index[token[1]]
-            emit(GLYPH | index >> 8, index & 0xFF)
-        elif kind == 'name':
-            emit(NAME, token[1])
-        elif kind == 'choice':
-            emit(CHOICE, len(token[2]), token[1])
-            if places is not None:
-                places.append(('choice', len(out) - 3))
-            for label, body in token[2]:
-                emit(OPTION, font.index[label] >> 8, font.index[label] & 0xFF)
-                for part in body:
-                    if part[0] == 'glyph':
-                        index = font.index[part[1]]
-                        emit(GLYPH | index >> 8, index & 0xFF)
-                    elif part[0] == 'name':
-                        emit(NAME, part[1])
-                    else:
-                        emit(LF)
-            emit(CHOOSE)
-        elif kind == 'sync':
-            emit(SYNC, min(token[1], 255))
-        elif kind == 'bg':
-            command = next(scene)
-            (first, stay), rest = command['steps'][0], command['steps'][1:]
-            emit(PICTURE, first >> 8, first & 0xFF, min(command['load'], 255), token[2],
-                 command['maximum'] | token[3] << 7)
-            for state, stay in ([(first, stay)] if stay else []) + rest:
-                emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))
-        elif kind == 'bg_out':
-            emit(FADE_OUT, token[1], next(scene)['maximum'] | token[2] << 7)
-        elif kind == 'figure':
-            for state, stay in next(scene)['steps']:
-                emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))
-        elif kind == 'effect':
-            command = next(scene, None)
-            if token[1] == EFFECT_CURTAINS and command and command['steps']:
-                first = command['steps'][0][0]
-                emit(CURTAINS, first >> 8, first & 0xFF)
-            elif token[1] in EFFECT_SNOW:
-                emit(SNOW, token[1])
-            elif token[1] == EFFECT_STOP:
-                emit(STILL)
-            elif token[1] == EFFECT_FLASH:
-                emit(FLASH)
-            elif token[1] == EFFECT_GRAY:
-                emit(GRAY)
-            elif token[1] in EFFECT_DARKEN:
-                emit(DARKEN, EFFECT_DARKEN[token[1]])
-        elif kind == 'credits':
-            emit(CREDITS)
-        elif kind == 'culprit':
-            keys = [BUTTON_BITS[k] for k in (culprit or {}).get(token[1:], [])]
-            if len(keys) > CULPRIT_KEYS:
-                raise ValueError('Too many buttons for the culprit\'s name')
-            emit(CULPRIT, token[1], token[2], len(keys), *keys)
-            if places is not None:
-                places.append(('culprit', len(out) - 4 - len(keys)))
-        elif kind == 'audio':
-            command = next(music, None)
-            if token[1] == SOUND_HOLD:
-                emit(HELD)
-            if command and command[0] == 'play':
-                emit(MUSIC, command[1], command[2] >> 8, command[2] & 0xFF)
-            elif command and command[0] == 'fade':
-                emit(MUSIC_FADE, command[1], command[2] >> 8, command[2] & 0xFF, command[3])
-            elif command and command[0] == 'sound':
-                emit(SOUND, command[1])
-            elif command and command[0] == 'sound_stop':
-                emit(SOUND_STOP, command[1])
-            elif command and command[0] == 'sound_wait':
-                emit(SOUND_WAIT, command[1], command[2] >> 8, command[2] & 0xFF)
-            elif command and command[0] == 'pause':
-                emit(SYNC, min(255, round(command[1] / 10)))
-        else:
-            emit(dict(lf=LF, para=PARA, wait=WAIT, clear=CLEAR)[kind])
-    emit(END)
+
+    def lower(number, tokens, start, scene, music):
+        """Way `number`'s own tokens; scene and music are its whole tokens' commands."""
+        scene, music = iter(scene), iter(music or ())
+        paging = False                  # Layout.paging
+        for index, token in enumerate(tokens):
+            kind = token[0]
+            if kind == 'bg':
+                paging = False
+            elif kind == 'effect' and token[1] == gg_scene.EFFECT_BLOOD:
+                paging = True
+            if index < start:
+                if kind in ('bg', 'bg_out', 'figure', 'effect'):
+                    next(scene, None)
+                elif kind == 'audio':
+                    next(music, None)
+                continue
+            if kind == 'glyph':
+                code = font.index[token[1]]
+                emit(GLYPH | code >> 8, code & 0xFF)
+            elif kind == 'name':
+                emit(NAME, token[1])
+            elif kind == 'choice':
+                left = leaving.get((number, index), [])
+                emit(CHOICE, len(token[2]), token[1] | sum(1 << SELECTED_BITS + option for option, _ in left))
+                if places is not None:
+                    places.append(('choice', len(out) - 3))
+                for label, body in token[2]:
+                    emit(OPTION, font.index[label] >> 8, font.index[label] & 0xFF)
+                    for part in body:
+                        if part[0] == 'glyph':
+                            code = font.index[part[1]]
+                            emit(GLYPH | code >> 8, code & 0xFF)
+                        elif part[0] == 'name':
+                            emit(NAME, part[1])
+                        else:
+                            emit(LF)
+                emit(CHOOSE)
+                for option, taken in left:
+                    emit(BRANCH, option, 0, 0, 0)
+                    jumps[taken] = len(out) - 3
+            elif kind == 'sync':
+                emit(SYNC, min(token[1], 255))
+            elif kind == 'bg':
+                command = next(scene)
+                (first, stay), rest = command['steps'][0], command['steps'][1:]
+                emit(PICTURE, first >> 8, first & 0xFF, min(command['load'], 255), token[2],
+                     command['maximum'] | token[3] << 7)
+                for state, stay in ([(first, stay)] if stay else []) + rest:
+                    emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))
+            elif kind == 'bg_out':
+                emit(FADE_OUT, token[1], next(scene)['maximum'] | token[2] << 7)
+            elif kind == 'figure':
+                for state, stay in next(scene)['steps']:
+                    emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))
+            elif kind == 'effect':
+                command = next(scene, None)
+                if token[1] == EFFECT_CURTAINS and command and command['steps']:
+                    first = command['steps'][0][0]
+                    emit(CURTAINS, first >> 8, first & 0xFF)
+                elif token[1] in EFFECT_SNOW:
+                    emit(SNOW, token[1])
+                elif token[1] == EFFECT_STOP:
+                    emit(STILL)
+                elif token[1] == EFFECT_FLASH:
+                    emit(FLASH)
+                elif token[1] == EFFECT_GRAY:
+                    emit(GRAY)
+                elif token[1] in EFFECT_DARKEN:
+                    emit(DARKEN, EFFECT_DARKEN[token[1]])
+                elif token[1] in (gg_scene.EFFECT_RED_NOISE, gg_scene.EFFECT_BLOOD) and command and command['steps']:
+                    (state, stay), rest = command['steps'][0], command['steps'][1:]
+                    emit(PICTURE, state >> 8, state & 0xFF, command['load'], 122, command['maximum'] | 0x80)
+                    for state, stay in ([(state, stay)] if stay else []) + rest:
+                        emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))
+                elif token[1] == gg_scene.EFFECT_END_GLYPH and command and command['steps']:
+                    for state, stay in command['steps']:
+                        emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))
+                elif token[1] == gg_scene.EFFECT_IRIS and command and 'maximum' in command:
+                    emit(FADE_OUT, 122, command['maximum'] | 0x80)
+            elif kind == 'delay':
+                emit(DELAY, token[1])
+            elif kind == 'credits':
+                emit(CREDITS)
+            elif kind == 'culprit':
+                keys = [BUTTON_BITS[k] for k in (culprit or {}).get(token[1:], [])]
+                if len(keys) > CULPRIT_KEYS:
+                    raise ValueError('Too many buttons for the culprit\'s name')
+                emit(CULPRIT, token[1], token[2], len(keys), *keys)
+                if places is not None:
+                    places.append(('culprit', len(out) - 4 - len(keys)))
+            elif kind == 'audio':
+                command = next(music, None)
+                if token[1] == SOUND_HOLD:
+                    emit(HELD)
+                if command and command[0] == 'play':
+                    emit(MUSIC, command[1], command[2] >> 8, command[2] & 0xFF)
+                elif command and command[0] == 'fade':
+                    emit(MUSIC_FADE, command[1], command[2] >> 8, command[2] & 0xFF, command[3])
+                elif command and command[0] == 'sound':
+                    emit(SOUND, command[1])
+                elif command and command[0] == 'sound_stop':
+                    emit(SOUND_STOP, command[1])
+                elif command and command[0] == 'sound_wait':
+                    emit(SOUND_WAIT, command[1], command[2] >> 8, command[2] & 0xFF)
+                elif command and command[0] == 'pause':
+                    emit(SYNC, min(255, round(command[1] / 10)))
+            elif kind == 'tint':
+                pass                    # gg_scene's states have the color
+            elif kind == 'lf' and paging:
+                emit(LINE)
+            else:
+                emit(dict(lf=LF, para=PARA, wait=WAIT, clear=CLEAR)[kind])
+        emit(END)
+
+    lower(0, tokens, 0, scene, music)
+    for number, (way, scenes_, sounds) in enumerate(branches, 1):
+        if number not in jumps:
+            raise ValueError('A branch\'s choice is not in the program before it')
+        at, bank = jumps.pop(number), len(out) // BANK
+        address = 0x8000 + len(out) % BANK
+        out[at:at + 3] = bytes((bank, address >> 8, address & 0xFF))
+        lower(number, way.tokens, way.start, scenes_, sounds)
     return bytes(out)
 
 
@@ -269,7 +327,11 @@ class Layout:
         self.picture, self.pictures = None, []          # the picture shown last, and at every shot
         self.scene = None                               # gg_scene.commands() as an iterator
         self.choice_bases = []                          # every choice: (ink before it, its line, cut)
+        self.choice_waits = []                          # every choice: the number of its wait
         self.indent = X0                                # where a new line starts (OPTION_X in a choice)
+        # On $0E's red screen the source types the ending's lines without waiting, all on one screen. A
+        # line feed there (LINE) clears the screen by itself when the line after it does not fit.
+        self.paging = False
         self.home()
 
     def home(self):
@@ -383,13 +445,16 @@ class Layout:
         elif kind == 'audio' and token[1] == SOUND_HOLD and not self.measuring:
             self.held = True
         elif kind in ('bg', 'bg_out', 'figure', 'effect') and not self.measuring:
+            if kind == 'bg' or kind == 'effect' and token[1] == gg_scene.EFFECT_BLOOD:
+                self.paging = kind == 'effect'
             if self.scene is None:
                 self.picture = token[1] if kind == 'bg' else self.picture
             else:
                 steps = next(self.scene).get('steps')
                 if steps:
                     # The curtains: one of the 9 states from this one, as the runtime's steps reach.
-                    self.picture = ('curtains', steps[0][0]) if kind == 'effect' else steps[-1][0]
+                    curtains = kind == 'effect' and token[1] == EFFECT_CURTAINS
+                    self.picture = ('curtains', steps[0][0]) if curtains else steps[-1][0]
         return None
 
     def state(self):
@@ -483,6 +548,7 @@ class Layout:
         shown = self.draw_choice(options, selected, short)
         top, bottom = Y0 + PITCH * shown[0], Y0 + PITCH * shown[1] + GLYPH_ROWS
         self.wait(False, cursor=(CURSOR_X, shown[0]), highlight=(top, bottom))
+        self.choice_waits.append(self.waits)
         self.clear()
 
     def choice_view(self, options, cursor, base):
@@ -497,13 +563,16 @@ class Layout:
         self.restore(saved)
         return out, (Y0 + PITCH * shown[0], Y0 + PITCH * shown[1] + GLYPH_ROWS), (CURSOR_ARROW, CURSOR_X, shown[0])
 
-    def fits(self, tokens, start):
+    def fits(self, tokens, start, to_line_feed=False):
         """Whether the text from tokens[start] up to the next wait or clear (a choice's alternatives
-        included) stays within the lines."""
+        included), or with to_line_feed up to the next line feed, stays within the lines."""
         saved = self.state()
         self.measuring, self.overflow = True, False
         k = start
         while k < len(tokens) and tokens[k][0] not in ('para', 'wait', 'clear', 'choice'):
+            if to_line_feed and tokens[k][0] == 'lf':
+                self.flush(False)
+                break
             self.run(tokens[k])
             k += 1
         if k < len(tokens) and tokens[k][0] in ('para', 'wait'):
@@ -547,7 +616,10 @@ def layout(tokens, font, names, screens=True, scene=None):
             if not fits:
                 model.clear()
                 cleared += 1
-    report = dict(waits=model.waits, added_waits=model.added, page_breaks=cleared, choices=choices)
+        elif token[0] == 'lf' and model.paging and not model.fits(tokens, k + 1, to_line_feed=True):
+            model.clear()               # LINE
+    report = dict(waits=model.waits, added_waits=model.added, page_breaks=cleared, choices=choices,
+                  choice_waits=model.choice_waits)
     if screens:
         report['pictures'] = model.pictures
         report['highlights'] = model.highlights
@@ -557,23 +629,34 @@ def layout(tokens, font, names, screens=True, scene=None):
 
 def build(source, output, rom, music=None, sfx=None):
     """music, sfx: gg_music.build()'s and gg_sfx.build()'s reports (the sounds are left out without them)."""
-    tokens = route_text.load(source, ROOT)
+    ways = route_text.load_ways(source, ROOT)
+    tokens = ways[0].tokens
     names = route_text.default_names(rom)
     # The font also holds every glyph the name entry can type or shows (gg_names), as the names go into the text.
     glyphs = gg_names.glyphs_with_labels(rom, bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf'))
-    font = Font(glyphs, codes(tokens, names) | gg_names.codes(rom))
-    count = sum(1 for t in tokens if t[0] == 'audio')
-    songs = gg_music.commands(tokens, music) if music else [None] * count
-    effects = gg_sfx.commands(tokens, sfx) if sfx else [None] * count
-    sounds = [a or b for a, b in zip(songs, effects)]
+    font = Font(glyphs, set().union(*(codes(way.tokens, names) for way in ways)) | gg_names.codes(rom))
+    sounds = []
+    for way in ways:
+        count = sum(1 for t in way.tokens if t[0] == 'audio')
+        songs = gg_music.commands(way.tokens, music) if music else [None] * count
+        effects = gg_sfx.commands(way.tokens, sfx) if sfx else [None] * count
+        sounds.append([a or b for a, b in zip(songs, effects)])
+    own = [t for way in ways for t in way.tokens[way.start:]]
     check, tables = profile_source.culprit(rom), gg_names.tables(rom)
-    culprit = {t[1:]: gg_names.culprit_keys(tables, check, *t[1:]) for t in tokens if t[0] == 'culprit'}
+    culprit = {t[1:]: gg_names.culprit_keys(tables, check, *t[1:]) for t in own if t[0] == 'culprit'}
     if not all(culprit.values()):
         raise ValueError('No name the hiragana table can type takes the route\'s branch of the culprit\'s entry')
+    _, shown, _ = gg_scene.plans(ways, source, rom)
     places = []
     data = font.data()
-    text = program(tokens, font, gg_scene.commands(tokens, source, rom), sounds, culprit, places)
+    text = program(tokens, font, shown[0], sounds[0], culprit, places,
+                   list(zip(ways[1:], shown[1:], sounds[1:])))
     _, report = layout(tokens, font, names, screens=False)
+    branches = []
+    for way in ways[1:]:
+        choice = sum(1 for t in way.tokens[:way.start] if t[0] == 'choice')
+        branches.append(dict(parent=way.parent, choice=choice, option=way.option, start=way.start,
+                             tokens=len(way.tokens), **layout(way.tokens, font, names, screens=False)[1]))
     output.mkdir(parents=True, exist_ok=True)
     (output / 'font.bin').write_bytes(data)
     (output / 'text.bin').write_bytes(text)
@@ -583,9 +666,9 @@ def build(source, output, rom, music=None, sfx=None):
                   program_bytes=len(text), tokens=len(tokens), names=[[font.index[c] for c in n] for n in names],
                   pages=sum(1 for t in tokens if t[0] == 'clear'), codes=font.codes,
                   culprit=[dict(list=t[1], branch=t[2], keys=culprit[t[1:]], offset=offset)
-                           for t, offset in zip((t for t in tokens if t[0] == 'culprit'),
+                           for t, offset in zip((t for t in own if t[0] == 'culprit'),
                                                 (o for kind, o in places if kind == 'culprit'))],
-                  choice_offsets=[o for kind, o in places if kind == 'choice'], **report)
+                  choice_offsets=[o for kind, o in places if kind == 'choice'], branches=branches, **report)
     (output / 'text.json').write_text(json.dumps(result, indent=2) + '\n')
     return result
 

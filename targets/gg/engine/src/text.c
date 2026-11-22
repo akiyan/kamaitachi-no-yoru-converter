@@ -60,7 +60,8 @@ __sfr __at 0x7E vcount_port;
 
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
-       OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT, OP_HELD };
+       OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT, OP_HELD,
+       OP_BRANCH, OP_DELAY, OP_LINE };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -98,6 +99,8 @@ static unsigned char cursor_on;                 /* the wait's cursor is drawn in
 unsigned char text_cursor;                      /* cursor_on as last sent to VRAM (verification) */
 static unsigned int pending;                    /* glyph index + 1; 0: none */
 static unsigned char held;                      /* the source held the text for a sound after the last glyph */
+#define LINE_PAUSE 100                          /* frames before OP_LINE's clear (gg_text LINE_PAUSE) */
+static unsigned char glyph_delay;               /* frames more after each glyph (OP_DELAY) */
 
 static unsigned char text_bank;
 static const unsigned char *text_ptr;
@@ -115,7 +118,7 @@ static unsigned char clear_rows;                /* name table rows still to blan
 static unsigned char buttons;
 
 unsigned int pic_cells[CELLS];                  /* tile | palette << 15 of the picture's cells (0: none) */
-unsigned char tiles_bank = TILES_BANK;          /* for draw.s */
+unsigned char tiles_bank = TILES_BANK;          /* the picture's pool (gg_scene POOL); also for draw.s */
 const unsigned int nt_address[CELLS] = SCENE_NT_ADDRESSES;      /* name table address of every cell */
 static unsigned char pic_cram[64];              /* the picture's colors */
 static unsigned char pic_levels[96];            /* their 5-bit levels (r, g, b), where the fades start */
@@ -180,7 +183,7 @@ static unsigned char glyph_width(unsigned int index)
 static const unsigned char *pool_tile(unsigned int cell)
 {
     unsigned int index = pic_cells[cell] & 0x7FFF;
-    *(volatile unsigned char *)0xFFFE = TILES_BANK + (index >> 9);
+    *(volatile unsigned char *)0xFFFE = tiles_bank + (index >> 9);
     return (const unsigned char *)(0x4000 + ((index & 511) << 5));
 }
 
@@ -624,6 +627,7 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
     memcpy(pic_cram, record, sizeof(pic_cram));
     memcpy(pic_levels, record + 64, sizeof(pic_levels));
     memcpy(pic_cells, record + 160, sizeof(pic_cells));
+    tiles_bank = TILES_BANK + record[SCENE_POOL];
     memset(stale, 0xFF, sizeof(stale));
     text_stale = CELLS;
     stale_next = 0;
@@ -846,7 +850,11 @@ static void name(unsigned char which, unsigned char typing)
     const unsigned int *p;
     for (p = text_names[which]; *p != 0xFFFF; p++) {
         glyph(*p);
-        if (typing) frame();
+        if (typing) {
+            unsigned char k;
+            frame();
+            for (k = glyph_delay; k; k--) frame();
+        }
     }
 }
 
@@ -865,11 +873,11 @@ static unsigned char peek(void)
 static unsigned char skip_size(unsigned char op, const unsigned char *args)
 {
     if (op == OP_CULPRIT) return 4 + args[2];
-    if (op == OP_SYNC || op == OP_DARKEN || op == OP_SNOW || op == OP_SOUND || op == OP_SOUND_STOP) return 2;
+    if (op == OP_SYNC || op == OP_DELAY || op == OP_DARKEN || op == OP_SNOW || op == OP_SOUND || op == OP_SOUND_STOP) return 2;
     if (op == OP_PICTURE) return 6;
     if (op == OP_FADE_OUT || op == OP_CURTAINS) return 3;
     if (op == OP_SHOW || op == OP_MUSIC || op == OP_SOUND_WAIT) return 4;
-    if (op == OP_MUSIC_FADE) return 5;
+    if (op == OP_MUSIC_FADE || op == OP_BRANCH) return 5;
     if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL || op == OP_CREDITS || op == OP_HELD) return 1;
     return 0;
 }
@@ -951,7 +959,8 @@ static void start_choice(void)
 
 /* Whether the text from here to the next wait or clear (a choice's alternatives included) stays within
  * the lines. */
-static unsigned char fits(void)
+/* to_line_feed: only up to the next line feed (OP_LINE). */
+static unsigned char fits(unsigned char to_line_feed)
 {
     unsigned char result;
     save();
@@ -962,7 +971,11 @@ static unsigned char fits(void)
             continue;
         }
         if (op == OP_NAME) name(next_byte(), 0);
-        else if (op == OP_LF) { flush(0); newline(); }
+        else if (op == OP_LF || op == OP_LINE) {
+            flush(0);
+            if (to_line_feed) break;
+            newline();
+        }
         else if (skip_size(op, text_ptr)) text_ptr += skip_size(op, text_ptr) - 1;
         else if (op == OP_NEXT_BANK) { text_bank++; map_text(); text_ptr = (const unsigned char *)0x8000; }
         else {
@@ -1010,7 +1023,7 @@ static unsigned char following(void)
  * not fit. */
 static void text_wait(void)
 {
-    unsigned char fit = fits(), next = following();
+    unsigned char fit = fits(0), next = following();
     wait_here(!fit || next == OP_CLEAR || next == OP_END, next);
     if (!fit) clear_screen();
 }
@@ -1027,6 +1040,7 @@ static void choice_page(void)
 static unsigned char option_bank[OPTIONS], option_lines[OPTIONS];
 static const unsigned char *option_ptr[OPTIONS];
 static unsigned char choice_count, choice_short, choice_top, choice_cursor;
+static unsigned char choice_ways;               /* the alternatives that leave the route (bit n: n) */
 static unsigned char cursor_due;                /* a cut choice's arrow: choose() shows it when all is drawn */
 
 /* An alternative cut to one line (text_ptr past its OP_OPTION): its label, its glyphs while they and the
@@ -1229,7 +1243,7 @@ static void choose(unsigned char selected)
         {
             unsigned char pressed = buttons & ~before;
             before = buttons;
-            if ((pressed & GO) && choice_cursor == selected) break;
+            if ((pressed & GO) && (choice_cursor == selected || (choice_ways & bit_of[choice_cursor]))) break;
             if ((pressed & UP) && choice_cursor > 0) {
                 move_cursor(choice_cursor - 1);
                 blink = 16;
@@ -1249,6 +1263,8 @@ static void choice(void)
 {
     unsigned char count = next_byte(), selected = next_byte(), k, total = 0, longest = 0, size, bank;
     const unsigned char *ptr;
+    choice_ways = selected >> 3;                /* gg_text SELECTED_BITS */
+    selected &= 7;
     start_choice();
     /* Every alternative's text and its lines in full (measured), then past OP_CHOOSE. */
     save();
@@ -1329,12 +1345,22 @@ void text_run(void)
         if (op & 0x80) {
             glyph(((op & 0x7F) << 8) | next_byte());
             frame();
+            for (k = glyph_delay; k; k--) frame();
             continue;
         }
         switch (op) {
         case OP_LF:
             flush(0);
             newline();
+            break;
+        case OP_LINE:
+            /* The red screen's lines ($0E): the source does not wait between them, so neither here. */
+            flush(0);
+            newline();
+            if (!fits(1)) {
+                for (k = LINE_PAUSE; k; k--) frame();
+                clear_screen();
+            }
             break;
         case OP_PARA:
             flush(0);
@@ -1444,6 +1470,21 @@ void text_run(void)
         case OP_HELD:
             held = 1;
             break;
+        case OP_DELAY:
+            glyph_delay = next_byte();
+            break;
+        case OP_BRANCH: {
+            /* After a choice: the alternative taken goes on in its own code. */
+            unsigned char option = next_byte(), bank = next_byte();
+            unsigned int to = next_byte() << 8;
+            to |= next_byte();
+            if (option == choice_cursor) {
+                text_bank = TEXT_BANK + bank;
+                map_text();
+                text_ptr = (const unsigned char *)to;
+            }
+            break;
+        }
         case OP_NEXT_BANK:
             text_bank++;
             map_text();

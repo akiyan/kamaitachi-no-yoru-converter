@@ -16,7 +16,9 @@ docs/runtime.md):
 - ('clear',): page clear ($1025). When glyphs were drawn since the last wait (their
   punctuation kept from waiting by $1002 / $1003), the source waits first: ('wait',)
   comes before it (observed in MesenCE, 4 places on the route).
-- ('sync', n): n x 10 frames ($1000 SYNCWAIT).
+- ('sync', n): n x 10 frames ($1000 SYNCWAIT); $1001 n waits n frames ($00:AC51), to the nearest 10 here.
+- ('delay', n): frames more after each glyph from here ($1004-$1007, the display delays 1-4 of their
+  effects 14-17; $1002 and $1003 set 0). Only changes are given.
 - ('bg', picture, selector, sync, cursor): load background `picture` and fade it
   in ($1027 waits for the fade, $1029 does not and adds 1 to the speed). cursor
   is the source position ('$05:FE80'), for timings measured per command.
@@ -24,9 +26,12 @@ docs/runtime.md):
 - ('figure', number, load): load or free figure (silhouette) `number`
   ($102B-$1036; number = argument + 256 x bank, as the Mega Drive's
   build_route_silhouettes.control).
+- ('tint', bgr15): the next figure loaded is subtracted in this color ($103C blue, $103D green, $103E red
+  set the override $1613; given at $103E, the last of the three everywhere).
 - ('effect', n): picture effect n ($103A; decoder docs/scenario_presentation_runtime_v000.md).
-- ('audio', token, arguments): a sound command $1040-$1047 (play, stop, fades, waits and volume
-  controls of songs and sound effects) with its argument values; the logical sound ID is the last.
+- ('audio', token, arguments): a sound command $1040-$1048 (play, stop, fades, waits and volume
+  controls of songs and sound effects; $1048 plays with the control named first) with its argument
+  values; the logical sound ID is the last.
 - ('credits',): engine service $01 ($103B $01) starts the staff roll, which runs beside the
   scenario's ending pictures (docs/staff-roll.md).
 - ('culprit', list, branch): engine service $04 ($103B $04) opens the culprit's name entry; a later
@@ -43,21 +48,30 @@ the bookmarks) are left out, and so is the chosen option shown again from a choi
 target when the target starts with $1016 (through the next $1015; the source's readers
 $00:A7B7, $A855, $A8A7 skip it, as the Mega Drive's port_route). A $1002 / $1003 before a punctuation token keeps
 that token from waiting.
+
+ways() gives the route's tokens and those of each way that leaves it for an ending of its own
+(route.json's branches with an endpoint), from power-on.
 """
 import json
 from pathlib import Path
+from typing import NamedTuple, Optional
+
+from extract_route import branch_prefix
 
 PUNCTUATION = dict(zip(range(0x1058, 0x1062), '。」』、！？！？「『'))
 SYNCWAIT, LINE_FEED, KEY_WAIT, NAME_0, NAME_1 = 0x1000, 0x100E, 0x100D, 0x101B, 0x101C
+WAIT_FRAMES = 0x1001
 HIDDEN, PAGE_CLEAR = 0x1024, 0x1025
 ECHO, ECHO_END = 0x1016, 0x1015
 BG_IN, BG_OUT, BG_IN_ASYNC, BG_OUT_ASYNC = 0x1027, 0x1028, 0x1029, 0x102A
 FIGURE_FIRST, FIGURE_LAST = 0x102B, 0x1036
 EFFECT = 0x103A
-AUDIO_FIRST, AUDIO_LAST = 0x1040, 0x1047
+TINTS = {0x103C: 10, 0x103D: 5, 0x103E: 0}              # the shift of each override's component
+AUDIO_FIRST, AUDIO_LAST = 0x1040, 0x1048
 SERVICE, SERVICE_CREDITS, SERVICE_CULPRIT = 0x103B, 0x01, 0x04
 NAME_CHECKS = {0x20: 0, 0x21: 1, 0x22: 2}       # services that check an entered name, and their list
 SUPPRESS = (0x1002, 0x1003)
+DELAYS = {0x1004: 1, 0x1005: 2, 0x1006: 3, 0x1007: 4}   # frames more a glyph
 CHOICE_LABELS = (0x678, 0x68F, 0x6A0, 0x6A1, 0x690)    # Ａ-Ｅ, source table $01:AC41
 
 
@@ -115,7 +129,8 @@ def culprit(events):
 
 def tokens(route, punctuation):
     """The route's text tokens in order (see the module docstring)."""
-    out, quote, suppress, hidden, echo = [], 0, False, False, False
+    out, quote, suppress, hidden, echo, delay = [], 0, False, False, False, 0
+    tint = 0
     for index, item in enumerate(route['events']):
         event = item['event']
         if echo or event.get('token') == ECHO:
@@ -166,16 +181,26 @@ def tokens(route, punctuation):
             out.append(('lf',))
         elif token == KEY_WAIT:
             out.append(('wait',))
-        elif token in SUPPRESS:
-            suppress = True
+        elif token in SUPPRESS or token in DELAYS:
+            suppress = suppress or token in SUPPRESS
+            if DELAYS.get(token, 0) != delay:
+                delay = DELAYS.get(token, 0)
+                out.append(('delay', delay))
         elif token == SYNCWAIT:
             out.append(('sync', event['arguments'][0]['value']))
+        elif token == WAIT_FRAMES:
+            out.append(('sync', max(1, round(event['arguments'][0]['value'] / 10))))
         elif token in (BG_IN, BG_IN_ASYNC):
             selector, picture = (a['value'] for a in event['arguments'][:2])
             out.append(('bg', picture, selector + (token == BG_IN_ASYNC), token == BG_IN,
                         event['source_ready_cursor']['lorom']))
         elif token in (BG_OUT, BG_OUT_ASYNC):
             out.append(('bg_out', event['arguments'][0]['value'], token == BG_OUT))
+        elif token in TINTS:
+            shift = TINTS[token]
+            tint = tint & ~(31 << shift) | min(event['arguments'][0]['value'], 31) << shift
+            if not shift:
+                out.append(('tint', tint))
         elif token == EFFECT:
             out.append(('effect', event['arguments'][0]['value']))
         elif AUDIO_FIRST <= token <= AUDIO_LAST:
@@ -191,6 +216,43 @@ def tokens(route, punctuation):
             else:
                 out.append(('figure', args[1] + (token - 0x102B) // 2 * 256, token % 2 == 1))
     return out
+
+
+class Way(NamedTuple):
+    """One way through the route: its tokens from power-on. Its own begin at tokens[start]; before
+    them it is ways()[parent], whose choice tokens[start - 1] it answers with alternative `option`
+    (route.json's branches[branch])."""
+    tokens: list
+    parent: Optional[int] = None
+    start: int = 0
+    option: Optional[int] = None
+    branch: Optional[int] = None
+
+
+def ways(route, punctuation):
+    """[Way]: the route, then every branch with an ending of its own whose parent is one of them.
+    The branches that rejoin the route are left to the Mega Drive's compiler."""
+    out, numbers = [Way(tokens(route, punctuation))], {None: 0}
+    for number, branch in enumerate(route.get('branches', [])):
+        parent = branch.get('parent')
+        if branch.get('merge') or parent not in numbers:
+            continue
+        before = branch_prefix(route, branch)
+        head = tokens(dict(events=before), punctuation)
+        whole = tokens(dict(events=before + branch['events']), punctuation)
+        up = out[numbers[parent]]
+        if (not head or head[-1][0] != 'choice' or len(head) <= up.start
+                or whole[:len(head)] != head or up.tokens[:len(head)] != head):
+            raise ValueError(f'A branch does not start at a text choice of its way: {branch["choice"]}')
+        option = [o['option_index'] for o in before[-1]['event']['options']].index(branch['option'])
+        out.append(Way(whole, numbers[parent], len(head), option, number))
+        numbers[number] = len(out) - 1
+    return out
+
+
+def load_ways(source, root):
+    """ways() of a prepared source directory."""
+    return ways(json.loads((source / 'route/route.json').read_text()), punctuation_glyphs(root))
 
 
 def load(source, root):
