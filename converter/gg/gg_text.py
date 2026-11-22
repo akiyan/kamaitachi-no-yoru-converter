@@ -13,7 +13,10 @@ closing punctuation hangs, an opening bracket waits for the next glyph, and
 other glyphs wrap when they would cross the hard edge. Pages break only at the
 source's waits: after a wait, when the text up to the next wait does not fit in
 the lines left, the screen is cleared first. Only text that does not fit a whole
-screen between two waits gets a wait of its own when it reaches the bottom.
+screen between two waits gets a wait of its own when it reaches the bottom, unless the
+source held it for a sound ($1046) since the last glyph: it then starts the next screen
+by itself (the cuckoo clock's counting, 2026-11-22 at the user's direction), as a wait
+would let the sound run on without the text.
 
 A button wait shows the source's blinking cursor: when the screen is cleared next,
 the page glyph right after the last glyph (on the next line after hanging
@@ -55,7 +58,8 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
-    STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT = range(27)
+    STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT, HELD = range(28)
+SOUND_HOLD = 0x1046             # the source's wait for a sound effect's end or next marker
 # The runtime's buttons (profile.c), for the culprit's name that AUTO types.
 BUTTON_BITS = dict(up=0x01, down=0x02, left=0x04, right=0x08, one=0x10, two=0x20, pause=0x80)
 CULPRIT_KEYS = 64               # at most (text.c)
@@ -148,6 +152,7 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None):
     then CHOOSE. music: one command per 'audio' token, gg_music.commands() or gg_sfx.commands() (MUSIC
     song, fade-in frames (2 bytes); MUSIC_FADE level, frames (2 bytes), stop; SOUND effect; SOUND_STOP
     effect; SOUND_WAIT effect, frames (2 bytes); a pause as SYNC); without it the sounds are left out.
+    HELD comes with every $1046, whatever becomes of its sound (Layout: the text may page by itself).
     CREDITS starts the staff roll (gg_credits). CULPRIT list, branch, count, buttons: the culprit's name
     entry (profile.c) with the buttons AUTO types, culprit[(list, branch)] (gg_names.culprit_keys).
     places: gets (kind, offset) of every CHOICE and CULPRIT (where a check can start the text,
@@ -223,6 +228,8 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None):
                 places.append(('culprit', len(out) - 4 - len(keys)))
         elif kind == 'audio':
             command = next(music, None)
+            if token[1] == SOUND_HOLD:
+                emit(HELD)
             if command and command[0] == 'play':
                 emit(MUSIC, command[1], command[2] >> 8, command[2] & 0xFF)
             elif command and command[0] == 'fade':
@@ -256,6 +263,7 @@ class Layout:
         self.font, self.names, self.drawing = font, names, draw
         self.ink = np.zeros((HEIGHT, WIDTH + 16), dtype=bool)
         self.measuring, self.added, self.waits = False, 0, 0
+        self.held = False                               # a $1046 came after the last glyph
         self.shots, self.highlights = [], []            # every wait's screen and selected rows (or None)
         self.cursors = []                               # every wait's cursor: (glyph, x, line)
         self.picture, self.pictures = None, []          # the picture shown last, and at every shot
@@ -302,10 +310,12 @@ class Layout:
 
     def put(self, code):
         if self.line >= LINES:
-            # The text up to the next wait does not fit even a fresh screen: wait here, then clear.
+            # The text up to the next wait does not fit even a fresh screen: wait here, unless the source
+            # held it for a sound, then clear.
             self.overflow = True
             if not self.measuring:
-                self.wait(True, added=True)
+                if not self.held:
+                    self.wait(True, added=True)
                 self.ink[:] = False
                 self.line, self.x, self.edge = 0, X0, False
                 self.end = (X0, 0)
@@ -314,6 +324,7 @@ class Layout:
         self.x += self.font.width[code] + 2
         if not self.measuring:
             self.end = (self.x, self.line)
+            self.held = False
 
     def glyph(self, code):
         width = self.font.width[code]
@@ -369,6 +380,8 @@ class Layout:
         elif kind == 'clear':
             self.flush(True)
             self.clear()
+        elif kind == 'audio' and token[1] == SOUND_HOLD and not self.measuring:
+            self.held = True
         elif kind in ('bg', 'bg_out', 'figure', 'effect') and not self.measuring:
             if self.scene is None:
                 self.picture = token[1] if kind == 'bg' else self.picture

@@ -143,6 +143,20 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(report['added_waits'], 1)
         self.assertEqual(len(shots), 2)
 
+    def test_text_held_for_a_sound_pages_by_itself(self):
+        hold, play = ('audio', gg_text.SOUND_HOLD, [88]), ('audio', 0x1041, [88])
+        count = [('glyph', 1)] * 3
+        tokens = (count + [hold, ('lf',)]) * 9 + count + [('wait',)]         # 10 lines: the last 2 on the next screen
+        shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
+        self.assertEqual((report['waits'], report['added_waits']), (1, 0))
+        self.assertTrue(shots[0][gg_text.Y0 + gg_text.PITCH, gg_text.X0])
+        self.assertFalse(shots[0][gg_text.Y0 + 2 * gg_text.PITCH:].any())
+        # Another sound command holds nothing, and neither does a hold before the last glyph.
+        for tokens in ((count + [play, ('lf',)]) * 9 + count + [('wait',)],
+                       (count + [hold] + count + [('lf',)]) * 9 + count + [('wait',)]):
+            self.assertEqual(gg_text.layout(tokens, self.font, [[1], [1]])[1]['added_waits'], 1)
+        self.assertEqual(list(gg_text.program([hold, play], self.font)), [gg_text.HELD, gg_text.END])
+
     def test_pictures_at_waits_and_program(self):
         line = [('glyph', 1)] * 5
         tokens = line + [('para',), ('bg', 7, 122, True, '$06:8146')] + line + [('para',),
