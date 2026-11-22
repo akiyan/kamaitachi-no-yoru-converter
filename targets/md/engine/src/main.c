@@ -1592,6 +1592,7 @@ static u16 gSilBlindNext;                         // the next change: first phas
 static bool gBlindActive;
 static u16 gBlindFrames, gBlindDue, gBlindPhase;
 static u16 gBlindResume;                          // the script goes on from this frame
+static bool gBlindHold;                           // ... while a finished blind holds it
 static u16 gBlindOld[SIL_MAX_ACTIVE], gBlindOldN, gBlindWant[SIL_MAX_ACTIVE], gBlindWantN;
 
 // A phase walks each silhouette's cells in turn instead of merging them: the removed
@@ -1706,7 +1707,7 @@ static void silBlindTick(void)
     bankSelect(back_bank[curBg]);
     silBlindPhase(gBlindPhase);
     bankSelect(page);
-    if (++gBlindPhase == 8) { silBlindDone(); gBlindResume = (u16)vtimer + 2; }
+    if (++gBlindPhase == 8) { silBlindDone(); gBlindResume = (u16)vtimer + 2; gBlindHold = TRUE; }
     else gBlindDue += gBlindFrames;
 }
 
@@ -1714,7 +1715,11 @@ static void silBlindTick(void)
 // (MesenCE: the next command at +2, the next glyph at +4).
 static bool silBlindBusy(void)
 {
-    return gBlindActive || (s16)((u16)vtimer - gBlindResume) < 0;
+    if (gBlindActive) return TRUE;
+    // Only right after a blind: a 16-bit frame difference turns negative again 32768 frames on.
+    if (gBlindHold && (s16)((u16)vtimer - gBlindResume) < 0) return TRUE;
+    gBlindHold = FALSE;
+    return FALSE;
 }
 
 static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wantN);
@@ -1726,7 +1731,7 @@ static void silBlindFinish(void)
     gBlindActive = FALSE;
     for (u16 p = gBlindPhase; p < 8; p++) silBlindPhase(p);
     silBlindDone();
-    gBlindResume = (u16)vtimer;
+    gBlindHold = FALSE;
 }
 
 static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wantN)
