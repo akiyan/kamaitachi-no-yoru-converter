@@ -30,6 +30,7 @@ enum { RV_GLYPH, RV_PARA, RV_END, RV_WAIT, RV_WAITN, RV_KEYWAIT, RV_PAGE };
 #define NVL_PAGEWAIT  0x10   // 原典 $1025 の入力待ち。📄 を本文の後ろに出す（port_route.py）
 #define NVL_CHOICEWAIT 0x11  // 選択肢の直前の行送り待ち。改行して x=16 に ▶ を出す（port_route.py）
 #define NVL_CHOICE_LABEL_X 16 // 原典の選択肢の記号の x（$00:A5D5）
+#define NVL_GLYPH_DELAY 0x12  // 直後バイト＝1字のフレーム数。原典の表示遅延 $15EF（ページをまたいで続く）
 
 // カーソルアイコン（フォント未収録のため独自ビットマップ。bit11=左端, 12x12）
 //   段落カーソル = ▶ / ページ送りカーソル = 📄
@@ -389,6 +390,8 @@ static u8 revealOne(void)
         // Source CR+LF has no input wait; 0x0B is input without CR+LF.
         if (c == 1) { nvlPos++; newLine(FALSE); continue; }
         if (c == NVL_PAGEWAIT) { nvlPos++; return RV_PAGE; }
+        // The source yields $15EF frames after each glyph ($00:A373), across pages.
+        if (c == NVL_GLYPH_DELAY) { nvlSpeed = (u8)nvlPos[1]; nvlPos += 2; continue; }
         // Before a choice the source waits with its pen at the choice label x ($00:A5D5).
         if (c == NVL_CHOICEWAIT) { nvlPos++; newLine(TRUE); nvlPenX = NVL_CHOICE_LABEL_X; return RV_KEYWAIT; }
 #endif
@@ -514,7 +517,9 @@ static void startPage(bool clear)
     if (clear) TFB_clear();
     nvlMarkOn = FALSE;
     nvlFrame = 0;
+#ifndef PORT_SOURCE_GLYPHS
     nvlSpeed = NVL_SPEED;        // ページ開始時は通常速度（[SLOW] で低速へ）
+#endif
     nvlPause = 0;
     nvlLastCode = 0;
     nvlState = ST_TYPING;
@@ -553,7 +558,9 @@ static void continuePage(void)
     nvlParaAtEnd = FALSE;
     nvlMarkOn = FALSE;
     nvlFrame = 0;
+#ifndef PORT_SOURCE_GLYPHS
     nvlSpeed = NVL_SPEED;
+#endif
     nvlPause = 0;
     nvlLastCode = 0;
     nvlState = ST_TYPING;
@@ -579,6 +586,7 @@ void NVL_init(VDPPlane plane, u16 pal, u16 baseTile)
 {
     TFB_init(plane, pal, baseTile);
     nvlState = ST_IDLE;
+    nvlSpeed = NVL_SPEED;
     nvlDoubleNextWait = FALSE;
 }
 

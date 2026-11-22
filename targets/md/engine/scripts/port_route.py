@@ -11,6 +11,10 @@ NAME_MARKERS = {0x101B: "\x0e", 0x101C: "\x0f"}
 # before it is skipped ($00:A197/$A272); novel.c NVL_PAGEWAIT.
 PAGE_WAIT = "\x10"
 NAME_CHECKS = {0x20: 0, 0x21: 1, 0x22: 2}   # $103B services that check an entered name, list
+GLYPH_DELAY = "\x12"   # then 1 + the source's $15EF: frames per glyph
+# Text effects that set the display delay $15EF ($00:AEC6-$AEF3): the source yields a frame
+# that many times after each glyph ($00:A373). Effect 14 depends on $03D9 and is not on the route.
+TEXT_DELAYS = {13: 0, 15: 2, 16: 3, 17: 4}
 # A line wait right before a text choice: the source has the pen at x=16 there
 # (its choice labels start at x=16, $00:A5D5); novel.c NVL_CHOICEWAIT.
 CHOICE_WAIT = "\x11"
@@ -195,6 +199,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return wait
 
     skip_echo = False
+    text_delay = 0
     for index, item in enumerate(events):
         event = item['event']
         op = event['op']
@@ -310,7 +315,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x100E:
             chars = None if skip_line_feed else '\x01'
             skip_line_feed = False
-        elif token in (0x1002, 0x1003): suppress = True
+        elif token in (0x1002, 0x1003) or event.get('argument_descriptor', {}).get('effect_id') in (14, 15, 16, 17):
+            # $1002/$1003 share effect 13 ($00:AEC6).
+            effect = event.get('argument_descriptor', {}).get('effect_id', 13)
+            if token in (0x1002, 0x1003): suppress = True
+            if effect not in TEXT_DELAYS: raise ValueError('Display delay effect 14 depends on $03D9')
+            if TEXT_DELAYS[effect] != text_delay:
+                text_delay = TEXT_DELAYS[effect]
+                chars = GLYPH_DELAY + chr(1 + text_delay)
         elif token in (0x1027, 0x1029):
             flush()
             latency = command_load.get(event['source_ready_cursor'].get('lorom'))
