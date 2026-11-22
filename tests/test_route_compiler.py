@@ -161,6 +161,24 @@ class RouteCompiler(unittest.TestCase):
         self.assertNotIn((5,60),pairs)
         self.assertIn((25,240),pairs);self.assertIn((24,79),pairs)
 
+    def test_play_with_a_control_starts_the_song_at_its_selector(self):
+        events=[]
+        for i,(token,args) in enumerate([(0x1048,[1,7]),(0x1048,[2,7])]):
+            events.append(dict(node='fixture',event=dict(op='control',token=token,
+                arguments=[dict(value=a) for a in args],source_ready_cursor=dict(bank=1,address=0x8000+i,bit_buffer=1))))
+        events.append(dict(node='fixture',event=dict(op='text',glyph_codes=[1],text='x',
+            source_ready_cursor=dict(bank=1,address=0x8010,bit_buffer=1))))
+        events.append(dict(node='fixture',event=dict(op='control',token=0x1044,arguments=[dict(value=5),dict(value=7)],
+            source_ready_cursor=dict(bank=1,address=0x8011,bit_buffer=1))))
+        audio=dict(bgm={'7':17},tempo={'7':100},volume_controls={},selections=[dict(logical=7,control=1,song=117)])
+        pages,deferred,program,_, _chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+            compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        pairs=list(zip(program[::2],program[1::2]))
+        self.assertEqual([arg for op,arg in pairs if op==compile_port.OPS['BGM']],[117])
+        self.assertEqual(pages[0]['scene']['bgm'],117)
+        self.assertEqual([d['token'] for d in deferred],[0x1048])      # a selector that no table maps
+        self.assertEqual(sum(op==compile_port.OPS['BGMFADEOUT_FRAMES'] for op,_ in pairs),1)
+
     def test_bgm_scalar_control_is_emitted_and_saved(self):
         events=[]
         for i,(token,args) in enumerate([(0x1041,[1]),(0x1047,[33,8]),(0x1047,[33,1])]):

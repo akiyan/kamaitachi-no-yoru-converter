@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/md'), str(ROOT / 'tests')]
 import lha  # noqa: E402
+import midi_start  # noqa: E402
 import prepare_music  # noqa: E402
 from test_spc_render import drum_rom  # noqa: E402
 
@@ -76,6 +77,29 @@ class PrepareMusic(unittest.TestCase):
         self.mapping.write_text(json.dumps(self.table))
         with self.assertRaisesRegex(ValueError, 'Archive changed'):
             prepare_music.prepare(self.output, self.converter, self.mapping, self.cache)
+
+    def test_a_selection_is_the_mapped_song_from_its_tick(self):
+        track = bytes([0, 0xC0, 5, 0, 0x90, 60, 80, 0x60, 60, 0, 0, 62, 80, 0x60, 62, 0, 0, 0xFF, 0x2F, 0])
+        midi = MIDI[:14] + b'MTrk' + len(track).to_bytes(4, 'big') + track
+        archive = stored_archive([('kama-song.mid', midi)])
+        (self.cache / 'kama-song.lzh').write_bytes(archive)
+        song = self.table['songs']['7']
+        song.update(archive_sha256=hashlib.sha256(archive).hexdigest(), midi_sha256=hashlib.sha256(midi).hexdigest())
+        wanted = midi_start.start_at(midi, 0x60)
+        self.assertEqual(wanted[22:], bytes([0, 0xC0, 5, 0, 0x90, 62, 80, 0x60, 0x90, 62, 0, 0, 0xFF, 0x2F, 0]))
+        selection = dict(song, logical=7, control=1, song=107, start_tick=0x60, edited_sha256=hashlib.sha256(wanted).hexdigest())
+        self.table['selections'] = [selection]
+        self.mapping.write_text(json.dumps(self.table))
+        tracks = prepare_music.prepare(self.output, self.converter, self.mapping, self.cache)['tracks']
+        self.assertEqual([t['id'] for t in tracks], ['07', '107'])
+        self.assertEqual((self.output / '107.mid').read_bytes(), wanted)
+        self.assertEqual((self.output / '07.mid').read_bytes(), midi)
+        selection['edited_sha256'] = '0' * 64
+        self.mapping.write_text(json.dumps(self.table))
+        with self.assertRaisesRegex(ValueError, 'Unexpected result'):
+            prepare_music.prepare(self.output, self.converter, self.mapping, self.cache)
+        with self.assertRaisesRegex(ValueError, 'No note'):
+            midi_start.start_at(midi, 0x200)
 
     def jingle(self, edits, edited):
         song = dict(self.table['songs']['7'], song=203, flags=['--no-bass', '--no-loop'], edits=edits,

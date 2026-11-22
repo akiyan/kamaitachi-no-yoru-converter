@@ -131,6 +131,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if not 0 <= frames < 0x8000: raise ValueError('Invalid fade timing')
             emit('PORT_INPUT_DELAY', frames)
     music = {int(k): v for k,v in (audio or {}).get('bgm', {}).items()}
+    # $1048 [control, sound] starts a song at the selector that the control sets (music table "selections").
+    selections = {(e['control'], e['logical']): e['song'] for e in (audio or {}).get('selections', [])}
     sound_effects = {e["logical_id"]: e for e in (audio or {}).get("sfx", [])}
     effects_by_id = {effect['md_id']: effect for effect in sound_effects.values()}
     active_ambience = None
@@ -532,13 +534,16 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); input_delay(event)
             emit('FADEOUT', 0x2000 | frames if frames else 1 if value == 69 else 0); black = True
             silhouette_slots[:] = [None]*4
-        elif audio and token in (0x1041, 0x1042, 0x1043, 0x1044) and event['arguments'][-1]['value'] in music:
+        elif audio and event.get('arguments') and event['arguments'][-1]['value'] in music and (
+                token in (0x1041, 0x1042, 0x1043, 0x1044) or
+                token == 0x1048 and tuple(a['value'] for a in event['arguments']) in selections):
             flush()
             raw_id = event['arguments'][-1]['value']
-            if token in (0x1041, 0x1043):
+            if token in (0x1041, 0x1043, 0x1048):
                 if scene['ambience_layer'] != 0xFFFF:
                     raise ValueError('Layered ambience requires the music PCM slot to be free')
-                scene['bgm'] = music[raw_id]; scene['bgm_level'] = 128; active_sound = raw_id
+                song = selections[(event['arguments'][0]['value'], raw_id)] if token == 0x1048 else music[raw_id]
+                scene['bgm'] = song; scene['bgm_level'] = 128; active_sound = raw_id
                 emit('BGM', scene['bgm'])
                 if token == 0x1043: emit('BGMFADEIN_FRAMES', music_fade_frames(event['arguments'][0]['value'], audio['tempo'][str(raw_id)]))
             elif active_sound == raw_id:

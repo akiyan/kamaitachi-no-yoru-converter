@@ -400,7 +400,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     if audio_config:
         jingles = audio_config.get('jingles', {})
         tracks = sorted(set(audio_config['bgm'].values()) | set(audio_config.get('screens', {}).values())
-                        | {entry['song'] for entry in jingles.values()})
+                        | {entry['song'] for entry in [*jingles.values(), *audio_config.get('selections', [])]})
         # Art titles keep their earlier track number; source titles name the original sound.
         track = title_music if title_art is not None else audio_config['bgm'].get(str(title_music))
         if title_music is not None and track in tracks:

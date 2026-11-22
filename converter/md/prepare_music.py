@@ -2,7 +2,7 @@
 """Fetch the mapped fan-made MIDI archives and convert them to Mega Drive VGM.
 
 The song table in data/audio/early-solution-music.json names, for every BGM
-control number and every jingle, the archive on the MIDI site, the member file
+control number, every jingle and every selection, the archive on the MIDI site, the member file
 and SHA-256 values. Archives and MIDI files are verified and kept only in the output
 directory; they are never added to the repository or the generated ROM alone.
 PCM drums are rendered from the original percussion samples in the SFC ROM.
@@ -18,6 +18,8 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'decoder/tools')]
 import lha  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from midi_start import start_at  # noqa: E402
 
 MAPPING = ROOT / 'data/audio/early-solution-music.json'
 DEFAULT_CONVERTER = ROOT / 'vendor/midi2vgm/scripts/genvgm.py'
@@ -44,14 +46,16 @@ def fetch(url, cache):
 
 
 def edited(midi, entry):
-    """The table's corrections of a MIDI file's bytes, which its SHA-256 pins."""
-    if not entry.get('edits'):
+    """The table's corrections of a MIDI file's bytes and the tick it starts at, which its SHA-256 pins."""
+    if not entry.get('edits') and not entry.get('start_tick'):
         return midi
     data = bytearray(midi)
-    for edit in entry['edits']:
+    for edit in entry.get('edits', []):
         if data[edit['offset']] != edit['from']:
             raise ValueError(f'MIDI edit does not fit {entry["member"]} at byte {edit["offset"]}')
         data[edit['offset']] = edit['to']
+    if entry.get('start_tick'):
+        data = start_at(bytes(data), entry['start_tick'])
     if sha256(data) != entry['edited_sha256']:
         raise ValueError(f'Unexpected result of the MIDI edits: {entry["member"]}')
     return bytes(data)
@@ -89,10 +93,10 @@ def prepare(output, converter=DEFAULT_CONVERTER, mapping=MAPPING, cache=None, fe
         raise ValueError(f'midi2vgm is missing: {converter} (git clone {table["converter"]["repository"]})')
     tracks = []
     songs = dict(table['songs'])
-    for jingle in table.get('jingles', {}).values():
-        if str(jingle['song']) in songs:
-            raise ValueError(f'Song number {jingle["song"]} is mapped twice')
-        songs[str(jingle['song'])] = jingle
+    for extra in [*table.get('jingles', {}).values(), *table.get('selections', [])]:
+        if str(extra['song']) in songs:
+            raise ValueError(f'Song number {extra["song"]} is mapped twice')
+        songs[str(extra['song'])] = extra
     for song, entry in sorted(songs.items(), key=lambda item: int(item[0])):
         archive = fetch(entry['archive'], cache)
         if sha256(archive) != entry['archive_sha256']:
@@ -106,7 +110,7 @@ def prepare(output, converter=DEFAULT_CONVERTER, mapping=MAPPING, cache=None, fe
         options = flags + entry.get('flags', [])
         row = dict(id=identity, title=entry['title'], midi_sha256=entry['midi_sha256'],
                    flags=[flag.split('=')[0] if flag.startswith('--drum-samples') else flag for flag in options])
-        if entry.get('edits'):
+        if entry.get('edits') or entry.get('start_tick'):
             row['edited_sha256'] = entry['edited_sha256']
         if not fetch_only:
             vgm = output / f'{identity}.vgm'
