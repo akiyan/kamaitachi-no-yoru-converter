@@ -23,7 +23,7 @@ def retime(assets, source_wavs, settings, output):
     for entry in bank['sfx']:
         entry['md_id'] = reindex[entry['md_id']]
         if 'controls' in entry:
-            entry['controls'] = {control: reindex[aliases.get(target, target)]
+            entry['controls'] = {control: None if target is None else reindex[aliases.get(target, target)]
                                  for control, target in entry['controls'].items()}
     loop_rules = {}
     finite_rules = {}

@@ -196,6 +196,18 @@ class RouteCompiler(unittest.TestCase):
         self.assertIn((compile_port.OPS['PORT_SFX_STOP'],2),pairs)
         self.assertEqual(deferred,[])
 
+    def test_selector_that_ends_a_loop_stops_it(self):
+        events=[]
+        for i,(token,args) in enumerate([(0x1041,[139]),(0x1047,[9,139]),(0x1041,[22])]):
+            cursor=dict(bank=1,address=0x9000+i*2,bit_buffer=1)
+            events.append(dict(node='test',event=dict(op='control',token=token,arguments=[dict(value=a) for a in args],source_ready_cursor=cursor)))
+            events.append(dict(node='test',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor={**cursor,'address':cursor['address']+1})))
+        audio=dict(bgm={},sfx=[dict(logical_id=139,md_id=0,loop=True,controls={'9':None})])
+        pages,deferred,program,_, _chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        self.assertEqual([p['scene']['ambience'] for p in pages],[0,65535])     # the unmapped sound starts no page
+        self.assertIn((compile_port.OPS['PORT_SFX_STOP'],0),list(zip(program[::2],program[1::2])))
+        self.assertEqual([(d['token'],d['arguments'][0]['value']) for d in deferred],[(0x1041,22)])
+
     def test_ambience_replacement_and_targeted_stop(self):
         events=[]
         controls=[(0x1041,[80]),(0x1041,[81]),(0x1042,[80]),(0x1041,[82]),(0x1044,[30,81])]
