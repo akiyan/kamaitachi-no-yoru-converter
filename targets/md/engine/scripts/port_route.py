@@ -109,6 +109,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
     # Copies with the flashback vignette subtracted (build_route_backgrounds.vignette_backgrounds).
     vignette_map = {(e['vignette_of'], e['vignette']): e['md_id'] for e in backgrounds['resources'] if 'vignette_of' in e}
+    # Copies with the silhouette ink, for the ways to endings of branches' own (build_route_backgrounds.silhouette_copies).
+    ink_map = {(e['ink_of'], e.get('vignette')): e['md_id'] for e in backgrounds['resources'] if 'ink_of' in e}
+    own_ending = False
     vignette = vignette_ended = None
     fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
     fade_luma_max = {e['md_id']: e.get('source_fade_luma_max', fade_max[e['md_id']]) for e in backgrounds['resources']}
@@ -450,7 +453,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             scene['palette_mode'] = 0
             palette_full = False
             raw_bg = event['arguments'][1]['value']
-            scene['bg'] = mapping[raw_bg] if vignette is None else vignette_map[(raw_bg, vignette)]
+            if own_ending and (raw_bg, vignette) in ink_map: scene['bg'] = ink_map[(raw_bg, vignette)]
+            else: scene['bg'] = mapping[raw_bg] if vignette is None else vignette_map[(raw_bg, vignette)]
             emit('BG', scene['bg'])
             scene['silhouettes'] = []; active_controls.clear()
             if not pending_sil: silhouette_slots[:] = [None]*4
@@ -679,6 +683,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         here = (branch['choice']['node'], tuple(branch['choice']['cursor']))
         if here not in branch_states: raise ValueError(f'Branch choice {here} is not compiled')
         restore(branch_states[here])
+        own_ending = not branch['merge']
         context = branch_context(route, branch)
         program[branch_jumps[here][branch['option']]] = len(program)
         if branch['merge']:
