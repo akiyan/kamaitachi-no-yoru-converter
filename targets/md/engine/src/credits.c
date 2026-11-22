@@ -21,7 +21,7 @@ _Static_assert(CRD_SLOT_TILES * CRD_SLOTS <= TFB_MAIN_TILES, "staff roll slots e
 
 static VDPPlane crdPlane;
 static u16 crdBase, crdAttr;
-static u16 crdWait, crdPixel, crdRow;
+static u16 crdWait, crdPixel, crdRow, crdSlow;
 static u32 crdLast;   // vtimer of the previous tick
 static u32 crdTiles[CRD_SLOT_TILES * 8];
 static u16 crdMap[CRD_SLOT_ROWS * CRD_COLUMNS];
@@ -73,6 +73,7 @@ void CRD_start(VDPPlane plane, u16 tileBase, u16 palette)
     crdWait = CRD_START_DELAY;
     crdPixel = 0;
     crdRow = 0;
+    crdSlow = 0;
     crdLast = vtimer;
     port_credits_pixel = 0;
     port_credits = 1;
@@ -93,10 +94,12 @@ void CRD_tick(void)
         bool row = crdRow < CRD_ROWS && crdPixel == CRD_FIRST_ROW_PIXELS + crdRow * (CRD_SLOT_ROWS * 8);
         if (row && sent) { crdWait = 1; break; }   // the row buffers hold one row per frame
         if (row) { crdSendRow(crdRow++); sent = TRUE; }
-        crdWait = CRD_FRAMES_PER_PIXEL;
         port_credits_pixel = crdPixel;
         if (crdPixel == CRD_STOP_PIXELS) { port_credits = 2; break; }
         crdPixel++;
+        // The source's task falls behind at some pixels (CRD_SLOW_PIXEL, measured).
+        crdWait = CRD_FRAMES_PER_PIXEL;
+        if (crdSlow < CRD_SLOW_COUNT && CRD_SLOW_PIXEL[crdSlow] == crdPixel) crdWait = CRD_SLOW_FRAMES[crdSlow++];
     }
     // The source shows its BG3VOFS unchanged; the MD plane uses the same value.
     VDP_setVerticalScrollVSync(crdPlane, port_credits_pixel);
