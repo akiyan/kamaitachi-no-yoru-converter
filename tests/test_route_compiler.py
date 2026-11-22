@@ -491,6 +491,14 @@ class RouteCompiler(unittest.TestCase):
         pages, _, _, _, _ = extract(route, backgrounds, compile_port.OPS, compile_port.PUNCT, compile_port.key)
         shown = {p['key'][2] >> 12: p['scene']['bg'] for p in pages if 'choice_options' not in p}
         self.assertEqual((shown[9], shown[10]), (1, 2))
+        # A colored copy wins at the transitions it names.
+        for event in route['events'][1:] + route['branches'][0]['events']:
+            cursor = event['event']['source_ready_cursor']
+            cursor['lorom'] = f"$01:{cursor['address']:04X}"
+        backgrounds['resources'].append(dict(ink_of=5, vignette=None, tint=1, shown_at=['$01:A002', '$01:9102'], md_id=3))
+        pages, _, _, _, _ = extract(route, backgrounds, compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        shown = {p['key'][2] >> 12: p['scene']['bg'] for p in pages if 'choice_options' not in p}
+        self.assertEqual((shown[9], shown[10]), (1, 3))     # the route never shows it
 
     def test_finite_sound_marker_barrier_keeps_command_order(self):
         def event(token, *args):

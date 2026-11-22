@@ -28,13 +28,14 @@ def silhouette_backgrounds(route):
 
 
 def _silhouette_backgrounds(events):
-    return {picture for picture, _, people in _pictures(events) if people}
+    return {picture for picture, _, people, _ in _pictures(events) if people}
 
 
 def _pictures(events):
     """Each showing of a picture and each person drawn on one: (picture, index of the transition
-    that showed it, whether people are on it)."""
+    that showed it, whether people are on it, their BGR15 color of $103C-$103E or None)."""
     current, at, black, pending, vignette = 1, -1, False, False, None
+    tint = pending_tint = None              # $103C blue, $103D green, $103E red: for the next person loaded
     for index, item in enumerate(events):
         e = item['event']; t = e.get('token', 0)
         if t == 0x103A and e['arguments'][0]['value'] in VIGNETTE_EFFECTS: vignette = VIGNETTE_EFFECTS[e['arguments'][0]['value']]
@@ -44,13 +45,19 @@ def _pictures(events):
             current = e['arguments'][1]['value']
             if vignette is not None: current = ('vignette', current, vignette)
             at = index
-            yield current, at, pending
-            pending, black = False, False
+            yield current, at, pending, pending_tint
+            pending, black, pending_tint = False, False, None
+        elif 0x103C <= t <= 0x103E:
+            shift = 10 - 5 * (t - 0x103C)
+            tint = (tint or 0) & ~(31 << shift) | min(e['arguments'][0]['value'], 31) << shift
         elif 0x102B <= t <= 0x1036:
             load = t <= 0x1033 if t >= 0x1031 else t % 2 == 1
             if load:
-                if black: pending = True
-                else: yield current, at, True
+                if black:
+                    pending = True
+                    if pending_tint is None: pending_tint = tint
+                else: yield current, at, True, tint
+                tint = None
 
 
 def silhouette_copies(route):
@@ -68,13 +75,13 @@ def silhouette_copies(route):
             endings.append((len(before), before + branch['events']))
     plain, required = set(), set()
     for events in shared:
-        for picture, _, people in _pictures(events):
+        for picture, _, people, _ in _pictures(events):
             plain.add(picture)
             if people: required.add(picture)
     plain -= required
     copies = set()
     for start, events in endings:
-        for picture, at, people in _pictures(events):
+        for picture, at, people, _ in _pictures(events):
             if not people or picture in required: continue
             if picture not in plain:
                 required.add(picture)
@@ -84,6 +91,32 @@ def silhouette_copies(route):
             else:
                 copies.add(picture)
     return required, copies
+
+
+def silhouette_tints(route):
+    """{(picture, BGR15 subtracted): cursors of the transitions that show it} for the people that
+    $103C-$103E color on the ways to endings of branches' own. Each is a copy with ink of that
+    color (port_route.py, "tint"); the route and the branches that rejoin it are left as they are."""
+    tints = {}
+    for branch in route.get('branches', []):
+        if branch.get('merge'): continue
+        before = branch_prefix(route, branch)
+        events = before + branch['events']
+        shown = {}                          # transition -> the tint of its showing
+        for picture, at, people, tint in _pictures(events):
+            if people and tint is not None and at >= len(before) and at not in shown:
+                shown[at] = tint
+                tints.setdefault((picture, tint), set()).add(events[at]['event']['source_ready_cursor']['lorom'])
+    return tints
+
+
+def tint_inks(tint):
+    """The three inks (dark to light) of people that subtract this color from the picture: the
+    component subtracted least leads, the others fade as more of them is subtracted."""
+    subtract = [tint >> shift & 31 for shift in (0, 5, 10)]
+    least = min(subtract)
+    return [tuple(int(lead if s == least else rest * (31 - max(10, s)) / 21) for s in subtract)
+            for rest, lead in ((0, 73), (36, 109), (73, 146))]
 
 
 def curtain_backgrounds(route):
@@ -369,11 +402,15 @@ def build(route_path, decode, output, background_art=None, extra=()):
     previews.mkdir(exist_ok=True)
     blob, maps, pals, offsets, entries, counts, nsils = bytearray(), [], [], [], [], [], []
     names = []
-    items = [(raw_id, None, False) for raw_id in ids] + [(*key, False) for key in sorted(vignettes)]
+    items = [(raw_id, None, False, None) for raw_id in ids] + [(*key, False, None) for key in sorted(vignettes)]
     copied = sorted(((key, None) if isinstance(key, int) else key[1:] for key in ink_copies),
                     key=lambda key: (key[0], -1 if key[1] is None else key[1]))
-    items += [(*key, True) for key in copied]
-    for raw_id, vignette, ink in items + [((name, Path(path)), None, False) for name, path in extra]:
+    items += [(*key, True, None) for key in copied]
+    tints = silhouette_tints(route)
+    for picture, color in sorted(tints, key=str):
+        key = (picture, None) if isinstance(picture, int) else picture[1:]
+        items.append((*key, True, color))
+    for raw_id, vignette, ink, tint in items + [((name, Path(path)), None, False, None) for name, path in extra]:
         if isinstance(raw_id, tuple):
             # An extra picture: no silhouettes, no user art, never the PAL0 colors.
             names.append(raw_id[0])
@@ -382,7 +419,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
             settings['darken'] *= settings.pop('gain', 1.0)
             source_kind = 'profile'
         else:
-            names.append(f'SFC_{raw_id:03d}' + (f'_V{vignette}' if vignette is not None else '') + ('_INK' if ink else ''))
+            names.append(f'SFC_{raw_id:03d}' + (f'_V{vignette}' if vignette is not None else '') + ('_INK' if ink else '') + (f'{tint:04X}' if tint is not None else ''))
             primary = next(v for v in resources[raw_id]['variants'] if v['role'] == 'primary')
             source = decode / primary['output'][0]
             needs = ink or (raw_id if vignette is None else ('vignette', raw_id, vignette)) in needs_silhouette
@@ -405,10 +442,10 @@ def build(route_path, decode, output, background_art=None, extra=()):
             # Picture effect $30: quantize the curtain overlay with the room and
             # every cel state of the moving cells with the same palettes.
             source, variants, sides, effect_data = curtain_sources(decode, rom, source, output / f'effect-{raw_id:03d}')
-        if ink: label += '-ink'
+        if ink: label += '-ink' + (f'{tint:04x}' if tint is not None else '')
         source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
         cache = output / f'cache-{label}.json'
-        sil_colors = gen.SIL_PAL3 if settings['silhouette_colors'] else None
+        sil_colors = (tint_inks(tint) if tint is not None else gen.SIL_PAL3) if settings['silhouette_colors'] else None
         params = dict(version=2, converter_sha256=hashlib.sha256((ENGINE / 'scripts/genback.py').read_bytes()).hexdigest(), source_sha256=source_sha, settings=settings, silhouette_rgb=sil_colors)
         if variants:
             params['variants'] = [hashlib.sha256(path.read_bytes()).hexdigest() for path, _ in variants]
@@ -476,7 +513,10 @@ def build(route_path, decode, output, background_art=None, extra=()):
                                 tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
         else:
             # A vignette copy keeps the source picture's fade levels; the overlay is subtracted after them.
-            if ink: key = dict(ink_of=raw_id, vignette=vignette)
+            if tint is not None:
+                picture = raw_id if vignette is None else ('vignette', raw_id, vignette)
+                key = dict(ink_of=raw_id, vignette=vignette, tint=tint, shown_at=sorted(tints[picture, tint]))
+            elif ink: key = dict(ink_of=raw_id, vignette=vignette)
             elif vignette is None: key = dict(sfc_id=raw_id)
             else: key = dict(vignette_of=raw_id, vignette=vignette)
             entries.append(dict(source_load_frames=transition_timing['backgrounds'].get(str(raw_id), 14), source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, **key, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
