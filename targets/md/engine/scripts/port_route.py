@@ -109,8 +109,8 @@ def boot_program(boot, backgrounds, ops):
 def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=None):
     current_effects = {}
     mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
-    # Copies with the flashback vignette subtracted (build_route_backgrounds.vignette_backgrounds).
-    vignette_map = {(e['vignette_of'], e['vignette']): e['md_id'] for e in backgrounds['resources'] if 'vignette_of' in e}
+    # The flashback lens of a picture: its number in the lens data (converter/md/background_lens.py).
+    lens_numbers = {(e['sfc_id'], e['variant']): n + 1 for n, e in enumerate(backgrounds.get('lenses', []))}
     vignette = vignette_ended = None
     fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
     fade_luma_max = {e['md_id']: e.get('source_fade_luma_max', fade_max[e['md_id']]) for e in backgrounds['resources']}
@@ -148,7 +148,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # the picture change with them (PORT_SIL_COLOR); the picture has one conversion.
     next_tint, sil_tints = None, {}
     pages, deferred, program, pcs = [], [], [], []
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT)
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0)
     # The hidden $1024 blocks hold the chapter titles that the source shows on
     # the bookmarks; pages after the n-th title belong to chapter n.
     chapters = []
@@ -409,7 +409,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         if token == 0x103A:
             effect = event['arguments'][0]['value']
             # $0B/$37 turn the vignette on and $00 off, all on a black screen: the next
-            # transitions show the vignette copy of their picture.
+            # transitions show their picture under the lens (PORT_LENS).
             vignette_ended = effect == 0 and vignette is not None
             if effect in VIGNETTE_EFFECTS: vignette = VIGNETTE_EFFECTS[effect]
             elif effect == 0: vignette = None
@@ -463,8 +463,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             scene['palette_mode'] = 0
             palette_full = False
             raw_bg = event['arguments'][1]['value']
-            scene['bg'] = mapping[raw_bg] if vignette is None else vignette_map[(raw_bg, vignette)]
+            scene['bg'] = mapping[raw_bg]
+            scene['lens'] = 0 if vignette is None else lens_numbers[(raw_bg, vignette)]
             emit('BG', scene['bg'])
+            # BG takes the lens off; people that follow are drawn on the darkened picture.
+            if scene['lens']: emit('PORT_LENS', scene['lens'])
             sil_tints = {raw: color for raw, color in sil_tints.items() if raw in pending_sil}
             if not pending_sil: set_sil_color(NO_TINT)
             scene['silhouettes'] = []; active_controls.clear()

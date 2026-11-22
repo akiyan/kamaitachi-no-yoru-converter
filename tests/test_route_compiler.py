@@ -460,7 +460,7 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual(pairs[first+1][0],compile_port.OPS['UNSILHOUETTE'])
         self.assertEqual(pairs[pairs.index((blind,32<<8|3))+1],(compile_port.OPS['SILHOUETTE'],248))
 
-    def test_vignette_shows_the_copy_of_the_picture_until_effect_0(self):
+    def test_vignette_shows_the_picture_under_the_lens_until_effect_0(self):
         events=[]
         def cmd(token,*args):
             events.append(dict(event=dict(op='control',token=token,arguments=[dict(value=v) for v in args],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
@@ -468,9 +468,14 @@ class RouteCompiler(unittest.TestCase):
             events.append(dict(event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
         cmd(0x1028,122);cmd(0x103A,11);cmd(0x1027,122,5);text();cmd(0x1025)
         cmd(0x1028,122);cmd(0x103A,0);cmd(0x1027,122,5);text()
-        backgrounds=dict(resources=[dict(sfc_id=5,md_id=0),dict(vignette_of=5,vignette=0,md_id=1)])
-        pages,deferred,_,_,_=extract(dict(names={},events=events),backgrounds,compile_port.OPS,compile_port.PUNCT,compile_port.key)
-        self.assertEqual([p['scene']['bg'] for p in pages],[1,0])
+        backgrounds=dict(resources=[dict(sfc_id=5,md_id=0)],lenses=[dict(sfc_id=5,variant=1,md_id=0),dict(sfc_id=5,variant=0,md_id=0)])
+        pages,deferred,program,_,_=extract(dict(names={},events=events),backgrounds,compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        self.assertEqual([p['scene']['bg'] for p in pages],[0,0])
+        self.assertEqual([p['scene']['lens'] for p in pages],[2,0])
+        pairs,ops=list(zip(program[::2],program[1::2])),compile_port.OPS
+        self.assertEqual([arg for op,arg in pairs if op==ops['PORT_LENS']],[2])
+        # The load (FADEIN, or people before it) comes after the lens.
+        self.assertEqual(pairs[pairs.index((ops['PORT_LENS'],2))-1],(ops['BG'],0))
         self.assertEqual(deferred,[])
 
     def test_people_take_their_color_on_the_one_conversion_of_their_picture(self):

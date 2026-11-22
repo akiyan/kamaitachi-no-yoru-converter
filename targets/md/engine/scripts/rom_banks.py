@@ -4,7 +4,8 @@
 The cartridge keeps $000000-$37FFFF fixed. Only the last 512 KB window,
 $380000-$3FFFFF, is switched through $A130FF. Music and PCM stay in the fixed
 area because the Z80 reads them at any time. A background, its map and every
-mask drawn on it share one page, so drawing never needs two pages at once.
+mask drawn on it share one page, with the picture's flashback lenses, so drawing never
+needs two pages at once.
 Tables that only the CPU copies, outside drawing (the name entry's kanji), can
 take the room that is left in the pages.
 See docs/rom-layout.md.
@@ -124,12 +125,14 @@ def burn_tiles(tile_data, tile_map, palette, nsil, mask):
     return bytes(out)
 
 
-def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burned=None):
+def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burned=None, attached=None):
     """Lay the groups out in pages (first fit). Return pages and window addresses.
 
     burned: {mask: tiles} of masks drawn on one picture, stored after the mask (long aligned)
-    in the same order as its cells."""
-    burned = burned or {}
+    in the same order as its cells.
+    attached: {picture: bytes} that are read while drawing the picture (its lenses), stored
+    right after its map."""
+    burned, attached = burned or {}, attached or {}
     if len(maps) != MAP_BYTES * len(tile_counts):
         raise ValueError('Background maps do not match the manifest')
     mask_offsets = [0]
@@ -147,7 +150,8 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burne
         parts = []
         for i in picture_ids:
             start = tile_offsets[i] * TILE_BYTES
-            parts.append((('back', i), tiles[start:start + tile_counts[i] * TILE_BYTES] + maps[i * MAP_BYTES:(i + 1) * MAP_BYTES]))
+            parts.append((('back', i), tiles[start:start + tile_counts[i] * TILE_BYTES] +
+                          maps[i * MAP_BYTES:(i + 1) * MAP_BYTES] + attached.get(i, b'')))
         for m in mask_ids:
             data = masks[mask_offsets[m]:mask_offsets[m + 1]]
             if m in burned:
@@ -193,9 +197,23 @@ def place_tables(pages, tables):
     return placed
 
 
-def sources(header, back, sil, burned_on=None, tables=None):
+def lens_blocks(lenses, data):
+    """{picture: its lens blocks} and (picture, offset after its map) of each lens."""
+    attached, places = {}, []
+    for lens in lenses:
+        block = data[lens['offset']:lens['offset'] + lens['bytes']]
+        if len(block) != lens['bytes'] or len(block) % ALIGN:
+            raise ValueError('Lens blocks do not match the manifest')
+        picture = lens['md_id']
+        places.append((picture, MAP_BYTES + len(attached.get(picture, b''))))
+        attached[picture] = attached.get(picture, b'') + block
+    return attached, places
+
+
+def sources(header, back, sil, burned_on=None, tables=None, lenses=()):
     """C tables for the window addresses; sil entries are None for masks never drawn.
-    burned_on: {mask: picture} of masks stored with their burned tiles."""
+    burned_on: {mask: picture} of masks stored with their burned tiles.
+    lenses: (picture, offset after its map) of each lens (lens_blocks)."""
     burned_on = burned_on or {}
     h = ['#ifndef _BANK_IMG_H_', '#define _BANK_IMG_H_', '#include <genesis.h>', '#include "back_img.h"',
          '#include "silhouette_img.h"',
@@ -210,6 +228,8 @@ def sources(header, back, sil, burned_on=None, tables=None):
          '// The picture whose burned tiles follow the mask (long aligned), BANK_NONE if none.',
          'extern const u8 sil_burned_on[SIL_COUNT];',
          '#endif']
+    if lenses:
+        h.append(f'extern const u8 *const back_lens_data[{len(lenses)}];')
     for name, (bank, address) in (tables or {}).items():
         h += [f'#define BANK_{name} {bank}', f'#define BANK_{name}_DATA 0x{address:06X}UL']
     h.append('#endif')
@@ -217,6 +237,9 @@ def sources(header, back, sil, burned_on=None, tables=None):
          'const u8 back_bank[BACK_IMAGES] = {' + ','.join(str(b) for b, _, _ in back) + '};',
          'const u8 *const back_tile_data[BACK_IMAGES] = {' + ','.join(f'(const u8 *)0x{a:06X}UL' for _, a, _ in back) + '};',
          'const u16 *const back_map[BACK_IMAGES] = {' + ','.join(f'(const u16 *)0x{m:06X}UL' for _, _, m in back) + '};']
+    if lenses:
+        c.append(f'const u8 *const back_lens_data[{len(lenses)}] = ' + '{' + ','.join(
+            f'(const u8 *)0x{back[picture][2] + offset:06X}UL' for picture, offset in lenses) + '};')
     if sil:
         c += ['const u8 sil_bank[SIL_COUNT] = {' + ','.join(str(e[0]) if e else str(NO_BANK) for e in sil) + '};',
               'const SilCell *const sil_cells[SIL_COUNT] = {' + ','.join(f'(const SilCell *)0x{e[1]:06X}UL' if e else '0' for e in sil) + '};',
@@ -260,10 +283,12 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
                                maps[picture * MAP_BYTES:(picture + 1) * MAP_BYTES],
                                manifest['palettes'][picture], nsil, masks[offsets[m]:offsets[m + 1]])
         burned_on[m] = picture
+    listed = manifest.get('lenses', [])
+    attached, lenses = lens_blocks(listed, (assets / 'back_lens.bin').read_bytes() if listed else b'')
     pages, back, sil = pack([e['tiles'] for e in entries], [e['tile_offset'] for e in entries],
-                            tiles, maps, silhouettes['mask_cells'], masks, drawn, burned)
+                            tiles, maps, silhouettes['mask_cells'], masks, drawn, burned, attached)
     placed = place_tables(pages, tables or {})
-    header, source = sources('bank_img.h', back, sil, burned_on, placed)
+    header, source = sources('bank_img.h', back, sil, burned_on, placed, lenses)
     (src / 'bank_img.h').write_text(header)
     (src / 'bank_img.c').write_text(source)
     (out / 'banks.bin').write_bytes(b''.join(bytes(p) + b'\xff' * (PAGE_BYTES - len(p)) for p in pages))

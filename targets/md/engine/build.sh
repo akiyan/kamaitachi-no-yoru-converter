@@ -19,7 +19,7 @@ if [ -z "${PORT_IR:-}" ] || [ -z "${PORT_ASSETS:-}" ]; then
   echo "error: PORT_IR and PORT_ASSETS are required; run convert.py instead." >&2
   exit 1
 fi
-for f in manifest.json back_tiles.bin back_maps.bin back_img.c back_img.h effect_img.c effect_img.h \
+for f in manifest.json back_tiles.bin back_maps.bin back_lens.bin back_img.c back_img.h effect_img.c effect_img.h \
          silhouettes.json silhouette_masks.bin silhouette_img.c silhouette_img.h \
          font/kamaitachi_rom_font.bdf font/kamaitachi_font_metadata.json font/ui-glyphs.json; do
   if [ ! -f "${PORT_ASSETS}/${f}" ]; then
