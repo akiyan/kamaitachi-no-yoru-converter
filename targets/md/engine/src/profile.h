@@ -37,7 +37,8 @@ void PRF_setAuto(bool on);
  * SHOWFRAMES after the call and returns when the name leads to BRANCH of the source's check
  * with LIST; other names are cleared for another try. AUTOTYPE types the first such name.
  * TILES: free VRAM for the cursor patterns. */
-void PRF_culprit(const PrfHost *host, u16 tiles, u16 list, u16 branch, bool autoType, u16 showFrames);
+/* Returns the frame of the end key that closed the entry: the input the next fade is timed from. */
+u32 PRF_culprit(const PrfHost *host, u16 tiles, u16 list, u16 branch, bool autoType, u16 showFrames);
 
 /* Bookmark selection through the start of the story. */
 void PRF_run(const PrfHost *host, PrfResult *result);

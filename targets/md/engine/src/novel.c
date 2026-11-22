@@ -805,6 +805,7 @@ void NVL_update(void)
 }
 
 void NVL_markInput(void) { nvlInputAt = vtimer; }
+void NVL_markInputAt(u32 frame) { nvlInputAt = frame; }
 u32 NVL_inputAt(void) { return nvlInputAt; }
 
 // 段落送り: カーソルを消して次段落のタイプライタを再開（入力 / AUTO 共通）。
