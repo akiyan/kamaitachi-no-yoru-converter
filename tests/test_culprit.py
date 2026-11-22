@@ -1,10 +1,24 @@
 """The source's check of the culprit's name (culprit.c) on synthetic tables."""
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'converter/common'))
+import profile_source  # noqa: E402
+
+E = 0xFFFF
+# The tables of SOURCE below, as profile_source.culprit() returns them.
+CHECK = dict(drop=[0x50], suffixes=[[0x60, 0x61], [0x62]], separator=0x39,
+             people=[[[0x80, 0x81], [0x10, 0x11], [0x12]], [[0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26]], [[0x30]]],
+             results=[[9, 1, 2, 3]])
+# (typed name, branch): the cases of SOURCE.
+CASES = [((0x10, 0x11, E, E, E, E), 1), ((0x12, E, E, E, E, E), 1), ((0x30, E, E, E, E, E), 3),
+         ((0x20, 0x21, 0x22, 0x23, 0x24, 0x25), 2), ((0x10, 0x11, 0x12, E, E, E), 9), ((E,) * 6, 9),
+         ((0x10, 0x11, 0x60, 0x61, E, E), 1), ((0x30, 0x62, 0x10, E, E, E), 3), ((0x60, 0x61, E, E, E, E), 9),
+         ((0x30, E, 0x24, 0x25, 0x26, 0x60), 3), ((0x10, 0x50, 0x11, E, E, E), 1), ((0x50, 0x50, 0x30, E, E, E), 3)]
 SOURCE = r'''
 #include <assert.h>
 #include "culprit.h"
@@ -50,6 +64,10 @@ class CulpritCheck(unittest.TestCase):
             subprocess.run(['cc', '-std=c99', '-Wall', '-Werror', '-I', str(src), str(tmp / 'test.c'),
                             str(src / 'culprit.c'), '-o', str(tmp / 'test')], check=True)
             subprocess.run([str(tmp / 'test')], check=True)
+
+    def test_python_check_takes_the_same_branches(self):
+        for typed, branch in CASES:
+            self.assertEqual(profile_source.culprit_branch(CHECK, 0, typed), branch, typed)
 
 
 if __name__ == '__main__':
