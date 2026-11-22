@@ -179,9 +179,19 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         if wait == '\n' and text_choice(following(index)): return CHOICE_WAIT
         return wait
 
+    skip_echo = False
     for index, item in enumerate(events):
         event = item['event']
         op = event['op']
+        # After a choice the source shows the chosen option again from its target, unless the
+        # target starts with $1016: the text through the next $1015 (the option's preview) is
+        # then skipped, as the source's readers do ($00:A7B7, $A855, $A8A7).
+        if skip_echo:
+            skip_echo = event.get('token') != 0x1015
+            continue
+        if event.get('token') == 0x1016:
+            skip_echo = True
+            continue
         if op == 'choice':
             flush()
             options = event.get('options', [])
