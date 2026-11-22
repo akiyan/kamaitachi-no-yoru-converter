@@ -68,6 +68,15 @@ class PsgTest(unittest.TestCase):
         self.assertEqual((out[3][7], out[4][7]), (4, 15))
         self.assertEqual(gg_sfx.channels_of(out), 0b1110)
 
+    def test_same_pitch(self):
+        first = voice(4000, 0x1000, 1000.0, keyed=True)
+        second = voice(4000, 0x0C00, 1000.0, keyed=True)
+        out = gg_sfx.psg([frame(first), frame(None, second)], 4000, same_pitch=True)
+        self.assertEqual(out[0][4], gg_sfx.period(1000.0))
+        self.assertNotIn(4, out[1])                                     # the second strike keeps the first's pitch
+        out = gg_sfx.psg([frame(first), frame(None, second)], 4000)
+        self.assertEqual(out[1][4], gg_sfx.period(750.0))
+
     def test_noise_voices_add_up(self):
         frames = [frame(voice(2000, noise=True), voice(2000, noise=True), noise_clock=16)]
         out = gg_sfx.psg(frames, 4000)
