@@ -9,10 +9,11 @@ with the fundamental its waveform repeats at, or noise, with its brightness.
 
 psg() turns the trace into PSG registers frame by frame: the loudest tonal
 voice on square 2 at its pitch (squares 1 and 0 too for the effects that play
-chords, data/audio/gg-sfx.json), the loudest noise voice on the noise channel
-(white noise at the rate nearest its brightness; in an effect without tonal
-voices, at square 2's period, which follows the voice's pitch sweeps, square 2
-itself silent). The level sets the attenuation, 2 dB a step from the loudest
+chords, data/audio/gg-sfx.json), the noise voices on the noise channel at their
+summed level (white noise at the rate nearest the loudest one's brightness; in
+an effect without tonal voices, at square 2's period, which follows the voice's
+pitch sweeps, square 2 itself silent). Looping effects that the source starts
+together are traced together and play as one effect (plays()). The level sets the attenuation, 2 dB a step from the loudest
 frame of all effects. Echo, pitch modulation and the envelopes' shapes within a
 frame are not reproduced.
 
@@ -122,14 +123,13 @@ def sample_traits(data, loop):
                 flatness=flatness)
 
 
-def trace(tools, rom, logical, frames):
-    """Per Game Gear frame from the start command: {'frames': [{'voices': [8 x dict or None], ...}],
-    'samples': {key: decoded sample}}."""
+def trace(tools, rom, logicals, frames):
+    """Per Game Gear frame from the start commands of `logicals` (one sound, or the sounds the source
+    starts together): {'frames': [{'voices': [8 x dict or None], ...}], 'samples': {key: decoded sample}}."""
     if str(tools) not in sys.path:
         sys.path.insert(0, str(tools))
     from spc_host import Host
     import sdsp
-    sequence, control = render_route_sfx.sound_descriptor(rom, logical)
     host = Host(rom)
     host.boot()
     dsp = host.dsp
@@ -149,7 +149,8 @@ def trace(tools, rom, logical, frames):
             keyed[0] |= value
         write(address, value)
     dsp.write = watched
-    host.play(sequence, control)
+    for logical in logicals:
+        host.play(*render_route_sfx.sound_descriptor(rom, logical))
     out, samples, peak = [], {}, []
     for f in range(frames):
         count = round((f + 1) * FRAME) - round(f * FRAME)
@@ -263,7 +264,8 @@ def psg(frames, reference, tones=1):
                 regs[6] = 0b111
             else:
                 regs[6] = 0b100 | min(range(3), key=lambda r: abs(math.log(NOISE_RATES[r] / rate)))
-            regs[7] = attenuation(a, reference)
+            # The noise channel carries every noise voice: their levels add up (as powers).
+            regs[7] = attenuation(math.sqrt(sum(x[0] ** 2 for x in noisy)), reference)
         else:
             regs[7] = 15
             if noise_follows:
@@ -288,22 +290,54 @@ def channels_of(stream):
 
 
 def _trace_job(arguments):
-    tools, rom_path, logical, frames = arguments
-    return logical, trace(Path(tools), Path(rom_path).read_bytes(), logical, frames)
+    tools, rom_path, key, frames = arguments
+    return key, trace(Path(tools), Path(rom_path).read_bytes(), key, frames)
 
 
-def route_sounds(tokens):
-    """The logical IDs of the sound effects the route starts (route_text 'audio' tokens), in order."""
-    config = {s['logical_id'] for s in json.loads(SOUNDS.read_text())['sounds']}
+def name(key):
+    """'197+74' for the sounds of a key (a tuple of logical IDs)."""
+    return '+'.join(map(str, key))
+
+
+def plays(tokens):
+    """{index of a start token ($1041 / $1043) of an effect: the key it starts}. Looping effects the
+    source starts together (only sound commands between them) make one key, given at the first start
+    and None at the others: one effect with the voices of both, as the runtime plays one looping
+    effect at a time."""
+    config = {s['logical_id']: s for s in json.loads(SOUNDS.read_text())['sounds']}
+    out, group, run, group_run = {}, [], 0, -1
+    for k, token in enumerate(tokens):
+        if token[0] != 'audio':
+            run += 1                    # anything else ends a run of sound commands
+            continue
+        logical = token[2][-1] if token[2] else None
+        if token[1] in (0x1042, 0x1044) and logical in group:
+            group = []                  # stopped: what starts next does not join it
+            continue
+        if token[1] not in (0x1041, 0x1043) or logical not in config:
+            continue
+        if not config[logical]['loop']:
+            out[k] = [logical]
+        elif group and group_run == run and logical not in group:
+            group.append(logical)
+            out[k] = None
+        else:
+            group, group_run = [logical], run
+            out[k] = group
+    return {k: tuple(v) if v is not None else None for k, v in out.items()}
+
+
+def route_effects(tokens):
+    """The keys of the effects the route starts (plays()), in order."""
     found = []
-    for token in tokens:
-        if token[0] == 'audio' and token[1] in (0x1041, 0x1043) and token[2][-1] in config and token[2][-1] not in found:
-            found.append(token[2][-1])
+    for key in plays(tokens).values():
+        if key is not None and key not in found:
+            found.append(key)
     return found
 
 
-def traces(source, logical_ids, jobs=None):
-    """The traces of `logical_ids`, cached in source/out/audio/gg-sfx-traces.json."""
+def traces(source, keys, jobs=None):
+    """The traces of `keys`, cached in source/out/audio/gg-sfx-traces.json."""
     tools = source / 'tools'
     digest = hashlib.sha256(f'{TRACE_VERSION}:{MAX_SECONDS}:{FLOOR}'.encode()
                             + render_route_sfx.renderer_digest(tools).encode()).hexdigest()
@@ -312,63 +346,66 @@ def traces(source, logical_ids, jobs=None):
     if cache.get('digest') != digest:
         cache = dict(digest=digest, traces={})
     frames = round(MAX_SECONDS * gg_music.FPS)
-    pending = [(str(tools), str(source / 'original.smc'), logical, frames) for logical in logical_ids
-               if str(logical) not in cache['traces']]
+    pending = [(str(tools), str(source / 'original.smc'), key, frames) for key in keys
+               if name(key) not in cache['traces']]
     if pending:
         print(f'Trace {len(pending)} source sound effects for the Game Gear', flush=True)
         with ProcessPoolExecutor(jobs or os.cpu_count()) as executor:
-            for logical, result in executor.map(_trace_job, pending):
-                cache['traces'][str(logical)] = result
+            for key, result in executor.map(_trace_job, pending):
+                cache['traces'][name(key)] = result
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         cache_path.write_text(json.dumps(cache) + '\n')
-    return {logical: with_traits(cache['traces'][str(logical)]) for logical in logical_ids}
+    return {key: with_traits(cache['traces'][name(key)]) for key in keys}
 
 
 def build(source, output, tokens, jobs=None):
     """Trace the route's effects, write sfx.bin (gg_music's stream format) and sfx.json."""
     sounds = {s['logical_id']: s for s in json.loads(SOUNDS.read_text())['sounds']}
     voices = json.loads(VOICES.read_text())['sounds'] if VOICES.exists() else {}
-    logical_ids = route_sounds(tokens)
-    found = traces(source, logical_ids, jobs)
-    played = [logical for logical in logical_ids if not voices.get(str(logical), {}).get('omit')]
-    reference = float(np.percentile([amplitude(f, v) for logical in played for f in found[logical] for v in f['voices']
+    keys = route_effects(tokens)
+    found = traces(source, keys, jobs)
+    played = [key for key in keys if not voices.get(name(key), {}).get('omit')]
+    reference = float(np.percentile([amplitude(f, v) for key in played for f in found[key] for v in f['voices']
                                      if amplitude(f, v) >= FLOOR], 99.5))
     streams, report, omitted = [], [], {}
-    for logical in logical_ids:
-        frames, entry = found[logical], sounds[logical]
-        settings = voices.get(str(logical), {})
-        if settings.get('omit'):
-            start = first_sound(frames)
-            last = max((k for k, f in enumerate(frames) if any(amplitude(f, v) >= FLOOR for v in f['voices'])),
-                       default=start)
-            omitted[str(logical)] = dict(frames=last + 1 - start, note=settings.get('note'))
-            continue
+    for key in keys:
+        frames = found[key]
+        settings = voices.get(name(key), {})
         start = first_sound(frames)
+        last = max((k for k, f in enumerate(frames) if any(amplitude(f, v) >= FLOOR for v in f['voices'])),
+                   default=start)
+        if settings.get('omit'):
+            omitted[name(key)] = dict(frames=last + 1 - start, note=settings.get('note'))
+            continue
         trimmed = max(0, start - round(0.035 * gg_music.FPS))
+        to_frame = lambda sample: trimmed + round(sample / OUTPUT_RATE * gg_music.FPS)  # noqa: E731
+        entries = [sounds[logical] for logical in key]
         loop = None
-        if entry['loop']:
-            window = entry['loop_window']
-            to_frame = lambda sample: trimmed + round(sample / OUTPUT_RATE * gg_music.FPS)  # noqa: E731
+        if len(key) > 1:
+            # Sounds started together: from the last of their loop starts to the trace's end (the
+            # driver keeps each looping), so every one of them sounds in the loop.
+            loop = (max(to_frame(e['loop_window']['start_frame']) for e in entries), len(frames))
+            body = frames[start:]
+        elif entries[0]['loop']:
+            window = entries[0]['loop_window']
             loop = (to_frame(window['start_frame']), min(len(frames), to_frame(window['end_frame'])))
             body = frames[start:loop[1]]
         else:
-            last = max((k for k, f in enumerate(frames) if any(amplitude(f, v) >= FLOOR for v in f['voices'])),
-                       default=start)
             body = frames[start:last + 1]
         changes = psg(body, reference * 10 ** (settings.get('gain_db', 0) / 20), settings.get('tones', 1))
         loop_frame = None if loop is None else max(0, loop[0] - start)
         silence = {r: 15 for r in (1, 3, 5, 7) if channels_of(changes) >> (r >> 1) & 1}
-        items = stream_items(changes, loop_frame, silence)
-        streams.append(items)
-        report.append(dict(logical=logical, frames=len(changes), loop=loop_frame, start_frame=start,
-                           channels=channels_of(changes), tones=settings.get('tones', 1),
-                           markers=entry.get('marker_frames'), marker_min_frames=entry.get('marker_min_frames')))
+        streams.append(stream_items(changes, loop_frame, silence))
+        report.append(dict(logical=key[0], logicals=list(key), frames=len(changes), loop=loop_frame,
+                           start_frame=start, channels=channels_of(changes), tones=settings.get('tones', 1),
+                           markers=entries[0].get('marker_frames') if len(key) == 1 else None,
+                           marker_min_frames=entries[0].get('marker_min_frames') if len(key) == 1 else None))
     data, starts = pack(streams)
     for row, (bank, offset, loop_bank, loop_offset) in zip(report, starts):
         row.update(bank=bank, offset=offset, loop_bank=loop_bank, loop_offset=loop_offset)
     output.mkdir(parents=True, exist_ok=True)
     (output / 'sfx.bin').write_bytes(data)
-    result = dict(format='kamaitachi-gg-sfx', version=1, reference=reference, bytes=len(data), sounds=report,
+    result = dict(format='kamaitachi-gg-sfx', version=2, reference=reference, bytes=len(data), sounds=report,
                   omitted=omitted)
     (output / 'sfx.json').write_text(json.dumps(result, indent=2) + '\n')
     return result
@@ -426,14 +463,17 @@ def pack(streams):
 def commands(tokens, report):
     """One entry per 'audio' token (route_text): ('sound', effect), ('sound_stop', effect),
     ('sound_wait', effect, frames), ('pause', frames) or None (songs and what the effects leave alone:
-    the volume controls and the switches of 149 are not reproduced). A wait ($1046) on a one-shot
+    the volume controls and the switches of 149 are not reproduced). Looping effects the source starts
+    together are one effect (plays()); a stop of any of them stops it. A wait ($1046) on a one-shot
     lasts to its end, or to its next marker for the effects whose driver signals markers (the clock's
     chimes); a wait on a looping effect is left out. An omitted effect (data/audio/gg-sfx.json) is not
     played; a wait for it is a silent pause of its length."""
-    index = {s['logical']: k for k, s in enumerate(report['sounds'])}
-    omitted = {int(k): v for k, v in report.get('omitted', {}).items()}
+    index = {tuple(s.get('logicals', [s['logical']])): k for k, s in enumerate(report['sounds'])}
+    omitted = {int(k): v for k, v in report.get('omitted', {}).items() if '+' not in k}
+    starts = plays(tokens)
+    looping = None              # the looping effect playing: (index, its logical IDs)
     waits, out = {}, []
-    for token in tokens:
+    for position, token in enumerate(tokens):
         if token[0] != 'audio':
             continue
         code, args = token[1], token[2]
@@ -442,22 +482,31 @@ def commands(tokens, report):
         if logical in omitted:
             if code == 0x1046:
                 command = ('pause', omitted[logical]['frames'])
-        elif logical in index:
-            k = index[logical]
-            sound = report['sounds'][k]
-            if code in (0x1041, 0x1043):
+        elif position in starts:
+            key = starts[position]
+            if key is not None and key in index:
+                k = index[key]
                 command = ('sound', k)
                 waits[logical] = 0
-            elif code in (0x1042, 0x1044):
+                if report['sounds'][k]['loop'] is not None:
+                    looping = (k, set(key))
+        elif code in (0x1042, 0x1044) and looping and logical in looping[1]:
+            command = ('sound_stop', looping[0])
+            looping = None
+        elif code in (0x1042, 0x1044) and (logical,) in index:
+            k = index[(logical,)]
+            if report['sounds'][k]['loop'] is None:
                 command = ('sound_stop', k)
-            elif code == 0x1046 and sound['loop'] is None:
-                n = waits.get(logical, 0)
-                waits[logical] = n + 1
-                if sound['markers'] and n < len(sound['markers']):
-                    frames = sound['markers'][n] - sound['start_frame']
-                else:
-                    frames = max(sound['frames'], (sound['marker_min_frames'] or 0) - sound['start_frame'])
-                command = ('sound_wait', k, max(0, min(65535, frames)))
+        elif code == 0x1046 and (logical,) in index and report['sounds'][index[(logical,)]]['loop'] is None:
+            k = index[(logical,)]
+            sound = report['sounds'][k]
+            n = waits.get(logical, 0)
+            waits[logical] = n + 1
+            if sound['markers'] and n < len(sound['markers']):
+                frames = sound['markers'][n] - sound['start_frame']
+            else:
+                frames = max(sound['frames'], (sound['marker_min_frames'] or 0) - sound['start_frame'])
+            command = ('sound_wait', k, max(0, min(65535, frames)))
         out.append(command)
     return out
 
