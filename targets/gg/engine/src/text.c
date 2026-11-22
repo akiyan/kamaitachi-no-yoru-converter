@@ -255,6 +255,9 @@ static void fade_frame(void)
 {
     unsigned int done, loss;
     if (!fade_active || (int)(vblank_count - fade_ready) < 0) return;
+    /* A picture fades in once its cells are all written (with text on screen they are written during the
+     * display, slower while the text is drawn): before that, its colors would show cells not yet written. */
+    if (fade_in && !fade_step && text_stale) return;
     done = (fade_step + 1) * fade_delta;
     if (fade_in) {
         loss = done >= fade_maximum ? 0 : fade_maximum - done;
@@ -385,7 +388,15 @@ static void show(unsigned int index, unsigned char stay);
 static void curtains_frame(void)
 {
     unsigned char cel;
-    if (curtain_first == 0xFFFF || --curtain_wait) return;
+    if (curtain_first == 0xFFFF) return;
+    if (curtain_wait > 1) {
+        curtain_wait--;
+        return;
+    }
+    /* A step's cells are written over a few frames, from the top. Step only when nothing is left
+     * to write (the picture, a page clear, the last step), so that no half-written background shows
+     * while the curtains move; the step waits for it. */
+    if (text_stale) return;
     cel = curtain_script[curtain_step * 2 + 1];
     if (cel < 3) curtain_left = cel + 1;
     else curtain_right = cel - 2;
