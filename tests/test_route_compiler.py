@@ -563,3 +563,29 @@ class RouteCompiler(unittest.TestCase):
         self.assertLess(shown[0][1], end)
         self.assertGreater(shown[1][1], end)              # and the branch's goes on in the branch
         self.assertEqual([p['key'][2] for p in pages].count(0x920A), 1)
+
+    def test_branch_with_its_own_ending_and_chapter(self):
+        def item(node, op, address, **kw):
+            return dict(node=node, event=dict(op=op, source_ready_cursor=dict(bank=1, address=address, bit_buffer=1), **kw))
+        def control(node, address, token, *args):
+            return item(node, 'control', address, token=token, arguments=[dict(value=x) for x in args])
+        def chapter(node, address, code):
+            return [control(node, address, 0x1024), item(node, 'text', address + 1, text='t', glyph_codes=[code]),
+                    control(node, address + 2, 0x1025)]
+        choice = item('R', 'choice', 0x9000, token=0x1054, selected_option=0,
+                      options=[dict(option_index=i, preview=[dict(op='text', text='o', glyph_codes=[9])]) for i in range(2)])
+        events = chapter('R', 0x8000, 1) + [choice] + chapter('R', 0x9100, 2) + [
+            item('R', 'text', 0x9200, text='r', glyph_codes=[3]), control('R', 0x9201, 0x1025)]
+        own = chapter('B', 0xA000, 4) + [item('B', 'text', 0xA100, text='b', glyph_codes=[5]),
+                                        control('B', 0xA101, 0x103B, 36), control('B', 0xA102, 0x1018)]
+        route = dict(names={}, events=events, branches=[dict(
+            choice=dict(node='R', cursor=[1, 0x9000, 1], index=3), option=1, events=own, merge=None, parent=None)])
+        pages, _, program, _, chapters = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
+                                                 compile_port.PUNCT, compile_port.key)
+        self.assertEqual(chapters, [[[1]], [[2]], [[4]]])
+        shown = {p['key'][2]: p['scene'] for p in pages}
+        self.assertEqual((shown[0x9200]['chapter'], shown[0xA100]['chapter']), (2, 3))
+        # The bookmark's number is the chapter's place on its own way, not its place in the titles.
+        self.assertEqual((shown[0x9200]['chapter_number'], shown[0xA100]['chapter_number']), (2, 2))
+        self.assertEqual(program[-2], compile_port.OPS['END'])
+        self.assertEqual(program[::2].count(compile_port.OPS['END']), 2)
