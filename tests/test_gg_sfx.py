@@ -1,6 +1,9 @@
+import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -138,6 +141,25 @@ class StreamTest(unittest.TestCase):
         stop = [('audio', 0x1042, [74]), ('audio', 0x1042, [197])]
         self.assertEqual(gg_sfx.commands(tokens + stop, report),
                          [('sound', 0), ('sound', 1), None, None, ('sound_stop', 0), None])
+
+    def test_an_effect_out_of_the_reference_leaves_the_others_levels(self):
+        quiet = [frame(voice(1000, f0=500))] * 4
+        loud = [frame(voice(9000, f0=300))] * 4
+        tokens = [('audio', 0x1041, [5]), ('glyph', 1), ('audio', 0x1041, [6])]
+
+        def built(settings, played):
+            with tempfile.TemporaryDirectory() as folder:
+                table, voices = Path(folder) / 'sounds.json', Path(folder) / 'voices.json'
+                table.write_text(json.dumps(dict(sounds=[dict(logical_id=5, loop=False), dict(logical_id=6, loop=False)])))
+                voices.write_text(json.dumps(dict(sounds=settings)))
+                with mock.patch.object(gg_sfx, 'SOUNDS', table), mock.patch.object(gg_sfx, 'VOICES', voices), \
+                        mock.patch.object(gg_sfx, 'traces', return_value={(5,): quiet, (6,): loud}):
+                    return gg_sfx.build(Path(folder), Path(folder) / 'out', played)
+        alone = built({}, tokens[:1])
+        both = built({'6': dict(reference=False)}, tokens)
+        self.assertEqual([s['logical'] for s in both['sounds']], [5, 6])
+        self.assertEqual(both['reference'], alone['reference'])
+        self.assertGreater(built({}, tokens)['reference'], alone['reference'])     # without the mark it sets it
 
     def test_omitted_effect(self):
         report = dict(sounds=[], omitted={'146': dict(frames=284)})
