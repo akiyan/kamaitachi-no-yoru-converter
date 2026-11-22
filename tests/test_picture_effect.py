@@ -7,7 +7,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'decoder/tools'), str(ROOT / 'converter/md')]
 import picture_effect_30 as effect  # noqa: E402
 import picture_effect_0b as vignette  # noqa: E402
-from build_route_backgrounds import curtain_backgrounds, curtain_files, vignette_backgrounds  # noqa: E402
+from build_route_backgrounds import (curtain_backgrounds, curtain_files, silhouette_backgrounds,  # noqa: E402
+                                    vignette_backgrounds)
 
 
 class Decompress(unittest.TestCase):
@@ -102,6 +103,13 @@ class Vignette(unittest.TestCase):
         route = dict(events=[event(0x103A, 11), event(0x1027, 122, 5), event(0x103A, 55), event(0x1027, 122, 5)])
         with self.assertRaises(ValueError):
             vignette_backgrounds(route)
+
+    def test_the_copy_reserves_silhouette_colors_only_for_people_shown_on_it(self):
+        def event(token, *values):
+            return dict(event=dict(token=token, arguments=[dict(value=v) for v in values]))
+        route = dict(events=[event(0x1027, 122, 5), event(0x1031, 7), event(0x103A, 11), event(0x1027, 122, 5),
+                             event(0x1027, 122, 6), event(0x1031, 8), event(0x103A, 0), event(0x1027, 122, 6)])
+        self.assertEqual(silhouette_backgrounds(route), {5, ('vignette', 6)})
 
     def test_subtraction_in_source_levels(self):
         import numpy as np
