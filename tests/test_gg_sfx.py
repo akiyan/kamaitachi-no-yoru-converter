@@ -52,6 +52,11 @@ class PsgTest(unittest.TestCase):
         self.assertEqual(out[2], {5: 15, 7: 15})                # silent
         self.assertEqual(gg_sfx.channels_of(out), 0b1100)
 
+    def test_noise_voices_add_up(self):
+        frames = [frame(voice(2000, noise=True), voice(2000, noise=True), noise_clock=16)]
+        out = gg_sfx.psg(frames, 4000)
+        self.assertEqual(out[0][7], gg_sfx.attenuation(2000 * 2 ** 0.5, 4000))   # 3 dB above one voice
+
     def test_noise_follows_square_2_without_tones(self):
         frames = [frame(voice(3000, 0x1000, sample_noise=True, keyed=True)),
                   frame(voice(3000, 0x0800, sample_noise=True))]
@@ -90,6 +95,24 @@ class StreamTest(unittest.TestCase):
         self.assertEqual(gg_sfx.commands(tokens, report), [
             ('sound', 0), ('sound_wait', 0, 142), ('sound_wait', 0, 194), ('sound_wait', 0, 512),
             ('sound', 1), None, ('sound_stop', 1), ('sound', 2), ('sound_wait', 2, 211), None])
+
+    def test_loops_started_together(self):
+        # 197 and 74 loop and start together (a one-shot and a fade between them): one effect. 75, which
+        # loops from before, does not join them; a loop started after a stop of the loop playing neither.
+        tokens = [('audio', 0x1041, [75]), ('glyph', 1), ('audio', 0x1041, [107]), ('audio', 0x1041, [197]),
+                  ('audio', 0x1041, [76]), ('audio', 0x1044, [40, 75]), ('audio', 0x1041, [74]), ('glyph', 1),
+                  ('audio', 0x1041, [74]), ('glyph', 1), ('audio', 0x1041, [89]), ('audio', 0x1042, [89]),
+                  ('audio', 0x1043, [30, 81])]
+        starts = gg_sfx.plays(tokens)
+        self.assertEqual(starts, {0: (75,), 2: (107,), 3: (197, 74), 4: (76,), 6: None, 8: (74,), 10: (89,),
+                                  12: (81,)})
+        self.assertEqual(gg_sfx.route_effects(tokens), [(75,), (107,), (197, 74), (76,), (74,), (89,), (81,)])
+        tokens = tokens[3:7]
+        report = dict(sounds=[dict(logical=197, logicals=[197, 74], loop=10), dict(logical=76, loop=None),
+                              dict(logical=74, loop=5)])
+        stop = [('audio', 0x1042, [74]), ('audio', 0x1042, [197])]
+        self.assertEqual(gg_sfx.commands(tokens + stop, report),
+                         [('sound', 0), ('sound', 1), None, None, ('sound_stop', 0), None])
 
     def test_omitted_effect(self):
         report = dict(sounds=[], omitted={'146': dict(frames=284)})
