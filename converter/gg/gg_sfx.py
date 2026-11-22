@@ -233,18 +233,23 @@ def attenuation(level, reference):
     return max(0, min(15, round(20 * math.log10(reference / level) / 2)))
 
 
-def psg(frames, reference, tones=1, partials=0, clicks=False):
+def psg(frames, reference, tones=1, partials=0, clicks=False, same_pitch=False):
     """PSG register changes a frame ({register: value}, as gg_music.frames()) for a trace.
 
     partials > 0: the loudest tonal voice plays its strongest partials (up to PARTIAL_MAX) on that many
     squares, at their strengths, instead of its fundamental on one (a bell's metallic sound).
     clicks: a struck tonal voice (keyed, or CLICK_RISE louder than the frame before) also gives a
-    short burst of white noise (a clapper's hit), when no noise voice sounds."""
+    short burst of white noise (a clapper's hit), when no noise voice sounds.
+    same_pitch: every tonal voice plays at the pitch of the first one (strikes at falling pitches
+    sound like an electronic chime on squares)."""
     tonal_voices = {i for f in frames for i, v in enumerate(f['voices'])
                     if amplitude(f, v) >= FLOOR and v['traits'] and not v['traits']['noise']}  # noqa: F841
     noise_follows = not tonal_voices        # the noise may take square 2's period
     channels = [2, 1, 0][:max(tones, partials)]
     loudest = max((amplitude(f, v) for f in frames for v in f['voices']), default=0)
+    first_pitch = next((v['pitch'] for f in frames for v in f['voices'] if amplitude(f, v) >= FLOOR
+                        and v['traits'] and not v['traits']['noise']), None)
+    pitch_of = (lambda v: first_pitch) if same_pitch and first_pitch else (lambda v: v['pitch'])
     owner = {}                              # square -> voice
     state, out, before, click = {}, [], {}, None
     for f in frames:
@@ -266,7 +271,7 @@ def psg(frames, reference, tones=1, partials=0, clicks=False):
                     owner[free[0]] = i
         if partials and tonal:
             a, i, v = tonal[0]
-            scale = v['pitch'] / 4096
+            scale = pitch_of(v) / 4096
             chosen = [(fq * scale, strength) for fq, strength in v['traits'].get('partials', [])
                       if fq * scale <= PARTIAL_MAX][:partials] or [(v['traits']['f0'] * scale, 1.0)]
             top = chosen[0][1]
@@ -282,7 +287,7 @@ def psg(frames, reference, tones=1, partials=0, clicks=False):
         for c in ([] if partials else channels):
             if c in owner:
                 a, i, v = next(x for x in tonal if x[1] == owner[c])
-                regs[2 * c] = period(v['traits']['f0'] * v['pitch'] / 4096)
+                regs[2 * c] = period(v['traits']['f0'] * pitch_of(v) / 4096)
                 regs[2 * c + 1] = attenuation(a, reference)
             elif not (noise_follows and c == 2):
                 regs[2 * c + 1] = 15
@@ -440,7 +445,7 @@ def build(source, output, tokens, jobs=None):
         else:
             body = frames[start:last + 1]
         changes = psg(body, reference * 10 ** (settings.get('gain_db', 0) / 20), settings.get('tones', 1),
-                      settings.get('partials', 0), settings.get('clicks', False))
+                      settings.get('partials', 0), settings.get('clicks', False), settings.get('same_pitch', False))
         loop_frame = None if loop is None else max(0, loop[0] - start)
         silence = {r: 15 for r in (1, 3, 5, 7) if channels_of(changes) >> (r >> 1) & 1}
         streams.append(stream_items(changes, loop_frame, silence))
