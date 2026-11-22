@@ -236,6 +236,23 @@ class RouteCompiler(unittest.TestCase):
         self.assertLess(ops.index(compile_port.OPS['PORT_STRETCH']),ops.index(compile_port.OPS['FADEOUT']))
         self.assertEqual(deferred,[])
 
+    def test_option_text_after_1016_is_not_shown_again(self):
+        events = []
+        def add(op, **kwargs):
+            cursor = dict(bank=9, address=0x9BCE + len(events), bit_buffer=1)
+            events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+        add('control', token=0x1016)
+        add('control', token=0x1060)
+        add('text', text='xx', glyph_codes=[1, 2])
+        add('control', token=0x1059)
+        add('control', token=0x1015)
+        add('control', token=0x103A, arguments=[dict(value=34)])
+        add('text', text='y', glyph_codes=[3])
+        add('control', token=0x1058)
+        pages, _, program, _, _ = extract(dict(names={}, events=events),
+            dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        self.assertEqual([page['runs'] for page in pages], [[[3], '。\n']])
+
     def test_fixed_choice_retains_options_without_executing_their_effects(self):
         c=dict(bank=1,address=0x9000,bit_buffer=1)
         preview=[dict(op='text',text='fixture',glyph_codes=[1,2]),dict(op='control',token=0x1058)]
