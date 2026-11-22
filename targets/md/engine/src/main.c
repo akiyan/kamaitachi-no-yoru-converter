@@ -1993,6 +1993,33 @@ static u16 portSfxReleasePhase(const PortSfx *effect, u16 slot)
     return variant;
 }
 
+#ifdef PORT_JINGLE_CASES
+// A jingle (converter data/audio, "jingles"): a song that plays once in place of an effect's PCM.
+static u16 portSfxJingleFrames[3];      // not zero while the slot's sound is a jingle
+
+static u16 portJingleSong(u16 id, u16 *frames)
+{
+    switch (id)
+    {
+        PORT_JINGLE_CASES
+    }
+    return 0xFFFF;
+}
+
+static bool portPlayJingle(u16 id, u16 slot)
+{
+    u16 frames = 0;
+    u16 song = portJingleSong(id, &frames);
+    // It would cut the BGM, or the rest of its fade: the PCM plays there instead.
+    if (song == 0xFFFF || curBgmId != 0xFFFF || port_bgm_fade_active) return FALSE;
+    XGM2_stopPCM(portSfxChannel[slot]);     // as its PCM would replace the slot's sound
+    playBgm(song);
+    curBgmId = 0xFFFF;                      // not the scene's BGM: nothing to resume, stop or fade
+    portSfxJingleFrames[slot] = frames;
+    return TRUE;
+}
+#endif
+
 static void portPlaySfxNow(u16 id, bool resume)
 {
     bool layer = (id & 0x8000) != 0;
@@ -2010,8 +2037,15 @@ static void portPlaySfxNow(u16 id, bool resume)
         length = effect->release_bytes;
         offset = length * portSfxReleasePhase(effect, sourceSlot);
     }
-    if (XGM2_playPCMEx(effect->data + offset, length, channel, 15, effect->half, effect->loop))
+    bool jingle = FALSE;
+#ifdef PORT_JINGLE_CASES
+    if (!resume && !effect->release_count) jingle = portPlayJingle(id, slot);
+#endif
+    if (jingle || XGM2_playPCMEx(effect->data + offset, length, channel, 15, effect->half, effect->loop))
     {
+#ifdef PORT_JINGLE_CASES
+        if (!jingle) portSfxJingleFrames[slot] = 0;
+#endif
         if (sourceSlot != slot) {
             XGM2_stopPCM(portSfxChannel[sourceSlot]);
             portSfxPlaying[sourceSlot] = 0xFFFF;
@@ -2131,8 +2165,13 @@ static void portWaitSfx(u16 id)
             continue; // Keep this sound tracked for subsequent marker waits.
         }
         u16 mask = 1 << portSfxChannel[slot];
+        u16 least = PORT_SFX[id].marker_min_frames;
+#ifdef PORT_JINGLE_CASES
+        // No PCM to ask: a jingle is waited for as long as its PCM lasts.
+        if (portSfxJingleFrames[slot] > least) least = portSfxJingleFrames[slot];
+#endif
         while (XGM2_isPlayingPCM(mask) ||
-               vtimer - portSfxStartedAt[slot] < PORT_SFX[id].marker_min_frames) {
+               vtimer - portSfxStartedAt[slot] < least) {
             bgFadeTick(); snowTick(FALSE); doVBlankFrame();
         }
         portSfxPlaying[slot] = 0xFFFF;
@@ -2150,6 +2189,10 @@ static void portStopSfx(u16 id)
     for (u16 slot = 0; slot < 3; slot++) if (portSfxPlaying[slot] == id)
     {
         XGM2_stopPCM(portSfxChannel[slot]);
+#ifdef PORT_JINGLE_CASES
+        if (portSfxJingleFrames[slot] && curBgmId == 0xFFFF && !port_bgm_fade_active) XGM2_stop();
+        portSfxJingleFrames[slot] = 0;
+#endif
         portSfxPlaying[slot] = 0xFFFF;
         portSfxReload[slot] = NULL;
         if (slot == 1) portSfxPending = 0xFFFF;
@@ -3102,6 +3145,9 @@ static void portRestoreScene(u16 page)
     for (u16 slot = 0; slot < 3; slot++) {
         portSfxPlaying[slot] = 0xFFFF;
         portSfxReload[slot] = NULL;
+#ifdef PORT_JINGLE_CASES
+        portSfxJingleFrames[slot] = 0;
+#endif
     }
     if (resume->ambience < PORT_SFX_COUNT) portPlaySfxNow(resume->ambience, TRUE);
     if (resume->ambience_layer < PORT_SFX_COUNT) portPlaySfxNow(resume->ambience_layer | 0x8000, TRUE);

@@ -15,7 +15,7 @@
   },
   "converter": {
     "repository": "https://github.com/akiyan/midi2vgm",
-    "revision": "f2561d3695b6d70437a590f2f434c44f674da52c",
+    "revision": "31decfeec48707076b738041f9ce52435f843a64",
     "flags": [
       "--pcm-drums",
       "--atten=6"
@@ -257,6 +257,35 @@
     "51": 20,
     "62": 14
   },
+  "jingles": {
+    "58": {
+      "song": 203,
+      "title": "疑問音",
+      "version": "1.04",
+      "archive": "https://kamamidi.otogirisou.com/kamaj03-104.lzh",
+      "archive_sha256": "8da4f2edc0c1466b19a68975be799cc08878f6d63b5701fcfdf2e021eb9a41ee",
+      "member": "kamaj03-gimon-1.04.mid",
+      "midi_sha256": "d9d2f1e922cf3543e579fbc1fb674d1009f6f0fbf50100940edd3f5ff74fcfaa",
+      "edits": [
+        {
+          "offset": 224,
+          "from": 66,
+          "to": 63
+        },
+        {
+          "offset": 239,
+          "from": 66,
+          "to": 63
+        }
+      ],
+      "edited_sha256": "821bfeba20fec1460ebfedd5efd094cc1fad75bf1f327639992719bf9fa185c3",
+      "flags": [
+        "--no-bass",
+        "--no-loop"
+      ]
+    }
+  },
+  "jingles_notes": "Short songs that the source starts with a sound effect command, mapped by logical ID. Each plays once, and only where no BGM plays or fades; elsewhere the PCM rendered from the ROM is kept. Song numbers are 200 + n for the site's kamajNN files. 58: the fan-made MIDI's second note is F#4; the ROM's driver keys D#4 (the other seven notes match), so its note-on and note-off are edited (the site allows edits). Chosen by the user from a listening comparison with the PCM on 2026-11-23.",
   "screens": {
     "profile": 2
   },
