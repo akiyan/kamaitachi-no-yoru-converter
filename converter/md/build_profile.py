@@ -22,7 +22,8 @@ from profile_source import (  # noqa: E402,F401
     DEFAULT_NAMES, DIGITS, CARD_GLYPHS, PLACEHOLDER, HIRAGANA, KATAKANA, KANJI, KANJI_END, ROW, NAME_MAX,
     STRIPS, CURSOR, UI_TILES, UI_TILE_BYTES, BOOKMARK_GFX, PENSION_GFX, GFX_POINTERS, BLEND_TABLE,
     PENSION_MORPH, STACK_OFFSET, PENSION_OFFSET, CARD_OFFSETS, BOOKMARK_BACKDROP, SHADOW_ROWS, SHADOW_FIRST,
-    SHADOW_STEP, file_offset, words, word_lists, names, table, card_glyphs, strips, gfx_record, palette,
+    SHADOW_STEP, CULPRIT_CODE, CULPRIT_DROP, CULPRIT_SUFFIXES, CULPRIT_NAMES, CULPRIT_RESULTS,
+    file_offset, words, word_lists, names, table, card_glyphs, strips, gfx_record, palette, culprit,
     blend, rgb, decoded, draw, bookmark_screens, pension_screen)
 
 CARD_ROWS = (1, 13)              # tilemap rows of the bright card in tilemap 0
@@ -179,7 +180,7 @@ def build(source, output):
                    strips=strips(rom), cursor=rom[file_offset(CURSOR):file_offset(CURSOR) + 64].hex(),
                    ui_tiles=rom[file_offset(UI_TILES):file_offset(UI_TILES) + UI_TILE_BYTES].hex(),
                    card_offsets=CARD_OFFSETS, card=card_sprites(rom, source), stack=stack_layer(rom, source),
-                   shadow_rows=SHADOW_ROWS, backgrounds=backgrounds)
+                   shadow_rows=SHADOW_ROWS, backgrounds=backgrounds, culprit=culprit(rom))
     (output / 'profile.json').write_text(json.dumps(profile, separators=(',', ':')) + '\n')
     return profile
 

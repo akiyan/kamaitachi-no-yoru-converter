@@ -2834,6 +2834,24 @@ static void portProfileMusic(u16 fadeFrames)
 #endif
 }
 
+#ifdef NVL_OP_PORT_CULPRIT
+// Engine service $04 opens the culprit's name entry over the black screen. The source shows
+// it 41 frames after the service (MesenCE: service at frame 103,307, the entry at 103,348).
+#define CULPRIT_SHOW_FRAMES 41
+static void portCulpritFrame(void) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
+static void portCulprit(u16 arg)
+{
+    static const PrfHost host = {portCulpritFrame, NULL, NULL, NULL, NULL, NULL};
+    if (gFadeActive) bgFadeRun();
+    shadowAbort();
+    // The entry's colors take PAL0 1-3, which the pictures use too: the picture goes, and
+    // its tiles hold the entry's cursor patterns. The next picture command loads again.
+    VDP_clearPlane(BG_B, TRUE);
+    bgLoaded = FALSE; gBgPreloaded = FALSE; gActiveN = 0;
+    PRF_culprit(&host, TILE_USER_INDEX, arg >> 8, arg & 0xFF, NVL_isAuto(), CULPRIT_SHOW_FRAMES);
+}
+#endif
+
 static u16 portBoot(void)
 {
     static const PrfHost host = {portProfileFrame, portProfileFadeIn, portProfileFadeOut, findBgIndex, portResumable,
@@ -3140,6 +3158,9 @@ int main(bool hardReset)
                     if (!port_finished) portFinishStory();
                     while (TRUE) { bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
                     break;
+#ifdef NVL_OP_PORT_CULPRIT
+                case NVL_OP_PORT_CULPRIT: portCulprit(arg); break;
+#endif
                 case NVL_OP_PORT_CREDITS:
                     // Engine service $01: the story is over; the staff roll runs beside the
                     // ending pictures that follow in the program.

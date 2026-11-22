@@ -16,7 +16,7 @@ NODES = ("n_05_fe6c_0054", "n_05_ff2c_03f4")
 OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
            WAIT=7, TEXT=8, RESTART=9, SILHOUETTE=10, UNSILHOUETTE=11, LABEL=12,
            CLEAR=13, ONTYPED=14, SNOWSTART=15, SNOWSTOP=16, SFX=17, GOTO=18,
-           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, DEMOWAIT=22, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40)
+           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, DEMOWAIT=22, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41)
 PUNCT = dict(zip(range(0x1058, 0x1062), "。」』、！？！？「『"))
 NAME_MAX = 6  # source name entry box
 
@@ -248,6 +248,19 @@ def profile_header(font, profile, chapters):
               f'static const unsigned short PRF_KATAKANA[] = {c_words(table["katakana"])};',
               f'#define PRF_KANJI_ROWS {len(table["kanji"]) // 10}',
               f'static const unsigned short PRF_KANJI[] = {c_words(table["kanji"])};']
+    # The culprit's name check ($04:9629): culprit.c reads these as the source does.
+    check = data['culprit']
+    names = []
+    for index, person in enumerate(check['people']):
+        names += ([check['separator']] if index else []) + [code for name in person for code in name + [0xFFFF]]
+    lines += [f'static const unsigned short PRF_CULPRIT_DROP[] = {c_words(check["drop"] + [0xFFFF])};',
+              'static const unsigned short PRF_CULPRIT_SUFFIXES[] = ' +
+              c_words([code for suffix in check['suffixes'] for code in suffix + [0xFFFF]] + [0xFFFF]) + ';',
+              f'static const unsigned short PRF_CULPRIT_NAMES[] = {c_words(names + [0xFFFF])};',
+              f'#define PRF_CULPRIT_SEPARATOR 0x{check["separator"]:04x}',
+              f'#define PRF_CULPRIT_LISTS {len(check["results"])}',
+              f'static const unsigned char PRF_CULPRIT_RESULTS[{len(check["results"])}][{len(check["results"][0])}] = {{' +
+              ','.join('{' + ','.join(map(str, r)) + '}' for r in check['results']) + '};']
     card = data['card']
     tiles = bytes.fromhex(card['tiles'])
     lines += [f'#define PRF_CARD_TILE_COUNT {len(tiles) // 32}', f'#define PRF_CARD_TOP {card["top"]}',

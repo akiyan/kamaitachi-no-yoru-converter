@@ -5,6 +5,7 @@
 #include "novel.h"
 #include "textfb.h"
 #include "savegame.h"
+#include "culprit.h"
 
 /* ---- Names ------------------------------------------------------------ */
 
@@ -84,7 +85,7 @@ void PRF_names(u16 names[2][SAVE_NAME_MAX])
 #define START_STORY_FRAMES 236
 
 /* Which screen waits for input, for the verification scripts (never saved). */
-enum { SCREEN_NONE, SCREEN_BOOKMARK, SCREEN_WELCOME, SCREEN_RESUME, SCREEN_ERASE, SCREEN_NAME };
+enum { SCREEN_NONE, SCREEN_BOOKMARK, SCREEN_WELCOME, SCREEN_RESUME, SCREEN_ERASE, SCREEN_NAME, SCREEN_CULPRIT };
 volatile u16 port_profile_screen;
 volatile u16 port_profile_selection;
 
@@ -96,6 +97,11 @@ static bool cardShown;
 static bool autoInput;
 static u16 autoFrames;
 enum { PRF_AUTO_FRAMES = 120 };      /* each screen stays this long before the automatic A */
+/* The culprit entry in AUTO types the route's name itself: buttons (0 ends), the first
+ * this long after the entry shows, then one every CULPRIT_AUTO_GAP frames. */
+static const u16 *autoKeys;
+static u16 autoDue;
+enum { CULPRIT_AUTO_FIRST = 60, CULPRIT_AUTO_GAP = 16 };
 
 void PRF_setAuto(bool on)
 {
@@ -105,6 +111,12 @@ void PRF_setAuto(bool on)
 
 static u16 pressed(void)
 {
+    if (autoKeys) {
+        if (!*autoKeys || ++autoFrames < autoDue) return 0;
+        autoFrames = 0;
+        autoDue = CULPRIT_AUTO_GAP;
+        return *autoKeys++;
+    }
     if (autoInput) {
         if (++autoFrames < PRF_AUTO_FRAMES) return 0;
         autoFrames = 0;
@@ -406,7 +418,7 @@ static u16 chooseResume(void)
 enum {
     T_TL = 0x0A4, T_TOP = 0x0A5, T_TR = 0x0A7, T_LEFT = 0x0A6, T_RIGHT = 0x0A9,
     T_BL = 0x0A8, T_BOTTOM = 0x0AA, T_BR = 0x0AB, T_UP = 0x0AC, T_DOWN = 0x0AE, T_HEAD = 0x08E,
-    T_HERO = 0x0B0, T_HEROINE = 0x0B6, T_OF = 0x0BE, T_OF_REST = 0x0D0, T_DECIDE = 0x0D5,
+    T_HERO = 0x0B0, T_HEROINE = 0x0B6, T_CULPRIT = 0x0BA, T_OF = 0x0BE, T_OF_REST = 0x0D0, T_DECIDE = 0x0D5,
 };
 #define UI_ROW 0x10                       /* the tile below in the source sheet */
 #define GRID_COLUMNS 10
@@ -651,33 +663,47 @@ static u16 buttonForRow(s16 row)
     return BUTTON_END;
 }
 
-/* Edit one name. Returns when "end" is chosen. */
+enum { WHO_HERO, WHO_HEROINE, WHO_CULPRIT };
+static const CulpritCheck *culpritCheck;
+static u16 culpritBranch;                 /* the route's branch of the culprit's name check */
+static void (*culpritShow)(void);         /* shows the culprit entry once it is drawn */
+
+static void clearName(void)
+{
+    for (u16 i = 0; i < SAVE_NAME_MAX; i++) neName[i] = SAVE_NAME_END;
+    nePos = 0;
+    drawName();
+}
+
+/* Edit one name. Returns when "end" is chosen; the culprit's name also has to lead to
+ * the route's branch, and any other is cleared for another try. */
 static void editName(u16 who)
 {
-    const u16 *current = prfNames[who];
-    for (u16 i = 0; i < SAVE_NAME_MAX; i++) neName[i] = current[i];
+    bool culprit = who == WHO_CULPRIT;
+    if (culprit) for (u16 i = 0; i < SAVE_NAME_MAX; i++) neName[i] = SAVE_NAME_END;
+    else for (u16 i = 0; i < SAVE_NAME_MAX; i++) neName[i] = prfNames[who][i];
     nePos = 0;
-    neMode = 0; neTop = 0; neRow = 0; neColumn = 0; neSide = 0;
+    neMode = culprit ? 1 : 0; neTop = 0; neRow = 0; neColumn = 0; neSide = 0;   /* the culprit: hiragana only */
     hoverColumn = 0;
     TFB_clear();
     while (TFB_isClearing()) host->frame();
     uiFrame(8, 2, 23, 5);
     uiFrame(5, 6, 26, 25);
-    drawModes();
+    if (culprit) uiLabel(T_CULPRIT, 4, 2, 2, 2); else drawModes();
     for (u16 b = 0; b < 4; b++) uiLabel(BUTTONS[b].normal, 2, BUTTONS[b].rows, BUTTON_COLUMN, BUTTONS[b].row);
     drawName();
     drawGrid();
-    prompt(who);
+    if (culprit) culpritShow(); else prompt(who);
     placeCursors();
     joyPrevious = JOY_readJoypad(JOY_1);
-    port_profile_screen = SCREEN_NAME;
+    port_profile_screen = culprit ? SCREEN_CULPRIT : SCREEN_NAME;
     while (TRUE) {
         host->frame();
         u16 edge = pressed();
-        bool moved = FALSE;
-        if (edge & BUTTON_START) break;
-        if (edge & BUTTON_B) backspace();
-        if (neColumn < 0) {                                   /* mode labels */
+        bool moved = FALSE, end = (edge & BUTTON_START) != 0;
+        if (!end && (edge & BUTTON_B)) backspace();
+        if (end) {
+        } else if (neColumn < 0) {                            /* mode labels */
             if ((edge & BUTTON_UP) && neSide > 0) { neSide--; setMode(neSide); moved = TRUE; }
             if ((edge & BUTTON_DOWN) && neSide < 2) { neSide++; setMode(neSide); moved = TRUE; }
             if (edge & (BUTTON_RIGHT | BUTTON_A | BUTTON_C)) { neColumn = 0; moved = TRUE; }
@@ -692,7 +718,7 @@ static void editName(u16 who)
                     for (u16 i = 0; i < SAVE_NAME_MAX; i++) neName[i] = SAVE_NAME_END;
                     nePos = 0;
                     drawName();
-                } else break;
+                } else end = TRUE;
                 moved = TRUE;
             }
         } else {                                              /* grid */
@@ -707,7 +733,7 @@ static void editName(u16 who)
                 moved = TRUE;
             }
             if (edge & BUTTON_LEFT) {
-                if (neColumn > 0) neColumn--; else { neColumn = -1; neSide = neMode; }
+                if (neColumn > 0) neColumn--; else if (!culprit) { neColumn = -1; neSide = neMode; }
                 moved = TRUE;
             }
             if (edge & BUTTON_RIGHT) {
@@ -721,10 +747,16 @@ static void editName(u16 who)
                 moved = TRUE;
             }
         }
+        if (end) {
+            if (!culprit || culprit_branch(culpritCheck, neName) == culpritBranch) break;
+            clearName();
+            moved = TRUE;
+        }
         if (moved || (edge & BUTTON_B)) placeCursors();
     }
     waitRelease();
     hideCursors();
+    if (culprit) return;
     /* Keep the characters in order; an empty name falls back to the default. */
     u16 n = 0;
     for (u16 i = 0; i < SAVE_NAME_MAX; i++) if (neName[i] != SAVE_NAME_END) prfNames[who][n++] = neName[i];
@@ -748,6 +780,98 @@ static void nameEntry(void)
     TFB_clear();
     while (TFB_isClearing()) host->frame();
     PAL_setColor(INK_NAME, NAME_COLOR);
+}
+
+/* ---- The culprit's name ----------------------------------------------- */
+
+static u32 culpritStart;
+static u16 culpritShowFrames, culpritInk, culpritShadow;
+
+/* Buttons that type the first name of the route's branch the grid can type, from the
+ * top-left cell, then Start. 0 when there is none. */
+static u16 culpritKeys(u16 *keys, u16 max)
+{
+    u16 person = 0;
+    for (const u16 *p = culpritCheck->names; *p < 0x8000; ) {
+        if (*p == culpritCheck->separator) { person++; p++; continue; }
+        const u16 *name = p;
+        while (*p < 0x8000) p++;
+        u16 length = p++ - name;
+        if (culpritCheck->results[person + 1] != culpritBranch || length > SAVE_NAME_MAX) continue;
+        u16 typed[SAVE_NAME_MAX], cells[SAVE_NAME_MAX];
+        bool typeable = TRUE;
+        for (u16 i = 0; i < SAVE_NAME_MAX; i++) typed[i] = i < length ? name[i] : SAVE_NAME_END;
+        for (u16 i = 0; i < length && typeable; i++) {
+            typeable = FALSE;
+            for (u16 c = 0; c < GRID_ROWS * GRID_COLUMNS && !typeable; c++)
+                if (PRF_HIRAGANA[c] == name[i]) { cells[i] = c; typeable = TRUE; }
+        }
+        if (!typeable || culprit_branch(culpritCheck, typed) != culpritBranch) continue;
+        u16 n = 0;
+        s16 row = 0, column = 0;
+        for (u16 i = 0; i < length; i++) {
+            s16 r = cells[i] / GRID_COLUMNS, c = cells[i] % GRID_COLUMNS;
+            for (; row != r && n + 3 < max; row += row < r ? 1 : -1) keys[n++] = row < r ? BUTTON_DOWN : BUTTON_UP;
+            for (; column != c && n + 3 < max; column += column < c ? 1 : -1) keys[n++] = column < c ? BUTTON_RIGHT : BUTTON_LEFT;
+            keys[n++] = BUTTON_A;
+        }
+        keys[n++] = BUTTON_START;
+        keys[n] = 0;
+        return n;
+    }
+    return 0;
+}
+
+static void setCulpritColors(bool on)
+{
+    PAL_setColor(UI_DARK, on ? RGB24_TO_VDPCOLOR(0x424242) : 0);
+    PAL_setColor(UI_GRAY, on ? RGB24_TO_VDPCOLOR(0x7B7B7B) : 0);
+    PAL_setColor(UI_GREEN, on ? RGB24_TO_VDPCOLOR(0x00A500) : 0);
+    PAL_setColor(INK_TEXT, on ? culpritInk : 0);
+    PAL_setColor(TFB_SHADOW_PAL_IDX, on ? culpritShadow : 0);
+}
+
+/* The entry is drawn in black and appears at once, when the source shows it. */
+static void showCulprit(void)
+{
+    host->frame();
+    while (vtimer - culpritStart < culpritShowFrames) host->frame();
+    setCulpritColors(TRUE);
+    autoFrames = 0;
+}
+
+void PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, bool autoType, u16 showFrames)
+{
+    host = h;
+    culpritStart = vtimer;
+    culpritShowFrames = showFrames;
+    CulpritCheck check = {PRF_CULPRIT_DROP, PRF_CULPRIT_SUFFIXES, PRF_CULPRIT_NAMES, PRF_CULPRIT_SEPARATOR,
+                          PRF_CULPRIT_RESULTS[list < PRF_CULPRIT_LISTS ? list : 0]};
+    culpritCheck = &check;
+    culpritBranch = branch;
+    culpritShow = showCulprit;
+    u16 keys[128];
+    autoKeys = autoType && culpritKeys(keys, 128) ? keys : NULL;
+    autoFrames = 0;
+    autoDue = CULPRIT_AUTO_FIRST;
+    culpritInk = PAL_getColor(INK_TEXT);
+    culpritShadow = PAL_getColor(TFB_SHADOW_PAL_IDX);
+    setCulpritColors(FALSE);
+    spriteTile = tiles;
+    loadGreenPatterns();
+    VDP_setVerticalScroll(BG_A, -1);   /* source BG3VOFS, as on the name screens */
+    editName(WHO_CULPRIT);
+    /* The source drops the entry at once. */
+    PAL_setColor(UI_DARK, 0); PAL_setColor(UI_GRAY, 0); PAL_setColor(UI_GREEN, 0);
+    PAL_setColor(INK_TEXT, 0); PAL_setColor(TFB_SHADOW_PAL_IDX, 0);
+    host->frame();
+    TFB_clear();
+    while (TFB_isClearing()) host->frame();
+    VDP_setVerticalScroll(BG_A, 0);
+    PAL_setColor(INK_TEXT, culpritInk);
+    PAL_setColor(TFB_SHADOW_PAL_IDX, culpritShadow);
+    autoKeys = NULL;
+    port_profile_screen = SCREEN_NONE;
 }
 
 /* ---- Flow -------------------------------------------------------------- */
@@ -827,6 +951,11 @@ void PRF_run(const PrfHost *h, PrfResult *result)
     if (result->status == SAVE_VALID && !h->resumable(&result->record)) result->status = SAVE_INCOMPATIBLE;
     result->resume = result->status == SAVE_VALID;
     PRF_setNames(result->resume ? (const u16 (*)[SAVE_NAME_MAX])result->record.names : NULL);
+}
+
+void PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, bool autoType, u16 showFrames)
+{
+    (void)h; (void)tiles; (void)list; (void)branch; (void)autoType; (void)showFrames;
 }
 
 #endif
