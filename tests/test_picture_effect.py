@@ -95,21 +95,22 @@ class Vignette(unittest.TestCase):
         route = dict(events=[event(0x1027, 122, 3), event(0x103A, 11), event(0x1027, 122, 54),
                              event(0x103A, 0), event(0x103A, 11), event(0x1027, 127, 36),
                              event(0x103A, 0), event(0x1027, 122, 4), event(0x103A, 55), event(0x1029, 122, 9)])
-        self.assertEqual(vignette_backgrounds(route), {54: 0, 36: 0, 9: 1})
+        self.assertEqual(vignette_backgrounds(route), {(54, 0), (36, 0), (9, 1)})
 
-    def test_one_picture_with_two_vignettes_is_rejected(self):
+    def test_one_picture_with_two_vignettes_has_two_copies(self):
         def event(token, *values):
             return dict(event=dict(token=token, arguments=[dict(value=v) for v in values]))
         route = dict(events=[event(0x103A, 11), event(0x1027, 122, 5), event(0x103A, 55), event(0x1027, 122, 5)])
-        with self.assertRaises(ValueError):
-            vignette_backgrounds(route)
+        self.assertEqual(vignette_backgrounds(route), {(5, 0), (5, 1)})
+        route['events'].append(event(0x1031, 7))
+        self.assertEqual(silhouette_backgrounds(route), {('vignette', 5, 1)})
 
     def test_the_copy_reserves_silhouette_colors_only_for_people_shown_on_it(self):
         def event(token, *values):
             return dict(event=dict(token=token, arguments=[dict(value=v) for v in values]))
         route = dict(events=[event(0x1027, 122, 5), event(0x1031, 7), event(0x103A, 11), event(0x1027, 122, 5),
                              event(0x1027, 122, 6), event(0x1031, 8), event(0x103A, 0), event(0x1027, 122, 6)])
-        self.assertEqual(silhouette_backgrounds(route), {5, ('vignette', 6)})
+        self.assertEqual(silhouette_backgrounds(route), {5, ('vignette', 6, 0)})
 
     def test_subtraction_in_source_levels(self):
         import numpy as np
