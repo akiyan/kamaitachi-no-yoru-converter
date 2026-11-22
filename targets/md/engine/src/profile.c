@@ -438,6 +438,8 @@ typedef struct { u16 normal, current, row, rows; } Label;
 static const Label MODES[3] = {{0x068, 0x002, 6, 4}, {0x040, 0x00C, 10, 7}, {0x042, 0x00E, 17, 7}};
 enum { BUTTON_SPACE, BUTTON_BACK, BUTTON_CLEAR, BUTTON_END };
 static const Label BUTTONS[4] = {{0x046, 0x046, 6, 6}, {0x044, 0x044, 12, 6}, {0x06A, 0x06A, 18, 4}, {0x000, 0x000, 23, 4}};
+/* Left from a button goes to this grid row (MesenCE, the culprit's entry). */
+static const u8 BUTTON_GRID_ROW[4] = {0, 3, 6, 8};
 #define MODE_COLUMN 2
 #define BUTTON_COLUMN 28
 
@@ -710,7 +712,7 @@ static void editName(u16 who)
         } else if (neColumn >= GRID_COLUMNS) {                /* buttons */
             if ((edge & BUTTON_UP) && neSide > 0) { neSide--; moved = TRUE; }
             if ((edge & BUTTON_DOWN) && neSide < 3) { neSide++; moved = TRUE; }
-            if (edge & BUTTON_LEFT) { neColumn = GRID_COLUMNS - 1; moved = TRUE; }
+            if (edge & BUTTON_LEFT) { neColumn = GRID_COLUMNS - 1; neRow = BUTTON_GRID_ROW[neSide]; moved = TRUE; }
             if (edge & (BUTTON_A | BUTTON_C)) {
                 if (neSide == BUTTON_SPACE) putCharacter(0);
                 else if (neSide == BUTTON_BACK) backspace();
@@ -742,8 +744,8 @@ static void editName(u16 who)
                 moved = TRUE;
             }
             if (edge & (BUTTON_A | BUTTON_C)) {
-                u16 raw = cellCode(neRow, neColumn);
-                if (raw) putCharacter(raw);
+                /* An empty cell types a space, as the button does (the source). */
+                putCharacter(cellCode(neRow, neColumn));
                 moved = TRUE;
             }
         }
