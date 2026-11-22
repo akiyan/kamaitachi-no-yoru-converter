@@ -41,6 +41,7 @@ def background_fade_arg(token, selector, maximum):
 
 
 RED_DELAY = 23      # picture effect $0E: frames from the input to its first red (MesenCE)
+NO_TINT = 0xFFFF    # PORT_SIL_COLOR: the default inks; else the BGR15 color that $103C-$103E subtract
 # Picture effects that subtract the flashback vignette, and their overlay variant
 # (converter/md/build_route_backgrounds.py VIGNETTE_EFFECTS).
 VIGNETTE_EFFECTS = {11: 0, 55: 1}
@@ -110,12 +111,6 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
     # Copies with the flashback vignette subtracted (build_route_backgrounds.vignette_backgrounds).
     vignette_map = {(e['vignette_of'], e['vignette']): e['md_id'] for e in backgrounds['resources'] if 'vignette_of' in e}
-    # Copies with the silhouette ink, for the ways to endings of branches' own (build_route_backgrounds.silhouette_copies).
-    ink_map = {(e['ink_of'], e.get('vignette')): e['md_id'] for e in backgrounds['resources']
-               if 'ink_of' in e and 'tint' not in e}
-    # Copies whose ink has the color $103C-$103E gave the people of those showings (silhouette_tints).
-    tint_map = {cursor: e['md_id'] for e in backgrounds['resources'] for cursor in e.get('shown_at', ())}
-    own_ending = False
     vignette = vignette_ended = None
     fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
     fade_luma_max = {e['md_id']: e.get('source_fade_luma_max', fade_max[e['md_id']]) for e in backgrounds['resources']}
@@ -149,8 +144,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     picture_effect = None
     palette_full = False
     silhouette_slots = [None] * 4
+    # $103C-$103E: the color for the next person loaded, and those of the people loaded. The inks of
+    # the picture change with them (PORT_SIL_COLOR); the picture has one conversion.
+    next_tint, sil_tints = None, {}
     pages, deferred, program, pcs = [], [], [], []
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0)
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT)
     # The hidden $1024 blocks hold the chapter titles that the source shows on
     # the bookmarks; pages after the n-th title belong to chapter n.
     chapters = []
@@ -204,12 +202,20 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 scene["text_y"] = 0xFFFF
         text, runs, sources = '', [], []
 
+    def set_sil_color(color):
+        if color != scene['sil_color']:
+            emit('PORT_SIL_COLOR', color)
+            scene['sil_color'] = color
+
     def sync_silhouettes():
         # Every loaded control owns its current animation frame. Recompose the
         # complete set atomically; a new person must not erase other controls.
         frames = list(dict.fromkeys(active_controls.values()))
         if len(frames) > 6: raise ValueError('Source scene exceeds six simultaneous MD masks')
         if frames:
+            # The people of one screen share the inks: the last colored one's. Cleared people keep
+            # theirs while they go.
+            set_sil_color(next((sil_tints[raw] for raw in reversed(active_controls) if raw in sil_tints), NO_TINT))
             for i, frame in enumerate(frames):
                 emit('SILHOUETTE', frame | (0x8000 if i else 0) | (0x4000 if i + 1 < len(frames) else 0))
         else:
@@ -293,7 +299,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     text_delay = 0
     title = False   # the hidden block collects a new chapter title
     def compile_event(index, item):
-        nonlocal vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, text_delay, title
+        nonlocal next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, text_delay, title
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -457,11 +463,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             scene['palette_mode'] = 0
             palette_full = False
             raw_bg = event['arguments'][1]['value']
-            shown_at = event['source_ready_cursor'].get('lorom')
-            if own_ending and shown_at in tint_map: scene['bg'] = tint_map[shown_at]
-            elif own_ending and (raw_bg, vignette) in ink_map: scene['bg'] = ink_map[(raw_bg, vignette)]
-            else: scene['bg'] = mapping[raw_bg] if vignette is None else vignette_map[(raw_bg, vignette)]
+            scene['bg'] = mapping[raw_bg] if vignette is None else vignette_map[(raw_bg, vignette)]
             emit('BG', scene['bg'])
+            sil_tints = {raw: color for raw, color in sil_tints.items() if raw in pending_sil}
+            if not pending_sil: set_sil_color(NO_TINT)
             scene['silhouettes'] = []; active_controls.clear()
             if not pending_sil: silhouette_slots[:] = [None]*4
             for raw in pending_sil: active_controls[raw] = sil_map[raw]['steps'][0]['md_id']
@@ -509,8 +514,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # Engine service $01 starts the staff roll task ($01:D96D). It runs
             # beside the scenario, which goes on with the ending pictures.
             flush(); emit('PORT_CREDITS')
-        elif own_ending and tint_map and 0x103C <= token <= 0x103E:
-            pass                            # the color is in the picture copy of the people's showing
+        elif 0x103C <= token <= 0x103E:
+            shift = 10 - 5 * (token - 0x103C)       # blue, green, red
+            next_tint = (next_tint or 0) & ~(31 << shift) | min(event['arguments'][0]['value'], 31) << shift
         elif token == 0x103A and event['arguments'][0]['value'] == 14:
             # Picture effect $0E: red runs down the black screen and fills it, and the text waits.
             # The argument: frames from the input to the first red, measured on the source.
@@ -610,7 +616,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # Speed 80 draws or clears the person like a blind on the source (127 changes at once).
             blind = token < 0x1031 and args[0] == 80 and not black
             if load:
+                color, next_tint = next_tint, None
                 if not allocate_sil(raw_id): return
+                if color is None: sil_tints.pop(raw_id, None)
+                else: sil_tints[raw_id] = color
                 if black:
                     if raw_id not in pending_sil: pending_sil.append(raw_id)
                 else:
@@ -620,6 +629,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             else:
                 silhouette_slots[:] = [None if v == raw_id else v for v in silhouette_slots]
                 if raw_id in pending_sil: pending_sil.remove(raw_id)
+                sil_tints.pop(raw_id, None)
                 if raw_id in active_controls:
                     del active_controls[raw_id]
                     if blind: emit('PORT_SIL_BLIND', blind_arg())
@@ -635,7 +645,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     STATE = ('current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound',
              'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
              'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
-             'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'text_delay', 'title')
+             'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'text_delay', 'title',
+             'next_tint', 'sil_tints')
 
     def snapshot():
         return deepcopy(dict(current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
@@ -645,18 +656,19 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                              silhouette_slots=silhouette_slots, scene=scene, text=text, runs=runs, sources=sources,
                              screen_runs=screen_runs, hidden=hidden, fresh=fresh, quote=quote, suppress=suppress,
                              skip_line_feed=skip_line_feed, unwaited=unwaited, skip_clear_wait=skip_clear_wait,
-                             skip_echo=skip_echo, text_delay=text_delay, title=title))
+                             skip_echo=skip_echo, text_delay=text_delay, title=title,
+                             next_tint=next_tint, sil_tints=sil_tints))
 
     def restore(state):
         nonlocal current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
-            skip_echo, text_delay, title
+            skip_echo, text_delay, title, next_tint, sil_tints
         state = deepcopy(state)
         (current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
-         skip_echo, text_delay, title) = (state[name] for name in STATE)
+         skip_echo, text_delay, title, next_tint, sil_tints) = (state[name] for name in STATE)
 
     def same(a, b):
         # The route's code after the merge must fit both ways. The run counts of the fade timing
@@ -695,7 +707,6 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         here = (branch['choice']['node'], tuple(branch['choice']['cursor']))
         if here not in branch_states: raise ValueError(f'Branch choice {here} is not compiled')
         restore(branch_states[here])
-        own_ending = not branch['merge']
         context = branch_context(route, branch)
         program[branch_jumps[here][branch['option']]] = len(program)
         if branch['merge']:

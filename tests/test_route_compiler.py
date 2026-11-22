@@ -473,32 +473,29 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual([p['scene']['bg'] for p in pages],[1,0])
         self.assertEqual(deferred,[])
 
-    def test_only_the_way_to_an_ending_shows_the_ink_copy(self):
-        def item(op, address, **kw):
-            return dict(node='fixture', event=dict(op=op, source_ready_cursor=dict(bank=1, address=address, bit_buffer=1), **kw))
-        def control(address, token, *args):
-            return item('control', address, token=token, arguments=[dict(value=x) for x in args])
-        def scene(address, glyph):
-            return [control(address, 0x1028, 122), control(address + 2, 0x1027, 122, 5),
-                    item('text', address + 4, text='x', glyph_codes=[glyph]), control(address + 6, 0x1025)]
-        choice = item('choice', 0x9000, token=0x1054, selected_option=0,
-                      options=[dict(option_index=i, preview=[dict(op='text', text='o', glyph_codes=[9])]) for i in range(2)])
-        route = dict(names={}, events=[choice] + scene(0x9100, 1), branches=[dict(
-            choice=dict(node='fixture', cursor=[1, 0x9000, 1], index=0), option=1, events=scene(0xA000, 2),
-            merge=None, endpoint=dict(token=0x1018))])
-        backgrounds = dict(resources=[dict(sfc_id=1, md_id=0), dict(sfc_id=5, md_id=1),
-                                      dict(ink_of=5, vignette=None, md_id=2)])
-        pages, _, _, _, _ = extract(route, backgrounds, compile_port.OPS, compile_port.PUNCT, compile_port.key)
-        shown = {p['key'][2] >> 12: p['scene']['bg'] for p in pages if 'choice_options' not in p}
-        self.assertEqual((shown[9], shown[10]), (1, 2))
-        # A colored copy wins at the transitions it names.
-        for event in route['events'][1:] + route['branches'][0]['events']:
-            cursor = event['event']['source_ready_cursor']
-            cursor['lorom'] = f"$01:{cursor['address']:04X}"
-        backgrounds['resources'].append(dict(ink_of=5, vignette=None, tint=1, shown_at=['$01:A002', '$01:9102'], md_id=3))
-        pages, _, _, _, _ = extract(route, backgrounds, compile_port.OPS, compile_port.PUNCT, compile_port.key)
-        shown = {p['key'][2] >> 12: p['scene']['bg'] for p in pages if 'choice_options' not in p}
-        self.assertEqual((shown[9], shown[10]), (1, 3))     # the route never shows it
+    def test_people_take_their_color_on_the_one_conversion_of_their_picture(self):
+        events=[]
+        def cmd(token,*args):
+            events.append(dict(node='test',event=dict(op='control',token=token,arguments=[dict(value=v) for v in args],
+                source_ready_cursor=dict(bank=1,address=0x8000+2*len(events),bit_buffer=1))))
+        def text():
+            events.append(dict(node='test',event=dict(op='text',text='x',glyph_codes=[1],
+                source_ready_cursor=dict(bank=1,address=0x8000+2*len(events),bit_buffer=1))))
+        cmd(0x1028,122);cmd(0x103E,6);cmd(0x103C,10);cmd(0x103D,10);cmd(0x1031,1);cmd(0x1027,122,5);text();cmd(0x1025)
+        cmd(0x1028,122);cmd(0x1031,2);cmd(0x1027,122,5);text();cmd(0x1025)
+        cmd(0x103C,31);cmd(0x103D,0);cmd(0x103E,31);cmd(0x1031,3);text();cmd(0x1025)
+        cmd(0x1028,122);cmd(0x1027,122,5);text()
+        sil=dict(resources=[dict(sfc_id=n,steps=[dict(md_id=n,duration=2)]) for n in (1,2,3)])
+        backgrounds=dict(resources=[dict(sfc_id=5,md_id=0)])
+        pages,deferred,program,_,_=extract(dict(names={},events=events),backgrounds,compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+        red,green,default=10<<10|10<<5|6,31<<10|31,0xFFFF
+        self.assertEqual([p['scene']['sil_color'] for p in pages],[red,default,green,default])
+        self.assertEqual({p['scene']['bg'] for p in pages},{0})
+        pairs=list(zip(program[::2],program[1::2]))
+        color=compile_port.OPS['PORT_SIL_COLOR']
+        self.assertEqual([arg for op,arg in pairs if op==color],[red,default,green,default])
+        self.assertLess(pairs.index((color,red)),next(i for i,(op,_) in enumerate(pairs) if op==compile_port.OPS['SILHOUETTE']))
+        self.assertEqual(deferred,[])
 
     def test_finite_sound_marker_barrier_keeps_command_order(self):
         def event(token, *args):

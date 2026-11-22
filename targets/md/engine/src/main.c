@@ -357,11 +357,58 @@ static void setTextReservedColors(void)
 #endif
 }
 
+#ifdef NVL_OP_PORT_SIL_COLOR
+// $103C-$103E: the BGR15 color that the people on the screen subtract, 0xFFFF for the default.
+// A picture has one conversion, and only silhouettes use its reserved entries: those are replaced.
+// The component subtracted least leads; the others fade as more of them is subtracted.
+#define SIL_COLOR_DEFAULT 0xFFFF
+#define INK_COUNT 3
+static u16 gSilColor = SIL_COLOR_DEFAULT;
+
+static u16 silInk(u16 color, u16 k)
+{
+    static const u8 lead[INK_COUNT] = {73, 109, 146}, rest[INK_COUNT] = {0, 36, 73};
+    u16 least = 31, result = 0;
+    for (u16 c = 0; c < 3; c++)
+        if (((color >> (5 * c)) & 31) < least) least = (color >> (5 * c)) & 31;
+    for (u16 c = 0; c < 3; c++)
+    {
+        u16 s = (color >> (5 * c)) & 31;
+        u16 value = s == least ? lead[k] : (u16)(rest[k] * (31 - (s > 10 ? s : 10))) / 21;
+        result |= (value >> 5) << (1 + 4 * c);
+    }
+    return result;
+}
+
+// The picture's palette with the inks of its people. A palette of PAL0 without inks is left as it is.
+static const u16 (*bgPalette(u16 bg))[16]
+{
+    static u16 inked[BG_PAL_COUNT][16];
+    static u16 inkedBg = 0xFFFF, inkedColor;
+    if (gSilColor == SIL_COLOR_DEFAULT || back_nsil[bg] != INK_COUNT) return back_pal[bg];
+    if (inkedBg != bg || inkedColor != gSilColor)
+    {
+        memcpy(inked, back_pal[bg], sizeof(inked));
+        for (u16 p = 0; p < BG_PAL_COUNT; p++)
+        {
+            u16 *entry = &inked[p][(p ? 16 : 13) - INK_COUNT];
+            if (!p && !(entry[0] | entry[1] | entry[2])) continue;
+            for (u16 k = 0; k < INK_COUNT; k++) entry[k] = silInk(gSilColor, k);
+        }
+        inkedBg = bg; inkedColor = gSilColor;
+    }
+    return (const u16 (*)[16])inked;
+}
+#else
+#define bgPalette(bg) back_pal[bg]
+#endif
+
 static void setBackgroundPaletteInstant(u16 i)
 {
+    const u16 (*palette)[16] = bgPalette(i);
     shadowSet(FALSE);
-    PAL_setColors(1, &back_pal[i][0][1], 12, DMA);      // PAL0 index1..12 は背景用
-    PAL_setColors(16, back_pal[i][1], 48, DMA);         // PAL1..3 は全 index を背景用
+    PAL_setColors(1, &palette[0][1], 12, DMA);          // PAL0 index1..12 は背景用
+    PAL_setColors(16, palette[1], 48, DMA);             // PAL1..3 は全 index を背景用
     setTextReservedColors();                            // PAL0 index0/13/14/15 は常に固定
 #ifdef PORT_SOURCE_GLYPHS
     setSnowReservedColors();
@@ -522,9 +569,9 @@ static u16 sourceFadeColor(u16 color)
 #ifdef NVL_OP_PORT_RED
 static bool gRedScreen = FALSE;     // picture effect $0E's red screen is up until the next picture
 static u16 gRedPal[BG_PAL_COUNT][16];
-#define FADE_PAL(bg) (gRedScreen ? (const u16 (*)[16])gRedPal : back_pal[bg])
+#define FADE_PAL(bg) (gRedScreen ? (const u16 (*)[16])gRedPal : bgPalette(bg))
 #else
-#define FADE_PAL(bg) back_pal[bg]
+#define FADE_PAL(bg) bgPalette(bg)
 #endif
 
 static u16 portGray(u16 color)
@@ -542,6 +589,7 @@ static void bgFadeApply(void)
     static u16 pal0[16];
     static u16 pal123[48];
     u16 i = gFadeBg, step = gFadeStep, fr = gFadeFrames ? gFadeFrames : 1;
+    const u16 (*palette)[16] = FADE_PAL(i);
     gFadeAppliedStep = step;
     bool shadow = FALSE;
     u16 half = 0;
@@ -584,7 +632,7 @@ static void bgFadeApply(void)
     // PAL0: 0=黒(予約) / 1..12=背景フェード / 13=選択肢 / 14=影(黒) / 15=白（固定）
     pal0[0]  = RGB24_TO_VDPCOLOR(0x000000);
     for (u16 k = 0; k < 12; k++)
-        pal0[1 + k] = gSourceFade ? FADE_COLOR(FADE_PAL(i)[0][1 + k]) : OTHER_COLOR(FADE_PAL(i)[0][1 + k]);
+        pal0[1 + k] = gSourceFade ? FADE_COLOR(palette[0][1 + k]) : OTHER_COLOR(palette[0][1 + k]);
     pal0[13] = CHOICE_COLOR;
     pal0[14] = RGB24_TO_VDPCOLOR(0x000000);
     pal0[15] = RGB24_TO_VDPCOLOR(0xFFFFFF);
@@ -609,7 +657,7 @@ static void bgFadeApply(void)
     }
     for (u16 p = 1; p < BG_PAL_COUNT; p++)
         for (u16 k = 0; k < 16; k++)
-            pal123[(p - 1) * 16 + k] = gSourceFade ? FADE_COLOR(FADE_PAL(i)[p][k]) : OTHER_COLOR(FADE_PAL(i)[p][k]);
+            pal123[(p - 1) * 16 + k] = gSourceFade ? FADE_COLOR(palette[p][k]) : OTHER_COLOR(palette[p][k]);
     if (gPortLuma)
     {
         for (u16 k = 0; k < 16; k++) pal0[k] = portGray(pal0[k]);
@@ -1503,6 +1551,9 @@ static void snowTick(bool force60)
 
 static void resetRuntimeState(void)
 {
+#ifdef NVL_OP_PORT_SIL_COLOR
+    gSilColor = SIL_COLOR_DEFAULT;
+#endif
     gSnowActive = FALSE;
     gSnowPlaneValid = FALSE;
 #ifdef PORT_SOURCE_GLYPHS
@@ -2494,6 +2545,28 @@ static void portRedScreen(u16 delay)
 // 背景/BGM 系の命令を 1 つ実行する。インタプリタ本体と、本文「表示しきり」時の ONTYPED 発火の
 // 両方から呼ぶ（TEXT/WAIT/LABEL/RESTART/ONTYPED は pc/表示状態に関わるので本体側で処理）。
 // arg 最上位ビット(0x8000)＝非同期（フェードを開始だけして戻る。tick は呼び側のループが進める）。
+#ifdef NVL_OP_PORT_SIL_COLOR
+static void portSetSilColor(u16 color)
+{
+    if (color == gSilColor) return;
+    gSilColor = color;
+    if (gScreenBlack || gFadeActive || !bgLoaded || back_nsil[curBg] != INK_COUNT) return;  // a fade takes it up
+#ifdef NVL_OP_PORT_RED
+    if (gRedScreen) return;
+#endif
+    static u16 inks[BG_PAL_COUNT][INK_COUNT];
+    const u16 (*palette)[16] = bgPalette(curBg);
+    for (u16 p = 0; p < BG_PAL_COUNT; p++)
+    {
+        u16 at = (p ? 16 : 13) - INK_COUNT;
+        if (!p && !(palette[0][at] | palette[0][at + 1] | palette[0][at + 2])) continue;
+        for (u16 k = 0; k < INK_COUNT; k++)
+            inks[p][k] = gPortLuma ? portGray(palette[p][at + k]) : palette[p][at + k];
+        PAL_setColors(p * 16 + at, inks[p], INK_COUNT, DMA_QUEUE);
+    }
+}
+#endif
+
 static void execAsyncOp(u16 op, u16 arg)
 {
     switch (op)
@@ -2559,6 +2632,9 @@ static void execAsyncOp(u16 op, u16 arg)
         case NVL_OP_PORT_FLASH: portFlash(); break;
         case NVL_OP_PORT_STRETCH: portStretch(); break;
         case NVL_OP_PORT_LUMA: portApplyLuma(); break;
+#ifdef NVL_OP_PORT_SIL_COLOR
+        case NVL_OP_PORT_SIL_COLOR: portSetSilColor(arg); break;
+#endif
 #ifdef NVL_OP_PORT_RED
         case NVL_OP_PORT_RED: portRedScreen(arg); break;
 #endif
@@ -3202,6 +3278,9 @@ static void portRestoreScene(u16 page)
     gWantInit = FALSE;
     gBgPreloaded = FALSE;
     pendingBg = curBg = resume->bg;
+#ifdef NVL_OP_PORT_SIL_COLOR
+    gSilColor = resume->sil_color;
+#endif
     setBackgroundInstant(resume->bg);
     bgLoaded = TRUE;
     gScreenBlack = FALSE;
@@ -3484,6 +3563,9 @@ int main(bool hardReset)
 #endif
 #ifdef NVL_OP_PORT_RED
                 case NVL_OP_PORT_RED:
+#endif
+#ifdef NVL_OP_PORT_SIL_COLOR
+                case NVL_OP_PORT_SIL_COLOR:
 #endif
                 case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
                 case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:
