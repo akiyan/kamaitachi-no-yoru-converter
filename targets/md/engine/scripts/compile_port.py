@@ -299,6 +299,11 @@ def credits_header(roll):
               f'#define CRD_START_DELAY {data["start_delay_frames"]}',
               f'#define CRD_FIRST_ROW_PIXELS {data["first_row_pixels"]}',
               f'#define CRD_STOP_PIXELS {data["stop_pixels"]}',
+              f'#define CRD_SLOW_COUNT {len(data.get("pixel_frames", {}))}',
+              'static const unsigned short CRD_SLOW_PIXEL[] = {' +
+              (','.join(str(int(k)) for k in sorted(data.get('pixel_frames', {}), key=int)) or '0') + '};',
+              'static const unsigned char CRD_SLOW_FRAMES[] = {' +
+              (','.join(str(data['pixel_frames'][k]) for k in sorted(data.get('pixel_frames', {}), key=int)) or '0') + '};',
               'static const unsigned char CRD_ROW_LINE[] = {' +
               ','.join('255' if v is None else str(v) for v in data['rows']) + '};',
               'static const unsigned short CRD_LINE_FIRST[] = {' + ','.join(map(str, first)) + '};',

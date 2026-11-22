@@ -86,6 +86,15 @@ class StaffRoll(unittest.TestCase):
         self.assertIn('static const unsigned char CRD_ROW_LINE[] = {0,255,255,1,255,255};', header)
         self.assertIn('#define CRD_SLOT_TILES 16', header)
         self.assertIn('#define CRD_LINES 0', credits_header(None))
+        self.assertIn('#define CRD_SLOW_COUNT 0', header)
+        with tempfile.TemporaryDirectory() as tmp:
+            # The measured slow pixels reach the header in pixel order.
+            path = Path(tmp) / 'staff-roll.json'
+            path.write_text(json.dumps(dict(sr.decode(bytes(self.rom)), pixel_frames={'519': 4, '36': 5})))
+            header = credits_header(path)
+        self.assertIn('#define CRD_SLOW_COUNT 2', header)
+        self.assertIn('static const unsigned short CRD_SLOW_PIXEL[] = {36,519};', header)
+        self.assertIn('static const unsigned char CRD_SLOW_FRAMES[] = {5,4};', header)
 
 
 if __name__ == '__main__':

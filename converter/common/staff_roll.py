@@ -127,8 +127,14 @@ def decode(rom):
                 program=entries, rows=sequence, lines=lines)
 
 
+# Frames the source takes for the pixels that are not FRAMES_PER_PIXEL, measured (background
+# loads and the last scene's snow hold up its roll task). See docs/staff-roll.md.
+TIMING = Path(__file__).resolve().parents[2] / 'data/config/staff-roll-timing.json'
+
+
 def build(source, output):
     roll = decode((source / 'original.smc').read_bytes())
+    roll['pixel_frames'] = {int(k): v for k, v in json.loads(TIMING.read_text())['pixel_frames'].items()}
     output.mkdir(parents=True, exist_ok=True)
     (output / 'staff-roll.json').write_text(json.dumps(roll, separators=(',', ':')) + '\n')
     return roll
