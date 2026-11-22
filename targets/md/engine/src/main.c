@@ -3375,11 +3375,17 @@ int main(bool hardReset)
                     const PortChoice *choice = &PORT_CHOICES[arg];
                     portSavePage(arg);
                     port_display_page = arg;
-                    NVL_showFixedChoice(choice->options, choice->intro, choice->count, choice->selected,
+                    // The source's cursor starts on the first option. The MD starts on the first one
+                    // it can play (the route's option where there is no branch); AUTO on the route's.
+                    u16 initial = choice->selected;
+                    if (!NVL_isAuto())
+                        for (u16 k = 0; k < choice->count; k++)
+                            if (choice->movable & (1 << k)) { initial = k; break; }
+                    NVL_showFixedChoice(choice->options, choice->intro, choice->count, initial,
                                         restoreChoice, portChoiceRevealFrame);
                     restoreChoice = FALSE;
                     port_choice_active = 1;
-                    port_choice_selected = choice->selected;
+                    port_choice_selected = initial;
                     u16 pj = JOY_readJoypad(JOY_1), elapsed = 0;
                     u32 choiceLastFrame = vtimer;
                     u16 limit = NVL_takeCursorWaitFrames(135);

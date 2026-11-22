@@ -65,7 +65,7 @@
     "$0E:E6D8": 28
   },
   "fade_out_frames": 4,
-  "from_input_method": "Frames from the input that ended the last wait (after the culprit's name entry, $103B 4, its last key) to the first palette step of each fade on the source (MesenCE, the 2026-11-22 full comparison input replayed, and for a branch the input of its comparison run; ops scripts/mesen/fade_timing_trace.lua and scripts/measure_fade_timing.py). Key: the command cursor, \"#n\" for its n-th run on the route. The MD starts a fade no earlier than this after the input; its name entry gives the frame of the end key (PRF_culprit). Picture-effect fades ($103A 30, 34, 69) are measured as the first change of the screen brightness (MesenCE frames of the same run). The screen blank that ends picture effect $30 ($103A 0) is the frame the source screen turns black.",
+  "from_input_method": "Frames from the input that ended the last wait (after the culprit's name entry, $103B 4, its last key) to the first palette step of each fade on the source (MesenCE, the 2026-11-22 full comparison input replayed, and for a branch the input of its comparison run; a fade in code that several branches share has the first compiled branch's value; ops scripts/mesen/fade_timing_trace.lua and scripts/measure_fade_timing.py). Key: the command cursor, \"#n\" for its n-th run on the route. The MD starts a fade no earlier than this after the input; its name entry gives the frame of the end key (PRF_culprit). Picture-effect fades ($103A 30, 34, 69) are measured as the first change of the screen brightness (MesenCE frames of the same run). The screen blank that ends picture effect $30 ($103A 0) is the frame the source screen turns black.",
   "from_input": {
     "$05:FE80": 325,
     "$06:8144": 6,
@@ -81,6 +81,8 @@
     "$06:8510": 57,
     "$06:86F6": 13,
     "$06:86FC": 77,
+    "$06:8774": 13,
+    "$06:8778": 73,
     "$06:8ABE": 21,
     "$06:8AC2": 36,
     "$06:8B2A": 13,
@@ -262,6 +264,8 @@
     "$08:C866": 82,
     "$08:C8CC": 13,
     "$08:C8CE": 53,
+    "$08:FF28": 6,
+    "$08:FF2C": 50,
     "$09:89EC": 6,
     "$09:89F4": 69,
     "$09:9652": 13,

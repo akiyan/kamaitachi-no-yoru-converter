@@ -259,6 +259,92 @@
         "n_08_a51a_04e5",
         "n_08_a736_003a"
       ]
+    },
+    {
+      "choice": {
+        "node": "n_06_8506_0003",
+        "cursor": {
+          "bank": 6,
+          "address": 34580,
+          "bit_buffer": 18
+        }
+      },
+      "option": 0,
+      "target": "n_06_8724_0034",
+      "merge": "n_06_8974_1655",
+      "expected_nodes": [
+        "n_06_8724_0034",
+        "n_06_8774_01e5"
+      ]
+    },
+    {
+      "choice": {
+        "node": "n_06_8506_0003",
+        "cursor": {
+          "bank": 6,
+          "address": 34580,
+          "bit_buffer": 18
+        }
+      },
+      "option": 2,
+      "target": "n_08_ff08_000c",
+      "merge": "n_06_8974_1655",
+      "expected_nodes": [
+        "n_08_ff08_000c",
+        "n_08_ff5a_0034",
+        "n_09_801c_0004",
+        "n_06_8774_01e5"
+      ],
+      "choices": [
+        {
+          "node": "n_08_ff08_000c",
+          "cursor": {
+            "bank": 8,
+            "address": 65354,
+            "bit_buffer": 914
+          },
+          "option": 0,
+          "target": "n_08_ff5a_0034"
+        }
+      ],
+      "branches": [
+        {
+          "choice": {
+            "node": "n_08_ff08_000c",
+            "cursor": {
+              "bank": 8,
+              "address": 65354,
+              "bit_buffer": 914
+            }
+          },
+          "option": 1,
+          "target": "n_08_ff9a_02f4",
+          "merge": "n_06_8974_1655",
+          "expected_nodes": [
+            "n_08_ff9a_02f4",
+            "n_09_801c_0004",
+            "n_06_8774_01e5"
+          ]
+        },
+        {
+          "choice": {
+            "node": "n_08_ff08_000c",
+            "cursor": {
+              "bank": 8,
+              "address": 65354,
+              "bit_buffer": 914
+            }
+          },
+          "option": 2,
+          "target": "n_08_ffdc_0002",
+          "merge": "n_06_8974_1655",
+          "expected_nodes": [
+            "n_08_ffdc_0002",
+            "n_09_801c_0004",
+            "n_06_8774_01e5"
+          ]
+        }
+      ]
     }
   ],
   "endpoint": {
