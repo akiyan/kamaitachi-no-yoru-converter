@@ -10,6 +10,7 @@ import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 from render_route_sfx import render_control, sound_descriptor  # noqa: E402
+from extract_route import route_paths  # noqa: E402
 import numpy as np
 from pcm_loop import ALIGNMENT, convert_loop, quantize_pcm
 
@@ -170,14 +171,16 @@ def build(route_path,music_path,decode,output):
     catalog=json.loads((decode/'docs/scenario/disasm/audio_catalog_v000.json').read_text())
     aliases={int(a['logical_id'][1:],16):r for r in catalog['records'] for a in r['logical_sound_aliases']}
     timing={e['logical_id']: e for e in json.loads((ROOT/'data/audio/early-solution-sfx.json').read_text())['sounds']}
-    ids=set();hidden=False
-    for item in route['events']:
-        e=item['event'];token=e.get('token')
-        if token==0x1024:hidden=True
-        if token==0x1025:hidden=False
-        if not hidden and token in (0x1041,0x1043):
-            raw=e['arguments'][-1]['value']
-            if str(raw) not in music['bgm']:ids.add(raw)
+    ids=set()
+    for events in route_paths(route):
+        hidden=False
+        for item in events:
+            e=item['event'];token=e.get('token')
+            if token==0x1024:hidden=True
+            if token==0x1025:hidden=False
+            if not hidden and token in (0x1041,0x1043):
+                raw=e['arguments'][-1]['value']
+                if str(raw) not in music['bgm']:ids.add(raw)
     output.mkdir(parents=True,exist_ok=True);pcm=output/'pcm';pcm.mkdir(exist_ok=True)
     rom=(decode/'original.smc').read_bytes()
     converted={};entries=[]

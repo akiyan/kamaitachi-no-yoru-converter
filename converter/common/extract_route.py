@@ -57,37 +57,38 @@ def boot_events(ir, nodes):
     return dict(node=root['node_id'], events=nodes[root['node_id']]['events'])
 
 
+def all_events(route):
+    """The route's events and those of its branches (route['branches']), for collecting assets."""
+    return list(route['events']) + [item for branch in route.get('branches', []) for item in branch['events']]
+
+
+def route_paths(route):
+    """Each way through the route as one event list: the route, then for each branch the route up to
+    its choice, the branch and the route from the merge. Scans that keep state (the picture shown,
+    hidden blocks) see a branch's events after the state of the route at its choice."""
+    events = route['events']
+    yield events
+    for branch in route.get('branches', []):
+        yield events[:branch['choice']['index'] + 1] + branch['events'] + events[branch['merge']['index']:]
+
+
 def picture_ids(route):
-    """Background pictures that BGTRANS loads on the route and in the power-on launcher."""
-    events = [e['event'] for e in route['events']] + list(route.get('boot', {}).get('events', []))
+    """Background pictures that BGTRANS loads on the route, its branches and the power-on launcher."""
+    events = [e['event'] for e in all_events(route)] + list(route.get('boot', {}).get('events', []))
     return sorted({e['arguments'][1]['value'] for e in events if e.get('token') in (0x1027, 0x1029)})
 
 
-def resolve(ir, profile):
-    if ir.get('format') != 'kamaitachi-sfc-scenario-ir' or ir.get('version') != 0:
-        raise ValueError('Unsupported scenario IR')
-    if profile.get('format') != 'kamaitachi-fixed-route' or profile.get('version') != 1:
-        raise ValueError('Unsupported route profile')
-    if ir['source']['rom_sha1'] != profile['source_sha1']:
-        raise ValueError('Source ROM revision mismatch')
-    nodes = {n['id']: n for n in ir['nodes']}
-    fallthrough = {}
-    for edge in ir['edges']:
-        if edge['type'] == 'fallthrough':
-            if edge['from'] in fallthrough:
-                raise ValueError('Ambiguous fallthrough')
-            fallthrough[edge['from']] = edge['to']
-    choices = {(c['node'], cursor_key(c['cursor'])): c for c in profile['choices']}
-    if len(choices) != len(profile['choices']):
-        raise ValueError('Duplicate choice policy')
-    persistent = set(profile['initial_persistent_flags'])
-    working = set(profile['initial_working_flags'])
-    fields, visited, used = {}, set(), set()
-    events, decisions, path = [], [], []
-    endpoint = profile['endpoint']
-    node_id = profile['root']
-    reached = False
+def _walk(nodes, fallthrough, node_id, persistent, working, fields, choices, stop, endpoint=None):
+    """Evaluate the IR from node_id like the source: flags, conditions, jumps and the chosen options.
+
+    Ends before the stop node (a branch's merge) or at the endpoint's token. Returns the path,
+    the events, the decisions, the choice events by (node, cursor) with their flags, and whether
+    the endpoint was reached. Updates persistent, working and fields in place."""
+    visited, used = set(), set()
+    events, decisions, path, at_choice = [], [], [], {}
     for _ in range(10000):
+        if node_id == stop:
+            return path, events, decisions, at_choice, used, False
         state = (node_id, tuple(sorted(working)), tuple(sorted(persistent)), tuple(sorted(fields.items())))
         if state in visited:
             raise ValueError(f'Route loop at {node_id}')
@@ -98,11 +99,10 @@ def resolve(ir, profile):
         for index, event in enumerate(node['events']):
             cursor = cursor_key(event['source_ready_cursor'])
             events.append(dict(node=node_id, event_index=index, event=event))
-            if node_id == endpoint['node'] and cursor == cursor_key(endpoint['cursor']):
+            if endpoint and node_id == endpoint['node'] and cursor == cursor_key(endpoint['cursor']):
                 if event.get('token') != endpoint['token']:
                     raise ValueError('Endpoint token mismatch')
-                reached = True
-                break
+                return path, events, decisions, at_choice, used, True
             op = event['op']
             if op == 'control':
                 token = event['token']
@@ -110,7 +110,7 @@ def resolve(ir, profile):
                     value = event['arguments'][0]['value']
                     (working.add if token == 0x1022 else working.discard)(value)
                     decisions.append(dict(node=node_id, cursor=cursor, kind='working_flag', flag=value, value=token == 0x1022))
-                elif token == 0x103B and event['arguments'][0]['value'] == 36 and node_id != endpoint['node']:
+                elif token == 0x103B and event['arguments'][0]['value'] == 36 and node_id != (endpoint or {}).get('node'):
                     # Do not treat the decoder's physical fallthrough past an ending as gameplay.
                     raise ValueError(f'Unexpected ending service at {node_id}')
             elif op == 'conditional_jump':
@@ -133,6 +133,8 @@ def resolve(ir, profile):
                 if len(matches) != 1 or matches[0]['target']['target_node_id'] != policy['target']:
                     raise ValueError(f'Choice target mismatch: {key}')
                 used.add(key)
+                at_choice[key] = dict(index=len(events) - 1, persistent=set(persistent), working=set(working),
+                                      fields=dict(fields))
                 event = dict(event, selected_option=policy['option'], options=[
                     dict(o, preview=choice_preview(nodes, fallthrough, o['target']['target_node_id'], persistent, working))
                     for o in event['options']]) if event.get('token') else dict(event, selected_option=policy['option'])
@@ -148,28 +150,102 @@ def resolve(ir, profile):
                 break
             elif op != 'text':
                 raise ValueError(f'Unknown event: {op}')
-        if reached:
-            break
         node_id = next_node or fallthrough.get(node_id)
         if node_id is None:
-            raise ValueError('Route ended before explicit endpoint')
+            raise ValueError('Route ended before explicit endpoint' if endpoint else 'Branch ended before its merge')
+    raise ValueError('Route step limit exceeded')
+
+
+def _policies(choices):
+    result = {(c['node'], cursor_key(c['cursor'])): c for c in choices}
+    if len(result) != len(choices):
+        raise ValueError('Duplicate choice policy')
+    return result
+
+
+def resolve(ir, profile):
+    if ir.get('format') != 'kamaitachi-sfc-scenario-ir' or ir.get('version') != 0:
+        raise ValueError('Unsupported scenario IR')
+    if profile.get('format') != 'kamaitachi-fixed-route' or profile.get('version') != 1:
+        raise ValueError('Unsupported route profile')
+    if ir['source']['rom_sha1'] != profile['source_sha1']:
+        raise ValueError('Source ROM revision mismatch')
+    nodes = {n['id']: n for n in ir['nodes']}
+    fallthrough = {}
+    for edge in ir['edges']:
+        if edge['type'] == 'fallthrough':
+            if edge['from'] in fallthrough:
+                raise ValueError('Ambiguous fallthrough')
+            fallthrough[edge['from']] = edge['to']
+    choices = _policies(profile['choices'])
+    persistent = set(profile['initial_persistent_flags'])
+    working = set(profile['initial_working_flags'])
+    fields = {}
+    path, events, decisions, at_choice, used, reached = _walk(
+        nodes, fallthrough, profile['root'], persistent, working, fields, choices, None, profile['endpoint'])
     if not reached:
         raise ValueError('Route step limit exceeded')
     if used != set(choices):
         raise ValueError('Unused choice policies')
     if path != profile['expected_nodes']:
         raise ValueError('Resolved path differs from reviewed path')
+    branches = [_branch(nodes, fallthrough, profile, branch, path, events, at_choice)
+                for branch in profile.get('branches', [])]
     return dict(format='kamaitachi-resolved-route', version=1, route=profile['id'],
                 source_sha1=profile['source_sha1'], names=profile['names'], nodes=path,
-                decisions=decisions, events=events, endpoint=endpoint, boot=boot_events(ir, nodes),
+                decisions=decisions, events=events, branches=branches, endpoint=profile['endpoint'],
+                boot=boot_events(ir, nodes),
                 final_state=dict(persistent=sorted(persistent), working=sorted(working), route_fields=fields))
 
 
+def _branch(nodes, fallthrough, profile, branch, path, events, at_choice):
+    """Another option of a route choice, evaluated up to the node where it rejoins the route.
+
+    The branch starts with the flags of the route at the choice and must reach the merge node
+    with the same flags as the route, so that the rest of the route runs the same."""
+    key = (branch['choice']['node'], cursor_key(branch['choice']['cursor']))
+    state = at_choice.get(key)
+    if state is None:
+        raise ValueError(f'Branch from a choice the route does not make: {key}')
+    choice = events[state['index']]['event']
+    if branch['option'] == choice['selected_option']:
+        raise ValueError(f'Branch option is the route option: {key}')
+    matches = [o for o in choice['options'] if o['option_index'] == branch['option']]
+    if len(matches) != 1 or matches[0]['target']['target_node_id'] != branch['target']:
+        raise ValueError(f'Branch target mismatch: {key}')
+    # The merge is the first time the route enters the merge node after the choice.
+    merge = next((i for i in range(state['index'] + 1, len(events))
+                  if events[i]['node'] == branch['merge'] and events[i]['event_index'] == 0), None)
+    if merge is None:
+        raise ValueError(f'Branch merge node is not on the route after the choice: {branch["merge"]}')
+    persistent, working, fields = set(state['persistent']), set(state['working']), dict(state['fields'])
+    fields[choice['header_values'][0]] = branch['option'] + 1
+    policies = _policies(branch.get('choices', []))
+    branch_path, branch_events, decisions, _, used, _ = _walk(
+        nodes, fallthrough, branch['target'], persistent, working, fields, policies, branch['merge'])
+    if used != set(policies):
+        raise ValueError('Unused branch choice policies')
+    if branch_path != branch['expected_nodes']:
+        raise ValueError('Resolved branch path differs from reviewed path')
+    # The route's flags when it reaches the merge: replay its decisions up to there.
+    route_persistent, route_working = set(state['persistent']), set(state['working'])
+    for item in events[state['index'] + 1:merge]:
+        event = item['event']
+        if event['op'] == 'control' and event['token'] in (0x1022, 0x1023):
+            value = event['arguments'][0]['value']
+            (route_working.add if event['token'] == 0x1022 else route_working.discard)(value)
+    if (persistent, working) != (route_persistent, route_working):
+        raise ValueError(f'Branch reaches its merge with other flags than the route: {branch["merge"]}')
+    return dict(choice=dict(node=key[0], cursor=list(key[1]), index=state['index']), option=branch['option'],
+                target=branch['target'], nodes=branch_path, decisions=decisions, events=branch_events,
+                merge=dict(node=branch['merge'], index=merge))
+
+
 def inventory(route):
-    events = [entry['event'] for entry in route['events']]
+    events = [entry['event'] for entry in all_events(route)]
     control = [e for e in events if e['op'] == 'control']
     glyphs = [g for e in events for g in e.get('glyph_codes', [])]
-    return dict(nodes=len(route['nodes']), choices=sum(d['kind'] == 'choice' for d in route['decisions']),
+    return dict(nodes=len(route['nodes']), branches=len(route.get('branches', [])), choices=sum(d['kind'] == 'choice' for d in route['decisions']),
                 events=len(events), glyph_occurrences=len(glyphs), glyph_ids=sorted(set(glyphs)),
                 page_boundaries=sum(e['token'] == 0x1025 for e in control),
                 controls=dict(sorted(Counter(f"{e['token']:04x}" for e in control).items())),
