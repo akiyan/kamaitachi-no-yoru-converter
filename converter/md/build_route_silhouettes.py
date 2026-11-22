@@ -5,8 +5,12 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+import sys
 import numpy as np
 from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
+from extract_route import route_paths  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -55,13 +59,15 @@ def cells(alpha):
 def build(route_path, decode, output):
     route = json.loads(route_path.read_text())
     rom = (decode / 'original.smc').read_bytes()
-    ids, hidden = set(), False
-    for item in route['events']:
-        event = item['event']; token = event.get('token', 0)
-        if token == 0x1024: hidden = True
-        if token == 0x1025: hidden = False
-        ref = control(token, [a['value'] for a in event.get('arguments', [])])
-        if not hidden and ref: ids.add(ref[0])
+    ids = set()
+    for events in route_paths(route):
+        hidden = False
+        for item in events:
+            event = item['event']; token = event.get('token', 0)
+            if token == 0x1024: hidden = True
+            if token == 0x1025: hidden = False
+            ref = control(token, [a['value'] for a in event.get('arguments', [])])
+            if not hidden and ref: ids.add(ref[0])
     manifest = json.loads((decode / 'out/silhouettes/silhouette_manifest_oam_v000.json').read_text())
     sets = {s['control_input']: s for s in manifest['sets']}
     masks, hashes, resources = [], {}, []

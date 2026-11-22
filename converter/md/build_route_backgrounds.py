@@ -10,7 +10,7 @@ import sys
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
-from extract_route import picture_ids  # noqa: E402
+from extract_route import picture_ids, route_paths  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/md/engine'
@@ -21,8 +21,15 @@ BACKGROUND_CELLS = 32 * 28
 def silhouette_backgrounds(route):
     """Reserve ink whenever a source load can draw onto a background; ('vignette', id) is the
     copy shown while the flashback vignette is on (vignette_backgrounds)."""
+    required = set()
+    for events in route_paths(route):
+        required |= _silhouette_backgrounds(events)
+    return required
+
+
+def _silhouette_backgrounds(events):
     required, current, black, pending, vignette = set(), 1, False, False, False
-    for item in route['events']:
+    for item in events:
         e = item['event']; t = e.get('token', 0)
         if t == 0x103A and e['arguments'][0]['value'] in VIGNETTE_EFFECTS: vignette = True
         elif t == 0x103A and e['arguments'][0]['value'] == 0: vignette = False
@@ -42,11 +49,13 @@ def silhouette_backgrounds(route):
 
 def curtain_backgrounds(route):
     """Backgrounds shown while picture effect $30 (flapping curtains) runs."""
-    shown, current = set(), None
-    for item in route['events']:
-        e = item['event']; t = e.get('token', 0)
-        if t in (0x1027, 0x1029): current = e['arguments'][1]['value']
-        elif t == 0x103A and e['arguments'][0]['value'] == 48 and current is not None: shown.add(current)
+    shown = set()
+    for events in route_paths(route):
+        current = None
+        for item in events:
+            e = item['event']; t = e.get('token', 0)
+            if t in (0x1027, 0x1029): current = e['arguments'][1]['value']
+            elif t == 0x103A and e['arguments'][0]['value'] == 48 and current is not None: shown.add(current)
     return shown
 
 
@@ -59,17 +68,19 @@ VIGNETTE_EFFECTS = {11: 0, 55: 1}
 
 def vignette_backgrounds(route):
     """{background: overlay variant} for the transitions made while the vignette is on."""
-    shown, variant = {}, None
-    for item in route['events']:
-        e = item['event']; t = e.get('token', 0)
-        if t == 0x103A:
-            effect = e['arguments'][0]['value']
-            if effect in VIGNETTE_EFFECTS: variant = VIGNETTE_EFFECTS[effect]
-            elif effect == 0: variant = None
-        elif t in (0x1027, 0x1029) and variant is not None:
-            raw = e['arguments'][1]['value']
-            if shown.setdefault(raw, variant) != variant:
-                raise ValueError(f'Background {raw} is shown with two vignettes')
+    shown = {}
+    for events in route_paths(route):
+        variant = None
+        for item in events:
+            e = item['event']; t = e.get('token', 0)
+            if t == 0x103A:
+                effect = e['arguments'][0]['value']
+                if effect in VIGNETTE_EFFECTS: variant = VIGNETTE_EFFECTS[effect]
+                elif effect == 0: variant = None
+            elif t in (0x1027, 0x1029) and variant is not None:
+                raw = e['arguments'][1]['value']
+                if shown.setdefault(raw, variant) != variant:
+                    raise ValueError(f'Background {raw} is shown with two vignettes')
     return shown
 
 

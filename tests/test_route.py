@@ -79,3 +79,37 @@ class RouteTests(unittest.TestCase):
         self.ir['nodes'][0]['events'][0] = event('control', 1, token=0x103B, arguments=[dict(value=36)])
         with self.assertRaisesRegex(ValueError, 'Unexpected ending'):
             resolve(self.ir, self.profile)
+
+    def branch_fixture(self, side_events):
+        self.ir['nodes'].append(dict(id='side', events=side_events))
+        self.ir['nodes'][1]['events'][1]['options'][0]['target']['target_node_id'] = 'side'
+        self.profile['branches'] = [dict(choice=dict(node='choice', cursor=dict(bank=1, address=5, bit_buffer=1)),
+                                         option=0, target='side', merge='end', expected_nodes=['side'])]
+
+    def test_branch_runs_from_its_option_to_the_merge(self):
+        self.branch_fixture([event('text', 10, text='s', glyph_codes=[1]),
+                             event('jump', 11, target=dict(target_node_id='end'))])
+        result = resolve(self.ir, self.profile)
+        self.assertEqual(result['nodes'], ['start', 'choice', 'end'])
+        branch, = result['branches']
+        self.assertEqual(branch['nodes'], ['side'])
+        self.assertEqual([e['event']['source_ready_cursor']['address'] for e in branch['events']], [10, 11])
+        # The choice and the merge are positions in the route's events.
+        self.assertEqual(branch['choice']['index'], 3)
+        self.assertEqual(branch['merge'], dict(node='end', index=4))
+        from extract_route import route_paths
+        paths = [[e['event']['source_ready_cursor']['address'] for e in path] for path in route_paths(result)]
+        self.assertEqual(paths, [[1, 2, 4, 5, 6], [1, 2, 4, 5, 10, 11, 6]])
+
+    def test_branch_must_reach_the_merge_with_the_route_flags(self):
+        self.branch_fixture([event('control', 10, token=0x1022, arguments=[dict(value=7)]),
+                             event('jump', 11, target=dict(target_node_id='end'))])
+        with self.assertRaisesRegex(ValueError, 'other flags'):
+            resolve(self.ir, self.profile)
+        self.ir['nodes'][-1]['events'] = [event('jump', 11, target=dict(target_node_id='end'))]
+        for mutation in ('option', 'path', 'merge'):
+            p = copy.deepcopy(self.profile)
+            if mutation == 'option': p['branches'][0]['option'] = 1
+            elif mutation == 'path': p['branches'][0]['expected_nodes'] = []
+            else: p['branches'][0]['merge'] = 'start'
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError): resolve(self.ir, p)
