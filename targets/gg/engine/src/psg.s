@@ -8,10 +8,14 @@
 ; the layer stops when it has none), 0x7F the next bank's start. Streams are
 ; read through slot 2; the slot's bank is put back before returning.
 ;
-; Each layer keeps the registers it has written. A channel plays the highest
-; active layer whose channel mask has it (sound_top); writes of the other
-; layers only update their copy. When a layer stops, its channels go back to
-; the next layer down (sound_recompute writes that layer's registers again).
+; Each layer keeps the registers it has written. A channel plays one layer
+; (sound_top): the one-shot effect on the channels of its mask, else the
+; looping effect on the channels of its mask unless the song that plays uses
+; one of them, else the song. The song's mask is the parts it uses anywhere
+; (gg_music.channels), so such a loop is silent through the song's rests too,
+; until the song stops. Writes of the other layers only update their copy. When
+; a layer starts or stops, sound_recompute writes the registers of the layers
+; that now have its channels and the loop's again.
 ; The song's attenuations add music_fade_atten, the attenuation of the fade
 ; level (music_level, 8.8, 0-128, through music_fade_table); a ramp moves the
 ; level to music_target in music_ramp frames and stops the song at the end
@@ -265,7 +269,7 @@ bit_c:
 	ret
 
 ; void sound_recompute(unsigned char mask): for the channels in mask, the
-; highest active layer that has them plays them; their registers are written
+; layers that now have them (above) play them; their registers are written
 ; again. Keeps IX.
 _sound_recompute::
 	ld	(released), a
@@ -284,7 +288,14 @@ recompute:
 	ld	a, (_sound_layers + LAYER + L_MASK)
 	call	bit_c
 	jr	nc, 2$
-	ld	b, #1
+	ld	a, (_sound_layers + L_WAIT)
+	or	a
+	jr	z, 6$			; no song
+	ld	a, (_sound_layers + L_MASK)
+	ld	hl, #_sound_layers + LAYER + L_MASK
+	and	(hl)
+	jr	nz, 2$			; the song uses the loop's parts
+6$:	ld	b, #1
 2$:	ld	a, (_sound_layers + 2 * LAYER + L_WAIT)
 	or	a
 	jr	z, 3$
@@ -382,7 +393,8 @@ music_restore:
 	pop	ix
 	ret
 
-; void music_silence(void): stops the song and silences the channels it plays.
+; void music_silence(void): stops the song and silences the channels it plays;
+; a loop has its own again.
 _music_silence::
 	xor	a
 	ld	(_sound_layers + L_WAIT), a
@@ -393,4 +405,9 @@ _music_silence::
 	djnz	1$
 	ld	hl, #0
 	ld	(_music_ramp), hl
-	jr	music_restore
+	call	music_restore
+	ld	a, (_sound_layers + LAYER + L_WAIT)
+	or	a
+	ret	z
+	ld	a, (_sound_layers + LAYER + L_MASK)
+	jp	_sound_recompute

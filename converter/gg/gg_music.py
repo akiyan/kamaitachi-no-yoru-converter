@@ -101,6 +101,11 @@ def frames(vgm):
     return out
 
 
+def channels(song):
+    """The parts a song (frames()) uses: bit n for channel n whose attenuation is ever below 15."""
+    return sum(1 << c for c in range(4) if any(changed.get(2 * c + 1, 15) < 15 for changed in song))
+
+
 def psg_bytes(register, value):
     if register in (0, 2, 4):
         return bytes((0x80 | register << 4 | value & 15, value >> 4))
@@ -205,6 +210,7 @@ def build(output, rom, cache=None, genpsg=GENPSG):
         stream = frames(vgm.read_bytes())
         songs.append(items(stream))
         report.append(dict(song=int(song), title=table['songs'][song]['title'], options=options, frames=len(stream),
+                           channels=channels(stream),
                            vgm_sha256=hashlib.sha256(vgm.read_bytes()).hexdigest()))
     data, starts = pack(songs)
     for row, (bank, offset) in zip(report, starts):
@@ -224,11 +230,12 @@ def build(output, rom, cache=None, genpsg=GENPSG):
 
 
 def defines(report, title_frame, black_frame):
-    """layout.h values: each song's bank (from MUSIC_BANK) and address and the fade table for
-    sound.c; the title's song from power-on frame title_frame + TITLE_MUSIC_AT, fading out from
+    """layout.h values: each song's bank (from MUSIC_BANK) and address, the parts it uses and the
+    fade table for sound.c; the title's song from power-on frame title_frame + TITLE_MUSIC_AT, fading out from
     black_frame + 1 (the title's first lit and black frames); the name screens' song."""
     songs = ','.join(f'{{{s["bank"]},{0x8000 + s["offset"]}}}' for s in report['songs'])
     return dict(MUSIC_SONGS='{' + songs + '}', MUSIC_COUNT=len(report['songs']),
+                MUSIC_CHANNELS='{' + ','.join(str(s['channels']) for s in report['songs']) + '}',
                 MUSIC_FADE='{' + ','.join(map(str, fade_table())) + '}',
                 MUSIC_TITLE=report['bgm'][TITLE_SONG], MUSIC_TITLE_START=title_frame + TITLE_MUSIC_AT,
                 MUSIC_TITLE_FADE=black_frame + 1, MUSIC_TITLE_FADE_FRAMES=TITLE_MUSIC_FADE,
