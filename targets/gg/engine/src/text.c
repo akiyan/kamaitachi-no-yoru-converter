@@ -72,6 +72,8 @@ void compose_cell(void);
 void write_cell(unsigned int cell, const unsigned char *tile);
 void write_picture_cell(unsigned int cell);
 void mark_changes(const unsigned int *cells);
+void clear_stale(void);                         /* draw.s: every stale cell from the picture, back to back */
+extern unsigned char write_names;               /* draw.s: 0 leaves the cells' name table entries */
 void snow_move(unsigned char count);
 
 static unsigned char ink[HEIGHT][COLUMNS];
@@ -606,7 +608,7 @@ static void wait_here(unsigned char page, unsigned char next)
 /* Layout ------------------------------------------------------------------------------- */
 static void clear_screen(void)
 {
-    unsigned char k;
+    unsigned char k, names;
     memset(ink, 0, sizeof(ink));
     pen_x = X0;
     line = 0;
@@ -624,7 +626,9 @@ static void clear_screen(void)
         frame();
         return;
     }
-    /* Write the cells with text again from the picture, from the top, before the next text. */
+    /* Write the cells with text again from the picture, from the top, before the next text. With no
+     * other cell pending (a picture's or a figure's), their name table entries are right already. */
+    names = text_stale != 0;
     for (k = 0; k < sizeof(inked); k++) {
         unsigned char add = inked[k] & ~stale[k], b;
         for (b = add; b; b &= b - 1) text_stale++;
@@ -632,10 +636,10 @@ static void clear_screen(void)
         inked[k] = 0;
     }
     stale_next = 0;
-    while (text_stale) {
-        frame();
-        refresh(0);                             /* from VBlank on, too */
-    }
+    frame();                                    /* what is queued (the cursor) first */
+    write_names = names;
+    clear_stale();                              /* then every cell, back to back (draw.s) */
+    write_names = 1;
 }
 
 /* Background commands ---------------------------------------------------------------------- */
@@ -1138,6 +1142,7 @@ void text_run(void)
 {
     unsigned char k;
     /* Blank the window first (from the next VBlank): the last power-on frame is still on screen. */
+    write_names = 1;
     clear_screen();
     /* Black background colors, the text's colors in both palettes; sprite patterns from $2000. */
     fade_colors(0);
