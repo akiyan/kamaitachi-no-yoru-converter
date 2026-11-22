@@ -14,8 +14,10 @@ PAGE_WAIT = "\x10"
 NAME_CHECKS = {0x20: 0, 0x21: 1, 0x22: 2}   # $103B services that check an entered name, list
 GLYPH_DELAY = "\x12"   # then 1 + the source's $15EF: frames per glyph
 # Text effects that set the display delay $15EF ($00:AEC6-$AEF3): the source yields a frame
-# that many times after each glyph ($00:A373). Effect 14 depends on $03D9 and is not on the route.
-TEXT_DELAYS = {13: 0, 15: 2, 16: 3, 17: 4}
+# that many times after each glyph ($00:A373). Effect 14 ($00:AED0) gives 2 while $03D9 is set and
+# else 1: $03D9 marks the title's attract demo, whose input plays itself ($00:810E, $00:8653), and
+# is clear in a game, so a game always gets 1.
+TEXT_DELAYS = {13: 0, 14: 1, 15: 2, 16: 3, 17: 4}
 # A line wait right before a text choice: the source has the pen at x=16 there
 # (its choice labels start at x=16, $00:A5D5); novel.c NVL_CHOICEWAIT.
 CHOICE_WAIT = "\x11"
@@ -435,7 +437,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # $1002/$1003 share effect 13 ($00:AEC6).
             effect = event.get('argument_descriptor', {}).get('effect_id', 13)
             if token in (0x1002, 0x1003): suppress = True
-            if effect not in TEXT_DELAYS: raise ValueError('Display delay effect 14 depends on $03D9')
+            if effect not in TEXT_DELAYS: raise ValueError(f'Unknown display delay effect {effect}')
             if TEXT_DELAYS[effect] != text_delay:
                 text_delay = TEXT_DELAYS[effect]
                 chars = GLYPH_DELAY + chr(1 + text_delay)

@@ -288,6 +288,11 @@ class RouteCompiler(unittest.TestCase):
             dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT, compile_port.key)
         self.assertEqual(pages[0]['runs'][:3], ['\x12\x03', [1, 2], '\x12\x01'])
         self.assertEqual(sum(r.count('\x12') for p in pages for r in p['runs'] if isinstance(r, str)), 2)
+        # Effect 14: one frame a glyph outside the attract demo.
+        events[0]['event'].update(token=0x1004, argument_descriptor=dict(effect_id=14))
+        pages, _, _, _, _ = extract(dict(names={}, events=events),
+            dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        self.assertEqual(pages[0]['runs'][0], '\x12\x02')
 
     def test_fades_wait_for_the_measured_time_from_input_per_run(self):
         events = []
