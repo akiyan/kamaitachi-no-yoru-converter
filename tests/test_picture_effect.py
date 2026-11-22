@@ -8,7 +8,7 @@ sys.path[:0] = [str(ROOT / 'decoder/tools'), str(ROOT / 'converter/md')]
 import picture_effect_30 as effect  # noqa: E402
 import picture_effect_0b as vignette  # noqa: E402
 from build_route_backgrounds import (curtain_backgrounds, curtain_files, silhouette_backgrounds,  # noqa: E402
-                                    vignette_backgrounds)
+                                    silhouette_copies, vignette_backgrounds)
 
 
 class Decompress(unittest.TestCase):
@@ -111,6 +111,23 @@ class Vignette(unittest.TestCase):
         route = dict(events=[event(0x1027, 122, 5), event(0x1031, 7), event(0x103A, 11), event(0x1027, 122, 5),
                              event(0x1027, 122, 6), event(0x1031, 8), event(0x103A, 0), event(0x1027, 122, 6)])
         self.assertEqual(silhouette_backgrounds(route), {5, ('vignette', 6, 0)})
+
+    def test_an_ending_gets_ink_copies_of_the_pictures_the_route_shows_without_people(self):
+        def event(token, *values):
+            return dict(event=dict(token=token, arguments=[dict(value=v) for v in values]))
+        show, people = lambda n: event(0x1027, 122, n), event(0x1031, 7)
+        choice = dict(event=dict(op='choice'))
+        route = dict(events=[show(5), show(6), people, show(8), choice, show(9)], branches=[
+            dict(choice=dict(index=4), events=[show(5), people, show(6), people, show(12), people,
+                                               event(0x1028, 122), event(0x103A, 11), show(9), people],
+                 merge=None, endpoint={})])
+        # 5: plain on the route; 6: with people there already; 12: only on the way to the ending.
+        self.assertEqual(silhouette_copies(route), ({6, 12, ('vignette', 9, 0)}, {5}))
+        route['branches'][0]['events'].insert(0, people)          # on 8, which is up at the choice
+        with self.assertRaisesRegex(ValueError, 'shown before its choice'):
+            silhouette_copies(route)
+        route['branches'][0]['merge'] = dict(index=5)               # a branch that rejoins has no copies
+        self.assertEqual(silhouette_copies(route), ({5, 6, 8, 12, ('vignette', 9, 0)}, set()))
 
     def test_subtraction_in_source_levels(self):
         import numpy as np

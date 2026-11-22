@@ -460,6 +460,25 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual([p['scene']['bg'] for p in pages],[1,0])
         self.assertEqual(deferred,[])
 
+    def test_only_the_way_to_an_ending_shows_the_ink_copy(self):
+        def item(op, address, **kw):
+            return dict(node='fixture', event=dict(op=op, source_ready_cursor=dict(bank=1, address=address, bit_buffer=1), **kw))
+        def control(address, token, *args):
+            return item('control', address, token=token, arguments=[dict(value=x) for x in args])
+        def scene(address, glyph):
+            return [control(address, 0x1028, 122), control(address + 2, 0x1027, 122, 5),
+                    item('text', address + 4, text='x', glyph_codes=[glyph]), control(address + 6, 0x1025)]
+        choice = item('choice', 0x9000, token=0x1054, selected_option=0,
+                      options=[dict(option_index=i, preview=[dict(op='text', text='o', glyph_codes=[9])]) for i in range(2)])
+        route = dict(names={}, events=[choice] + scene(0x9100, 1), branches=[dict(
+            choice=dict(node='fixture', cursor=[1, 0x9000, 1], index=0), option=1, events=scene(0xA000, 2),
+            merge=None, endpoint=dict(token=0x1018))])
+        backgrounds = dict(resources=[dict(sfc_id=1, md_id=0), dict(sfc_id=5, md_id=1),
+                                      dict(ink_of=5, vignette=None, md_id=2)])
+        pages, _, _, _, _ = extract(route, backgrounds, compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        shown = {p['key'][2] >> 12: p['scene']['bg'] for p in pages if 'choice_options' not in p}
+        self.assertEqual((shown[9], shown[10]), (1, 2))
+
     def test_finite_sound_marker_barrier_keeps_command_order(self):
         def event(token, *args):
             return dict(node='fixture', event=dict(op='control', token=token,
