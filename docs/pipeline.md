@@ -70,10 +70,11 @@ ROMは3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333` の版に対応�
 名前の入力（犯人の名前入力を含む）の画面とデータをパックにし（`converter/gg/gg_profile.py`、名前の配置と入力の画面は
 `converter/gg/gg_names.py`）、
 背景と人物の状態の絵を作り（`converter/gg/gg_scene.py`）、
+降雪のパターンとスプライトの表を手続き的に作り（`converter/gg/gg_snow.py`）、
 SDCCでランタイムをビルドしてROMにします（`converter/gg/gg_rom.py`）。MD用の音楽の準備と段階3〜10は行いません。
 出力は `assets/music/`（取得したMIDI、PSGのVGM、曲の列と記録）、`assets/sfx/`（効果音の列と記録）、`assets/credits/`（ページの切り替えのセルと記録）、`assets/boot/`（書き込み列と記録）、
 `assets/text/`（字形、本文の命令、記録）、`assets/profile/`（画面のパックと記録）、
-`assets/scene/`（状態の記録、タイル、確認用の絵）と
+`assets/scene/`（状態の記録、タイル、確認用の絵）、`assets/snow/`（降雪の表、パターン、記録）と
 `build/`（`rom.gg`、`symbols.txt`、`build.json`）。
 詳しくは [gg.md](gg.md) を参照してください。
 

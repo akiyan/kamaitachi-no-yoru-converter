@@ -35,6 +35,7 @@ import gg_music  # noqa: E402
 import gg_profile  # noqa: E402
 import gg_scene  # noqa: E402
 import gg_sfx  # noqa: E402
+import gg_snow  # noqa: E402
 import gg_text  # noqa: E402
 import route_text  # noqa: E402
 import gg_rom  # noqa: E402
@@ -97,6 +98,7 @@ def convert_gg(source, output, report, demo=False, download_cache=None):
         music = gg_music.build(output / 'assets/music', (source / 'original.smc').read_bytes(), cache=download_cache)
         sfx = gg_sfx.build(source, output / 'assets/sfx', route_text.load(source, ROOT))
         credits = gg_credits.build(source, output / 'assets/credits')
+        snow = gg_snow.build(output / 'assets/snow')
         boot = gg_boot.build(source, output / 'assets/boot')
         text = gg_text.build(source, output / 'assets/text', (source / 'original.smc').read_bytes(), music, sfx)
         profile = gg_profile.build(source, output / 'assets/profile', (source / 'original.smc').read_bytes(),
@@ -111,10 +113,12 @@ def convert_gg(source, output, report, demo=False, download_cache=None):
                    'tiles': ((output / 'assets/scene/tiles.bin').read_bytes(), {}),
                    'music': ((output / 'assets/music/music.bin').read_bytes(), {}),
                    'sfx': ((output / 'assets/sfx/sfx.bin').read_bytes(), {}),
-                   'credits': ((output / 'assets/credits/credits.bin').read_bytes(), {})}
+                   'credits': ((output / 'assets/credits/credits.bin').read_bytes(), {}),
+                   'snow': ((output / 'assets/snow/snow.bin').read_bytes(), {})}
         defines = {**gg_rom.text_defines(text, demo), **gg_profile.defines(profile, boot['last_frame']),
                    **gg_scene.defines(scene), **gg_music.defines(music, boot['title']['first'], boot['title']['black']),
-                   **gg_sfx.defines(sfx), **gg_credits.defines(credits)}
+                   **gg_sfx.defines(sfx), **gg_credits.defines(credits),
+                   **gg_snow.defines(snow)}
         report['result'] = gg_rom.build(output / 'build', streams, defines=defines)
         report['status'] = 'passed'
     except BaseException as exc:
