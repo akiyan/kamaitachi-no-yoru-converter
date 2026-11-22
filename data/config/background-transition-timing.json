@@ -62,7 +62,7 @@
     "$0A:B6DC": 16
   },
   "fade_out_frames": 4,
-  "from_input_method": "Frames from the input that ended the last wait to the first palette step of each fade on the source (MesenCE, the 2026-11-22 full comparison input replayed; ops scripts/mesen/fade_timing_trace.lua and scripts/measure_fade_timing.py). Key: the command cursor, \"#n\" for its n-th run on the route. The MD starts a fade no earlier than this after the input. Picture-effect fades ($103A 30, 34, 69) are measured as the first change of the screen brightness (MesenCE frames of the same run).",
+  "from_input_method": "Frames from the input that ended the last wait to the first palette step of each fade on the source (MesenCE, the 2026-11-22 full comparison input replayed; ops scripts/mesen/fade_timing_trace.lua and scripts/measure_fade_timing.py). Key: the command cursor, \"#n\" for its n-th run on the route. The MD starts a fade no earlier than this after the input. Picture-effect fades ($103A 30, 34, 69) are measured as the first change of the screen brightness (MesenCE frames of the same run). The screen blank that ends picture effect $30 ($103A 0) is the frame the source screen turns black.",
   "from_input": {
     "$05:FE80": 325,
     "$06:8144": 6,
@@ -165,6 +165,7 @@
     "$06:B8C8#2": 46,
     "$06:B944": 6,
     "$06:B946": 19,
+    "$06:BA12": 12,
     "$06:BA14": 325,
     "$06:BA16": 64,
     "$06:BA50": 6,
@@ -173,6 +174,7 @@
     "$06:BA80": 83,
     "$06:BAF4": 6,
     "$06:BAF6": 21,
+    "$06:BBA4": 21,
     "$06:BBA6": 2045,
     "$06:BBA8": 38,
     "$06:BCD4": 925,
