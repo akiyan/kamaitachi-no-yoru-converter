@@ -165,8 +165,10 @@ if __name__ == '__main__':
     import gg_profile
     import gg_sfx
     import gg_scene
+    import gg_snow
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('assets', type=Path, help='OUTPUT/assets of convert.py --target gg (boot, text, profile, scene, music, sfx, credits)')
+    parser.add_argument('assets', type=Path, help='OUTPUT/assets of convert.py --target gg (boot, text, profile, scene, '
+                                                  'music, sfx, credits, snow)')
     parser.add_argument('output', type=Path)
     parser.add_argument('--demo', action='store_true', help='AUTO: waits and menus go on by themselves')
     args = parser.parse_args()
@@ -183,11 +185,14 @@ if __name__ == '__main__':
                'tiles': ((args.assets / 'scene/tiles.bin').read_bytes(), {}),
                'music': ((args.assets / 'music/music.bin').read_bytes(), {}),
                'sfx': ((args.assets / 'sfx/sfx.bin').read_bytes(), {}),
-               'credits': ((args.assets / 'credits/credits.bin').read_bytes(), {})}
+               'credits': ((args.assets / 'credits/credits.bin').read_bytes(), {}),
+               'snow': ((args.assets / 'snow/snow.bin').read_bytes(), {})}
     music = json.loads((args.assets / 'music/music.json').read_text())
     sfx = json.loads((args.assets / 'sfx/sfx.json').read_text())
     credits = json.loads((args.assets / 'credits/credits.json').read_text())
+    snow = json.loads((args.assets / 'snow/snow.json').read_text())
     defines = {**text_defines(text, args.demo), **gg_profile.defines(profile, boot['last_frame']),
                **gg_scene.defines(scene), **gg_music.defines(music, boot['title']['first'], boot['title']['black']),
-               **gg_sfx.defines(sfx), **gg_credits.defines(credits)}
+               **gg_sfx.defines(sfx), **gg_credits.defines(credits),
+               **gg_snow.defines(snow)}
     print(json.dumps(build(args.output, streams, defines=defines), indent=2))

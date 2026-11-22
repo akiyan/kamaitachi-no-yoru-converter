@@ -83,7 +83,6 @@ void refresh_cell(unsigned int cell);           /* draw.s: compose() and write_c
 void mark_changes(const unsigned int *cells);
 void clear_stale(void);                         /* draw.s: every stale cell from the picture, back to back */
 extern unsigned char write_names;               /* draw.s: 0 leaves the cells' name table entries */
-void snow_move(unsigned char count);
 
 unsigned char ink[HEIGHT][COLUMNS];            /* the text's ink (profile.c draws in it before the text) */
 const unsigned int text_default_names[2][7] = TEXT_NAMES;
@@ -136,16 +135,16 @@ static const unsigned char curtain_script[2 * SCENE_CURTAIN_STEPS] = SCENE_CURTA
 static unsigned int curtain_first = 0xFFFF;
 static unsigned char curtain_step, curtain_wait, curtain_left, curtain_right;
 
-/* The snow ($08, $09): FLAKES sprites of 3 patterns in the snow's slot of palette 1. */
-#define FLAKES 36
-#define SNOW_TILE 440                           /* VRAM tiles 440-442 (sprite patterns from $2000) */
-struct flake { unsigned int x, y; int dx, dy; };   /* 8.8 fixed, VDP coordinates (draw.s snow_move) */
-struct flake flakes[FLAKES];
-int snow_dx;                                    /* the forest's wind */
-static unsigned char flake_tile[FLAKES], sat_y[FLAKES + 1], sat_xt[2 * FLAKES];
-static unsigned char snow_kind, snow_due;
-static unsigned int snow_random = 0xACE1;
-static signed char snow_sway = 1;
+/* The snow ($08, $09): 64 8x16 sprites of specks from gg_snow's tables, a record a frame, copied to the
+ * sprite table ($3F00) by the frame interrupt (draw.s snow_vblank); their patterns in VRAM tiles SNOW_TILE..
+ * (sprite patterns from $2000). */
+#define DISPLAY_ON 0xE0
+#define TALL_SPRITES 0x02                       /* register 1: 8x16 sprites */
+unsigned char snow_first, snow_end;             /* for the interrupt: the scene's banks of records (0: no snow) */
+unsigned char snow_bank;                        /* ... the bank and */
+unsigned int snow_at;                           /* ... the record of the frame */
+static unsigned char snow_due;
+static unsigned char display_on = DISPLAY_ON;   /* register 1 while the display is on */
 static unsigned int fade_ready, fade_delta, fade_maximum, fade_step, fade_count;
 static unsigned char cram_buffer[64];
 static const unsigned char nearest[32] = SCENE_NEAREST;
@@ -301,100 +300,46 @@ static void start_fade(unsigned char in, unsigned char speed, unsigned char maxi
 }
 
 /* Snow ------------------------------------------------------------------------------- */
-/* 16-bit xorshift (7, 9, 8), as the Mega Drive's snow. */
-static unsigned char random8(void)
+/* In the VBlank after the snow stopped: no sprites, 8x8 again. */
+static void snow_clear(void)
 {
-    snow_random ^= snow_random << 7;
-    snow_random ^= snow_random >> 9;
-    snow_random ^= snow_random << 8;
-    return (unsigned char)(snow_random ^ (snow_random >> 8));
-}
-
-/* A flake at the top (or anywhere, at the start), with its own speed. */
-static void flake_spawn(struct flake *f, unsigned char anywhere)
-{
-    f->x = (unsigned int)(48 + random8() % 200) << 8;
-    f->y = (unsigned int)(anywhere ? 16 + random8() % 152 : 16 + (random8() & 7)) << 8;
-    /* Steps of two frames (snow_frame moves the flakes every other frame). */
-    if (snow_kind == 8) {
-        f->dy = 2 * (160 + (random8() & 127));  /* the pension: 0.6-1.1 pixels a frame, to the lower left */
-        f->dx = -2 * (32 + (random8() & 63));
-    } else {
-        f->dy = 2 * (96 + (random8() & 127));   /* the forest: 0.4-0.9, the wind sways them */
-        f->dx = 2 * ((random8() & 31) - 16);
-    }
-}
-
-static void snow_frame(void)
-{
-    unsigned char i, *y = sat_y, *xt = sat_xt;
-    struct flake *f = flakes;
-    if (!snow_kind || (vblank_count & 1)) return;     /* every other frame: half the work */
-    if (snow_kind == 9 && !(random8() & 7)) {
-        /* The forest: the wind swings between left and right. */
-        snow_dx += 2 * snow_sway;
-        if (snow_dx == 128 || snow_dx == -128) snow_sway = -snow_sway;
-    }
-    snow_move(FLAKES);
-    for (i = 0; i < FLAKES; i++, f++) {
-        unsigned char fy = f->y >> 8, fx = f->x >> 8;
-        if (fy >= 168 || fx < 40 || fx >= 248) {
-            flake_spawn(f, 0);
-            fy = f->y >> 8;
-            fx = f->x >> 8;
-        }
-        *y++ = fy - 1;                          /* sprites show one line below their Y */
-        *xt++ = fx;
-        *xt++ = (SNOW_TILE - 256) + flake_tile[i];
-    }
-    *y = 0xD0;                                  /* the list ends */
-    snow_due = 1;
-}
-
-static void snow_upload(void)
-{
-    unsigned char i;
-    const unsigned char *p;
-    if (!snow_due) return;
     vdp_control = 0x00;
-    vdp_control = 0x7F;                         /* $3F00: the sprites' Y */
-    if (!snow_kind) {
-        vdp_data = 0xD0;
-    } else {
-        for (i = FLAKES + 1, p = sat_y; i; i--) vdp_data = *p++;
-        vdp_control = 0x80;
-        vdp_control = 0x7F;                     /* $3F80: X and pattern */
-        for (i = 2 * FLAKES, p = sat_xt; i; i--) vdp_data = *p++;
-    }
+    vdp_control = 0x7F;                         /* $3F00: the list ends at the first sprite */
+    vdp_data = 0xD0;
+    display_on = DISPLAY_ON;
+    vdp_control = display_on;
+    vdp_control = 0x81;
     snow_due = 0;
 }
 
 static void snow_start(unsigned char kind)
 {
-    static const unsigned char patterns[3][8] = {
-        {0, 0, 0, 0x10, 0, 0, 0, 0},            /* a dot */
-        {0, 0, 0x20, 0, 0, 0x04, 0, 0},         /* two dots */
-        {0, 0, 0x10, 0x38, 0x10, 0, 0, 0},      /* a small cross */
-    };
-    unsigned char i, j;
-    __asm__("di");
-    vdp_control = (SNOW_TILE * 32) & 0xFF;
-    vdp_control = 0x40 | ((SNOW_TILE * 32) >> 8);
-    for (i = 0; i < 3; i++)
-        for (j = 0; j < 8; j++) {
-            /* color SCENE_SNOW_SLOT (12 = planes 2 and 3) */
-            vdp_data = (SCENE_SNOW_SLOT & 1) ? patterns[i][j] : 0;
-            vdp_data = (SCENE_SNOW_SLOT & 2) ? patterns[i][j] : 0;
-            vdp_data = (SCENE_SNOW_SLOT & 4) ? patterns[i][j] : 0;
-            vdp_data = (SCENE_SNOW_SLOT & 8) ? patterns[i][j] : 0;
-        }
-    __asm__("ei");
-    snow_kind = kind;
-    snow_dx = 0;
-    for (i = 0; i < FLAKES; i++) {
-        flake_spawn(&flakes[i], 1);
-        flake_tile[i] = random8() % 3;
+    const unsigned char *p = (const unsigned char *)0x8000;
+    unsigned int address = SNOW_TILE * 32;
+    unsigned char i, j, bank = *(volatile unsigned char *)0xFFFF;
+    unsigned char first = kind == 8 ? SNOW_BANK : SNOW_BANK + SNOW_BANKS;
+    snow_first = 0;                             /* not while its patterns change */
+    if (kind != 8) p += SNOW_TILES * 32;
+    for (i = 0; i < SNOW_TILES; i++) {
+        __asm__("di");                          /* a tile at a time: the music's interrupt must not wait long */
+        *(volatile unsigned char *)0xFFFF = SNOW_BANK + 2 * SNOW_BANKS;
+        vdp_control = address & 0xFF;
+        vdp_control = 0x40 | (address >> 8);
+        for (j = 0; j < 32; j++) vdp_data = *p++;
+        *(volatile unsigned char *)0xFFFF = bank;
+        __asm__("ei");
+        address += 32;
     }
+    display_on = DISPLAY_ON | TALL_SPRITES;
+    __asm__("di");
+    vdp_control = display_on;
+    vdp_control = 0x81;
+    snow_bank = first;
+    snow_at = 0x8000;
+    snow_end = first + SNOW_BANKS;
+    snow_first = first;
+    snow_due = 0;
+    __asm__("ei");
 }
 
 /* Curtains ---------------------------------------------------------------------------- */
@@ -507,6 +452,7 @@ static void upload(void)
         for (k = 0; k < 64; k++) vdp_data = *p++;
         cram_due = 0;
     }
+    if (snow_due) snow_clear();
     for (k = 0; k < queued; k++) write_cell(queue_cell[k], queue_tile[k]);
     queued = 0;
     while (clear_rows) {
@@ -525,14 +471,12 @@ static void frame(void)
     unsigned char now, cursor = cursor_on;     /* the cursor's cells are queued below */
     curtains_frame();
     credits_frame();
-    snow_frame();
     queue_dirty();
     fade_frame();
     refresh(0);
     wait_vblank();
     __asm__("di");
     upload();
-    snow_upload();
     __asm__("ei");
     text_cursor = cursor;
     now = (~pad_port & 0x3F) | (~start_port & 0x80);
@@ -693,7 +637,7 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
         __asm__("ei");
         refresh(1);
         __asm__("di");
-        vdp_control = 0xE0;
+        vdp_control = display_on;
         vdp_control = 0x81;
         __asm__("ei");
     }
@@ -798,8 +742,8 @@ static void darken(unsigned char frames)
 /* $00: the snow stops; after the curtains the source blanks the picture (the text stays). */
 static void still(void)
 {
-    if (snow_kind) {
-        snow_kind = 0;
+    if (snow_first) {
+        snow_first = 0;
         snow_due = 1;
     }
     if (curtain_first != 0xFFFF) {

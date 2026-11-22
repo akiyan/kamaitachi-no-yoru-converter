@@ -339,8 +339,7 @@ def defines(report):
                 # The curtains' script ($03:D575): frames to wait - 1, cel (0/1 left, 3/4 right).
                 SCENE_CURTAIN_STEPS=max(1, len(report['curtain_script'])),
                 SCENE_CURTAIN_SCRIPT='{' + ','.join(str(v) for pair in report['curtain_script'] or [[0, 0]]
-                                                    for v in pair) + '}',
-                SCENE_SNOW_SLOT=SLOT_SNOW)
+                                                    for v in pair) + '}')
 
 
 if __name__ == '__main__':

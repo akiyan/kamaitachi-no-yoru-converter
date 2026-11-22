@@ -1,6 +1,12 @@
 ; The text's inner loops for text.c (SDCC's C makes variable shifts and 2-D
 ; array indexing slow). Arguments come in globals; IX and IY are kept.
 	.module draw
+	.globl	_snow_first
+	.globl	_snow_end
+	.globl	_snow_bank
+	.globl	_snow_at
+SNOW_RECORD = 192		; gg_snow's RECORD and, high byte, the end of a bank's records
+SNOW_RECORDS_END = 0xBF
 	.area	_DATA
 _draw_src::	.ds	2		; glyph rows: 14 big-endian 16-bit rows
 _draw_dst::	.ds	2		; ink bitmap byte of the first row (20 bytes a line)
@@ -597,32 +603,60 @@ _mark_changes::
 	pop	hl
 	jr	2$
 
-; void snow_move(unsigned char count): A = flakes. Every flake (8 bytes: x, y,
-; dx, dy as 8.8 fixed) moves by its speed, x also by _snow_dx (the wind).
-_snow_move::
-	push	ix
-	ld	ix, #_flakes
+; void snow_vblank(void): from the frame interrupt, so that the snow moves in
+; every frame, also while the main loop takes several to draw text. While it
+; snows (text.c snow_first) the record of gg_snow's tables for this frame goes
+; into the sprite table: the 64 sprites' Y to $3F00, their 64 pairs of X and
+; pattern to $3F80, 26 cycles a byte (about 5,500 cycles in all). An interrupt
+; that waited until the display is drawn leaves the table for a frame (the
+; place in the tables moves on all the same). Everything else writes the VDP
+; with interrupts off (the interrupt itself writes register 8). Uses AF, BC,
+; DE, HL.
+_snow_vblank::
+	ld	a, (_snow_first)
+	or	a
+	ret	z
+	ld	hl, (_snow_at)
+	ld	de, #SNOW_RECORD
+	add	hl, de
+	ld	a, h
+	cp	#SNOW_RECORDS_END
+	jr	c, 2$
+	ld	hl, #0x8000		; the next bank, around to the first
+	ld	a, (_snow_bank)
+	inc	a
 	ld	b, a
-1$:	ld	l, 0 (ix)
-	ld	h, 1 (ix)
-	ld	e, 4 (ix)
-	ld	d, 5 (ix)
-	add	hl, de
-	ld	de, (_snow_dx)
-	add	hl, de
-	ld	0 (ix), l
-	ld	1 (ix), h
-	ld	l, 2 (ix)
-	ld	h, 3 (ix)
-	ld	e, 6 (ix)
-	ld	d, 7 (ix)
-	add	hl, de
-	ld	2 (ix), l
-	ld	3 (ix), h
-	ld	de, #8
-	add	ix, de
-	djnz	1$
-	pop	ix
+	ld	a, (_snow_end)
+	cp	b
+	ld	a, b
+	jr	nz, 1$
+	ld	a, (_snow_first)
+1$:	ld	(_snow_bank), a
+2$:	ld	(_snow_at), hl
+	in	a, (0x7E)		; the line
+	cp	#0xC0
+	ret	c			; not the VBlank any more
+	ld	a, (0xFFFF)
+	push	af
+	ld	a, (_snow_bank)
+	ld	(0xFFFF), a
+	xor	a
+	out	(0xBF), a
+	ld	a, #0x7F
+	out	(0xBF), a
+	ld	c, #0xBE
+	ld	b, #64
+3$:	outi
+	jp	nz, 3$
+	ld	a, #0x80
+	out	(0xBF), a
+	ld	a, #0x7F
+	out	(0xBF), a
+	ld	b, #128
+4$:	outi
+	jp	nz, 4$
+	pop	af
+	ld	(0xFFFF), a
 	ret
 
 	.area	_DATA
