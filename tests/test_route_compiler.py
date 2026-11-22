@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'targets/md/engine/scripts'))
 import compile_port
-from port_route import extract, background_fade_arg
+from port_route import extract, background_fade_arg, blind_arg
 
 
 class RouteCompiler(unittest.TestCase):
@@ -409,6 +409,26 @@ class RouteCompiler(unittest.TestCase):
         sil=dict(resources=[dict(sfc_id=n,allocation_slots=slots,steps=[dict(md_id=n,duration=2)]) for n,slots in [(57,3),(249,3),(248,4)]])
         pages,_,_,_, _chapters=extract(dict(names={},events=events),dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
         self.assertEqual([p['scene']['silhouettes'] for p in pages],[[57],[57],[248]])
+
+    def test_speed_80_changes_are_blinds_timed_by_their_kind(self):
+        events=[]
+        def cmd(token,*args):
+            events.append(dict(event=dict(op='control',token=token,arguments=[dict(value=v) for v in args])))
+        def text():
+            events.append(dict(event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+        cmd(0x1031,57);text()
+        cmd(0x102C,80,57);cmd(0x102B,80,248);text()
+        cmd(0x102C,127,248);text()
+        sil=dict(resources=[dict(sfc_id=n,allocation_slots=slots,steps=[dict(md_id=n,duration=2)]) for n,slots in [(57,3),(248,4)]])
+        _,_,program,_,_=extract(dict(names={},events=events),dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+        blind=compile_port.OPS['PORT_SIL_BLIND']
+        pairs=list(zip(program[::2],program[1::2]))
+        # A free starts two frames after its command; a load of four blocks once its graphics are in.
+        self.assertEqual([arg for op,arg in pairs if op==blind],[2<<8|3, 32<<8|3])
+        self.assertEqual(blind_arg(1)>>8, 9)
+        first=pairs.index((blind,2<<8|3))
+        self.assertEqual(pairs[first+1][0],compile_port.OPS['UNSILHOUETTE'])
+        self.assertEqual(pairs[pairs.index((blind,32<<8|3))+1],(compile_port.OPS['SILHOUETTE'],248))
 
     def test_finite_sound_marker_barrier_keeps_command_order(self):
         def event(token, *args):

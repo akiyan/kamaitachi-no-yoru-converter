@@ -37,6 +37,20 @@ def background_fade_arg(token, selector, maximum):
     return 0x4000 | (0x8000 if token in (0x1029, 0x102A) else 0) | maximum << 7 | selector
 
 
+# A blind (speed 80) on the source, measured on the route's 44 blinds (MesenCE, 2026-11-22):
+# eight phases three frames apart, phase k the lines with y % 8 == k. The first comes two
+# frames after a free, and after a load once the graphics are unpacked: 9, 16-18, 22-26
+# and 30-33 frames for one to four graphics blocks. The script waits for the blind and
+# goes on two frames after its last phase (main.c silBlindBusy).
+BLIND_PHASE_FRAMES = 3
+
+
+def blind_arg(load_slots=None):
+    """PORT_SIL_BLIND: frames to the first phase << 8 | frames between phases."""
+    start = 2 if load_slots is None else round(1.5 + 7.6 * load_slots)
+    return start << 8 | BLIND_PHASE_FRAMES
+
+
 def boot_program(boot, backgrounds, ops):
     """Ops for the power-on launcher (route['boot']) up to engine service $02, the title.
 
@@ -480,16 +494,22 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             else:
                 raw_id = args[1] + ((token-0x102B)//2)*256
                 load = token % 2 == 1
+            # Speed 80 draws or clears the person like a blind on the source (127 changes at once).
+            blind = token < 0x1031 and args[0] == 80 and not black
             if load:
                 if not allocate_sil(raw_id): continue
                 if black:
                     if raw_id not in pending_sil: pending_sil.append(raw_id)
-                else: show_sil(raw_id)
+                else:
+                    if blind and len(sil_map[raw_id]['steps']) == 1:
+                        emit('PORT_SIL_BLIND', blind_arg(sil_map[raw_id].get('allocation_slots', 1)))
+                    show_sil(raw_id)
             else:
                 silhouette_slots[:] = [None if v == raw_id else v for v in silhouette_slots]
                 if raw_id in pending_sil: pending_sil.remove(raw_id)
                 if raw_id in active_controls:
                     del active_controls[raw_id]
+                    if blind: emit('PORT_SIL_BLIND', blind_arg())
                     sync_silhouettes()
         elif token == 0x100D:
             chars = wait_chars(index, '\x0b') or None

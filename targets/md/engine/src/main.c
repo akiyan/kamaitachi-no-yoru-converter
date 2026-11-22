@@ -245,6 +245,11 @@ static void curtainTick(void)
 }
 #endif
 
+#if SIL_COUNT > 0
+static void silBlindTick(void);
+static void silBlindFinish(void);
+#endif
+
 static void doVBlankFrame(void)
 {
 #if PORT_CURTAIN_BG != 0xFFFF
@@ -258,6 +263,9 @@ static void doVBlankFrame(void)
     CRD_tick();
     if (gShadowWant && !TFB_isBlank()) shadowAbort();
     SYS_doVBlankProcess();
+#if SIL_COUNT > 0
+    silBlindTick();
+#endif
     if (gShadowOn != gShadowWant) { VDP_setHilightShadow(gShadowWant); gShadowOn = gShadowWant; }
 #ifdef PORT_SFX_COUNT
     portServiceSfx();
@@ -1548,16 +1556,12 @@ static void resetRuntimeState(void)
 // 合成の本体。ページの確認は外側（applySilSet）で行い、本体のループは変えない。
 // 背景タイルは 4 byte 境界に置く（rom_banks.py）。境界がずれるとタイルの複写が
 // 1 byte ずつになり、1 セルが約 1 割遅くなって場面の時間がずれる。
-static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wantN)
+// Each background colour burns to the reserved colour of its luminance bucket. A byte
+// holds two pixels, so the table maps a whole byte of the picture to its burned byte;
+// a row is then one masked 32-bit write instead of eight pixel steps.
+static u8 burnByte[BG_PAL_COUNT][256];
+static void makeBurnTable(u16 nsil)
 {
-    u16 nsil = back_nsil[curBg];
-    if (nsil == 0)
-        return;                                   // _S 背景でなければ何もしない
-    if (wantN > SIL_MAX_ACTIVE) wantN = SIL_MAX_ACTIVE;
-    // Each background colour burns to the reserved colour of its luminance bucket. A byte
-    // holds two pixels, so the table maps a whole byte of the picture to its burned byte;
-    // a row is then one masked 32-bit write instead of eight pixel steps.
-    static u8 burnByte[BG_PAL_COUNT][256];
     u16 nlev = (u16)(2 * nsil - 1);
     for (u16 g = 0; g < BG_PAL_COUNT; g++)
     {
@@ -1578,6 +1582,160 @@ static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wan
             for (u16 lo = 0; lo < 16; lo++) *row++ = h | nib[lo];
         }
     }
+}
+
+// The source draws or clears a person at speed 80 like a blind ($00:B0BC; MesenCE): eight
+// phases a few frames apart, phase k changing the lines with y % 8 == k. Tiles are 8 lines
+// high, so phase k writes row k of every changed cell (four bytes) straight to VRAM; the
+// text goes on meanwhile. The picture's page stays in the window (curBg) throughout.
+static u16 gSilBlindNext;                         // the next change: first phase << 8 | phase frames (0: at once)
+static bool gBlindActive;
+static u16 gBlindFrames, gBlindDue, gBlindPhase;
+static u16 gBlindResume;                          // the script goes on from this frame
+static u16 gBlindOld[SIL_MAX_ACTIVE], gBlindOldN, gBlindWant[SIL_MAX_ACTIVE], gBlindWantN;
+
+// A phase walks each silhouette's cells in turn instead of merging them: the removed
+// ones put the picture's row back first, then the wanted ones burn their mask pixels.
+// Where wanted ones overlap (or keep a cell burned before), the row is read back from
+// VRAM and only this mask's pixels change, from the picture's pixels. Kept ones only
+// redo cells a removed one has just restored.
+#define BLIND_MAP_BYTES ((BACK_H * 32 + 7) / 8)        // cell = row * 32 + column
+static u8 gBlindRestored[BLIND_MAP_BYTES], gBlindWritten[BLIND_MAP_BYTES], gBlindOldCell[BLIND_MAP_BYTES];
+
+static inline bool blindBit(const u8 *map, u16 cell) { return (map[cell >> 3] >> (cell & 7)) & 1; }
+static inline void blindSet(u8 *map, u16 cell) { map[cell >> 3] |= (u8)(1 << (cell & 7)); }
+
+static bool blindHas(const u16 *list, u16 n, u16 sil)
+{
+    for (u16 i = 0; i < n; i++) if (list[i] == sil) return TRUE;
+    return FALSE;
+}
+
+// A mask row (bit 7 = left pixel) as the pixels' nibbles of a tile row.
+#define NIB1(b) ((((b) & 0x80) ? 0xF0000000UL : 0) | (((b) & 0x40) ? 0x0F000000UL : 0) | \
+                 (((b) & 0x20) ? 0x00F00000UL : 0) | (((b) & 0x10) ? 0x000F0000UL : 0) | \
+                 (((b) & 0x08) ? 0x0000F000UL : 0) | (((b) & 0x04) ? 0x00000F00UL : 0) | \
+                 (((b) & 0x02) ? 0x000000F0UL : 0) | (((b) & 0x01) ? 0x0000000FUL : 0))
+#define NIB4(b) NIB1(b), NIB1((b) + 1), NIB1((b) + 2), NIB1((b) + 3)
+#define NIB16(b) NIB4(b), NIB4((b) + 4), NIB4((b) + 8), NIB4((b) + 12)
+#define NIB64(b) NIB16(b), NIB16((b) + 16), NIB16((b) + 32), NIB16((b) + 48)
+static const u32 blindNibbles[256] = { NIB64(0), NIB64(64), NIB64(128), NIB64(192) };
+
+#if BACK_W == 32
+#define BLIND_MAP(map, cell) (map)[cell]
+#else
+#define BLIND_MAP(map, cell) (map)[((cell) >> 5) * BACK_W + ((cell) & 31)]
+#endif
+#ifdef BACK_PACKED_TILES
+#define BLIND_TILE(cell, li) (TILE_USER_INDEX + (cell))
+#else
+#define BLIND_TILE(cell, li) (TILE_USER_INDEX + (li))
+#endif
+
+static void __attribute__((noinline)) silBlindPhase(u16 p)
+{
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT, *data = (vu32 *)VDP_DATA_PORT;
+    const u16 *map = back_map[curBg];
+    const u32 *rows = (const u32 *)back_tile_data[curBg] + p;   // row p of tile li: rows[li * 8]
+    bool overlap = gBlindOldN && gBlindWantN;    // only then can cells hold another's burn
+    if (overlap)
+    {
+        memset(gBlindRestored, 0, sizeof(gBlindRestored));
+        memset(gBlindWritten, 0, sizeof(gBlindWritten));
+    }
+    for (u16 i = 0; i < gBlindOldN; i++)
+    {
+        u16 sil = gBlindOld[i];
+        if (blindHas(gBlindWant, gBlindWantN, sil)) continue;
+        const SilCell *sc = sil_cells[sil];
+        for (u16 n = sil_ncells[sil]; n; n--, sc++)
+        {
+            if (!sc->rows[p]) continue;
+            u16 cell = sc->cell, li = BLIND_MAP(map, cell) & 0x07FF;
+            *ctrl = VDP_WRITE_VRAM_ADDR((u32)BLIND_TILE(cell, li) * 32 + p * 4);
+            *data = rows[(u32)li * 8];
+            if (overlap) blindSet(gBlindRestored, cell);
+        }
+    }
+    for (u16 j = 0; j < gBlindWantN; j++)
+    {
+        u16 sil = gBlindWant[j];
+        bool kept = blindHas(gBlindOld, gBlindOldN, sil);
+        const SilCell *sc = sil_cells[sil];
+        for (u16 n = sil_ncells[sil]; n; n--, sc++)
+        {
+            u8 b = sc->rows[p];
+            if (!b) continue;
+            u16 cell = sc->cell;
+            bool restored = overlap && blindBit(gBlindRestored, cell);
+            if (kept && !restored) continue;
+            u16 word = BLIND_MAP(map, cell), li = word & 0x07FF;
+            u32 addr = (u32)BLIND_TILE(cell, li) * 32 + p * 4;
+            const u8 *pic = (const u8 *)&rows[(u32)li * 8];
+            const u8 *lut = burnByte[word >> 13];
+            union { u32 l; u8 b[4]; } burned;
+            burned.b[0] = lut[pic[0]]; burned.b[1] = lut[pic[1]];
+            burned.b[2] = lut[pic[2]]; burned.b[3] = lut[pic[3]];
+            u32 cur = *(const u32 *)pic;
+            if (overlap && (blindBit(gBlindWritten, cell) || (!restored && blindBit(gBlindOldCell, cell))))
+            {
+                *ctrl = VDP_READ_VRAM_ADDR(addr);
+                cur = *data;
+            }
+            u32 m = blindNibbles[b];
+            *ctrl = VDP_WRITE_VRAM_ADDR(addr);
+            *data = (cur & ~m) | (burned.l & m);
+            if (overlap) blindSet(gBlindWritten, cell);
+        }
+    }
+}
+
+static void silBlindDone(void)
+{
+    gActiveN = gBlindWantN;
+    for (u16 i = 0; i < gBlindWantN; i++) gActiveSil[i] = gBlindWant[i];
+    gBlindActive = FALSE;
+}
+
+// Called right after the VBlank work, so a phase is written from the top while the beam
+// is still above the picture; phases follow the frame counter, not the calls.
+static void silBlindTick(void)
+{
+    if (!gBlindActive || (s16)((u16)vtimer - gBlindDue) < 0) return;
+    u8 page = gBankPage;                          // a frame of another load may hold its page
+    bankSelect(back_bank[curBg]);
+    silBlindPhase(gBlindPhase);
+    bankSelect(page);
+    if (++gBlindPhase == 8) { silBlindDone(); gBlindResume = (u16)vtimer + 2; }
+    else gBlindDue += gBlindFrames;
+}
+
+// The source script waits for a blind and goes on two frames after its last phase
+// (MesenCE: the next command at +2, the next glyph at +4).
+static bool silBlindBusy(void)
+{
+    return gBlindActive || (s16)((u16)vtimer - gBlindResume) < 0;
+}
+
+static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wantN);
+// A new change, picture or screen that cannot wait finishes a running blind at once.
+static void silBlindFinish(void)
+{
+    if (!gBlindActive) return;
+    bankSelect(back_bank[curBg]);
+    gBlindActive = FALSE;
+    for (u16 p = gBlindPhase; p < 8; p++) silBlindPhase(p);
+    silBlindDone();
+    gBlindResume = (u16)vtimer;
+}
+
+static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wantN)
+{
+    u16 nsil = back_nsil[curBg];
+    if (nsil == 0)
+        return;                                   // _S 背景でなければ何もしない
+    if (wantN > SIL_MAX_ACTIVE) wantN = SIL_MAX_ACTIVE;
+    makeBurnTable(nsil);
     // 走査集合（旧 ∪ want）と、各要素が want に含まれるか（=マスクを焼くか）を作る。
     u16 scan[SIL_MAX_ACTIVE * 2];
     bool inWant[SIL_MAX_ACTIVE * 2];
@@ -1692,6 +1850,26 @@ static void applySilSet(const u16 *want, u16 wantN)
         if (sil_bank[want[j]] == back_bank[curBg]) kept[keptN++] = want[j];
         else port_bank_miss++;
     }
+    u16 blind = gSilBlindNext;
+    gSilBlindNext = 0;
+    if (blind && !gScreenBlack && !gBgPreloaded)
+    {
+        makeBurnTable(back_nsil[curBg]);
+        gBlindOldN = gActiveN;
+        for (u16 i = 0; i < gActiveN; i++) gBlindOld[i] = gActiveSil[i];
+        gBlindWantN = keptN;
+        for (u16 i = 0; i < keptN; i++) gBlindWant[i] = kept[i];
+        // The first phase (arg >> 8) frames after the command, then one every (arg & 0xFF).
+        memset(gBlindOldCell, 0, sizeof(gBlindOldCell));
+        for (u16 i = 0; i < gBlindOldN; i++)
+        {
+            const SilCell *sc = sil_cells[gBlindOld[i]];
+            for (u16 n = sil_ncells[gBlindOld[i]]; n; n--, sc++) blindSet(gBlindOldCell, sc->cell);
+        }
+        gBlindFrames = blind & 0xFF; gBlindPhase = 0; gBlindActive = TRUE;
+        gBlindDue = (u16)vtimer + ((blind >> 8) ? (blind >> 8) : 2);
+        return;
+    }
     applySilSetInPage(kept, keptN);
 }
 #endif
@@ -1704,6 +1882,7 @@ static void burnSilhouette(u16 arg)
     (void)arg;
     return;
 #else
+    silBlindFinish();
     bool add   = (arg & SIL_ADD_FLAG) != 0;
     bool defer = (arg & SIL_DEFER_FLAG) != 0;       // 後続あり＝まだ合成しない（複数指定を 1 パスへ）
     u16 n = arg & SIL_ID_MASK;
@@ -1749,6 +1928,7 @@ static void unburnSilhouette(u16 arg)
     (void)arg;
     return;
 #else
+    silBlindFinish();
     u16 n = arg & 0x7FFF;
     u16 want[SIL_MAX_ACTIVE];
     u16 wantN = 0;
@@ -2191,6 +2371,9 @@ static void execAsyncOp(u16 op, u16 arg)
     switch (op)
     {
         case NVL_OP_BG:
+#if SIL_COUNT > 0
+            silBlindFinish();
+#endif
             // 直前に FADEOUT（非同期含む）が進行中なら、暗転しきってから背景を切り替える。
             // 例: 本文:FADEOUT SLOW の直後に BG が来る場面（DINING 前）で、フェード途中の
             // preburn/FADEIN により切り替えが見えてしまうのを防ぐ。
@@ -2250,6 +2433,9 @@ static void execAsyncOp(u16 op, u16 arg)
         case NVL_OP_PORT_LUMA: portApplyLuma(); break;
         case NVL_OP_PORT_BG_LATENCY: gSourceNextLoadFrames = arg; break;
         case NVL_OP_PORT_INPUT_DELAY: gSourceNextInputDelay = arg; break;
+#if SIL_COUNT > 0
+        case NVL_OP_PORT_SIL_BLIND: gSilBlindNext = arg; break;
+#endif
         case NVL_OP_PORT_BLANK:
         {
             static const u16 blackScreen[64] = {[15] = RGB24_TO_VDPCOLOR(0xFFFFFF)};
@@ -2943,6 +3129,9 @@ static void portCulprit(u16 arg)
     shadowAbort();
     // The entry's colors take PAL0 1-3, which the pictures use too: the picture goes, and
     // its tiles hold the entry's cursor patterns. The next picture command loads again.
+#if SIL_COUNT > 0
+    silBlindFinish();
+#endif
     VDP_clearPlane(BG_B, TRUE);
     bgLoaded = FALSE; gBgPreloaded = FALSE; gActiveN = 0;
     PRF_culprit(&host, TILE_USER_INDEX, arg >> 8, arg & 0xFF, NVL_isAuto(), CULPRIT_SHOW_FRAMES);
@@ -3123,6 +3312,9 @@ int main(bool hardReset)
         bool showing = FALSE;
         while (!showing)
         {
+#if SIL_COUNT > 0
+            while (silBlindBusy()) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
+#endif
             if (pc >= NVL_PROG_LEN) pc = 0;          // 末尾は先頭へ（通常は RESTART で戻る）
             u16 op  = NVL_PROG[pc];
             u16 arg = NVL_PROG[pc + 1];
@@ -3154,7 +3346,7 @@ int main(bool hardReset)
 #endif
 #ifdef NVL_PORT_SAVE
                 case NVL_OP_PORT_CURY: case NVL_OP_PORT_FLASH: case NVL_OP_PORT_LUMA: case NVL_OP_PORT_BLANK: case NVL_OP_PORT_STRETCH:
-                case NVL_OP_PORT_BG_LATENCY: case NVL_OP_PORT_INPUT_DELAY:
+                case NVL_OP_PORT_BG_LATENCY: case NVL_OP_PORT_INPUT_DELAY: case NVL_OP_PORT_SIL_BLIND:
 #endif
                 case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
                 case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:
@@ -3266,6 +3458,9 @@ int main(bool hardReset)
                     // ending pictures that follow in the program.
                     portFinishStory();
                     shadowAbort();
+#if SIL_COUNT > 0
+                    silBlindFinish();
+#endif
                     TFB_release();         // the roll clears BG_A and reuses the text tiles
                     CRD_start(BG_A, TILE_USER_INDEX + BACK_MAXTILES, PAL_TEXT);
                     break;
