@@ -286,6 +286,22 @@
     }
   },
   "jingles_notes": "Short songs that the source starts with a sound effect command, mapped by logical ID. Each plays once, and only where no BGM plays or fades; elsewhere the PCM rendered from the ROM is kept. Song numbers are 200 + n for the site's kamajNN files. 58: the fan-made MIDI's second note is F#4; the ROM's driver keys D#4 (the other seven notes match), so its note-on and note-off are edited (the site allows edits). Chosen by the user from a listening comparison with the PCM on 2026-11-23.",
+  "selections": [
+    {
+      "logical": 7,
+      "control": 1,
+      "song": 117,
+      "title": "ひとつの推理",
+      "version": "1.06",
+      "archive": "https://kamamidi.otogirisou.com/kama14-106.lzh",
+      "archive_sha256": "00d7813732eba477830454b53bae6da461c7151332c09d75c90ff34a1bee9cda",
+      "member": "kama14-hitotsunosuiri-1.06.mid",
+      "midi_sha256": "bd6d7d51df8055db80bded2c818925c11f3b80407c584578aaa75b38510cfc02",
+      "start_tick": 4800,
+      "edited_sha256": "0e418e0fc4f2f6a5a4ef0aa5016c373c2f69dc2e30077f73b5f44231b76cf5d3"
+    }
+  ],
+  "selections_notes": "A song started with $1048 [control, logical]: the control sets a selector of the ROM driver, which starts inside the song. Song numbers are 100 + the whole song. 7 with control 1 ($05 01): the source's recording plays the MIDI's notes from tick 4800 (a bar, 18.47 s) on, its first 16 notes alike (2026-11-23; the ROM driver's render of selector 1 also matches the recording, 0.945 against 0.62 for selector 0). The song then loops from there.",
   "screens": {
     "profile": 2
   },

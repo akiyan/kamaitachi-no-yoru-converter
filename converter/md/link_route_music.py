@@ -11,9 +11,10 @@ def link(assets,music):
     config=json.loads((assets/'audio.json').read_text())
     prepared={int(e['id']):e for e in json.loads((music/'manifest.json').read_text())['tracks']}
     destination=assets/'bgm';destination.mkdir(exist_ok=True);entries={}
-    # Route music by logical ID, the songs of screens outside the route (name screens), and the jingles.
-    jingles = {entry['song'] for entry in config.get('jingles', {}).values()}
-    for track in sorted(set(config['bgm'].values()) | set(config.get('screens', {}).values()) | jingles):
+    # Route music by logical ID, the songs of screens outside the route (name screens), the jingles
+    # and the songs that start at a selector.
+    others = {entry['song'] for entry in [*config.get('jingles', {}).values(), *config.get('selections', [])]}
+    for track in sorted(set(config['bgm'].values()) | set(config.get('screens', {}).values()) | others):
         row=prepared[track];name=f'{track:02d}.vgm';source=music/f"{row['id']}.vgm"
         digest=hashlib.sha256(source.read_bytes()).hexdigest()
         if digest!=row['vgm_sha256']:raise ValueError(f'Prepared VGM changed: track {track}')
