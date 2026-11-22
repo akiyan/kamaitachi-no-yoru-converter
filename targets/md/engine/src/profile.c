@@ -2,6 +2,7 @@
 #include "profile.h"
 #include "profile_data.h"
 #include "back_img.h"
+#include "bank_img.h"
 #include "novel.h"
 #include "textfb.h"
 #include "savegame.h"
@@ -513,8 +514,12 @@ static s16 cursorRow = -1, cursorColumn;   /* cell drawn with the cursor box */
 /* Forget the drawn cursor cell after the grid was drawn again. */
 static void gridRedrawn(void) { cursorRow = -1; }
 
+/* TFB_putTiles copies a strip with the CPU at once, so the window holds it long enough. */
 static const u32 *gridStrip(u16 row)
 {
+#ifdef BANK_KANJI_GRID
+    if (neMode == 0) PRF_selectBank(BANK_KANJI_GRID);
+#endif
     const u32 *table = neMode == 0 ? PRF_GRID_KANJI : neMode == 1 ? PRF_GRID_HIRAGANA : PRF_GRID_KATAKANA;
     return table + (u32)((neMode == 0 ? neTop : 0) + row) * PRF_GRID_STRIP_LONGS;
 }

@@ -40,6 +40,9 @@ void PRF_setAuto(bool on);
 /* Returns the frame of the end key that closed the entry: the input the next fade is timed from. */
 u32 PRF_culprit(const PrfHost *host, u16 tiles, u16 list, u16 branch, bool autoType, u16 showFrames);
 
+/* main.c: show a mapper page in the $380000 window (the kanji table is in one). */
+void PRF_selectBank(u8 bank);
+
 /* Bookmark selection through the start of the story. */
 void PRF_run(const PrfHost *host, PrfResult *result);
 

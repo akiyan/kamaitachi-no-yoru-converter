@@ -136,6 +136,15 @@ class MapperPageTests(unittest.TestCase):
             self.assertIn(f'const u8 back_bank[BACK_IMAGES] = {{{FIRST_BANK},{FIRST_BANK}}};', source)
             self.assertIn('const SilCell *const sil_cells[SIL_COUNT] = {0,(const SilCell *)0x', source)
             self.assertIn('#define BANK_REGISTER 0xA130FF', (src / 'bank_img.h').read_text())
+            table = bytes(range(16)) * 4
+            report = rom_banks.build(assets / 'manifest.json', assets / 'silhouettes.json',
+                                     [OPS['BG'], 1], OPS, [], src, out, dict(KANJI_GRID=table))
+            at = rom_banks.aligned(5 * TILE_BYTES + 2 * MAP_BYTES)
+            self.assertEqual(report['tables'], dict(KANJI_GRID=dict(bank=FIRST_BANK, bytes=64)))
+            self.assertEqual((out / 'banks.bin').read_bytes()[at:at + 64], table)
+            self.assertIn(f'#define BANK_KANJI_GRID_DATA 0x{rom_banks.WINDOW + at:06X}UL', (src / 'bank_img.h').read_text())
+            full = [bytearray(PAGE_BYTES - 8)]
+            self.assertEqual(rom_banks.place_tables(full, dict(T=table)), dict(T=(FIRST_BANK + 1, rom_banks.WINDOW)))
             (assets / 'manifest.json').write_text(json.dumps(dict(version=3, resources=[])))
             with self.assertRaises(ValueError):
                 rom_banks.build(assets / 'manifest.json', assets / 'silhouettes.json', [], OPS, [], src, out)
