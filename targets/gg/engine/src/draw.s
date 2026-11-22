@@ -11,6 +11,7 @@ _cp_bg::	.ds	2		; the picture's tile of the cell (32 bytes)
 _cp_out::	.ds	2		; the composed tile (32 bytes)
 _cp_flags::	.ds	1		; bit 0: a cell to the left, bit 1: a row above the cell
 _cp_select::	.ds	1		; rows (bit 7: the first) whose ink is color 13, not 15
+_write_names::	.ds	1		; 0: write_cell leaves the name table entry (it is right)
 draw_count:	.ds	1
 
 	.area	_CODE
@@ -226,7 +227,11 @@ _write_cell::
 1$:	outi
 	jp	nz, 1$
 	pop	hl
-	jr	name_of
+	ld	a, (_write_names)
+	or	a
+	jr	nz, name_of
+	ei				; the name table entry is already right
+	ret
 
 ; void write_picture_cell(unsigned int cell): HL = cell. As write_cell, with the
 ; picture's own tile of the cell (from the tile pool through slot 1).
@@ -299,6 +304,43 @@ name_of:
 	or	b
 	out	(0xBE), a
 	ei
+	ret
+
+; void clear_stale(void): writes every stale cell from the picture, back to back,
+; and leaves none stale. For a page clear (none of them inked, write_names 0: only
+; the tiles): about 1,100 cycles a cell, so a page's cells change within a few
+; frames instead of the frame's other work spreading them over a dozen.
+_clear_stale::
+	push	ix
+	ld	ix, #_stale
+	ld	hl, #0			; the cell of the byte's bit 0
+	ld	b, #45			; 360 cells
+1$:	ld	a, 0 (ix)
+	or	a
+	jr	z, 4$
+	ld	0 (ix), #0
+	push	bc
+	push	hl
+	ld	c, a
+	ld	b, #8
+2$:	srl	c
+	jr	nc, 3$
+	push	bc
+	push	hl
+	call	_write_picture_cell
+	pop	hl
+	pop	bc
+3$:	inc	hl
+	djnz	2$
+	pop	hl
+	pop	bc
+4$:	ld	de, #8
+	add	hl, de
+	inc	ix
+	djnz	1$
+	ld	hl, #0
+	ld	(_text_stale), hl
+	pop	ix
 	ret
 
 ; void mark_changes(const unsigned int *cells): HL = another state's 360 cells.
