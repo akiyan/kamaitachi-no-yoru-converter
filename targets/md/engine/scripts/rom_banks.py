@@ -34,14 +34,26 @@ def drawn_masks(program, ops, scenes=()):
     The runtime draws a silhouette on the picture of the latest BG command, and
     resumes draw their saved silhouettes on their saved background.
     """
-    if ops['GOTO'] in program[::2]:
-        raise ValueError('Mapper pages assume a program without jumps')
-    result, background = {}, 0
-    for op, arg in zip(program[::2], program[1::2]):
-        if op == ops['BG']:
-            background = arg
-        elif op in (ops['SILHOUETTE'], ops['UNSILHOUETTE']):
-            result.setdefault(background, set()).add(arg & SIL_ID_MASK)
+    # Follow the program like the runtime: GOTO jumps, PORT_ON_CHOICE may skip the next command
+    # (a branch), END stops.
+    result, seen, work = {}, set(), [(0, 0)]
+    while work:
+        pc, background = work.pop()
+        while 0 <= pc < len(program) and (pc, background) not in seen:
+            seen.add((pc, background))
+            op, arg = program[pc], program[pc + 1]
+            if op == ops['BG']:
+                background = arg
+            elif op in (ops['SILHOUETTE'], ops['UNSILHOUETTE']):
+                result.setdefault(background, set()).add(arg & SIL_ID_MASK)
+            elif op == ops['GOTO']:
+                pc = arg
+                continue
+            elif op == ops.get('PORT_ON_CHOICE'):
+                work.append((pc + 4, background))
+            elif op == ops.get('END'):
+                break
+            pc += 2
     for background, masks in scenes:
         if masks:
             result.setdefault(background, set()).update(masks)

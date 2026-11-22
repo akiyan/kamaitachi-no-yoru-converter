@@ -818,6 +818,38 @@ void TFB_clearTiles(s16 col, s16 row, u16 w, u16 h)
     uploadTiles(tc, tr, tc + w - 1, tr + h - 1);
 }
 
+// Change one color to another in the screen rows py..py+h-1 across the area (a chosen option's ink).
+// Eight pixels at a time: a nibble equal to `from` is found as a zero nibble of the XOR and gets
+// from ^ to XORed in (a byte table took about seven frames for three lines of two options).
+void TFB_recolorRows(s16 py, u16 h, u8 from, u8 to)
+{
+    s16 top = py - TFB_RY * 8, bottom = top + (s16)h;
+    if (top < 0) top = 0;
+    if (bottom > TFB_HT * 8) bottom = TFB_HT * 8;
+    if (top >= bottom) return;
+    const u32 ones = 0x11111111, match = ones * from;
+    u8 change = from ^ to;
+    for (s16 row = top; row < bottom; row++)
+    {
+        u32 *pixels = (u32 *)(tfbFb[(row >> 3) * TFB_WT] + (row & 7) * 4);
+        for (u16 col = 0; col < TFB_WT; col++, pixels += 8)
+        {
+            u32 w = *pixels;
+            if (!w) continue;
+            u32 x = w ^ match;
+            u32 equal = ~(x | x >> 1 | x >> 2 | x >> 3) & ones;
+            if (!equal) continue;
+            u32 flip = 0;
+            if (change & 1) flip |= equal;
+            if (change & 2) flip |= equal << 1;
+            if (change & 4) flip |= equal << 2;
+            if (change & 8) flip |= equal << 3;
+            *pixels = w ^ flip;
+        }
+    }
+    uploadTiles(0, top >> 3, TFB_WT - 1, (bottom - 1) >> 3);
+}
+
 void TFB_clearRect(s16 px, s16 py, u16 w, u16 h)
 {
     s16 ox = px - TFB_RX * 8;

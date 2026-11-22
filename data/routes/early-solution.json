@@ -242,6 +242,25 @@
       "target": "n_0a_b19a_018e"
     }
   ],
+  "branches": [
+    {
+      "choice": {
+        "node": "n_06_81e4_005b",
+        "cursor": {
+          "bank": 6,
+          "address": 33920,
+          "bit_buffer": 24173
+        }
+      },
+      "option": 1,
+      "target": "n_08_a51a_04e5",
+      "merge": "n_06_84c8_0001",
+      "expected_nodes": [
+        "n_08_a51a_04e5",
+        "n_08_a736_003a"
+      ]
+    }
+  ],
   "endpoint": {
     "node": "n_0a_b19a_018e",
     "cursor": {

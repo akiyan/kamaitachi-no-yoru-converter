@@ -648,6 +648,42 @@ static bool choiceTypingFrame(void)
     return TRUE;
 }
 
+// The options on screen, for moving the cursor (NVL_selectChoice).
+#define CHOICE_MAX 5
+static const char *const *choiceOptions;
+static s16 choiceY[CHOICE_MAX], choiceBottom[CHOICE_MAX];   // each option's first line and the line after it
+static u16 choiceSelected;
+
+static void drawChoiceOption(u16 index, u16 ink)
+{
+    // Redraw an option in another ink: the layout repeats exactly, so only the glyph bodies
+    // change; restore the pen for the page that follows.
+    s16 lineY = nvlLineY, penX = nvlPenX, endX = sourceTextEndX, endY = sourceTextEndY;
+    bool hung = nvlHung, rightEdge = sourceRightEdge;
+    u16 lastCode = nvlLastCode;
+    nvlChoiceIndent = TRUE;
+    nvlLineY = choiceY[index];
+    TFB_setInk(ink);
+    revealChoiceOption(choiceOptions[index], 0);
+    TFB_setInk(TFB_GLYPH_PAL_IDX);
+    nvlLineY = lineY; nvlPenX = penX; sourceTextEndX = endX; sourceTextEndY = endY;
+    nvlHung = hung; sourceRightEdge = rightEdge; nvlLastCode = lastCode;
+    nvlChoiceIndent = FALSE;
+}
+
+void NVL_selectChoice(u16 index)
+{
+    // Recolor the two options' rows rather than draw their glyphs again (that takes about 17
+    // frames); the cursor goes first so that its underlay keeps the colors it covers.
+    if (index == choiceSelected || index >= CHOICE_MAX) return;
+    TFB_cursor(0, 0, 0, FALSE);
+    TFB_recolorRows(choiceY[choiceSelected], choiceBottom[choiceSelected] - choiceY[choiceSelected],
+                    TFB_CHOICE_PAL_IDX, TFB_GLYPH_PAL_IDX);
+    TFB_recolorRows(choiceY[index], choiceBottom[index] - choiceY[index], TFB_GLYPH_PAL_IDX, TFB_CHOICE_PAL_IDX);
+    choiceSelected = index;
+    TFB_cursorGlyph(CHOICE_CURSOR_CODE, CHOICE_CURSOR_X, choiceY[index], TRUE);
+}
+
 void NVL_showFixedChoice(const char *const *options, const char *intro, u16 count, u16 selected,
                          bool restore, void (*nextFrame)(bool typing))
 {
@@ -667,26 +703,22 @@ void NVL_showFixedChoice(const char *const *options, const char *intro, u16 coun
     {
         if (i && nvlLineY <= sourceTextEndY) newLine(FALSE);
         if (i == selected) selectedY = nvlLineY;
+        if (i < CHOICE_MAX) choiceY[i] = nvlLineY;
         revealChoiceOption(options[i], choiceTypingFrame);
+        if (i < CHOICE_MAX) choiceBottom[i] = nvlLineY + NVL_LINE_PITCH;
         // Source $00:986C inserts a 30-frame wait between options. The
         // input loop highlights the selected option on the third frame after the last glyph.
         u16 wait = i + 1 < count ? 30 : 2;
         while (wait--) nextFrame(FALSE);
     }
     // Like the source, draw the selected option again in its reserved color
-    // and put the cursor left of its label. The layout repeats exactly, so
-    // only the glyph bodies change; restore the pen for the page that follows.
-    s16 lineY = nvlLineY, penX = nvlPenX, endX = sourceTextEndX, endY = sourceTextEndY;
-    bool hung = nvlHung, rightEdge = sourceRightEdge;
-    u16 lastCode = nvlLastCode;
-    nvlLineY = selectedY;
-    TFB_setInk(TFB_CHOICE_PAL_IDX);
-    revealChoiceOption(options[selected], 0);
-    TFB_setInk(TFB_GLYPH_PAL_IDX);
-    TFB_cursorGlyph(CHOICE_CURSOR_CODE, CHOICE_CURSOR_X, selectedY, TRUE);
-    nvlLineY = lineY; nvlPenX = penX; sourceTextEndX = endX; sourceTextEndY = endY;
-    nvlHung = hung; sourceRightEdge = rightEdge; nvlLastCode = lastCode;
+    // and put the cursor left of its label.
     nvlChoiceIndent = FALSE;
+    choiceOptions = options;
+    choiceSelected = selected;
+    choiceY[selected] = selectedY;
+    drawChoiceOption(selected, TFB_CHOICE_PAL_IDX);
+    TFB_cursorGlyph(CHOICE_CURSOR_CODE, CHOICE_CURSOR_X, selectedY, TRUE);
     nvlState = ST_DONE;
 }
 
