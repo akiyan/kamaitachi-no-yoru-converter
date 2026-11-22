@@ -289,6 +289,24 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual(pages[0]['runs'][:3], ['\x12\x03', [1, 2], '\x12\x01'])
         self.assertEqual(sum(r.count('\x12') for p in pages for r in p['runs'] if isinstance(r, str)), 2)
 
+    def test_fades_wait_for_the_measured_time_from_input_per_run(self):
+        events = []
+        def add(token, address, *values):
+            cursor = dict(bank=6, address=address, bit_buffer=1, lorom=f'$06:{address:04X}')
+            events.append(dict(node='fixture', event=dict(op='control', token=token, source_ready_cursor=cursor,
+                                                          arguments=[dict(value=v) for v in values])))
+        for _ in range(2):
+            add(0x1028, 0x8000, 122)
+            add(0x1027, 0x8002, 122, 1)
+        timing = {'$06:8000': 13, '$06:8002': 57, '$06:8002#2': 70}
+        _, _, program, _, _ = extract(dict(names={}, events=events),
+            dict(resources=[dict(sfc_id=1, md_id=0)], from_input_frames=timing), compile_port.OPS,
+            compile_port.PUNCT, compile_port.key)
+        ops = {v: k for k, v in compile_port.OPS.items()}
+        pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
+        delays = [(pairs[i + 1][0], arg) for i, (op, arg) in enumerate(pairs) if op == 'PORT_INPUT_DELAY']
+        self.assertEqual(delays, [('FADEOUT', 13), ('FADEIN', 57), ('FADEIN', 70)])
+
     def test_fixed_choice_retains_options_without_executing_their_effects(self):
         c=dict(bank=1,address=0x9000,bit_buffer=1)
         preview=[dict(op='text',text='fixture',glyph_codes=[1,2]),dict(op='control',token=0x1058)]

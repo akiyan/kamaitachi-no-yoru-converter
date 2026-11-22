@@ -74,6 +74,20 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     fade_luma_max = {e['md_id']: e.get('source_fade_luma_max', fade_max[e['md_id']]) for e in backgrounds['resources']}
     # Load latency of individual commands that differ from the per-background value.
     command_load = backgrounds.get('command_load_frames', {})
+    # Frames from the last input to each fade's first step on the source; "#n" for a command's
+    # n-th run on the route (data/config/background-transition-timing.json "from_input").
+    from_input = backgrounds.get('from_input_frames', {})
+    effect_frames = backgrounds.get('effect_fade_frames', {})
+    fade_runs = {}
+
+    def input_delay(event):
+        lorom = event['source_ready_cursor'].get('lorom')
+        if lorom is None: return
+        fade_runs[lorom] = fade_runs.get(lorom, 0) + 1
+        frames = from_input.get(lorom if fade_runs[lorom] == 1 else f'{lorom}#{fade_runs[lorom]}')
+        if frames is not None:
+            if not 0 <= frames < 0x8000: raise ValueError('Invalid fade timing')
+            emit('PORT_INPUT_DELAY', frames)
     music = {int(k): v for k,v in (audio or {}).get('bgm', {}).items()}
     sound_effects = {e["logical_id"]: e for e in (audio or {}).get("sfx", [])}
     effects_by_id = {effect['md_id']: effect for effect in sound_effects.values()}
@@ -337,12 +351,13 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if not pending_sil: silhouette_slots[:] = [None]*4
             for raw in pending_sil: active_controls[raw] = sil_map[raw]['steps'][0]['md_id']
             if pending_sil: sync_silhouettes()
+            input_delay(event)
             emit('FADEIN', background_fade_arg(token, event['arguments'][0]['value'], max(fade_max[scene['bg']], overlay_fade_max))); black = False
             for raw in pending_sil:
                 if len(sil_map[raw]['steps']) > 1: show_sil(raw)
             pending_sil = []
         elif token in (0x1028, 0x102A):
-            flush(); emit('FADEOUT', background_fade_arg(token, event['arguments'][0]['value'], max(0, (fade_luma_max if scene['palette_mode'] else fade_max)[scene['bg']] - (0 if palette_full else 1)))); black = True
+            flush(); input_delay(event); emit('FADEOUT', background_fade_arg(token, event['arguments'][0]['value'], max(0, (fade_luma_max if scene['palette_mode'] else fade_max)[scene['bg']] - (0 if palette_full else 1)))); black = True
             silhouette_slots[:] = [None]*4
             overlay_fade_max = 0
         elif token in (0x1000, 0x1020, 0x1021):
@@ -378,7 +393,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # beside the scenario, which goes on with the ending pictures.
             flush(); emit('PORT_CREDITS')
         elif token == 0x103A and event['arguments'][0]['value'] in (22, 34, 69, 30):
-            flush(); emit('FADEOUT', 1 if event['arguments'][0]['value'] == 69 else 0); black = True
+            # Brightness fades of the picture-effect driver; their measured length when known
+            # (0x2000 | frames), else the fast or slow MD fade.
+            value = event['arguments'][0]['value']
+            frames = effect_frames.get(str(value))
+            flush(); input_delay(event)
+            emit('FADEOUT', 0x2000 | frames if frames else 1 if value == 69 else 0); black = True
             silhouette_slots[:] = [None]*4
         elif audio and token in (0x1041, 0x1042, 0x1043, 0x1044) and event['arguments'][-1]['value'] in music:
             flush()

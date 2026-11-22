@@ -18,6 +18,7 @@ typedef int16_t s16; typedef int32_t s32; typedef int VDPPlane;
 #define FALSE false
 #define BUTTON_A 1
 #define BUTTON_B 2
+static volatile u32 vtimer;
 ''')
             (p/'test.c').write_text('''#include <assert.h>
 #include <string.h>
@@ -176,6 +177,10 @@ int main(void) {
   NVL_showSourceSegment("\\x81\\x41\\x12\\x01\\x81\\x41\\x81\\x41",true);
   for(int f=1;f<=12 && count<3;f++){ int before=count; NVL_update(); if(count>before) at[before]=f; }
   assert(at[0]==3 && at[1]==6 && at[2]==7);
+  // A wait that ends by input records the frame; the fades are timed from it.
+  NVL_setAuto(false); vtimer=1234; enterWait(); NVL_onInput(BUTTON_A);
+  assert(NVL_inputAt()==1234);
+  vtimer=1300; enterPara(); NVL_onInput(BUTTON_A); assert(NVL_inputAt()==1300);
   return 0;
 }
 ''')
