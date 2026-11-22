@@ -79,6 +79,14 @@ class MusicTest(unittest.TestCase):
             ('play', 4, 0), None, ('fade', 56, gg_music.fade_frames(20, 80), 0), ('fade', 36, 0, 0), None, None,
             ('fade', 0, 0, 1), ('play', 14, gg_music.fade_frames(15, 108)), ('fade', 0, gg_music.fade_frames(20, 108), 1)])
 
+    def test_a_control_starts_its_selection(self):
+        report = dict(bgm={'7': 3}, tempo={'7': 115}, controls={}, selections={'7:1': 16})
+        tokens = [('audio', 0x1048, [1, 7]), ('audio', 0x1044, [20, 7]), ('audio', 0x1048, [2, 7]),
+                  ('audio', 0x1048, [1, 7])]
+        self.assertEqual(gg_music.commands(tokens, report),
+                         [('play', 16, 0), ('fade', 0, gg_music.fade_frames(20, 115), 1), ('play', 3, 0),
+                          ('play', 16, 0)])
+
     def test_program_music_ops(self):
         font = gg_text.Font({1: (8, [0] * 16), gg_text.CURSOR_ARROW: (6, [0] * 16), gg_text.CURSOR_PAGE: (9, [0] * 16)},
                             {1, gg_text.CURSOR_ARROW, gg_text.CURSOR_PAGE})
