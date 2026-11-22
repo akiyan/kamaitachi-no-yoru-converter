@@ -50,6 +50,12 @@ class MusicTest(unittest.TestCase):
         self.assertEqual(data[gg_music.BANK:gg_music.BANK + 2], b'\x85\x1a')
         self.assertEqual(data.count(gg_music.NEXT_BANK), 1)
 
+    def test_channels_are_the_parts_that_ever_sound(self):
+        # Square 0 from the second frame; square 1 and the noise only ever written silent or their periods.
+        song = [{1: 15, 2: 0x120, 3: 15, 6: 4, 7: 15}, {1: 2}, {1: 15}, {5: 0}]
+        self.assertEqual(gg_music.channels(song), 0b0101)
+        self.assertEqual(gg_music.channels([{0: 0x100}, {7: 14}]), 0b1000)
+
     def test_fade_table(self):
         table = gg_music.fade_table()
         self.assertEqual(len(table), 129)

@@ -1,11 +1,13 @@
 /* Game Gear runtime: starting, fading and stopping the songs and the sound effects (the player is psg.s).
  *
- * The song table (MUSIC_SONGS: bank from MUSIC_BANK and address in slot 2), the
+ * The song table (MUSIC_SONGS: bank from MUSIC_BANK and address in slot 2;
+ * MUSIC_CHANNELS: the parts each song uses), the
  * fade table (MUSIC_FADE: PSG attenuation at each of the source's volume levels
  * 0-128) and the effect table (SFX_SOUNDS: bank from SFX_BANK, address, the loop's
  * bank (0: none) and address, the channel mask) come from converter/gg/gg_music.py
  * and gg_sfx.py. A looping effect plays on layer 1, a one-shot on layer 2; a new
- * effect replaces the one on its layer. See docs/gg.md.
+ * effect replaces the one on its layer. A loop is silent while a song that uses
+ * one of its parts plays; only a one-shot comes before the song. See docs/gg.md.
  */
 #include "layout.h"
 #include "sound.h"
@@ -15,6 +17,7 @@ enum { L_WAIT, L_BANK, L_PTR, L_LOOP_BANK = 4, L_LOOP_PTR, L_MASK = 7, L_TONE, L
 
 const unsigned char music_fade_table[129] = MUSIC_FADE;
 static const unsigned int songs[MUSIC_COUNT][2] = MUSIC_SONGS;
+static const unsigned char song_channels[MUSIC_COUNT] = MUSIC_CHANNELS;
 static const unsigned int effects[SFX_COUNT][5] = SFX_SOUNDS;
 static unsigned char layer_effect[3] = {0xFF, 0xFF, 0xFF};      /* the effect on layers 1 and 2 */
 
@@ -57,12 +60,14 @@ static void start(unsigned char *layer, unsigned char bank, unsigned int address
 void music_play(unsigned char song, unsigned int fade_in)
 {
     __asm__("di");
-    start(sound_layers, MUSIC_BANK + songs[song][0], songs[song][1], MUSIC_BANK + songs[song][0], songs[song][1], 0x0F);
+    start(sound_layers, MUSIC_BANK + songs[song][0], songs[song][1], MUSIC_BANK + songs[song][0], songs[song][1],
+          song_channels[song]);
     music_ramp = 0;
     music_end = 0;
     music_level = fade_in ? 0 : 128 << 8;
     music_volumes();
     if (fade_in) ramp(128, fade_in, 0);
+    if (sound_layers[LAYER + L_WAIT]) sound_recompute(sound_layers[LAYER + L_MASK]);
     __asm__("ei");
 }
 
