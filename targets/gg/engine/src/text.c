@@ -6,6 +6,8 @@
  * the text out like the source ($00:A0E7-$A271) on a 160x144 screen, 8 lines 18
  * pixels apart, and breaks pages only at the source's waits: after a wait, when
  * the text up to the next wait does not fit in the lines left, it clears first.
+ * Text too long for a screen waits where it fills it, or, when the source held it
+ * there for a sound (OP_HELD), goes on to the next screen by itself.
  * gg_text.Layout is the same algorithm in Python; keep the two in step.
  * A button wait shows the source's cursor, blinking every 15 frames: when the screen
  * is cleared next the page glyph after the last glyph (on the next line after
@@ -58,7 +60,7 @@ __sfr __at 0x7E vcount_port;
 
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
-       OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT };
+       OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT, OP_HELD };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -96,6 +98,7 @@ static unsigned int cursor_glyph;
 static unsigned char cursor_on;                 /* the wait's cursor is drawn into the ink */
 unsigned char text_cursor;                      /* cursor_on as last sent to VRAM (verification) */
 static unsigned int pending;                    /* glyph index + 1; 0: none */
+static unsigned char held;                      /* the source held the text for a sound after the last glyph */
 
 static unsigned char text_bank;
 static const unsigned char *text_ptr;
@@ -840,10 +843,11 @@ static void draw_at(unsigned int index, unsigned char x, unsigned char row)
 static void put(unsigned int index)
 {
     if (line >= LINES) {
-        /* The text up to the next wait does not fit even a fresh screen: wait here, then clear. */
+        /* The text up to the next wait does not fit even a fresh screen: wait here, unless the source held
+         * it for a sound, then clear. */
         overflow = 1;
         if (!measuring) {
-            wait_here(1, OP_END);
+            if (!held) wait_here(1, OP_END);
             clear_screen();
         }
     }
@@ -852,6 +856,7 @@ static void put(unsigned int index)
     if (!measuring) {
         end_x = pen_x;
         end_line = line;
+        held = 0;
     }
 }
 
@@ -921,7 +926,7 @@ static unsigned char skip_size(unsigned char op, const unsigned char *args)
     if (op == OP_FADE_OUT || op == OP_CURTAINS) return 3;
     if (op == OP_SHOW || op == OP_MUSIC || op == OP_SOUND_WAIT) return 4;
     if (op == OP_MUSIC_FADE) return 5;
-    if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL || op == OP_CREDITS) return 1;
+    if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL || op == OP_CREDITS || op == OP_HELD) return 1;
     return 0;
 }
 
@@ -1492,6 +1497,9 @@ void text_run(void)
             while (sound_playing(effect, frames)) frame();
             break;
         }
+        case OP_HELD:
+            held = 1;
+            break;
         case OP_NEXT_BANK:
             text_bank++;
             map_text();
