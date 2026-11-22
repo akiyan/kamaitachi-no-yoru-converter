@@ -169,7 +169,7 @@ def commands(tokens, report):
         code, args = token[1], token[2]
         logical = args[-1] if args else None
         command = None
-        if code in (0x1041, 0x1043) and logical in music:
+        if code in (0x1041, 0x1043, 0x1048) and logical in music:
             if logical != active:
                 command = ('play', music[logical], fade_frames(args[0], tempo[logical]) if code == 0x1043 else 0)
             active = logical

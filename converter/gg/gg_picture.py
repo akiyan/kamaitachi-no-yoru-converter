@@ -73,10 +73,11 @@ def _smooth(errors, count, columns, weight):
     return choice
 
 
-def fit(pictures, reserved=None, slots=16, rounds=12, seed=1, smoothness=0.5):
+def fit(pictures, reserved=None, slots=16, rounds=12, seed=1, smoothness=0.5, words=None):
     """Two palettes for the pictures ((144, 160, 3) 8-bit RGB arrays).
 
-    reserved: {slot: 4-bit RGB} kept in both palettes. Returns (palettes as two lists of 16 CRAM words,
+    reserved: {slot: 4-bit RGB} kept in both palettes. words: palettes as fit() returns them, kept as they
+    are (the pictures only choose from them). Returns (palettes as two lists of 16 CRAM words,
     and per picture the slot of every pixel (144, 160) and the palette of every cell (18, 20))."""
     reserved = reserved or {}
     free = [s for s in range(slots) if s not in reserved]
@@ -84,26 +85,29 @@ def fit(pictures, reserved=None, slots=16, rounds=12, seed=1, smoothness=0.5):
     rows, columns = HEIGHT // 8, WIDTH // 8
     count = rows * columns
     blocks = np.concatenate([cells(p) for p in pictures])                  # (n, 64, 3)
-    means = blocks.mean(1)
-    # Start: the cells split in two by their mean colors (2-means), each palette from its cells' pixels.
-    centers = _kmeans(means.copy(), 2, rng, iterations=20)
-    choice = ((means[:, None] - centers[None]) ** 2).sum(-1).argmin(1)
-    palettes = [_kmeans(blocks[choice == p].reshape(-1, 3), len(free), rng) for p in range(2)]
-    for _ in range(rounds):
-        shown = [video.gg_8bit(snap(p)).astype(np.float64) for p in palettes]
-        errors = np.stack([((blocks[:, :, None] - s[None, None]) ** 2).sum(-1).min(-1).sum(-1) for s in shown])
-        choice = _smooth(errors, count, columns, smoothness * np.median(errors.min(0)))
-        palettes = [_kmeans(blocks[choice == p].reshape(-1, 3), len(free), rng, iterations=6, start=palettes[p].copy())
-                    for p in range(2)]
-    levels = [snap(p) for p in palettes]
-    words = []
-    for p in range(2):
-        row = [0] * slots
-        for k, s in enumerate(free):
-            row[s] = int(video.color_word(levels[p][k]))
-        for s, rgb in reserved.items():
-            row[s] = int(video.color_word(rgb))
-        words.append(row)
+    if words is None:
+        means = blocks.mean(1)
+        # Start: the cells split in two by their mean colors (2-means), each palette from its cells' pixels.
+        centers = _kmeans(means.copy(), 2, rng, iterations=20)
+        choice = ((means[:, None] - centers[None]) ** 2).sum(-1).argmin(1)
+        palettes = [_kmeans(blocks[choice == p].reshape(-1, 3), len(free), rng) for p in range(2)]
+        for _ in range(rounds):
+            shown = [video.gg_8bit(snap(p)).astype(np.float64) for p in palettes]
+            errors = np.stack([((blocks[:, :, None] - s[None, None]) ** 2).sum(-1).min(-1).sum(-1) for s in shown])
+            choice = _smooth(errors, count, columns, smoothness * np.median(errors.min(0)))
+            palettes = [_kmeans(blocks[choice == p].reshape(-1, 3), len(free), rng, iterations=6, start=palettes[p].copy())
+                        for p in range(2)]
+        levels = [snap(p) for p in palettes]
+        words = []
+        for p in range(2):
+            row = [0] * slots
+            for k, s in enumerate(free):
+                row[s] = int(video.color_word(levels[p][k]))
+            for s, rgb in reserved.items():
+                row[s] = int(video.color_word(rgb))
+            words.append(row)
+    else:
+        levels = [np.array([[words[p][slot] >> shift & 15 for shift in (0, 4, 8)] for slot in free]) for p in range(2)]
     shown = [video.gg_8bit(levels[p]).astype(np.float64) for p in range(2)]
     results, offset = [], 0
     errors = np.stack([((blocks[:, :, None] - s[None, None]) ** 2).sum(-1).min(-1).sum(-1) for s in shown])

@@ -134,10 +134,10 @@ class LayoutTests(unittest.TestCase):
         line = [('glyph', 1)] * 5
         tokens = (line + [('para',)]) * 7 + line + line + [('para',)]
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]], screens=False)
-        self.assertEqual(report, dict(waits=8, added_waits=0, page_breaks=0, choices=0))
+        self.assertEqual(report, dict(waits=8, added_waits=0, page_breaks=0, choices=0, choice_waits=[]))
         tokens = (line + [('para',)]) * 7 + [('glyph', 1)] * 20 + [('para',)]
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]], screens=False)
-        self.assertEqual(report, dict(waits=8, added_waits=0, page_breaks=1, choices=0))
+        self.assertEqual(report, dict(waits=8, added_waits=0, page_breaks=1, choices=0, choice_waits=[]))
         tokens = [('glyph', 1)] * 100 + [('para',)]               # more than a screen between waits
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
         self.assertEqual(report['added_waits'], 1)
