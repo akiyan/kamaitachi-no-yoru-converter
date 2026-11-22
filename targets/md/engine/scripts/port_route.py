@@ -49,6 +49,10 @@ VIGNETTE_EFFECTS = {11: 0, 55: 1}
 # goes on two frames after its last phase (main.c silBlindBusy).
 BLIND_PHASE_FRAMES = 3
 
+# How far past its merge a branch may run on in the route's events before its state (text on the
+# page, picture, people, sounds) is the route's, so that it can jump into the route's code.
+BRANCH_SYNC_EVENTS = 4000
+
 
 def blind_arg(load_slots=None):
     """PORT_SIL_BLIND: frames to the first phase << 8 | frames between phases."""
@@ -142,15 +146,28 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     def emit(op, arg=0):
         program.extend([ops[op], arg])
 
+    # Pages by resume key. A branch that runs on in the route's events after its merge shows the
+    # route's pages again where they start at the same source cursor; it reuses them, and a resume
+    # there goes to the route's copy.
+    page_keys = {}
+
     def flush():
         nonlocal text, runs, sources, fresh
         if sources and runs:
             if runs:
                 screen_runs.extend(deepcopy(runs))
-                pcs.append(len(program))
-                pages.append(dict(key=key(sources[0]['cursor']), text=text, runs=runs,
-                                  source=sources, scene=deepcopy(scene), continuation=not fresh))
-                emit('TEXT' if fresh else 'TEXTCONT', len(pages)-1)
+                page_key = tuple(key(sources[0]['cursor']))
+                shown = page_keys.get(page_key)
+                if shown is not None and seq is not events:
+                    if pages[shown]['runs'] != runs or pages[shown]['continuation'] != (not fresh):
+                        raise ValueError(f'A branch shows another page at the resume key {page_key}')
+                    emit('TEXT' if fresh else 'TEXTCONT', shown)
+                else:
+                    pcs.append(len(program))
+                    page_keys[page_key] = len(pages)
+                    pages.append(dict(key=list(page_key), text=text, runs=runs,
+                                      source=sources, scene=deepcopy(scene), continuation=not fresh))
+                    emit('TEXT' if fresh else 'TEXTCONT', len(pages)-1)
                 fresh = False
                 scene["text_y"] = 0xFFFF
         text, runs, sources = '', [], []
@@ -191,10 +208,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if len(steps) > 1 and not first_only: emit('PORT_SIL_WAIT', step['duration'])
 
     events = route['events']
+    # The events being compiled: the route, or a branch followed by the route from its merge.
+    seq = events
+    # Choices with branches: (node, cursor) -> {option: index of the GOTO's argument to patch}.
+    branch_jumps = {(b['choice']['node'], tuple(b['choice']['cursor'])): {} for b in route.get('branches', [])}
 
     def following(index):
         # The source reads past jumps before its punctuation looks ahead.
-        for item in events[index + 1:]:
+        for item in seq[index + 1:]:
             if item['event']['op'] not in ('jump', 'conditional_jump'): return item['event']
         return {}
 
@@ -210,7 +231,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         # Engine service $04 opens the culprit's name entry; a later service $20-$22 checks
         # the name with list 0-2 ($04:9629) and the next choice takes its branch.
         service = None
-        for item in events[index + 1:]:
+        for item in seq[index + 1:]:
             event = item['event']
             if event.get('token') == 0x103B and event['arguments'][0]['value'] in NAME_CHECKS:
                 service = NAME_CHECKS[event['arguments'][0]['value']]
@@ -236,7 +257,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
 
     skip_echo = False
     text_delay = 0
-    for index, item in enumerate(events):
+    def compile_event(index, item):
+        nonlocal vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, text_delay
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -244,10 +266,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         # then skipped, as the source's readers do ($00:A7B7, $A855, $A8A7).
         if skip_echo:
             skip_echo = event.get('token') != 0x1015
-            continue
+            return
         if event.get('token') == 0x1016:
             skip_echo = True
-            continue
+            return
         if op == 'choice':
             flush()
             options = event.get('options', [])
@@ -280,6 +302,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                         elif token in (0x101B, 0x101C): rr.append(NAME_MARKERS[token])
                     choice_runs.append(rr)
                 pcs.append(len(program))
+                page_keys[tuple(key(event['source_ready_cursor']))] = len(pages)
                 pages.append(dict(key=key(event['source_ready_cursor']), text='', runs=[],
                                   source=[dict(cursor=event['source_ready_cursor'])], scene=deepcopy(scene),
                                   continuation=False, choice_options=choice_runs, choice_intro_runs=deepcopy(screen_runs),
@@ -288,8 +311,18 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             elif options:
                 deferred.append(dict(node=item['node'], token=event['token'], name='NAME_ENTRY_DISPATCH', cursor=event['source_ready_cursor']))
             fresh = True; screen_runs.clear(); emit('CLEAR')
-            continue
-        if op in ('jump', 'conditional_jump'): continue
+            # The options with a branch jump to its code after the route (patched below).
+            cursor = event['source_ready_cursor']
+            jumps = branch_jumps.get((item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer'])))
+            if jumps is not None:
+                if seq is not events or jumps: raise ValueError('A choice with branches is compiled twice')
+                for option in sorted(b['option'] for b in route['branches'] if (b['choice']['node'], tuple(b['choice']['cursor'])) == (item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer']))):
+                    emit('PORT_ON_CHOICE', option)
+                    emit('GOTO', 0)
+                    jumps[option] = len(program) - 1
+                if text_choice(event): pages[-1]['choice_movable'] = sorted(set(jumps) | {event['selected_option']})
+            return
+        if op in ('jump', 'conditional_jump'): return
         if op == 'text':
             if not hidden:
                 unwaited = True
@@ -298,13 +331,13 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 sources.append(dict(cursor=event['source_ready_cursor'], glyph_codes=event['glyph_codes']))
             else:
                 chapters[-1].append(event['glyph_codes'])
-            continue
+            return
         token = event['token']
         if token == 0x1024:
             flush(); hidden = True
             chapters.append([])
             scene['chapter'] = len(chapters)
-            continue
+            return
         if token == 0x1025:
             if unwaited and not hidden and not skip_clear_wait:
                 text += PAGE_WAIT; runs.append(PAGE_WAIT)
@@ -312,10 +345,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             unwaited = skip_clear_wait = False
             flush(); hidden = False; fresh = True; screen_runs.clear()
             emit('CLEAR')
-            continue
+            return
         if hidden:
             if token in punctuation: chapters[-1].append(punctuation[token])
-            continue
+            return
         if token == 0x103A:
             effect = event['arguments'][0]['value']
             # $0B/$37 turn the vignette on and $00 off, all on a black screen: the next
@@ -460,7 +493,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if active_ambience == raw_id:
                 effect_id=sound_effects[raw_id]['controls'][str(event['arguments'][0]['value'])]
                 if effect_id == current_effects.get(raw_id):
-                    continue
+                    return
                 effect=effects_by_id[effect_id]
                 # Same ambience channel: an ending phrase replaces the loop.
                 emit('PORT_SFX_PLAY',effect_id)
@@ -513,7 +546,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # Speed 80 draws or clears the person like a blind on the source (127 changes at once).
             blind = token < 0x1031 and args[0] == 80 and not black
             if load:
-                if not allocate_sil(raw_id): continue
+                if not allocate_sil(raw_id): return
                 if black:
                     if raw_id not in pending_sil: pending_sil.append(raw_id)
                 else:
@@ -535,8 +568,69 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         if chars is not None:
             text += chars; runs.append(chars)
             sources.append(dict(cursor=event['source_ready_cursor'], control=token))
+    STATE = ('current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound',
+             'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
+             'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
+             'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'text_delay')
+
+    def snapshot():
+        return deepcopy(dict(current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
+                             fade_runs=fade_runs, active_ambience=active_ambience, active_sound=active_sound,
+                             pending_sil=pending_sil, black=black, active_controls=active_controls,
+                             overlay_fade_max=overlay_fade_max, picture_effect=picture_effect, palette_full=palette_full,
+                             silhouette_slots=silhouette_slots, scene=scene, text=text, runs=runs, sources=sources,
+                             screen_runs=screen_runs, hidden=hidden, fresh=fresh, quote=quote, suppress=suppress,
+                             skip_line_feed=skip_line_feed, unwaited=unwaited, skip_clear_wait=skip_clear_wait,
+                             skip_echo=skip_echo, text_delay=text_delay))
+
+    def restore(state):
+        nonlocal current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
+            active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
+            sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
+            skip_echo, text_delay
+        state = deepcopy(state)
+        (current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
+         active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
+         sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
+         skip_echo, text_delay) = (state[name] for name in STATE)
+
+    def same(a, b):
+        # The route's code after the merge must fit both ways. The run counts of the fade timing
+        # are per way; one-shot sounds may differ, the current sound of a raw ID both ways may not.
+        if any(a[name] != b[name] for name in STATE if name not in ('fade_runs', 'current_effects')):
+            return False
+        return all(a['current_effects'][k] == b['current_effects'][k]
+                   for k in set(a['current_effects']) & set(b['current_effects']))
+
+    branches = route.get('branches', [])
+    # The route's state before each event from a merge on, where a branch may rejoin it.
+    window = {i for b in branches for i in range(b['merge']['index'], min(len(events), b['merge']['index'] + BRANCH_SYNC_EVENTS))}
+    starts = {b['choice']['index'] for b in branches}
+    route_states, route_pcs, branch_states = {}, {}, {}
+    for index, item in enumerate(events):
+        if index in window: route_states[index] = snapshot()
+        route_pcs[index] = len(program)
+        compile_event(index, item)
+        if index in starts: branch_states[index] = snapshot()
     flush()
     emit('END')
+    # Each branch goes after the route: from the state after its choice through its events and the
+    # route from the merge, until the state is the route's; then it jumps into the route there.
+    for branch in branches:
+        restore(branch_states[branch['choice']['index']])
+        titles = len(chapters)
+        program[branch_jumps[(branch['choice']['node'], tuple(branch['choice']['cursor']))][branch['option']]] = len(program)
+        seq = branch['events'] + events[branch['merge']['index']:]
+        for index, item in enumerate(seq):
+            at = branch['merge']['index'] + index - len(branch['events'])
+            if at >= branch['merge']['index'] and at in route_states and same(snapshot(), route_states[at]):
+                emit('GOTO', route_pcs[at])
+                break
+            compile_event(index, item)
+        else:
+            raise ValueError(f"Branch to {branch['target']} never reaches the route's state")
+        if len(chapters) != titles: raise ValueError('A branch with chapter titles')
+        seq = events
     ids = [tuple(p['key']) for p in pages]
     if len(ids) != len(set(ids)): raise ValueError('Duplicate route resume key')
     if len(program) >= 65536: raise ValueError('Program exceeds u16 word PC')

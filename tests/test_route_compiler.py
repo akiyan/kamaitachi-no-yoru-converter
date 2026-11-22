@@ -461,3 +461,41 @@ class RouteCompiler(unittest.TestCase):
         _,pending,program,_,_chapters=extract(route,dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
         self.assertEqual([e['token'] for e in pending],[0x1046])
         self.assertNotIn(31,program[::2])
+
+    def test_branch_runs_after_the_route_and_jumps_back_where_the_state_is_the_same(self):
+        def item(op, address, **kw):
+            return dict(node='fixture', event=dict(op=op, source_ready_cursor=dict(bank=1, address=address, bit_buffer=1), **kw))
+        def control(address, token, *args):
+            return item('control', address, token=token, arguments=[dict(value=x) for x in args])
+        preview = [dict(op='text', text='o', glyph_codes=[9])]
+        choice = item('choice', 0x9000, token=0x1054, selected_option=0,
+                      options=[dict(option_index=i, preview=preview) for i in range(2)])
+        # The route's option shows its text on the picture it fades to; the page goes on at the merge.
+        events = [choice, control(0x9100, 0x1028, 122), control(0x9102, 0x1027, 122, 1),
+                  item('text', 0x9104, text='m', glyph_codes=[1]), control(0x9106, 0x1058),
+                  item('text', 0x9200, text='x', glyph_codes=[2]), control(0x9202, 0x1058), control(0x9204, 0x1025),
+                  item('text', 0x9206, text='y', glyph_codes=[3]), control(0x9208, 0x1025)]
+        branch = [control(0xA000, 0x1028, 122), control(0xA002, 0x1027, 122, 2),
+                  item('text', 0xA004, text='b', glyph_codes=[4]), control(0xA006, 0x1025),
+                  control(0xA008, 0x1028, 122), control(0xA00A, 0x1027, 122, 1)]
+        route = dict(names={}, events=events, branches=[dict(
+            choice=dict(node='fixture', cursor=[1, 0x9000, 1], index=0), option=1, events=branch,
+            merge=dict(node='fixture', index=5))])
+        backgrounds = dict(resources=[dict(sfc_id=i, md_id=i) for i in range(3)])
+        pages, _, program, pcs, _ = extract(route, backgrounds, compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        ops = {v: k for k, v in compile_port.OPS.items()}
+        pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
+        self.assertEqual(pages[0]['choice_movable'], [0, 1])
+        at = pairs.index(('PORT_CHOICE', 0))
+        self.assertEqual(pairs[at + 1:at + 4], [('CLEAR', 0), ('PORT_ON_CHOICE', 1), ('GOTO', 2 * pairs.index(('END', 0)) + 2)])
+        # The branch shows its page, then the merge's text on a page of its own, and goes back into
+        # the route at the page after, where both ways have the same picture and an empty page.
+        keys = [p['key'][2] for p in pages]
+        self.assertEqual(keys, [0x9000, 0x9104, 0x9206, 0xA004, 0x9200])
+        self.assertEqual(pages[4]['text'], 'x。' + '\x10')
+        back = pairs[-1]
+        self.assertEqual(back[0], 'GOTO')
+        self.assertEqual(pairs[back[1] // 2], ('TEXT', 2))
+        branch_bgs = [arg for op, arg in pairs[pairs.index(('END', 0)):] if op == 'BG']
+        self.assertEqual(branch_bgs, [2, 1])
+        self.assertEqual(pcs[3], 2 * pairs.index(('TEXT', 3)))

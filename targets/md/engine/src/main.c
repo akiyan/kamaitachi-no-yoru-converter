@@ -1955,6 +1955,7 @@ static u16 fadeFrames(u16 speed)
 
 #ifdef PORT_SFX_COUNT
 volatile u16 port_choice_active, port_choice_selected, port_choice_wait_frames;
+static u16 gChosen;   // the option taken at the last choice (PORT_ON_CHOICE)
 
 volatile u16 port_sfx_started, port_sfx_failed, port_sfx_last;
 volatile u16 port_sfx_loop_armed, port_sfx_switch_queued, port_sfx_switch_delay;
@@ -3391,12 +3392,21 @@ int main(bool hardReset)
                         pj = j;
                         if (pressed & BUTTON_X) NVL_toggleAuto();
                         if (pressed & (BUTTON_A | BUTTON_B | BUTTON_C | BUTTON_START)) break;
+                        // Up and down move between the options the MD can play: the route's and
+                        // those with a branch (the others stay as on the fixed route).
+                        if (!NVL_isAuto() && (pressed & (BUTTON_UP | BUTTON_DOWN)))
+                        {
+                            s16 step = (pressed & BUTTON_UP) ? -1 : 1;
+                            for (s16 k = (s16)port_choice_selected + step; k >= 0 && k < (s16)choice->count; k += step)
+                                if (choice->movable & (1 << k)) { NVL_selectChoice(k); port_choice_selected = k; break; }
+                        }
                         if (NVL_isAuto()) elapsed += vtimer - choiceLastFrame;
                         choiceLastFrame = vtimer;
                         if (NVL_isAuto() && elapsed >= limit) break;
                     }
                     NVL_hideChoiceCursor();
                     NVL_markInput();
+                    gChosen = port_choice_selected;
                     port_choice_active = 0;
                     prevJoy = pj;
                     break;
@@ -3449,6 +3459,10 @@ int main(bool hardReset)
                 case NVL_OP_LABEL: break;
                 case NVL_OP_ONTYPED: pc += 2 * arg; break;   // 通常は TEXT 後に処理。単独到達時はスキップ
                 case NVL_OP_GOTO: pc = arg; break;
+#ifdef NVL_OP_PORT_ON_CHOICE
+                // A branch: the GOTO after this runs only when this option was chosen.
+                case NVL_OP_PORT_ON_CHOICE: if (gChosen != arg) pc += 2; break;
+#endif
 #ifdef NVL_OP_END
                 case NVL_OP_END:
                     // The source stays on the last picture of the staff roll until reset.

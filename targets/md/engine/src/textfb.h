@@ -111,6 +111,8 @@ void TFB_endBatch(void);
 void TFB_clearTiles(s16 col, s16 row, u16 w, u16 h);
 /** 画面ピクセル矩形を透明（index0）でクリアする（カーソル消灯などに使用）。 */
 void TFB_clearRect(s16 px, s16 py, u16 w, u16 h);
+// Change one color to another in screen rows py..py+h-1 of the area (no glyphs are drawn).
+void TFB_recolorRows(s16 py, u16 h, u8 from, u8 to);
 
 /** 12bit 幅・n 行の 1bpp ビットマップ（bit11=左端）を影つきで合成描画する。
  *  フォントに無い独自アイコン（カーソル等）の描画に使う。 */

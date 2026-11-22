@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT / 'targets/md/engine/scripts'))
 import rom_banks
 from rom_banks import CELL_BYTES, FIRST_BANK, MAP_BYTES, PAGE_BYTES, TILE_BYTES, WINDOW
 
-OPS = dict(BG=0, SILHOUETTE=10, UNSILHOUETTE=11, GOTO=18, TEXT=8)
+OPS = dict(BG=0, SILHOUETTE=10, UNSILHOUETTE=11, GOTO=18, TEXT=8, END=23, PORT_ON_CHOICE=44)
 
 
 def tiles(*counts):
@@ -32,8 +32,14 @@ class MapperPageTests(unittest.TestCase):
                    OPS['BG'], 0, OPS['UNSILHOUETTE'], 1, OPS['SILHOUETTE'], 0x4000 | 3]
         drawn = rom_banks.drawn_masks(program, OPS, [(1, [5, 6]), (2, [])])
         self.assertEqual(drawn, {2: {4}, 0: {1, 3}, 1: {5, 6}})
-        with self.assertRaises(ValueError):
-            rom_banks.drawn_masks([OPS['GOTO'], 0], OPS)
+
+    def test_masks_follow_branches_and_jumps(self):
+        # Picture 1, then a choice: option 1 jumps to a branch on picture 3 that returns into the
+        # route, so the route's mask 2 is drawn on both pictures. Code after END is not run.
+        program = [OPS['BG'], 1, OPS['PORT_ON_CHOICE'], 1, OPS['GOTO'], 12,
+                   OPS['SILHOUETTE'], 2, OPS['END'], 0, OPS['BG'], 9,
+                   OPS['BG'], 3, OPS['SILHOUETTE'], 7, OPS['GOTO'], 6]
+        self.assertEqual(rom_banks.drawn_masks(program, OPS), {1: {2}, 3: {2, 7}})
 
     def test_backgrounds_sharing_a_mask_share_a_page(self):
         groups = rom_banks.groups(4, {0: {2}, 3: {2, 1}, 1: {0}})
