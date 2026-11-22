@@ -499,3 +499,40 @@ class RouteCompiler(unittest.TestCase):
         branch_bgs = [arg for op, arg in pairs[pairs.index(('END', 0)):] if op == 'BG']
         self.assertEqual(branch_bgs, [2, 1])
         self.assertEqual(pcs[3], 2 * pairs.index(('TEXT', 3)))
+
+    def test_nested_branches_rejoin_the_code_of_an_earlier_branch(self):
+        def item(node, op, address, **kw):
+            return dict(node=node, event_index=address & 0xFF, event=dict(op=op, source_ready_cursor=dict(bank=1, address=address, bit_buffer=1), **kw))
+        def control(node, address, token, *args):
+            return item(node, 'control', address, token=token, arguments=[dict(value=x) for x in args])
+        def choice(node, address, count, selected):
+            preview = [dict(op='text', text='o', glyph_codes=[9])]
+            return item(node, 'choice', address, token=0x1054, selected_option=selected,
+                        options=[dict(option_index=i, preview=preview) for i in range(count)])
+        # The route's option 0, then the merge node M. Options 1 (A) and 2 (C) both pass the shared node S;
+        # C has a choice of its own whose option 1 also goes on to S.
+        shared = [control('S', 0x9301, 0x1025), item('S', 'text', 0x9302, text='s', glyph_codes=[5]),
+                  control('S', 0x9303, 0x1025)]
+        events = [choice('R', 0x9000, 3, 0), item('R', 'text', 0x9001, text='r', glyph_codes=[1]),
+                  control('M', 0x9100, 0x1025), item('M', 'text', 0x9101, text='m', glyph_codes=[2]),
+                  control('M', 0x9102, 0x1025)]
+        a = [item('A', 'text', 0xA001, text='a', glyph_codes=[3])] + shared
+        c = [choice('C', 0xC000, 2, 0), item('C', 'text', 0xC001, text='c', glyph_codes=[4])] + shared
+        c1 = [item('D', 'text', 0xD001, text='d', glyph_codes=[6])] + shared
+        merge = dict(node='M', index=2)
+        route = dict(names={}, events=events, branches=[
+            dict(choice=dict(node='R', cursor=[1, 0x9000, 1], index=0), option=1, events=a, merge=merge, parent=None),
+            dict(choice=dict(node='R', cursor=[1, 0x9000, 1], index=0), option=2, events=c, merge=merge, parent=None),
+            dict(choice=dict(node='C', cursor=[1, 0xC000, 1], index=0), option=1, events=c1, merge=merge, parent=1)])
+        pages, _, program, _, _ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
+                                          compile_port.PUNCT, compile_port.key)
+        ops = {v: k for k, v in compile_port.OPS.items()}
+        pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
+        keys = [p['key'][2] for p in pages]
+        # The shared page is compiled once (by A); C and C's option 1 jump into A's code for it.
+        self.assertEqual(keys.count(0x9302), 1)
+        self.assertEqual([p.get('choice_movable') for p in pages if 'choice_options' in p], [[0, 1, 2], [0, 1]])
+        at = pairs.index(('TEXT', keys.index(0x9302)))
+        jumps_into_shared = [i for i, (op, arg) in enumerate(pairs) if op == 'GOTO' and i > at and at - 2 <= arg // 2 <= at]
+        self.assertEqual(len(jumps_into_shared), 2)
+        self.assertEqual([op for op, _ in pairs].count('PORT_ON_CHOICE'), 3)

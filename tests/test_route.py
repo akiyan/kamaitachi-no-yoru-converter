@@ -113,3 +113,25 @@ class RouteTests(unittest.TestCase):
             elif mutation == 'path': p['branches'][0]['expected_nodes'] = []
             else: p['branches'][0]['merge'] = 'start'
             with self.subTest(mutation=mutation), self.assertRaises(ValueError): resolve(self.ir, p)
+
+    def test_branch_inside_a_branch(self):
+        # The side branch has a choice of its own: option 0 is its way, option 1 a nested branch.
+        self.branch_fixture([event('choice', 10, header_values=[8], options=[
+            dict(option_index=0, target=dict(target_node_id='way')),
+            dict(option_index=1, target=dict(target_node_id='other'))])])
+        self.ir['nodes'] += [dict(id='way', events=[event('jump', 12, target=dict(target_node_id='end'))]),
+                             dict(id='other', events=[event('text', 13, text='o', glyph_codes=[2]),
+                                                      event('jump', 14, target=dict(target_node_id='end'))])]
+        spec = self.profile['branches'][0]
+        spec.update(expected_nodes=['side', 'way'],
+                    choices=[dict(node='side', cursor=dict(bank=1, address=10, bit_buffer=1), option=0, target='way')],
+                    branches=[dict(choice=dict(node='side', cursor=dict(bank=1, address=10, bit_buffer=1)), option=1,
+                                   target='other', merge='end', expected_nodes=['other'])])
+        result = resolve(self.ir, self.profile)
+        outer, inner = result['branches']
+        self.assertEqual((outer['parent'], inner['parent']), (None, 0))
+        self.assertEqual(inner['choice']['index'], 0)
+        self.assertEqual(inner['merge'], dict(node='end', index=4))
+        from extract_route import route_paths
+        paths = [[e['event']['source_ready_cursor']['address'] for e in path] for path in route_paths(result)]
+        self.assertEqual(paths[2], [1, 2, 4, 5, 10, 13, 14, 6])
