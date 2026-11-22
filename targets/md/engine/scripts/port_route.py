@@ -40,6 +40,7 @@ def background_fade_arg(token, selector, maximum):
     return 0x4000 | (0x8000 if token in (0x1029, 0x102A) else 0) | maximum << 7 | selector
 
 
+RED_DELAY = 23      # picture effect $0E: frames from the input to its first red (MesenCE)
 # Picture effects that subtract the flashback vignette, and their overlay variant
 # (converter/md/build_route_backgrounds.py VIGNETTE_EFFECTS).
 VIGNETTE_EFFECTS = {11: 0, 55: 1}
@@ -503,6 +504,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # Engine service $01 starts the staff roll task ($01:D96D). It runs
             # beside the scenario, which goes on with the ending pictures.
             flush(); emit('PORT_CREDITS')
+        elif token == 0x103A and event['arguments'][0]['value'] == 14:
+            # Picture effect $0E: red runs down the black screen and fills it, and the text waits.
+            # The argument: frames from the input to the first red, measured on the source.
+            flush(); emit('PORT_RED', RED_DELAY)
         elif token == 0x103A and event['arguments'][0]['value'] in (22, 34, 69, 30):
             # Brightness fades of the picture-effect driver; their measured length when known
             # (0x2000 | frames), else the fast or slow MD fade.

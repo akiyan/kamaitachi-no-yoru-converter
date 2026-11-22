@@ -519,6 +519,14 @@ static u16 sourceFadeColor(u16 color)
 /* Screen-black state is declared beside the fade state above. */         // FADEOUT 完了で TRUE / 背景表示(FADEIN/CUT)で FALSE。
                                           // RESTART(AUTO) で二重 FADEOUT のちらつきを避けるのに使う。
 
+#ifdef NVL_OP_PORT_RED
+static bool gRedScreen = FALSE;     // picture effect $0E's red screen is up until the next picture
+static u16 gRedPal[BG_PAL_COUNT][16];
+#define FADE_PAL(bg) (gRedScreen ? (const u16 (*)[16])gRedPal : back_pal[bg])
+#else
+#define FADE_PAL(bg) back_pal[bg]
+#endif
+
 static u16 portGray(u16 color)
 {
     u16 gray = (((color >> 1) & 7) * 77 + ((color >> 5) & 7) * 150 + ((color >> 9) & 7) * 29 + 128) >> 8;
@@ -576,7 +584,7 @@ static void bgFadeApply(void)
     // PAL0: 0=黒(予約) / 1..12=背景フェード / 13=選択肢 / 14=影(黒) / 15=白（固定）
     pal0[0]  = RGB24_TO_VDPCOLOR(0x000000);
     for (u16 k = 0; k < 12; k++)
-        pal0[1 + k] = gSourceFade ? FADE_COLOR(back_pal[i][0][1 + k]) : OTHER_COLOR(back_pal[i][0][1 + k]);
+        pal0[1 + k] = gSourceFade ? FADE_COLOR(FADE_PAL(i)[0][1 + k]) : OTHER_COLOR(FADE_PAL(i)[0][1 + k]);
     pal0[13] = CHOICE_COLOR;
     pal0[14] = RGB24_TO_VDPCOLOR(0x000000);
     pal0[15] = RGB24_TO_VDPCOLOR(0xFFFFFF);
@@ -601,7 +609,7 @@ static void bgFadeApply(void)
     }
     for (u16 p = 1; p < BG_PAL_COUNT; p++)
         for (u16 k = 0; k < 16; k++)
-            pal123[(p - 1) * 16 + k] = gSourceFade ? FADE_COLOR(back_pal[i][p][k]) : OTHER_COLOR(back_pal[i][p][k]);
+            pal123[(p - 1) * 16 + k] = gSourceFade ? FADE_COLOR(FADE_PAL(i)[p][k]) : OTHER_COLOR(FADE_PAL(i)[p][k]);
     if (gPortLuma)
     {
         for (u16 k = 0; k < 16; k++) pal0[k] = portGray(pal0[k]);
@@ -707,6 +715,9 @@ static void loadBackgroundTilesHidden(u16 i)
     bool blank = TFB_isBlank() && !gSnowActive && !yield;
     if (blank) VDP_setEnable(FALSE);   // 表示オフ＝VRAM 全帯域。以後の DMA/CPU 書き込みが最速
     setBackgroundPaletteBlack();   // 黒で戻す（FADEIN は黒から溶明、CUT/SILHOUETTE はこの後実色へ）
+#ifdef NVL_OP_PORT_RED
+    gRedScreen = FALSE;
+#endif
     // 旧タイルマップを空タイル(0)へクリア（旧 PAL0 セルが新タイルの index15＝予約白を拾う一瞬を防ぐ）。
     // 32x32 plane 全体を戻す（Exodus の巻き戻り行対策）。
     VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);
@@ -2414,6 +2425,72 @@ static void portFlash(void)
 }
 #endif
 
+#ifdef NVL_OP_PORT_RED
+// Picture effect $0E, as measured on the source (MesenCE, frames from the first red): a wavy edge
+// comes down 2 pixels a frame to each column's depth, the deeper columns then run faster to the
+// bottom, all is red at 114, and it brightens until 214. The text waits for it. Cells of 8 pixels.
+#define RED_FULL 114
+#define RED_END 222
+#define RED_PAL PAL1
+#define RED_INDEX 15                // the solid system tile and its color
+static const u8 redDepth[14] = {109, 112, 109, 96, 96, 99, 105, 100, 91, 85, 82, 84, 82, 95};
+static const u8 redStep[7] = {0, 0, 122, 146, 163, 188, 214};       // first frame of each level
+
+static u16 redRows(u16 column, u16 t)
+{
+    if (t >= RED_FULL) return BACK_H;
+    u16 depth = redDepth[column % sizeof(redDepth)];
+    u16 late = 112 - depth;
+    s16 y = 2 * t + 2 - (late * 3 >> 2);
+    if (y > (s16)depth) y = depth;
+    u16 run = 54 + (late * 5 >> 1);
+    if (t > run) y += (t - run) * (t - run) / 9;
+    if (y <= 0) return 0;
+    u16 rows = (y + 4) >> 3;
+    return rows > BACK_H ? BACK_H : rows;
+}
+
+static void portRedScreen(u16 delay)
+{
+    u8 drawn[BACK_W];
+    u16 level = 0;
+    if (gFadeActive) bgFadeRun();
+    shadowAbort();
+    while ((s32)(NVL_inputAt() + delay - 1 - vtimer) > 0)
+        { updateSfxAdvanceBlock(); snowTick(FALSE); doVBlankFrame(); }
+    memset(gRedPal, 0, sizeof(gRedPal));
+    PAL_setColors(1, &gRedPal[0][1], 12, DMA_QUEUE);
+    PAL_setColors(16, gRedPal[1], 48, DMA_QUEUE);
+    doVBlankFrame();
+    VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);     // tile 0 shows the black backdrop
+    memset(drawn, 0, sizeof(drawn));
+    gRedScreen = TRUE;
+    gScreenBlack = FALSE;
+    bgLoaded = FALSE;
+    const u32 start = vtimer;
+    for (u16 t = 0; t <= RED_END; t = vtimer - start)
+    {
+        for (u16 x = 0; x < BACK_W; x++)
+        {
+            u16 rows = redRows(x, t);
+            if (rows <= drawn[x]) continue;
+            VDP_fillTileMapRect(BG_B, TILE_ATTR_FULL(RED_PAL, FALSE, FALSE, FALSE, TILE_SYSTEM_INDEX + RED_INDEX),
+                                BG_MARGIN_X + x, BG_MARGIN_Y + drawn[x], 1, rows - drawn[x]);
+            drawn[x] = rows;
+        }
+        u16 now = 1;
+        while (now + 1 < sizeof(redStep) && t >= redStep[now + 1]) now++;
+        if (now != level)
+        {
+            level = now;
+            gRedPal[1][RED_INDEX] = level << 1;
+            PAL_setColors(16 + RED_INDEX, &gRedPal[1][RED_INDEX], 1, DMA_QUEUE);
+        }
+        updateSfxAdvanceBlock(); snowTick(FALSE); doVBlankFrame();
+    }
+}
+#endif
+
 // 背景/BGM 系の命令を 1 つ実行する。インタプリタ本体と、本文「表示しきり」時の ONTYPED 発火の
 // 両方から呼ぶ（TEXT/WAIT/LABEL/RESTART/ONTYPED は pc/表示状態に関わるので本体側で処理）。
 // arg 最上位ビット(0x8000)＝非同期（フェードを開始だけして戻る。tick は呼び側のループが進める）。
@@ -2482,6 +2559,9 @@ static void execAsyncOp(u16 op, u16 arg)
         case NVL_OP_PORT_FLASH: portFlash(); break;
         case NVL_OP_PORT_STRETCH: portStretch(); break;
         case NVL_OP_PORT_LUMA: portApplyLuma(); break;
+#ifdef NVL_OP_PORT_RED
+        case NVL_OP_PORT_RED: portRedScreen(arg); break;
+#endif
         case NVL_OP_PORT_BG_LATENCY: gSourceNextLoadFrames = arg; break;
         case NVL_OP_PORT_INPUT_DELAY: gSourceNextInputDelay = arg; break;
 #if SIL_COUNT > 0
@@ -3401,6 +3481,9 @@ int main(bool hardReset)
 #ifdef NVL_PORT_SAVE
                 case NVL_OP_PORT_CURY: case NVL_OP_PORT_FLASH: case NVL_OP_PORT_LUMA: case NVL_OP_PORT_BLANK: case NVL_OP_PORT_STRETCH:
                 case NVL_OP_PORT_BG_LATENCY: case NVL_OP_PORT_INPUT_DELAY: case NVL_OP_PORT_SIL_BLIND:
+#endif
+#ifdef NVL_OP_PORT_RED
+                case NVL_OP_PORT_RED:
 #endif
                 case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
                 case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:
