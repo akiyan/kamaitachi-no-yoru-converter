@@ -273,6 +273,22 @@ class RouteCompiler(unittest.TestCase):
             dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT, compile_port.key)
         self.assertEqual([page['runs'] for page in pages], [[[3], '。\n']])
 
+    def test_display_delay_reaches_the_text_until_reset(self):
+        events = []
+        def add(op, **kwargs):
+            cursor = dict(bank=10, address=0xB19A + len(events), bit_buffer=1)
+            events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+        add('control', token=0x1005, argument_descriptor=dict(effect_id=15))
+        add('text', text='xx', glyph_codes=[1, 2])
+        add('control', token=0x1002, argument_descriptor=dict(effect_id=13))
+        add('control', token=0x1058)
+        add('control', token=0x1002, argument_descriptor=dict(effect_id=13))
+        add('text', text='y', glyph_codes=[3])
+        pages, _, _, _, _ = extract(dict(names={}, events=events),
+            dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        self.assertEqual(pages[0]['runs'][:3], ['\x12\x03', [1, 2], '\x12\x01'])
+        self.assertEqual(sum(r.count('\x12') for p in pages for r in p['runs'] if isinstance(r, str)), 2)
+
     def test_fixed_choice_retains_options_without_executing_their_effects(self):
         c=dict(bank=1,address=0x9000,bit_buffer=1)
         preview=[dict(op='text',text='fixture',glyph_codes=[1,2]),dict(op='control',token=0x1058)]
