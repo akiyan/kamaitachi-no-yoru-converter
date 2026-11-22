@@ -160,6 +160,42 @@ def culprit(rom):
     return dict(drop=drop, suffixes=suffixes, separator=separator, people=people, results=results)
 
 
+CULPRIT_NAME_MAX, CULPRIT_END = 6, 0xFFFF
+
+
+def culprit_branch(check, list_index, typed):
+    """The branch the source takes for a typed name (codes, CULPRIT_END for an empty place), step by step
+    as $04:9629 (and the Mega Drive's culprit.c) does it."""
+    n = list(typed) + [CULPRIT_END] * (CULPRIT_NAME_MAX - len(typed))
+    # $965B: remove each listed code, from the last place to the first; the last place then takes the
+    # list's first code.
+    for code in check['drop']:
+        for x in range(CULPRIT_NAME_MAX - 1, -1, -1):
+            if n[x] == code:
+                n[x:-1] = n[x + 1:]
+                n[-1] = check['drop'][0]
+    # $9691: the first honorific (in list order) found from the second place on ends the name there; one
+    # that would run past the sixth place does not count.
+    cut = False
+    for suffix in check['suffixes']:
+        for x in range(1, CULPRIT_NAME_MAX):
+            if suffix == n[x:x + len(suffix)]:
+                n[x] = CULPRIT_END
+                cut = True
+                break
+        if cut:
+            break
+    # $96DF/$9708: a listed name matches through its end mark, or through six places.
+    results = check['results'][list_index]
+    for person, names in enumerate(check['people']):
+        for name in names:
+            marked = name + [CULPRIT_END]
+            if marked[:CULPRIT_NAME_MAX] == n[:len(marked)][:CULPRIT_NAME_MAX]:
+                return results[person + 1]
+    # $9778: no match reads the byte before the first person's.
+    return results[0]
+
+
 def card_glyphs(rom):
     digits = word_lists(rom, DIGITS, 1)[0]
     to, times, ordinal, chapter = word_lists(rom, CARD_GLYPHS, 1)[0][:4]
