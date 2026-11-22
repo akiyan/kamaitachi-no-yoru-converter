@@ -236,6 +236,19 @@ class RouteCompiler(unittest.TestCase):
         self.assertIn((7,30),list(zip(program[::2],program[1::2])))
         self.assertEqual(deferred,[])
 
+    def test_red_screen_comes_before_its_fade_out(self):
+        cursor=dict(bank=1,address=0x8000,bit_buffer=1)
+        events=[dict(node='test',event=dict(op='control',token=0x103A,
+            arguments=[dict(value=v)],source_ready_cursor=cursor)) for v in (14,69)]
+        _,deferred,program,_, _chapters=extract(dict(names={},events=events),
+            dict(resources=[dict(sfc_id=1,md_id=0)]),
+            compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        ops=program[::2]
+        red=ops.index(compile_port.OPS['PORT_RED'])
+        self.assertEqual(program[2*red+1],23)
+        self.assertLess(red,ops.index(compile_port.OPS['FADEOUT']))
+        self.assertEqual(deferred,[])
+
     def test_vertical_stretch_keeps_effect_before_following_fade(self):
         cursor=dict(bank=1,address=0x8000,bit_buffer=1)
         events=[dict(node='test',event=dict(op='control',token=t,
