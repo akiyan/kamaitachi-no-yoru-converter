@@ -423,11 +423,16 @@ def loop_window(sound):
 def build(source, output, tokens, jobs=None, others=()):
     """Trace the effects of the route and of the other ways' tokens (route_text.ways), write sfx.bin
     (gg_music's stream format) and sfx.json. The route's come first and alone set the reference of the
-    levels, so that other ways leave the route's effects as they are."""
+    levels, so that other ways leave the route's effects as they are; of the route's, those omitted or
+    marked "reference": false (data/audio/gg-sfx.json) do not set it either."""
     sounds = {s['logical_id']: s for s in json.loads(SOUNDS.read_text())['sounds']}
     voices = json.loads(VOICES.read_text())['sounds'] if VOICES.exists() else {}
     keys = route_effects(tokens)
-    played = [key for key in keys if not voices.get(name(key), {}).get('omit')]
+    played = []
+    for key in keys:
+        settings = voices.get(name(key), {})
+        if not settings.get('omit') and settings.get('reference', True):
+            played.append(key)
     for more in others:
         keys += [key for key in route_effects(more) if key not in keys]
     found = traces(source, keys, jobs)

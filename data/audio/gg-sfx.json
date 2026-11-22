@@ -1,7 +1,7 @@
 {
   "format": "kamaitachi-gg-sfx",
   "version": 1,
-  "method": "Game Gear sound effects (converter/gg/gg_sfx.py): the loudest tonal voice of each frame on square 2, the loudest noise voice on the noise channel. tones lets an effect that plays chords use squares 1 and 0 too (they leave the song while it plays); gain_db moves an effect's attenuations. partials plays the loudest tonal voice as its strongest partials on that many squares (a bell), clicks adds a short burst of noise where a tonal voice is struck, same_pitch plays every strike at the first one's pitch; omit leaves an effect out; a wait for it ($1046) becomes a silent pause of its length.",
+  "method": "Game Gear sound effects (converter/gg/gg_sfx.py): the loudest tonal voice of each frame on square 2, the loudest noise voice on the noise channel. tones lets an effect that plays chords use squares 1 and 0 too (they leave the song while it plays); gain_db moves an effect's attenuations. partials plays the loudest tonal voice as its strongest partials on that many squares (a bell), clicks adds a short burst of noise where a tonal voice is struck, same_pitch plays every strike at the first one's pitch; omit leaves an effect out; a wait for it ($1046) becomes a silent pause of its length. reference false plays an effect without letting it set the levels of the others.",
   "sounds": {
     "6": {
       "tones": 2
@@ -41,8 +41,9 @@
       "note": "エンジン音（ヘッドライトの場面）。2026-11-22のユーザー判断で鳴らさない"
     },
     "146": {
-      "omit": true,
-      "note": "エンジン音（ペンションの表で止まる車）。2026-11-22のユーザー判断で鳴らさない"
+      "gain_db": 1.65,
+      "reference": false,
+      "note": "到着の音（近づいてペンションの表で止まる車。約4.7秒で終わる）。2026-11-22にほかのエンジン音と一緒に外し、2026-11-23のユーザー指示で戻した。音量は外す前の版と同じにし、ほかの音の音量の基準には入れない"
     },
     "147": {
       "omit": true,
