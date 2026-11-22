@@ -81,6 +81,7 @@ void main(void)
     /* The title's song fades out from the frame after its black. */
     while (vblank_count + BOOT_FRAME_OFFSET + 1 < MUSIC_TITLE_FADE) wait_vblank();
     music_fade(0, MUSIC_TITLE_FADE_FRAMES, 1);
+    *(volatile unsigned char *)0xFFFE = 1;      /* profile.c runs from bank 1 in slot 1 (gg_rom.py) */
     profile_run();
     text_run();
 }
