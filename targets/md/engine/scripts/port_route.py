@@ -1,5 +1,6 @@
 """Lower a resolved route to text/background commands; retain unsupported effects explicitly."""
 from copy import deepcopy
+import hashlib
 
 
 # Starting wind phases measured during the two outdoor blizzard scenes.
@@ -58,6 +59,17 @@ def blind_arg(load_slots=None):
     """PORT_SIL_BLIND: frames to the first phase << 8 | frames between phases."""
     start = 2 if load_slots is None else round(1.5 + 7.6 * load_slots)
     return start << 8 | BLIND_PHASE_FRAMES
+
+
+def branch_context(route, branch):
+    """The resume context of a branch, from the source choices and options that lead to it only."""
+    way = []
+    while True:
+        way.append(f"{','.join(map(str, branch['choice']['cursor']))}:{branch['option']}")
+        if branch.get('parent') is None:
+            break
+        branch = route['branches'][branch['parent']]
+    return 0x80000000 | int.from_bytes(hashlib.sha256('/'.join(reversed(way)).encode()).digest()[:4], 'big')
 
 
 def boot_program(boot, backgrounds, ops):
@@ -146,21 +158,31 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     def emit(op, arg=0):
         program.extend([ops[op], arg])
 
-    # Pages by resume key. A branch that runs on in the route's events after its merge shows the
-    # route's pages again where they start at the same source cursor; it reuses them, and a resume
-    # there goes to the route's copy.
+    # Pages by resume key. A branch that runs on in code compiled before shows those pages again
+    # where a resume restores the same. With another scene (other people, sound) or text the page
+    # has a key in the branch's context, and a resume there goes on in the branch.
     page_keys = {}
+    context = 1
+
+    def place_page(cursor, fields):
+        """The resume key of a page, and the page to show instead when it is there already."""
+        page_key = tuple(key(cursor))
+        while seq is not events and page_key in page_keys:
+            shown = page_keys[page_key]
+            if all(pages[shown].get(name) == value for name, value in fields.items()):
+                return page_key, shown
+            if page_key[0] == context:
+                raise ValueError(f'A branch shows two pages at the resume key {page_key}')
+            page_key = (context, *page_key[1:])
+        return page_key, None
 
     def flush():
         nonlocal text, runs, sources, fresh
         if sources and runs:
             if runs:
                 screen_runs.extend(deepcopy(runs))
-                page_key = tuple(key(sources[0]['cursor']))
-                shown = page_keys.get(page_key)
-                if shown is not None and seq is not events:
-                    if pages[shown]['runs'] != runs or pages[shown]['continuation'] != (not fresh):
-                        raise ValueError(f'A branch shows another page at the resume key {page_key}')
+                page_key, shown = place_page(sources[0]['cursor'], dict(runs=runs, scene=scene, continuation=not fresh))
+                if shown is not None:
                     emit('TEXT' if fresh else 'TEXTCONT', shown)
                 else:
                     pcs.append(len(program))
@@ -304,14 +326,15 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                         elif token in (0x1002, 0x1003): option_suppress = True
                         elif token in (0x101B, 0x101C): rr.append(NAME_MARKERS[token])
                     choice_runs.append(rr)
-                shown = page_keys.get(tuple(key(event['source_ready_cursor'])))
-                if shown is not None and seq is not events:
+                page_key, shown = place_page(event['source_ready_cursor'], dict(
+                    scene=scene, choice_options=choice_runs, choice_intro_runs=screen_runs))
+                if shown is not None:
                     # A branch running on in other code shows the choice that is already there.
                     emit('PORT_CHOICE', shown)
                 else:
                     pcs.append(len(program))
-                    page_keys[tuple(key(event['source_ready_cursor']))] = len(pages)
-                    pages.append(dict(key=key(event['source_ready_cursor']), text='', runs=[],
+                    page_keys[page_key] = len(pages)
+                    pages.append(dict(key=list(page_key), text='', runs=[],
                                       source=[dict(cursor=event['source_ready_cursor'])], scene=deepcopy(scene),
                                       continuation=False, choice_options=choice_runs, choice_intro_runs=deepcopy(screen_runs),
                                       choice_selected=event['selected_option']))
@@ -642,6 +665,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         here = (branch['choice']['node'], tuple(branch['choice']['cursor']))
         if here not in branch_states: raise ValueError(f'Branch choice {here} is not compiled')
         restore(branch_states[here])
+        context = branch_context(route, branch)
         program[branch_jumps[here][branch['option']]] = len(program)
         merge = branch['merge']['index']
         seq = branch['events'] + events[merge:]
