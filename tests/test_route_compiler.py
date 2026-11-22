@@ -236,6 +236,26 @@ class RouteCompiler(unittest.TestCase):
         self.assertLess(ops.index(compile_port.OPS['PORT_STRETCH']),ops.index(compile_port.OPS['FADEOUT']))
         self.assertEqual(deferred,[])
 
+    def test_name_entry_shows_with_its_check_list_and_the_route_branch(self):
+        events = []
+        def add(op, **kwargs):
+            cursor = dict(bank=14, address=0xE6CA + len(events), bit_buffer=1)
+            events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+        add('control', token=0x103B, arguments=[dict(value=4)])
+        add('control', token=0x103B, arguments=[dict(value=0x21)])
+        add('control', token=0x1027, arguments=[dict(value=100), dict(value=1)])
+        add('choice', token=0x1053, selected_option=1, options=[dict(option_index=i, preview=[]) for i in range(5)])
+        pages, deferred, program, _, _ = extract(dict(names={}, events=events),
+            dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        ops = {v: k for k, v in compile_port.OPS.items()}
+        pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
+        self.assertIn(('PORT_CULPRIT', 1 << 8 | 1), pairs)
+        self.assertLess(pairs.index(('PORT_CULPRIT', 0x101)), [name for name, _ in pairs].index('FADEIN'))
+        # A name entry without its check and branch is not compiled.
+        with self.assertRaises(ValueError):
+            extract(dict(names={}, events=events[:1]), dict(resources=[dict(sfc_id=1, md_id=0)]),
+                    compile_port.OPS, compile_port.PUNCT, compile_port.key)
+
     def test_option_text_after_1016_is_not_shown_again(self):
         events = []
         def add(op, **kwargs):

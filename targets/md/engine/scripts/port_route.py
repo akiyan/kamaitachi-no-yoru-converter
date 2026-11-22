@@ -10,6 +10,7 @@ NAME_MARKERS = {0x101B: "\x0e", 0x101C: "\x0f"}
 # ($00:AC7F) when text appeared since the last wait. A punctuation wait right
 # before it is skipped ($00:A197/$A272); novel.c NVL_PAGEWAIT.
 PAGE_WAIT = "\x10"
+NAME_CHECKS = {0x20: 0, 0x21: 1, 0x22: 2}   # $103B services that check an entered name, list
 # A line wait right before a text choice: the source has the pen at x=16 there
 # (its choice labels start at x=16, $00:A5D5); novel.c NVL_CHOICEWAIT.
 CHOICE_WAIT = "\x11"
@@ -164,6 +165,20 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     def text_choice(event):
         options = event.get('options', [])
         return event.get('op') == 'choice' and options and all(o.get('preview') for o in options)
+
+    def name_check(index):
+        # Engine service $04 opens the culprit's name entry; a later service $20-$22 checks
+        # the name with list 0-2 ($04:9629) and the next choice takes its branch.
+        service = None
+        for item in events[index + 1:]:
+            event = item['event']
+            if event.get('token') == 0x103B and event['arguments'][0]['value'] in NAME_CHECKS:
+                service = NAME_CHECKS[event['arguments'][0]['value']]
+            elif event.get('op') == 'choice':
+                if service is None or text_choice(event):
+                    raise ValueError('The name entry is not followed by its check and branch')
+                return service << 8 | event['selected_option']
+        raise ValueError('The name entry is not followed by its branch')
 
     def wait_chars(index, wait):
         # Before $1025 the clear waits instead. Before $100E the source breaks
@@ -342,6 +357,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush()
             scene['snow'] = 0
             emit('SNOWSTOP')
+        elif token == 0x103B and event['arguments'][0]['value'] == 4:
+            # The MD shows the entry and goes on only with a name that leads to the
+            # route's branch (list << 8 | branch).
+            flush(); emit('PORT_CULPRIT', name_check(index))
         elif token == 0x103B and event['arguments'][0]['value'] == 1:
             # Engine service $01 starts the staff roll task ($01:D96D). It runs
             # beside the scenario, which goes on with the ending pictures.

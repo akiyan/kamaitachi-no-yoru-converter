@@ -63,6 +63,18 @@ SHADOW_ROWS = [(5, 6), (6,), (6,)]
 SHADOW_FIRST, SHADOW_STEP = 6, 6  # colors 6-15 of row 2, darker by 6 per component
 
 
+# The culprit's name check $04:9629 (engine services $20-$22 with list 0-2). It drops the
+# placeholder, cuts the name at the first honorific from its second place, finds the person
+# whose names hold it and maps the person through the list's bytes. The tables are its
+# operands, checked against these instruction bytes first.
+CULPRIT_CODE = {0x049634: 'adffac', 0x049671: 'b9cdac', 0x0496AB: 'b9d1ac', 0x04977A: 'bd888a'}
+CULPRIT_DROP = 0x01ACCD          # codes removed from the name (the placeholder), then $FFFF
+CULPRIT_SUFFIXES = 0x01ACD1      # honorifics, each ending with $FFFF; another $FFFF ends them
+CULPRIT_NAMES = 0x01ACFF         # a separator, then names ending with $FFFF; the separator starts the next person
+CULPRIT_RESULTS = 0x018A88       # per list, a pointer in bank $01: the branch for no match, then one per person
+CULPRIT_LISTS = 3
+
+
 def file_offset(address):
     return (address >> 16 & 0x7F) * 0x8000 + (address & 0x7FFF)
 
@@ -107,6 +119,45 @@ def table(rom):
         raise ValueError('Kanji table must start with a reading')
     return dict(placeholder=words(rom, PLACEHOLDER, 1)[0], hiragana=hiragana, katakana=katakana,
                 kanji=kanji, kanji_readings=readings)
+
+
+def culprit(rom):
+    """Tables of the culprit's name check, as the source reads them."""
+    for address, code in CULPRIT_CODE.items():
+        if rom[file_offset(address):file_offset(address) + 3].hex() != code:
+            raise ValueError(f'Unexpected name check code at ${address:06X}')
+
+    def run(address):
+        """Words before the next negative word, and the address after it."""
+        values = []
+        while (value := words(rom, address, 1)[0]) < 0x8000:
+            values.append(value)
+            address += 2
+        if value != 0xFFFF:
+            raise ValueError(f'Unexpected end ${value:04X} in the name check tables')
+        return values, address + 2
+
+    drop, _ = run(CULPRIT_DROP)
+    suffixes, address = [], CULPRIT_SUFFIXES
+    while words(rom, address, 1)[0] < 0x8000:
+        suffix, address = run(address)
+        suffixes.append(suffix)
+    separator = words(rom, CULPRIT_NAMES, 1)[0]
+    people, address = [[]], CULPRIT_NAMES + 2
+    while (value := words(rom, address, 1)[0]) < 0x8000:
+        if value == separator:
+            people.append([])
+            address += 2
+            continue
+        name, address = run(address)
+        people[-1].append(name)
+    results = []
+    for index in range(CULPRIT_LISTS):
+        pointer = 0x010000 | words(rom, CULPRIT_RESULTS + 2 * index, 1)[0]
+        results.append(list(rom[file_offset(pointer):file_offset(pointer) + len(people) + 1]))
+    if not drop or not suffixes or not all(people) or len(people) < 2:
+        raise ValueError('Unexpected name check tables')
+    return dict(drop=drop, suffixes=suffixes, separator=separator, people=people, results=results)
 
 
 def card_glyphs(rom):

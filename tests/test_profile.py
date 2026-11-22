@@ -31,6 +31,27 @@ class SourceTables(unittest.TestCase):
             kanji += ([hiragana[1]] if row % 4 == 0 else [0x10 + row]) + [0x20 + row] * 9
         put_words(self.rom, bp.KANJI, kanji)
 
+    def test_culprit_check_tables(self):
+        for address, code in bp.CULPRIT_CODE.items():
+            offset = bp.file_offset(address)
+            self.rom[offset:offset + 3] = bytes.fromhex(code)
+        put_words(self.rom, bp.CULPRIT_DROP, [0x6A4, 0xFFFF])
+        put_words(self.rom, bp.CULPRIT_SUFFIXES, [0x10, 0x11, 0xFFFF, 0x12, 0xFFFF, 0xFFFF])
+        put_words(self.rom, bp.CULPRIT_NAMES, [0x39, 0x20, 0xFFFF, 0x21, 0x22, 0xFFFF, 0x39, 0x23, 0xFFFF, 0xFFFF])
+        put_words(self.rom, bp.CULPRIT_RESULTS, [0x9000, 0x9010, 0x9020])
+        for index, pointer in enumerate((0x019000, 0x019010, 0x019020)):
+            offset = bp.file_offset(pointer)
+            self.rom[offset:offset + 3] = bytes([4, index, 9])
+        check = bp.culprit(self.rom)
+        self.assertEqual(check['drop'], [0x6A4])
+        self.assertEqual(check['suffixes'], [[0x10, 0x11], [0x12]])
+        self.assertEqual(check['people'], [[[0x20], [0x21, 0x22]], [[0x23]]])
+        self.assertEqual(check['results'], [[4, 0, 9], [4, 1, 9], [4, 2, 9]])
+        offset = bp.file_offset(0x04977A)
+        self.rom[offset] = 0xEA
+        with self.assertRaises(ValueError):
+            bp.culprit(self.rom)
+
     def test_names_and_card_glyphs(self):
         self.assertEqual(bp.names(self.rom), [[0x111], [0x222, 0x333]])
         glyphs = bp.card_glyphs(self.rom)

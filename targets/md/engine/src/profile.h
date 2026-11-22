@@ -33,6 +33,12 @@ void PRF_names(u16 names[2][SAVE_NAME_MAX]);
  * (the first bookmark, then "start as is"). */
 void PRF_setAuto(bool on);
 
+/* The culprit's name entry ($103B service 4, docs/profile.md) over a black screen: it shows
+ * SHOWFRAMES after the call and returns when the name leads to BRANCH of the source's check
+ * with LIST; other names are cleared for another try. AUTOTYPE types the first such name.
+ * TILES: free VRAM for the cursor patterns. */
+void PRF_culprit(const PrfHost *host, u16 tiles, u16 list, u16 branch, bool autoType, u16 showFrames);
+
 /* Bookmark selection through the start of the story. */
 void PRF_run(const PrfHost *host, PrfResult *result);
 
