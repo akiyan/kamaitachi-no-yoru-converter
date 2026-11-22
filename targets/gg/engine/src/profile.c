@@ -8,6 +8,10 @@
  * during the display. A change made after a frame's tick() starts uploading in
  * the next one, so a cursor blink scheduled two frames ahead shows on its frame.
  *
+ * This file is code and constants in bank 1, which main.c maps into slot 1
+ * (gg_rom.BANKED_SOURCES): it reads its data through slot 2 only and calls
+ * nothing that maps slot 1.
+ *
  * The screens follow the source's frames after the title's black frame (layout.h:
  * PROFILE_* from gg_profile.FRAMES): bookmarks; a choice cuts to black, the pension
  * fades in, the text appears; "start" clears the text, the pension fades out and the

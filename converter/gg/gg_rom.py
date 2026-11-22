@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Build the Game Gear ROM: the runtime (SDCC) in banks 0-1, the streams after it.
 
-The runtime in targets/gg/engine/src is compiled with SDCC's Z80 port and must
-end below $4000: slot 1 maps the font banks. The converter's data goes into 16
-KiB banks from bank 2 on (streams and text through slot 2, the font through
-slot 1); layout.h tells the runtime where. The ROM carries the "TMR SEGA" header
-with the checksum of the first 32 KiB. See docs/gg.md.
+The runtime in targets/gg/engine/src is compiled with SDCC's Z80 port. Its main
+part must end below $4000 (slot 0): slot 1 maps the font banks while the text
+runs. The bookmark, name check and name entry screens (BANKED_SOURCES) run
+before the text, from bank 1 in slot 1 (SDCC area _BANK1 at $4000, below the
+header); they read their data through slot 2 only. The converter's data goes
+into 16 KiB banks from bank 2 on (streams and text through slot 2, the font
+through slot 1); layout.h tells the runtime where. The ROM carries the "TMR SEGA"
+header with the checksum of the first 32 KiB. See docs/gg.md.
 """
 import argparse
 import json
@@ -18,6 +21,8 @@ ENGINE = ROOT / 'targets/gg/engine'
 BANK = 0x4000
 HEADER = 0x7FF0
 CODE_LIMIT = 0x4000             # slot 1 maps the font banks
+BANKED_SOURCES = ('profile.c',)  # code and constants in bank 1 (slot 1)
+BANKED_LIMIT = HEADER
 FIRST_DATA_BANK = 2
 # Power-on frames that pass before the runtime counts its first VBlank (setting
 # up the VDP and clearing VRAM with interrupts off), measured in MesenCE: in the
@@ -58,6 +63,19 @@ def symbols(noi):
         parts = line.split()
         if len(parts) == 3 and parts[0] == 'DEF':
             result[parts[1]] = int(parts[2], 16)
+    return result
+
+
+def areas(map_path):
+    """{area: (start, size)} from SDCC's map file."""
+    result = {}
+    for line in map_path.read_text().splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[0].startswith('_') and len(parts[1]) == 8 and len(parts[2]) == 8:
+            try:
+                result[parts[0]] = (int(parts[1], 16), int(parts[2], 16))
+            except ValueError:
+                pass
     return result
 
 
@@ -103,15 +121,21 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
         objects.append(target)
     for source in ('main.c', 'text.c', 'profile.c', 'sound.c'):
         target = work / source.replace('.c', '.rel')
-        subprocess.run([cc, '-mz80', '-c', '--opt-code-speed', '-I', str(work), '-o', str(target),
+        banked = ['--codeseg', 'BANK1', '--constseg', 'BANK1'] if source in BANKED_SOURCES else []
+        subprocess.run([cc, '-mz80', '-c', '--opt-code-speed', *banked, '-I', str(work), '-o', str(target),
                         str(ENGINE / 'src' / source)], check=True)
         objects.append(target)
     ihx = work / 'rom.ihx'
     subprocess.run([cc, '-mz80', '--no-std-crt0', '--code-loc', '0x0100', '--data-loc', '0xC000',
-                    '-o', str(ihx)] + [str(o) for o in objects], check=True)
+                    f'-Wl-b_BANK1=0x{BANK:04X}', '-o', str(ihx)] + [str(o) for o in objects], check=True)
     code = read_ihx(ihx)
-    if len(code) > CODE_LIMIT:
-        raise ValueError(f'The runtime needs {len(code)} bytes, more than the {CODE_LIMIT} of slot 0')
+    sizes = areas(work / 'rom.map')
+    main_end = max(start + size for name, (start, size) in sizes.items() if start < BANK and name not in ('_HEADER0',))
+    banked_end = sum(sizes.get('_BANK1', (BANK, 0)))
+    if main_end > CODE_LIMIT:
+        raise ValueError(f'The runtime ends at ${main_end:04X}, past slot 0 (${CODE_LIMIT:04X})')
+    if banked_end > BANKED_LIMIT:
+        raise ValueError(f'The banked runtime ends at ${banked_end:04X}, past ${BANKED_LIMIT:04X}')
     rom = code + bytes(FIRST_DATA_BANK * BANK - len(code))
     header(rom)
     for data in banks:
@@ -123,7 +147,8 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
     (output / 'rom.gg').write_bytes(rom)
     names = symbols(work / 'rom.noi')
     (output / 'symbols.txt').write_text(''.join(f'{a:08x} D {n}\n' for n, a in sorted(names.items(), key=lambda x: x[1])))
-    report = dict(format='kamaitachi-gg-build', version=1, rom='rom.gg', rom_bytes=len(rom), code_bytes=len(code),
+    report = dict(format='kamaitachi-gg-build', version=1, rom='rom.gg', rom_bytes=len(rom), code_bytes=main_end,
+                  banked_code_bytes=banked_end - BANK,
                   data_banks=bank - FIRST_DATA_BANK, defines=defines)
     (output / 'build.json').write_text(json.dumps(report, indent=2) + '\n')
     return report
