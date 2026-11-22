@@ -62,14 +62,23 @@ def all_events(route):
     return list(route['events']) + [item for branch in route.get('branches', []) for item in branch['events']]
 
 
+def branch_prefix(route, branch):
+    """The events before a branch's own: the route (and the parent branches) up to its choice."""
+    parent = branch.get('parent')
+    if parent is None:
+        return route['events'][:branch['choice']['index'] + 1]
+    up = route['branches'][parent]
+    return branch_prefix(route, up) + up['events'][:branch['choice']['index'] + 1]
+
+
 def route_paths(route):
-    """Each way through the route as one event list: the route, then for each branch the route up to
-    its choice, the branch and the route from the merge. Scans that keep state (the picture shown,
-    hidden blocks) see a branch's events after the state of the route at its choice."""
+    """Each way through the route as one event list: the route, then for each branch the route (and
+    its parent branches) up to its choice, the branch and the route from the merge. Scans that keep
+    state (the picture shown, hidden blocks) see a branch's events after the state at its choice."""
     events = route['events']
     yield events
     for branch in route.get('branches', []):
-        yield events[:branch['choice']['index'] + 1] + branch['events'] + events[branch['merge']['index']:]
+        yield branch_prefix(route, branch) + branch['events'] + events[branch['merge']['index']:]
 
 
 def picture_ids(route):
@@ -189,8 +198,14 @@ def resolve(ir, profile):
         raise ValueError('Unused choice policies')
     if path != profile['expected_nodes']:
         raise ValueError('Resolved path differs from reviewed path')
-    branches = [_branch(nodes, fallthrough, profile, branch, path, events, at_choice)
-                for branch in profile.get('branches', [])]
+    route_flags, p_, w_ = [], set(profile['initial_persistent_flags']), set(profile['initial_working_flags'])
+    for item in events:
+        route_flags.append((frozenset(p_), frozenset(w_)))
+        event = item['event']
+        if event['op'] == 'control' and event['token'] in (0x1022, 0x1023):
+            (w_.add if event['token'] == 0x1022 else w_.discard)(event['arguments'][0]['value'])
+    branches = []
+    _branches(nodes, fallthrough, profile.get('branches', []), None, events, at_choice, None, events, route_flags, branches)
     return dict(format='kamaitachi-resolved-route', version=1, route=profile['id'],
                 source_sha1=profile['source_sha1'], names=profile['names'], nodes=path,
                 decisions=decisions, events=events, branches=branches, endpoint=profile['endpoint'],
@@ -198,47 +213,53 @@ def resolve(ir, profile):
                 final_state=dict(persistent=sorted(persistent), working=sorted(working), route_fields=fields))
 
 
-def _branch(nodes, fallthrough, profile, branch, path, events, at_choice):
-    """Another option of a route choice, evaluated up to the node where it rejoins the route.
+def _branches(nodes, fallthrough, specs, parent, parent_events, parent_at_choice, after, events, route_flags, out):
+    """Resolve branch specs from choices in parent_events (the route, or the branch `parent` in out).
+    Nested specs ('branches' of a branch) are other options of choices inside it."""
+    for spec in specs:
+        branch, at_choice = _branch(nodes, fallthrough, spec, parent_events, parent_at_choice, after, events, route_flags)
+        branch['parent'] = parent
+        out.append(branch)
+        _branches(nodes, fallthrough, spec.get('branches', []), len(out) - 1, branch['events'], at_choice,
+                  branch['choice']['index'] if after is None else after, events, route_flags, out)
 
-    The branch starts with the flags of the route at the choice and must reach the merge node
-    with the same flags as the route, so that the rest of the route runs the same."""
+
+def _branch(nodes, fallthrough, branch, parent_events, at_choice, after, events, route_flags):
+    """Another option of a choice, evaluated up to the node where it rejoins the route.
+
+    The branch starts with the flags at the choice and must reach the merge node with the same flags
+    as the route, so that the rest of the route runs the same. `after`: the route index of the
+    outermost choice (None for a choice on the route); the merge is the route's first entry into the
+    merge node after it."""
     key = (branch['choice']['node'], cursor_key(branch['choice']['cursor']))
     state = at_choice.get(key)
     if state is None:
         raise ValueError(f'Branch from a choice the route does not make: {key}')
-    choice = events[state['index']]['event']
+    choice = parent_events[state['index']]['event']
     if branch['option'] == choice['selected_option']:
         raise ValueError(f'Branch option is the route option: {key}')
     matches = [o for o in choice['options'] if o['option_index'] == branch['option']]
     if len(matches) != 1 or matches[0]['target']['target_node_id'] != branch['target']:
         raise ValueError(f'Branch target mismatch: {key}')
-    # The merge is the first time the route enters the merge node after the choice.
-    merge = next((i for i in range(state['index'] + 1, len(events))
+    start = state['index'] if after is None else after
+    merge = next((i for i in range(start + 1, len(events))
                   if events[i]['node'] == branch['merge'] and events[i]['event_index'] == 0), None)
     if merge is None:
         raise ValueError(f'Branch merge node is not on the route after the choice: {branch["merge"]}')
     persistent, working, fields = set(state['persistent']), set(state['working']), dict(state['fields'])
     fields[choice['header_values'][0]] = branch['option'] + 1
     policies = _policies(branch.get('choices', []))
-    branch_path, branch_events, decisions, _, used, _ = _walk(
+    branch_path, branch_events, decisions, branch_at_choice, used, _ = _walk(
         nodes, fallthrough, branch['target'], persistent, working, fields, policies, branch['merge'])
     if used != set(policies):
         raise ValueError('Unused branch choice policies')
     if branch_path != branch['expected_nodes']:
         raise ValueError('Resolved branch path differs from reviewed path')
-    # The route's flags when it reaches the merge: replay its decisions up to there.
-    route_persistent, route_working = set(state['persistent']), set(state['working'])
-    for item in events[state['index'] + 1:merge]:
-        event = item['event']
-        if event['op'] == 'control' and event['token'] in (0x1022, 0x1023):
-            value = event['arguments'][0]['value']
-            (route_working.add if event['token'] == 0x1022 else route_working.discard)(value)
-    if (persistent, working) != (route_persistent, route_working):
+    if (persistent, working) != tuple(set(f) for f in route_flags[merge]):
         raise ValueError(f'Branch reaches its merge with other flags than the route: {branch["merge"]}')
     return dict(choice=dict(node=key[0], cursor=list(key[1]), index=state['index']), option=branch['option'],
                 target=branch['target'], nodes=branch_path, decisions=decisions, events=branch_events,
-                merge=dict(node=branch['merge'], index=merge))
+                merge=dict(node=branch['merge'], index=merge)), branch_at_choice
 
 
 def inventory(route):

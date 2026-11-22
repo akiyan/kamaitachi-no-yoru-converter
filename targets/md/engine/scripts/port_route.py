@@ -212,6 +212,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     seq = events
     # Choices with branches: (node, cursor) -> {option: index of the GOTO's argument to patch}.
     branch_jumps = {(b['choice']['node'], tuple(b['choice']['cursor'])): {} for b in route.get('branches', [])}
+    # The state right after each choice with branches, where its branches start.
+    branch_states = {}
 
     def following(index):
         # The source reads past jumps before its punctuation looks ahead.
@@ -257,8 +259,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
 
     skip_echo = False
     text_delay = 0
+    title = False   # the hidden block collects a new chapter title
     def compile_event(index, item):
-        nonlocal vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, text_delay
+        nonlocal vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, text_delay, title
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -301,26 +304,33 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                         elif token in (0x1002, 0x1003): option_suppress = True
                         elif token in (0x101B, 0x101C): rr.append(NAME_MARKERS[token])
                     choice_runs.append(rr)
-                pcs.append(len(program))
-                page_keys[tuple(key(event['source_ready_cursor']))] = len(pages)
-                pages.append(dict(key=key(event['source_ready_cursor']), text='', runs=[],
-                                  source=[dict(cursor=event['source_ready_cursor'])], scene=deepcopy(scene),
-                                  continuation=False, choice_options=choice_runs, choice_intro_runs=deepcopy(screen_runs),
-                                  choice_selected=event['selected_option']))
-                emit('PORT_CHOICE', len(pages)-1)
+                shown = page_keys.get(tuple(key(event['source_ready_cursor'])))
+                if shown is not None and seq is not events:
+                    # A branch running on in other code shows the choice that is already there.
+                    emit('PORT_CHOICE', shown)
+                else:
+                    pcs.append(len(program))
+                    page_keys[tuple(key(event['source_ready_cursor']))] = len(pages)
+                    pages.append(dict(key=key(event['source_ready_cursor']), text='', runs=[],
+                                      source=[dict(cursor=event['source_ready_cursor'])], scene=deepcopy(scene),
+                                      continuation=False, choice_options=choice_runs, choice_intro_runs=deepcopy(screen_runs),
+                                      choice_selected=event['selected_option']))
+                    emit('PORT_CHOICE', len(pages)-1)
             elif options:
                 deferred.append(dict(node=item['node'], token=event['token'], name='NAME_ENTRY_DISPATCH', cursor=event['source_ready_cursor']))
             fresh = True; screen_runs.clear(); emit('CLEAR')
             # The options with a branch jump to its code after the route (patched below).
             cursor = event['source_ready_cursor']
-            jumps = branch_jumps.get((item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer'])))
+            here = (item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer']))
+            jumps = branch_jumps.get(here)
             if jumps is not None:
-                if seq is not events or jumps: raise ValueError('A choice with branches is compiled twice')
-                for option in sorted(b['option'] for b in route['branches'] if (b['choice']['node'], tuple(b['choice']['cursor'])) == (item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer']))):
+                if jumps: raise ValueError('A choice with branches is compiled twice')
+                for option in sorted(b['option'] for b in route['branches'] if (b['choice']['node'], tuple(b['choice']['cursor'])) == here):
                     emit('PORT_ON_CHOICE', option)
                     emit('GOTO', 0)
                     jumps[option] = len(program) - 1
                 if text_choice(event): pages[-1]['choice_movable'] = sorted(set(jumps) | {event['selected_option']})
+                branch_states[here] = snapshot()
             return
         if op in ('jump', 'conditional_jump'): return
         if op == 'text':
@@ -330,24 +340,27 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 runs.append(event['glyph_codes'])
                 sources.append(dict(cursor=event['source_ready_cursor'], glyph_codes=event['glyph_codes']))
             else:
-                chapters[-1].append(event['glyph_codes'])
+                if title: chapters[scene['chapter'] - 1].append(event['glyph_codes'])
             return
         token = event['token']
         if token == 0x1024:
             flush(); hidden = True
-            chapters.append([])
-            scene['chapter'] = len(chapters)
+            # A branch that runs on in the route's events passes the route's titles again: it keeps
+            # the route's chapter numbers and does not collect the title twice.
+            scene['chapter'] += 1
+            title = scene['chapter'] > len(chapters)
+            if title: chapters.append([])
             return
         if token == 0x1025:
             if unwaited and not hidden and not skip_clear_wait:
                 text += PAGE_WAIT; runs.append(PAGE_WAIT)
                 sources.append(dict(cursor=event['source_ready_cursor'], control=token))
             unwaited = skip_clear_wait = False
-            flush(); hidden = False; fresh = True; screen_runs.clear()
+            flush(); hidden = title = False; fresh = True; screen_runs.clear()
             emit('CLEAR')
             return
         if hidden:
-            if token in punctuation: chapters[-1].append(punctuation[token])
+            if token in punctuation and title: chapters[scene['chapter'] - 1].append(punctuation[token])
             return
         if token == 0x103A:
             effect = event['arguments'][0]['value']
@@ -571,7 +584,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     STATE = ('current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound',
              'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
              'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
-             'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'text_delay')
+             'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'text_delay', 'title')
 
     def snapshot():
         return deepcopy(dict(current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
@@ -581,18 +594,18 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                              silhouette_slots=silhouette_slots, scene=scene, text=text, runs=runs, sources=sources,
                              screen_runs=screen_runs, hidden=hidden, fresh=fresh, quote=quote, suppress=suppress,
                              skip_line_feed=skip_line_feed, unwaited=unwaited, skip_clear_wait=skip_clear_wait,
-                             skip_echo=skip_echo, text_delay=text_delay))
+                             skip_echo=skip_echo, text_delay=text_delay, title=title))
 
     def restore(state):
         nonlocal current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
-            skip_echo, text_delay
+            skip_echo, text_delay, title
         state = deepcopy(state)
         (current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
-         skip_echo, text_delay) = (state[name] for name in STATE)
+         skip_echo, text_delay, title) = (state[name] for name in STATE)
 
     def same(a, b):
         # The route's code after the merge must fit both ways. The run counts of the fade timing
@@ -602,34 +615,47 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return all(a['current_effects'][k] == b['current_effects'][k]
                    for k in set(a['current_effects']) & set(b['current_effects']))
 
+    def futures(items, tail):
+        # A value for each position that stands for the events from there to the end of the route.
+        result = [tail] * (len(items) + 1)
+        for i in range(len(items) - 1, -1, -1):
+            cursor = items[i]['event']['source_ready_cursor']
+            here = (items[i]['node'], items[i].get('event_index'), cursor['bank'], cursor['address'], cursor['bit_buffer'])
+            result[i] = hash((here, result[i + 1]))
+        return result
+
     branches = route.get('branches', [])
-    # The route's state before each event from a merge on, where a branch may rejoin it.
+    route_future = futures(events, 0) if branches else None
+    # Code that a branch may jump into: (the events ahead, the state) -> program position. The route
+    # is offered from each merge on; each compiled branch offers all of its positions.
     window = {i for b in branches for i in range(b['merge']['index'], min(len(events), b['merge']['index'] + BRANCH_SYNC_EVENTS))}
-    starts = {b['choice']['index'] for b in branches}
-    route_states, route_pcs, branch_states = {}, {}, {}
+    entries = {}
     for index, item in enumerate(events):
-        if index in window: route_states[index] = snapshot()
-        route_pcs[index] = len(program)
+        if index in window: entries.setdefault(route_future[index], []).append((snapshot(), len(program)))
         compile_event(index, item)
-        if index in starts: branch_states[index] = snapshot()
     flush()
     emit('END')
     # Each branch goes after the route: from the state after its choice through its events and the
-    # route from the merge, until the state is the route's; then it jumps into the route there.
+    # route from the merge, until the events ahead and the state are those of code already compiled
+    # (the route, or another branch that rejoins the same way); then it jumps there.
     for branch in branches:
-        restore(branch_states[branch['choice']['index']])
-        titles = len(chapters)
-        program[branch_jumps[(branch['choice']['node'], tuple(branch['choice']['cursor']))][branch['option']]] = len(program)
-        seq = branch['events'] + events[branch['merge']['index']:]
+        here = (branch['choice']['node'], tuple(branch['choice']['cursor']))
+        if here not in branch_states: raise ValueError(f'Branch choice {here} is not compiled')
+        restore(branch_states[here])
+        program[branch_jumps[here][branch['option']]] = len(program)
+        merge = branch['merge']['index']
+        seq = branch['events'] + events[merge:]
+        ahead = futures(branch['events'], route_future[merge])[:-1] + route_future[merge:]
         for index, item in enumerate(seq):
-            at = branch['merge']['index'] + index - len(branch['events'])
-            if at >= branch['merge']['index'] and at in route_states and same(snapshot(), route_states[at]):
-                emit('GOTO', route_pcs[at])
+            state = snapshot()
+            target = next((pc for other, pc in entries.get(ahead[index], []) if same(state, other)), None)
+            if target is not None:
+                emit('GOTO', target)
                 break
+            entries.setdefault(ahead[index], []).append((state, len(program)))
             compile_event(index, item)
         else:
             raise ValueError(f"Branch to {branch['target']} never reaches the route's state")
-        if len(chapters) != titles: raise ValueError('A branch with chapter titles')
         seq = events
     ids = [tuple(p['key']) for p in pages]
     if len(ids) != len(set(ids)): raise ValueError('Duplicate route resume key')
