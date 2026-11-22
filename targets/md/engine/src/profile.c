@@ -679,6 +679,9 @@ static void clearName(void)
 
 /* Edit one name. Returns when "end" is chosen; the culprit's name also has to lead to
  * the route's branch, and any other is cleared for another try. */
+/* The frame the end key was taken (the source times the next fade from it). */
+static u32 neEndAt;
+
 static void editName(u16 who)
 {
     bool culprit = who == WHO_CULPRIT;
@@ -750,6 +753,7 @@ static void editName(u16 who)
             }
         }
         if (end) {
+            neEndAt = vtimer;
             if (!culprit || culprit_branch(culpritCheck, neName) == culpritBranch) break;
             clearName();
             moved = TRUE;
@@ -842,7 +846,7 @@ static void showCulprit(void)
     autoFrames = 0;
 }
 
-void PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, bool autoType, u16 showFrames)
+u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, bool autoType, u16 showFrames)
 {
     host = h;
     culpritStart = vtimer;
@@ -863,6 +867,7 @@ void PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, bool autoTyp
     loadGreenPatterns();
     VDP_setVerticalScroll(BG_A, -1);   /* source BG3VOFS, as on the name screens */
     editName(WHO_CULPRIT);
+    u32 ended = neEndAt;
     /* The source drops the entry at once. */
     PAL_setColor(UI_DARK, 0); PAL_setColor(UI_GRAY, 0); PAL_setColor(UI_GREEN, 0);
     PAL_setColor(INK_TEXT, 0); PAL_setColor(TFB_SHADOW_PAL_IDX, 0);
@@ -874,6 +879,7 @@ void PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, bool autoTyp
     PAL_setColor(TFB_SHADOW_PAL_IDX, culpritShadow);
     autoKeys = NULL;
     port_profile_screen = SCREEN_NONE;
+    return ended;
 }
 
 /* ---- Flow -------------------------------------------------------------- */
@@ -955,9 +961,10 @@ void PRF_run(const PrfHost *h, PrfResult *result)
     PRF_setNames(result->resume ? (const u16 (*)[SAVE_NAME_MAX])result->record.names : NULL);
 }
 
-void PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, bool autoType, u16 showFrames)
+u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, bool autoType, u16 showFrames)
 {
     (void)h; (void)tiles; (void)list; (void)branch; (void)autoType; (void)showFrames;
+    return vtimer;
 }
 
 #endif

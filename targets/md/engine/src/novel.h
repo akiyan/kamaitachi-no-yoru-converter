@@ -112,6 +112,7 @@ void NVL_setAuto(bool on);
 bool NVL_isAuto(void);
 /* The frame the last input wait ended (input or AUTO); main.c marks choices and key waits. */
 void NVL_markInput(void);
+void NVL_markInputAt(u32 frame);   // an input taken outside the text (the culprit's name entry)
 u32 NVL_inputAt(void);
 
 #endif // _NOVEL_H_

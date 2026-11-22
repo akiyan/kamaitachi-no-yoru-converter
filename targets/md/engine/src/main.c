@@ -3139,8 +3139,8 @@ static void portCulprit(u16 arg)
 #endif
     VDP_clearPlane(BG_B, TRUE);
     bgLoaded = FALSE; gBgPreloaded = FALSE; gActiveN = 0;
-    PRF_culprit(&host, TILE_USER_INDEX, arg >> 8, arg & 0xFF, NVL_isAuto(), CULPRIT_SHOW_FRAMES);
-    NVL_markInput();
+    // The next fade is timed from the end key (the source: its first step 53 frames later).
+    NVL_markInputAt(PRF_culprit(&host, TILE_USER_INDEX, arg >> 8, arg & 0xFF, NVL_isAuto(), CULPRIT_SHOW_FRAMES));
 }
 #endif
 
