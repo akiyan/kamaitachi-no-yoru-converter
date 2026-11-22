@@ -13,8 +13,8 @@
  * every alternative (label at LABEL_X, text from OPTION_X) or, when they do not fit
  * a screen, the one under the cursor in full and the others cut to a line with an
  * ellipsis; the cursor's in the selected color (slot 13) with the arrow left of it.
- * The cursor starts on the fixed route's, moves with up and down, and only the fixed
- * route's goes on.
+ * The cursor starts on the fixed route's, moves with up and down (in a cut choice
+ * hidden until the alternatives are drawn), and only the fixed route's goes on.
  *
  * Every window cell has its own VRAM tile: the cell of the picture behind the
  * text (converter/gg/gg_scene.py) with the text and its shadow drawn over it.
@@ -1078,6 +1078,7 @@ static void choice_page(void)
 static unsigned char option_bank[OPTIONS], option_lines[OPTIONS];
 static const unsigned char *option_ptr[OPTIONS];
 static unsigned char choice_count, choice_short, choice_top, choice_cursor;
+static unsigned char cursor_due;                /* a cut choice's arrow: choose() shows it when all is drawn */
 
 /* An alternative cut to one line (text_ptr past its OP_OPTION): its label, its glyphs while they and the
  * ellipsis end before HARD, up to its first line feed, then the ellipsis; ends on the line after it
@@ -1205,9 +1206,9 @@ static void cursor_rows(void)
     select_bottom = Y0 + (first + option_lines[choice_cursor] - 1) * PITCH + GLYPH_ROWS;
 }
 
-/* The cursor to alternative `to` (the one above or below). In a cut choice the alternatives are laid out again
- * from the first that changes (its cells written over the next frames, in the colors of the new cursor);
- * otherwise only the color moves. */
+/* The cursor to alternative `to` (the one above or below). In a cut choice the arrow goes, choose() shows it
+ * again when the drawing has ended, and the alternatives are laid out again from the first that changes (its
+ * cells written over the next frames, in the colors of the new cursor); otherwise only the color moves. */
 static void move_cursor(unsigned char to)
 {
     unsigned char k, from = to < choice_cursor ? to : choice_cursor, bank = text_bank;
@@ -1215,12 +1216,8 @@ static void move_cursor(unsigned char to)
     cursor_hide();
     if (choice_short) {
         unsigned char y;
-        /* The arrow first (in the next frame), then the alternatives below it written again. */
+        frame();                                /* the arrow off the screen before anything is drawn */
         choice_cursor = to;
-        cursor_line = option_line(to);
-        cursor_draw();
-        frame();
-        cursor_hide();
         line = option_line(from);                       /* the same before and after: the ones above are cut */
         y = Y0 + line * PITCH;
         memset(ink[y], 0, (unsigned int)(HEIGHT - y) * COLUMNS);
@@ -1240,10 +1237,12 @@ static void move_cursor(unsigned char to)
         recolor(select_top, select_bottom, 1);
     }
     cursor_line = option_line(to);
-    cursor_draw();
+    if (choice_short) cursor_due = 1;
+    else cursor_draw();
 }
 
-/* The choice's wait: the arrow left of the cursor's label, blinking as wait_button's; up and down move the
+/* The choice's wait: the arrow left of the cursor's label, blinking as wait_button's (after a move in a cut
+ * choice hidden until refresh() has written the last cell, the buttons read meanwhile); up and down move the
  * cursor, and 1, 2 or Start go on from the fixed route's alternative (AUTO: after TEXT_CHOICE_FRAMES). */
 static void choose(unsigned char selected)
 {
@@ -1257,12 +1256,19 @@ static void choose(unsigned char selected)
     cursor_glyph = TEXT_CURSOR_ARROW;
     cursor_x = CURSOR_X;
     cursor_line = option_line(choice_cursor);
+    cursor_due = 0;
     cursor_draw();
     frame();
     text_waits++;
     text_waiting = 1;
     for (;;) {
-        if (!--blink) {
+        if (cursor_due) {
+            if (!text_stale) {
+                cursor_due = 0;
+                cursor_draw();
+                blink = 16;
+            }
+        } else if (!--blink) {
             if (cursor_on) cursor_hide();
             else cursor_draw();
             blink = 15;
