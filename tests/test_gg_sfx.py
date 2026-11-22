@@ -52,6 +52,22 @@ class PsgTest(unittest.TestCase):
         self.assertEqual(out[2], {5: 15, 7: 15})                # silent
         self.assertEqual(gg_sfx.channels_of(out), 0b1100)
 
+    def test_bell_partials_and_clicks(self):
+        bell = voice(4000, 0x1000, 1000.0, keyed=True)
+        bell['traits']['partials'] = [(9000.0, 1.0), (3500.0, 0.8), (3700.0, 0.4), (3200.0, 0.3)]
+        louder = dict(bell, level=8000, keyed=False)
+        quieter = dict(bell, level=3000, keyed=False)
+        out = gg_sfx.psg([frame(bell), frame(quieter), frame(louder), frame(louder), frame(louder)], 8000, 1, 2, True)
+        # The two strongest partials below PARTIAL_MAX on squares 2 and 1, at their strengths.
+        self.assertEqual((out[0][4], out[0][2]), (gg_sfx.period(3500.0), gg_sfx.period(3700.0)))
+        self.assertEqual((out[0][5], out[0][3]), (gg_sfx.attenuation(4000, 8000), gg_sfx.attenuation(2000, 8000)))
+        # Struck (keyed, then much louder than the frame before): white noise for two frames, 8 dB down the second.
+        self.assertEqual((out[0][6], out[0][7]), (0b100, gg_sfx.attenuation(4000, 8000)))
+        self.assertEqual(out[1][7], gg_sfx.attenuation(4000, 8000) + 4)
+        self.assertEqual(out[2][7], 0)                                   # struck again: loud again
+        self.assertEqual((out[3][7], out[4][7]), (4, 15))
+        self.assertEqual(gg_sfx.channels_of(out), 0b1110)
+
     def test_noise_voices_add_up(self):
         frames = [frame(voice(2000, noise=True), voice(2000, noise=True), noise_clock=16)]
         out = gg_sfx.psg(frames, 4000)
