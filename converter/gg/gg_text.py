@@ -34,6 +34,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 import route_text  # noqa: E402
 import gg_music  # noqa: E402
+import gg_names  # noqa: E402
 import gg_scene  # noqa: E402
 import gg_sfx  # noqa: E402
 
@@ -473,8 +474,9 @@ def build(source, output, rom, music=None, sfx=None):
     """music, sfx: gg_music.build()'s and gg_sfx.build()'s reports (the sounds are left out without them)."""
     tokens = route_text.load(source, ROOT)
     names = route_text.default_names(rom)
-    glyphs = bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf')
-    font = Font(glyphs, codes(tokens, names))
+    # The font also holds every glyph the name entry can type or shows (gg_names), as the names go into the text.
+    glyphs = gg_names.glyphs_with_labels(rom, bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf'))
+    font = Font(glyphs, codes(tokens, names) | gg_names.codes(rom))
     count = sum(1 for t in tokens if t[0] == 'audio')
     songs = gg_music.commands(tokens, music) if music else [None] * count
     effects = gg_sfx.commands(tokens, sfx) if sfx else [None] * count
@@ -487,7 +489,7 @@ def build(source, output, rom, music=None, sfx=None):
     result = dict(format='kamaitachi-gg-text', version=2, auto_frames=AUTO_FRAMES, choice_frames=CHOICE_FRAMES,
                   cursors=[font.index[CURSOR_ARROW], font.index[CURSOR_PAGE]], glyphs=len(font.codes), font_bytes=len(data),
                   program_bytes=len(text), tokens=len(tokens), names=[[font.index[c] for c in n] for n in names],
-                  pages=sum(1 for t in tokens if t[0] == 'clear'), **report)
+                  pages=sum(1 for t in tokens if t[0] == 'clear'), codes=font.codes, **report)
     (output / 'text.json').write_text(json.dumps(result, indent=2) + '\n')
     return result
 
