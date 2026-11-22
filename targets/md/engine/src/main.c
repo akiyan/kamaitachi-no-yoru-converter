@@ -757,6 +757,109 @@ void PRF_selectBank(u8 bank) { bankSelect(bank); }
 // 本文や雪が出ているときは表示を保つ（オフにすると本文が一瞬消えてちらつく）。
 // タイルの一括 DMA は Z80 の ROM 読み出しを妨げるため、CPU で書き込む。
 // 表示をオフにした場合は出口で必ず再 ON する（背景パレットは黒のまま戻す）。
+#if BACK_LENSES
+// The flashback lens ($103A $0B, $37). The source subtracts an overlay from the picture; here the
+// pixels of the picture's one conversion take darker colors of their own palette as they are
+// loaded (converter/md/background_lens.py). Everything that reads the picture's tiles goes
+// through the lens, so people are burned on, and restored to, the darkened picture. A lens is
+// in its picture's page, which is in the window whenever the picture's tiles are read.
+#define LENS_TABLE_BYTES (4 * 256)           // per pixel of a byte
+#define LENS_CELLS_BYTES (BACK_W * BACK_H * 2)
+static u16 gLensNext;                        // PORT_LENS of the next load; BG takes it off
+static const u16 *gLensCells;                // the loaded picture's lens, NULL without one
+static const u8 (*gLensMasks)[32];
+static const u8 *gLensTables;
+
+static void lensSelect(u16 bg)
+{
+    gLensCells = NULL;
+    if (!gLensNext || back_lens_bg[gLensNext - 1] != bg) return;   // or a screen outside the story
+    gLensTables = back_lens_data[gLensNext - 1];
+    gLensCells = (const u16 *)(gLensTables + 2 * LENS_TABLE_BYTES);
+    gLensMasks = (const u8 (*)[32])(gLensTables + 2 * LENS_TABLE_BYTES + LENS_CELLS_BYTES);
+}
+
+static inline bool lensChanges(u16 cell) { return gLensCells && gLensCells[cell]; }
+
+// A byte is two pixels and its mask byte their states, swapped: the left pixel's index is
+// color << 4 | state, the right one's state << 4 | color, both without a shift.
+#define LENS_BYTE()                                                         \
+    {                                                                       \
+        u8 m = *mask++, v = *src++;                                         \
+        if (m) { u8 x = (v ^ m) & 15; v = left[(u8)(v ^ x)] | right[(u8)(m ^ x)]; } \
+        *out++ = v;                                                         \
+    }
+
+static void lensBytes(const u8 *src, const u8 *mask, u16 palette, u8 *out, u16 rows)
+{
+    const u8 *left = gLensTables + palette * 256, *right = left + LENS_TABLE_BYTES;
+    do { LENS_BYTE() LENS_BYTE() LENS_BYTE() LENS_BYTE() } while (--rows);
+}
+#undef LENS_BYTE
+
+// Row r of a cell's picture tile (map word: its palette) under the lens.
+static u32 lensRow(u16 cell, u16 word, u16 r, u32 pixels)
+{
+    if (!lensChanges(cell)) return pixels;
+    u16 at = gLensCells[cell];
+    if (at == LENS_CELL_BLACK) return 0;
+    u32 out;
+    lensBytes((const u8 *)&pixels, gLensMasks[at - 1] + 4 * r, word >> 13, (u8 *)&out, 1);
+    return out;
+}
+
+static void loadYield(bool yield, u16 row);
+
+// The picture under its lens, a VRAM tile per cell. It must be in before the source's fade
+// starts (17 frames or more after the command in the lens scenes: docs/runtime.md), so it goes
+// straight to the data port.
+static void __attribute__((optimize("O2"))) lensLoad(u16 i, const u32 *src, bool yield)
+{
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT, *data = (vu32 *)VDP_DATA_PORT;
+    const u16 *cells = gLensCells, *words = back_map[i];
+    u16 map[BACK_W];
+    u32 tile[8];
+    VDP_setAutoInc(2);
+    for (u16 y = 0; y < BACK_H; y++)
+    {
+        u16 first = y * BACK_W;
+        *ctrl = VDP_WRITE_VRAM_ADDR((u32)(TILE_USER_INDEX + first) * 32);
+        for (u16 x = 0; x < BACK_W; x++)
+        {
+            u16 word = *words++, at = *cells++;
+            const u32 *from = src + (word & 0x07FF) * 8;
+            map[x] = (word & 0xF800) | (first + x);
+            if (at == LENS_CELL_BLACK)
+            {
+                *data = 0; *data = 0; *data = 0; *data = 0;
+                *data = 0; *data = 0; *data = 0; *data = 0;
+                continue;
+            }
+            if (at)
+            {
+                lensBytes((const u8 *)from, gLensMasks[at - 1], word >> 13, (u8 *)tile, 8);
+                from = tile;
+            }
+            *data = *from++; *data = *from++; *data = *from++; *data = *from++;
+            *data = *from++; *data = *from++; *data = *from++; *data = *from++;
+        }
+        VDP_setTileMapDataRectEx(BG_B, map, TILE_USER_INDEX,
+                                 BG_MARGIN_X, BG_MARGIN_Y + y, BACK_W, 1, BACK_W, CPU);
+        VDP_setAutoInc(2);
+        loadYield(yield, y);
+    }
+}
+#else
+#define lensChanges(cell) FALSE
+#define lensRow(cell, word, r, pixels) (pixels)
+#endif
+// The loops that redraw people run within a frame's time; without a lens they must not pay for it.
+#if BACK_LENSES
+#define LENS_OF_PICTURE gLensCells
+#else
+#define LENS_OF_PICTURE ((const u16 *)NULL)
+#endif
+
 static void loadBackgroundTilesHidden(u16 i)
 {
     bool yield = CRD_isActive();
@@ -772,12 +875,17 @@ static void loadBackgroundTilesHidden(u16 i)
     bankSelect(back_bank[i]);
     const u32 *src = (const u32 *)back_tile_data[i];
 #ifdef BACK_PACKED_TILES
+    bool ownTiles = back_nsil[i] != 0;
 #if PORT_CURTAIN_BG != 0xFFFF
     curtainStop();
-    if (back_nsil[i] || i == PORT_CURTAIN_BG)
-#else
-    if (back_nsil[i])
+    if (i == PORT_CURTAIN_BG) ownTiles = TRUE;
 #endif
+#if BACK_LENSES
+    lensSelect(i);
+    if (gLensCells) lensLoad(i, src, yield);
+    else
+#endif
+    if (ownTiles)
     {
         // Each cell needs its own VRAM pattern for in-place silhouette or curtain writes.
         // Keep the shared source patterns in ROM and expand one row at a time.
@@ -1697,7 +1805,9 @@ static const u32 blindNibbles[256] = { NIB64(0), NIB64(64), NIB64(128), NIB64(19
 #define BLIND_TILE(cell, li) (TILE_USER_INDEX + (li))
 #endif
 
-static void __attribute__((noinline)) silBlindPhase(u16 p)
+// lens: the picture's lens or NULL. Each phase must fit its frames, so the phase without a lens
+// is compiled apart (silBlindPhase) and costs what it did before the lens.
+static inline __attribute__((always_inline)) void silBlindPhaseWith(u16 p, const u16 *lens)
 {
     vu32 *ctrl = (vu32 *)VDP_CTRL_PORT, *data = (vu32 *)VDP_DATA_PORT;
     const u16 *map = back_map[curBg];
@@ -1716,9 +1826,11 @@ static void __attribute__((noinline)) silBlindPhase(u16 p)
         for (u16 n = sil_ncells[sil]; n; n--, sc++)
         {
             if (!sc->rows[p]) continue;
-            u16 cell = sc->cell, li = BLIND_MAP(map, cell) & 0x07FF;
+            u16 cell = sc->cell, word = BLIND_MAP(map, cell), li = word & 0x07FF;
+            u32 plain = rows[(u32)li * 8];
+            if (lens && lens[cell]) plain = lensRow(cell, word, p, plain);
             *ctrl = VDP_WRITE_VRAM_ADDR((u32)BLIND_TILE(cell, li) * 32 + p * 4);
-            *data = rows[(u32)li * 8];
+            *data = plain;
             if (overlap) blindSet(gBlindRestored, cell);
         }
     }
@@ -1737,6 +1849,8 @@ static void __attribute__((noinline)) silBlindPhase(u16 p)
             u16 word = BLIND_MAP(map, cell), li = word & 0x07FF;
             u32 addr = (u32)BLIND_TILE(cell, li) * 32 + p * 4;
             const u8 *pic = (const u8 *)&rows[(u32)li * 8];
+            u32 shown;
+            if (lens && lens[cell]) { shown = lensRow(cell, word, p, *(const u32 *)pic); pic = (const u8 *)&shown; }
             const u8 *lut = burnByte[word >> 13];
             union { u32 l; u8 b[4]; } burned;
             burned.b[0] = lut[pic[0]]; burned.b[1] = lut[pic[1]];
@@ -1753,6 +1867,12 @@ static void __attribute__((noinline)) silBlindPhase(u16 p)
             if (overlap) blindSet(gBlindWritten, cell);
         }
     }
+}
+
+static void __attribute__((noinline)) silBlindPhase(u16 p)
+{
+    if (LENS_OF_PICTURE) silBlindPhaseWith(p, LENS_OF_PICTURE);
+    else silBlindPhaseWith(p, NULL);
 }
 
 static void silBlindDone(void)
@@ -1798,7 +1918,8 @@ static void silBlindFinish(void)
     gBlindHold = FALSE;
 }
 
-static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wantN)
+// lens: the picture's lens or NULL; without one, applySilSetInPage runs the code it ran before the lens.
+static inline __attribute__((always_inline)) void applySilSetWith(const u16 *want, u16 wantN, const u16 *lens)
 {
     u16 nsil = back_nsil[curBg];
     if (nsil == 0)
@@ -1871,12 +1992,22 @@ static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wan
 #else
         u32 t32[8];
 #endif
-        if (wantHere == 1 && preTile)
+        bool lensed = lens && lens[cell];
+        if (wantHere == 1 && preTile && !lensed)   // burned in ROM without a lens
         {
             for (u16 r = 0; r < 8; r++) t32[r] = preTile[r];
         }
         else
         {
+#if BACK_LENSES
+        if (lensed)
+        {
+            u16 at = gLensCells[cell];
+            if (at == LENS_CELL_BLACK) for (u16 r = 0; r < 8; r++) t32[r] = 0;
+            else lensBytes((const u8 *)src, gLensMasks[at - 1], word >> 13, (u8 *)t32, 8);
+        }
+        else
+#endif
         for (u16 r = 0; r < 8; r++) t32[r] = src[r];
         // A byte holds two pixels (left in the high nibble): replace the burned ones.
         u8 *t = (u8 *)t32;
@@ -1903,6 +2034,12 @@ static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wan
 #endif
     gActiveN = wantN;
     for (u16 i = 0; i < wantN; i++) gActiveSil[i] = want[i];
+}
+
+static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wantN)
+{
+    if (LENS_OF_PICTURE) applySilSetWith(want, wantN, LENS_OF_PICTURE);
+    else applySilSetWith(want, wantN, NULL);
 }
 
 // 背景のページを窓へ出し、変換時の組にないマスク（この窓に無い）を除いてから焼く。
@@ -2580,6 +2717,9 @@ static void execAsyncOp(u16 op, u16 arg)
             // preburn/FADEIN により切り替えが見えてしまうのを防ぐ。
             if (gFadeActive) bgFadeRun();
             gSourceBgIssuedAt = vtimer;
+#if BACK_LENSES
+            gLensNext = 0;
+#endif
 #ifdef NVL_PORT_SAVE
             gPortLuma = FALSE;
             bgLoaded = FALSE;  // Source BG command redraws even when the ID is unchanged.
@@ -2634,6 +2774,13 @@ static void execAsyncOp(u16 op, u16 arg)
         case NVL_OP_PORT_LUMA: portApplyLuma(); break;
 #ifdef NVL_OP_PORT_SIL_COLOR
         case NVL_OP_PORT_SIL_COLOR: portSetSilColor(arg); break;
+#endif
+#ifdef NVL_OP_PORT_LENS
+        case NVL_OP_PORT_LENS:
+#if BACK_LENSES
+            gLensNext = arg;
+#endif
+            break;
 #endif
 #ifdef NVL_OP_PORT_RED
         case NVL_OP_PORT_RED: portRedScreen(arg); break;
@@ -3281,6 +3428,9 @@ static void portRestoreScene(u16 page)
 #ifdef NVL_OP_PORT_SIL_COLOR
     gSilColor = resume->sil_color;
 #endif
+#if BACK_LENSES
+    gLensNext = resume->lens;
+#endif
     setBackgroundInstant(resume->bg);
     bgLoaded = TRUE;
     gScreenBlack = FALSE;
@@ -3566,6 +3716,9 @@ int main(bool hardReset)
 #endif
 #ifdef NVL_OP_PORT_SIL_COLOR
                 case NVL_OP_PORT_SIL_COLOR:
+#endif
+#ifdef NVL_OP_PORT_LENS
+                case NVL_OP_PORT_LENS:
 #endif
                 case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
                 case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:

@@ -82,6 +82,23 @@ class MapperPageTests(unittest.TestCase):
         self.assertEqual(back[1][1], WINDOW + TILE_BYTES + MAP_BYTES + CELL_BYTES + 2)
         self.assertEqual(len(pages[0]), 2 * (TILE_BYTES + MAP_BYTES) + CELL_BYTES + 2)
 
+    def test_lenses_follow_the_map_of_their_picture(self):
+        data = bytes([1]) * 8 + bytes([2]) * 4 + bytes([3]) * 4
+        listed = [dict(md_id=1, offset=0, bytes=8), dict(md_id=0, offset=8, bytes=4), dict(md_id=1, offset=12, bytes=4)]
+        attached, places = rom_banks.lens_blocks(listed, data)
+        self.assertEqual(places, [(1, MAP_BYTES), (0, MAP_BYTES), (1, MAP_BYTES + 8)])
+        pages, back, sil = rom_banks.pack([1, 1], offsets(1, 1), tiles(1, 1), bytes(2 * MAP_BYTES), [], b'', {},
+                                          attached=attached)
+        for n, (picture, offset) in enumerate(places):
+            bank, _, map_address = back[picture]
+            start = map_address + offset - WINDOW
+            self.assertEqual(pages[bank - FIRST_BANK][start:start + 4], bytes([n + 1]) * 4)
+        header, source = rom_banks.sources('bank_img.h', back, sil, lenses=places)
+        self.assertIn('extern const u8 *const back_lens_data[3];', header)
+        self.assertIn(f'0x{back[1][2] + MAP_BYTES + 8:06X}UL', source)
+        with self.assertRaises(ValueError):
+            rom_banks.lens_blocks([dict(md_id=0, offset=8, bytes=16)], data)
+
     def test_oversized_group_and_mismatched_assets_fail(self):
         with self.assertRaises(ValueError):
             rom_banks.pack([20000], [0], tiles(20000), bytes(MAP_BYTES), [], b'', {})

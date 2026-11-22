@@ -11,6 +11,8 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 from extract_route import picture_ids, route_paths  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import background_lens  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/md/engine'
@@ -19,9 +21,9 @@ BACKGROUND_CELLS = 32 * 28
 
 
 def silhouette_backgrounds(route):
-    """Reserve ink whenever a source load can draw onto a background on any way through the route;
-    ('vignette', id, variant) is the picture with that flashback vignette subtracted
-    (vignette_backgrounds). A picture has one conversion, so a new branch can change its colors."""
+    """Reserve ink whenever a source load can draw onto a background on any way through the route,
+    under a flashback lens or not. A picture has one conversion, so a new branch can change its
+    colors."""
     required = set()
     for events in route_paths(route):
         required |= _silhouette_backgrounds(events)
@@ -29,15 +31,12 @@ def silhouette_backgrounds(route):
 
 
 def _silhouette_backgrounds(events):
-    required, current, black, pending, vignette = set(), 1, False, False, None
+    required, current, black, pending = set(), 1, False, False
     for item in events:
         e = item['event']; t = e.get('token', 0)
-        if t == 0x103A and e['arguments'][0]['value'] in VIGNETTE_EFFECTS: vignette = VIGNETTE_EFFECTS[e['arguments'][0]['value']]
-        elif t == 0x103A and e['arguments'][0]['value'] == 0: vignette = None
-        elif t in (0x1028, 0x102A): black = True
+        if t in (0x1028, 0x102A): black = True
         elif t in (0x1027, 0x1029):
             current = e['arguments'][1]['value']
-            if vignette is not None: current = ('vignette', current, vignette)
             if pending: required.add(current)
             pending, black = False, False
         elif 0x102B <= t <= 0x1036:
@@ -49,13 +48,17 @@ def _silhouette_backgrounds(events):
 
 
 def check_one_conversion(entries):
-    """A picture is converted once, whatever ways show it and whatever people are drawn on it
-    (their colors change at run time: port_route.py, PORT_SIL_COLOR)."""
+    """A picture is converted once, whatever ways show it, whatever people are drawn on it and
+    under a lens or not (both change at run time: PORT_SIL_COLOR, PORT_LENS). The same source
+    picture is one by its ID, and by its bytes."""
     seen = {}
     for entry in entries:
-        first = seen.setdefault(entry['source_sha256'], entry['md_id'])
-        if first != entry['md_id']:
-            raise ValueError(f"Backgrounds {first} and {entry['md_id']} convert the same picture")
+        pictures = [('source', entry['source_sha256'])]
+        if 'sfc_id' in entry: pictures.append(('sfc_id', entry['sfc_id']))
+        for picture in pictures:
+            first = seen.setdefault(picture, entry['md_id'])
+            if first != entry['md_id']:
+                raise ValueError(f"Backgrounds {first} and {entry['md_id']} convert the same picture")
 
 
 def curtain_backgrounds(route):
@@ -72,8 +75,8 @@ def curtain_backgrounds(route):
 
 # Picture effect $0B (and $37) subtracts a round vignette from the picture until $103A 0
 # (decoder/tools/picture_effect_0b.py). It starts and ends on a black screen before the
-# transition that shows the picture, so the MD shows a copy of that picture with the
-# vignette already subtracted.
+# transition that shows the picture, so the MD applies it while it loads the one conversion
+# of that picture (background_lens.py, PORT_LENS).
 VIGNETTE_EFFECTS = {11: 0, 55: 1}
 
 
@@ -95,18 +98,29 @@ def vignette_backgrounds(route):
     return shown
 
 
-def vignette_source(decode, rom, picture_path, variant, output):
-    """The picture with the overlay subtracted, as the source shows it."""
+def lens_data(decode, rom, lenses, entries, tiles, maps, palettes, sources):
+    """The manifest's lens list (lens n is lenses[n - 1]) and their blocks (back_lens.bin).
+    sources: {sfc_id: the picture that was converted}."""
+    if not lenses:
+        return [], b''
     if str(decode / 'tools') not in sys.path: sys.path.insert(0, str(decode / 'tools'))
     import numpy as np
     import picture_effect_0b as effect
-    picture = np.asarray(Image.open(picture_path).convert('RGB'))
-    if picture.shape != (224, 256, 3):
-        raise ValueError(f'The vignette needs a 256x224 picture: {picture_path}')
-    output.mkdir(parents=True, exist_ok=True)
-    path = output / f'{picture_path.stem}-vignette{variant}.png'
-    Image.fromarray(effect.apply(picture, effect.overlay(rom, variant))).save(path)
-    return path
+    overlays = {variant: background_lens.states(effect.overlay(rom, variant))
+                for variant in sorted({variant for _, variant in lenses})}
+    pictures = {e['sfc_id']: e for e in entries if 'sfc_id' in e}
+    listed, blocks = [], bytearray()
+    for raw_id, variant in lenses:
+        entry, (steps, state) = pictures[raw_id], overlays[variant]
+        md, start = entry['md_id'], entry['tile_offset'] * 32
+        picture = np.asarray(Image.open(sources[raw_id]).convert('RGB').resize((256, 224)), float)
+        levels = np.minimum(picture * entry['settings']['darken'], 255) * 31 / 255
+        colors = background_lens.picture_colors(tiles[start:start + entry['tiles'] * 32], maps[md], levels)
+        tables = background_lens.remap(palettes[md], colors, steps)
+        block = background_lens.block(state, tables)
+        listed.append(dict(sfc_id=raw_id, variant=variant, md_id=md, offset=len(blocks), bytes=len(block)))
+        blocks += block
+    return listed, bytes(blocks)
 
 
 # The particles of picture effect $30 are added to the screen on the SFC (OBJ palette 4,
@@ -314,7 +328,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
     tuning = json.loads((ROOT / 'data/config/background-tuning.json').read_text())
     needs_silhouette = silhouette_backgrounds(route)
     curtains = curtain_backgrounds(route)
-    vignettes = vignette_backgrounds(route)
+    lenses = sorted(vignette_backgrounds(route))
+    lens_pictures = {raw_id for raw_id, _ in lenses}
     if len(curtains) > 1: raise ValueError(f'Picture effect $30 shown on several backgrounds: {sorted(curtains)}')
     curtain_md_id, curtain_data = None, None
     ids = picture_ids(route)
@@ -341,8 +356,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
     previews.mkdir(exist_ok=True)
     blob, maps, pals, offsets, entries, counts, nsils = bytearray(), [], [], [], [], [], []
     names = []
-    items = [(raw_id, None) for raw_id in ids] + sorted(vignettes)
-    for raw_id, vignette in items + [((name, Path(path)), None) for name, path in extra]:
+    lens_sources = {}
+    for raw_id in list(ids) + [(name, Path(path)) for name, path in extra]:
         if isinstance(raw_id, tuple):
             # An extra picture: no silhouettes, no user art, never the PAL0 colors.
             names.append(raw_id[0])
@@ -351,11 +366,10 @@ def build(route_path, decode, output, background_art=None, extra=()):
             settings['darken'] *= settings.pop('gain', 1.0)
             source_kind = 'profile'
         else:
-            names.append(f'SFC_{raw_id:03d}' + (f'_V{vignette}' if vignette is not None else ''))
+            names.append(f'SFC_{raw_id:03d}')
             primary = next(v for v in resources[raw_id]['variants'] if v['role'] == 'primary')
             source = decode / primary['output'][0]
-            needs = (raw_id if vignette is None else ('vignette', raw_id, vignette)) in needs_silhouette
-            settings = conversion_settings(tuning, raw_id, needs)
+            settings = conversion_settings(tuning, raw_id, raw_id in needs_silhouette)
             source_kind = 'rom'
         name = settings.get('name')
         if source_kind == 'rom' and background_art is not None and name:
@@ -366,10 +380,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
                     break
         variants = None
         label = raw_id.lower() if source_kind == 'profile' else f'{raw_id:03d}'
-        if vignette is not None:
-            source = vignette_source(decode, rom, source, vignette, output / 'effect-0b')
-            label += f'-vignette{vignette}'
-        elif raw_id in curtains:
+        if raw_id in lens_pictures: lens_sources[raw_id] = source
+        if raw_id in curtains:
             # Picture effect $30: quantize the curtain overlay with the room and
             # every cel state of the moving cells with the same palettes.
             source, variants, sides, effect_data = curtain_sources(decode, rom, source, output / f'effect-{raw_id:03d}')
@@ -435,16 +447,16 @@ def build(route_path, decode, output, background_art=None, extra=()):
                 pixels.append(tuple(((word>>shift)&7)*255//7 for shift in (1,5,9)))
         preview = Image.new('RGB', (256,224));preview.putdata(pixels)
         preview.save(previews / f'background-{label}.png')
-        # Silhouette ink and the curtain animation rewrite cells in place, so each cell gets its own VRAM tile.
-        vram_tiles = BACKGROUND_CELLS if settings['silhouette_colors'] or variants else tile_count
+        # Silhouette ink, the curtain animation and the lens change cells, so each cell gets its own VRAM tile.
+        own_tiles = settings['silhouette_colors'] or variants or raw_id in lens_pictures
+        vram_tiles = BACKGROUND_CELLS if own_tiles else tile_count
         if source_kind == 'profile':
             entries.append(dict(name=raw_id, source_load_frames=14, source_fade_max=31, source_fade_luma_max=31,
                                 source_kind=source_kind, source_file=source.name, md_id=len(entries), source_sha256=source_sha,
                                 tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
         else:
-            # A vignette copy keeps the source picture's fade levels; the overlay is subtracted after them.
-            key = dict(sfc_id=raw_id) if vignette is None else dict(vignette_of=raw_id, vignette=vignette)
-            entries.append(dict(source_load_frames=transition_timing['backgrounds'].get(str(raw_id), 14), source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, **key, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
+            # Under a lens the fade levels are still the picture's: the source subtracts after them.
+            entries.append(dict(source_load_frames=transition_timing['backgrounds'].get(str(raw_id), 14), source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, sfc_id=raw_id, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
         print(f'BG {label}: {len(tiles)} bytes', flush=True)
     if len(blob)//32 > 65535: raise ValueError('Tile offsets exceed u16; change resource ABI first')
     check_one_conversion(entries)
@@ -452,27 +464,30 @@ def build(route_path, decode, output, background_art=None, extra=()):
     max_vram_tiles = max(entry['vram_tiles'] for entry in entries)
     if any(len(m) != BACKGROUND_CELLS for m in maps): raise ValueError('Unexpected background map size')
     for entry, offset in zip(entries, offsets): entry['tile_offset'] = offset
+    lens_list, lens_blocks = lens_data(decode, rom, lenses, entries, blob, maps, pals, lens_sources)
+    lens_header, lens_body = background_lens.sources([lens['md_id'] for lens in lens_list])
     # Tiles and maps go to the mapper pages (targets/md/engine/scripts/rom_banks.py),
     # which also declares back_tile_data[] and back_map[]; the small tables stay here.
     (output / 'back_tiles.bin').write_bytes(blob)
+    (output / 'back_lens.bin').write_bytes(lens_blocks)
     (output / 'back_maps.bin').write_bytes(b''.join(struct.pack(f'>{len(m)}H', *m) for m in maps))
     (output / 'back_img.h').write_text('#ifndef _BACK_IMG_H_\n#define _BACK_IMG_H_\n#include <genesis.h>\n'
         f'#define BACK_W 32\n#define BACK_H 28\n#define BACK_IMAGES {count}\n#define BACK_MAXTILES {max_vram_tiles}\n'
         '#define BACK_PACKED_TILES 1\n'
         'extern const u16 back_pal[BACK_IMAGES][4][16];\n'
         'extern const u16 back_numtiles[BACK_IMAGES], back_nsil[BACK_IMAGES];\n'
-        'extern const char *const back_name[BACK_IMAGES];\n#endif\n')
+        'extern const char *const back_name[BACK_IMAGES];\n' + '\n'.join(lens_header) + '\n#endif\n')
     def numbers(values): return '{'+','.join(str(v) for v in values)+'}'
     lines = ['#include "back_img.h"', f'const u16 back_numtiles[BACK_IMAGES] = {numbers(counts)};',
              f'const u16 back_nsil[BACK_IMAGES] = {numbers(nsils)};',
              'const char *const back_name[BACK_IMAGES] = {'+','.join(f'"{n}"' for n in names)+'};',
              'const u16 back_pal[BACK_IMAGES][4][16] = {'+','.join('{'+','.join(numbers(r) for r in p)+'}' for p in pals)+'};']
-    (output / 'back_img.c').write_text('\n'.join(lines)+'\n')
+    (output / 'back_img.c').write_text('\n'.join(lines + lens_body)+'\n')
     effect_h, effect_c = curtain_files(curtain_md_id, *(curtain_data or ({}, None, None)))
     (output / 'effect_img.h').write_text(effect_h)
     (output / 'effect_img.c').write_text(effect_c)
     (output / 'manifest.json').write_text(json.dumps(dict(format='kamaitachi-md-backgrounds', version=4,
-        tuning=tuning, route=route['route'], tiles_bytes=len(blob), resources=entries, palettes=pals,
+        tuning=tuning, route=route['route'], tiles_bytes=len(blob), resources=entries, lenses=lens_list, palettes=pals,
         command_load_frames=transition_timing.get('commands', {}),
         from_input_frames=transition_timing.get('from_input', {}),
         effect_fade_frames=transition_timing.get('effect_fade_frames', {})), indent=2)+'\n')

@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'decoder/tools'), str(ROOT / 'converter/md')]
 import picture_effect_30 as effect  # noqa: E402
 import picture_effect_0b as vignette  # noqa: E402
+import background_lens  # noqa: E402
 from build_route_backgrounds import (check_one_conversion, curtain_backgrounds, curtain_files, silhouette_backgrounds,  # noqa: E402
                                     vignette_backgrounds)
 
@@ -97,20 +98,20 @@ class Vignette(unittest.TestCase):
                              event(0x103A, 0), event(0x1027, 122, 4), event(0x103A, 55), event(0x1029, 122, 9)])
         self.assertEqual(vignette_backgrounds(route), {(54, 0), (36, 0), (9, 1)})
 
-    def test_one_picture_with_two_vignettes_has_two_copies(self):
+    def test_one_picture_under_two_vignettes_is_one_conversion(self):
         def event(token, *values):
             return dict(event=dict(token=token, arguments=[dict(value=v) for v in values]))
         route = dict(events=[event(0x103A, 11), event(0x1027, 122, 5), event(0x103A, 55), event(0x1027, 122, 5)])
         self.assertEqual(vignette_backgrounds(route), {(5, 0), (5, 1)})
         route['events'].append(event(0x1031, 7))
-        self.assertEqual(silhouette_backgrounds(route), {('vignette', 5, 1)})
+        self.assertEqual(silhouette_backgrounds(route), {5})
 
-    def test_the_copy_reserves_silhouette_colors_only_for_people_shown_on_it(self):
+    def test_people_under_a_vignette_reserve_the_colors_of_the_one_conversion(self):
         def event(token, *values):
             return dict(event=dict(token=token, arguments=[dict(value=v) for v in values]))
         route = dict(events=[event(0x1027, 122, 5), event(0x1031, 7), event(0x103A, 11), event(0x1027, 122, 5),
                              event(0x1027, 122, 6), event(0x1031, 8), event(0x103A, 0), event(0x1027, 122, 6)])
-        self.assertEqual(silhouette_backgrounds(route), {5, ('vignette', 6, 0)})
+        self.assertEqual(silhouette_backgrounds(route), {5, 6})
 
     def test_people_on_any_way_reserve_the_colors_of_the_one_conversion(self):
         def event(token, *values):
@@ -121,6 +122,9 @@ class Vignette(unittest.TestCase):
         check_one_conversion([dict(md_id=0, source_sha256='a'), dict(md_id=1, source_sha256='b')])
         with self.assertRaisesRegex(ValueError, 'same picture'):
             check_one_conversion([dict(md_id=0, source_sha256='a'), dict(md_id=1, source_sha256='a')])
+        # A composite of the picture is still the picture.
+        with self.assertRaisesRegex(ValueError, 'same picture'):
+            check_one_conversion([dict(md_id=0, sfc_id=5, source_sha256='a'), dict(md_id=1, sfc_id=5, source_sha256='b')])
 
     def test_subtraction_in_source_levels(self):
         import numpy as np
@@ -129,6 +133,85 @@ class Vignette(unittest.TestCase):
         subtract = np.array([[[1, 1, 1], [31, 31, 31]]], np.int16)
         out = vignette.apply(picture, subtract)
         self.assertEqual(np.rint(out.astype(float) * 31 / 255).astype(int).tolist(), [[[30, 15, 1], [0, 0, 0]]])
+
+
+class Lens(unittest.TestCase):
+    def overlay(self):
+        import numpy as np
+        amount = np.zeros((224, 256, 3), np.int16)
+        amount[:8, :8] = 31                  # outside the circle
+        amount[:8, 8:12] = 9                 # a rim beside clear pixels
+        amount[8:16, :8] = 1                 # too little to show
+        return amount
+
+    def test_the_states_of_the_rim_and_their_cells(self):
+        steps, state = background_lens.states(self.overlay())
+        self.assertEqual(steps, [9])
+        self.assertEqual([state[0, 8], state[0, 9], state[1, 8], state[0, 12]], [1, 2, 2, 0])
+        self.assertEqual((int(state[0, 0]), int(state[8, 0])), (background_lens.BLACK, background_lens.CLEAR))
+        cells, masks = background_lens.mask_cells(state)
+        self.assertEqual(cells[:3] + [cells[32]], [0xFFFF, 1, 0, 0])
+        self.assertEqual(masks, [[0x12120000 if row % 2 == 0 else 0x21210000 for row in range(8)]])
+
+    def test_an_overlay_that_is_not_gray_or_has_too_many_steps_is_rejected(self):
+        amount = self.overlay()
+        amount[100, 100] = (3, 4, 5)
+        with self.assertRaisesRegex(ValueError, 'gray'):
+            background_lens.states(amount)
+        amount = self.overlay()
+        for k in range(8): amount[100, k] = 12 + k
+        with self.assertRaisesRegex(ValueError, 'steps'):
+            background_lens.states(amount)
+
+    def test_the_lens_takes_only_colors_of_the_picture(self):
+        white, middle, dark = 0xEEE, 0x888, 0x444
+        palette = [[0] * 16 for _ in range(4)]
+        palette[1][1:4] = white, middle, dark
+        palette[1][13:] = 0x666, 0x666, 0x666          # nearer, but reserved for people
+        tables = background_lens.remap(palette, [{}, {1: (31, 31, 31), 2: (18, 18, 18), 3: (9, 9, 9)}, {}, {}], [12, 24])
+        self.assertEqual(tables[1][:16], list(range(16)))
+        self.assertEqual(tables[1][15 << 4:], [0] * 16)
+        for state in range(1, 5):
+            for color in (1, 2, 3):
+                self.assertIn(tables[1][state << 4 | color], {0, 1, 2, 3})
+        self.assertNotEqual((tables[1][1 << 4 | 1], tables[1][2 << 4 | 1]), (1, 1))     # white got darker
+        self.assertEqual((tables[1][3 << 4 | 3], tables[1][4 << 4 | 3]), (0, 0))          # dark went black
+
+    def test_the_source_levels_under_each_color(self):
+        import numpy as np
+        levels = np.full((224, 256, 3), 10.0)
+        levels[:4] = 20
+        colors = background_lens.picture_colors(bytes([0x11] * 16 + [0x33] * 16), [0x2000] * 896, levels)
+        self.assertEqual([sorted(c) for c in colors], [[], [1, 3], [], []])
+        self.assertAlmostEqual(float(colors[1][1][0]), 10 + 10 / 28)
+        self.assertAlmostEqual(float(colors[1][3][0]), 10)
+
+    def test_flipped_tiles_are_rejected(self):
+        import numpy as np
+        with self.assertRaisesRegex(ValueError, 'flipped'):
+            background_lens.picture_colors(bytes(32), [0x0800], np.zeros((224, 256, 3)))
+
+    def test_the_block_that_goes_to_the_picture_page(self):
+        _, state = background_lens.states(self.overlay())
+        table = [(i >> 4) * 3 + (i & 15) & 15 for i in range(256)]     # any (state, color) -> color
+        data = background_lens.block(state, [table] * 4)
+        cells = 2 * 4 * 256
+        self.assertEqual(len(data), cells + 896 * 2 + 32)
+        self.assertEqual(data[cells:cells + 6], bytes([0xFF, 0xFF, 0, 1, 0, 0]))
+        masks = cells + 1792
+        self.assertEqual(data[masks:masks + 8], bytes([0x21, 0x21, 0, 0, 0x12, 0x12, 0, 0]))     # swapped
+        # main.c LENS_BYTE: the two indexes of a byte without a shift.
+        left, right = data[:1024], data[1024:2048]
+        for mask in (0x12, 0xF3, 0x40, 0x0E):
+            swapped = (mask >> 4 | mask << 4) & 0xFF
+            for value in range(256):
+                x = (value ^ swapped) & 15
+                self.assertEqual(left[value ^ x] | right[swapped ^ x],
+                                 table[mask & 0xF0 | value >> 4] << 4 | table[(mask & 15) << 4 | value & 15])
+        header, body = background_lens.sources([7])
+        self.assertIn('#define BACK_LENSES 1', header)
+        self.assertEqual(body, ['const u16 back_lens_bg[BACK_LENSES] = {7};'])
+        self.assertEqual(background_lens.sources([]), (['#define BACK_LENSES 0'], []))
 
 
 if __name__ == '__main__':
