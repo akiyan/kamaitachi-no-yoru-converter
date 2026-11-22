@@ -3,6 +3,69 @@
   "source_sha1": "4c8f357bd86f9ed909d6a89afb0dbe74913fb333",
   "sounds": [
     {
+      "logical_id": 6,
+      "sequence_id": 6,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "Provisional: the ROM driver sustains it; the first 3.5 s repeat."
+    },
+    {
+      "logical_id": 9,
+      "sequence_id": 9,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "Provisional: the ROM driver sustains it; the first 3.5 s repeat."
+    },
+    {
+      "logical_id": 12,
+      "sequence_id": 12,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "Provisional: the ROM driver sustains it; the first 3.5 s repeat."
+    },
+    {
+      "logical_id": 16,
+      "sequence_id": 16,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "Provisional: the ROM driver sustains it; the first 3.5 s repeat."
+    },
+    {
+      "logical_id": 20,
+      "sequence_id": 20,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "Provisional: the ROM driver sustains it; the first 3.5 s repeat."
+    },
+    {
+      "logical_id": 21,
+      "sequence_id": 21,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "The ROM driver rendered 48 s: the waveform repeats every 11.98 s after a quiet introduction, which the window keeps.",
+      "loop_window": {
+        "start_frame": 0,
+        "end_frame": 528000,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false,
+        "max_bytes": 81920
+      }
+    },
+    {
+      "logical_id": 22,
+      "sequence_id": 22,
+      "loop": false,
+      "silent": true,
+      "duration_evidence": "The ROM driver outputs no sample above silence."
+    },
+    {
+      "logical_id": 34,
+      "sequence_id": 34,
+      "loop": false,
+      "half": true
+    },
+    {
       "logical_id": 35,
       "sequence_id": 35,
       "loop": false,
@@ -11,10 +74,38 @@
       "timing_evidence": "MesenCE 2.2.1 unmodified ROM: play frame 15456, marker return 15669; A pulses every 12 frames."
     },
     {
+      "logical_id": 36,
+      "sequence_id": 36,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "The ROM driver rendered 48 s: the waveform repeats every 3.073 s. The third phrase is kept.",
+      "loop_window": {
+        "start_frame": 271071,
+        "end_frame": 406606,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      }
+    },
+    {
       "logical_id": 58,
       "sequence_id": 58,
       "loop": false,
       "half": false
+    },
+    {
+      "logical_id": 63,
+      "sequence_id": 63,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "The ROM driver rendered 48 s: the waveform repeats every 7.990 s.",
+      "loop_window": {
+        "start_frame": 0,
+        "end_frame": 352350,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      }
     },
     {
       "logical_id": 65,
@@ -59,6 +150,13 @@
       }
     },
     {
+      "logical_id": 70,
+      "sequence_id": 70,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "Provisional: the ROM driver sustains it; the first 3.5 s repeat."
+    },
+    {
       "logical_id": 73,
       "sequence_id": 72,
       "loop": false,
@@ -95,6 +193,27 @@
       "sequence_id": 75,
       "loop": false,
       "half": false
+    },
+    {
+      "logical_id": 77,
+      "sequence_id": 76,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "Provisional: the ROM driver sustains it; the first 3.5 s repeat."
+    },
+    {
+      "logical_id": 78,
+      "sequence_id": 77,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "Provisional: the ROM driver sustains it; the first 3.5 s repeat."
+    },
+    {
+      "logical_id": 79,
+      "sequence_id": 78,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "Provisional: the ROM driver sustains it; the first 3.5 s repeat."
     },
     {
       "logical_id": 81,
@@ -201,16 +320,40 @@
       "half": false
     },
     {
+      "logical_id": 96,
+      "sequence_id": 91,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 98,
+      "sequence_id": 92,
+      "loop": false,
+      "half": true
+    },
+    {
       "logical_id": 100,
       "sequence_id": 93,
       "loop": false,
       "half": false
     },
     {
+      "logical_id": 101,
+      "sequence_id": 94,
+      "loop": false,
+      "half": true
+    },
+    {
       "logical_id": 103,
       "sequence_id": 95,
       "loop": false,
       "half": false
+    },
+    {
+      "logical_id": 104,
+      "sequence_id": 96,
+      "loop": false,
+      "half": true
     },
     {
       "logical_id": 105,
@@ -231,6 +374,12 @@
       "half": false
     },
     {
+      "logical_id": 108,
+      "sequence_id": 100,
+      "loop": false,
+      "half": true
+    },
+    {
       "logical_id": 109,
       "sequence_id": 101,
       "loop": false,
@@ -249,16 +398,40 @@
       "half": false
     },
     {
+      "logical_id": 113,
+      "sequence_id": 102,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 114,
+      "sequence_id": 103,
+      "loop": false,
+      "half": true
+    },
+    {
       "logical_id": 116,
       "sequence_id": 105,
       "loop": false,
       "half": false
     },
     {
+      "logical_id": 117,
+      "sequence_id": 106,
+      "loop": false,
+      "half": true
+    },
+    {
       "logical_id": 118,
       "sequence_id": 107,
       "loop": false,
       "half": false
+    },
+    {
+      "logical_id": 120,
+      "sequence_id": 109,
+      "loop": false,
+      "half": true
     },
     {
       "logical_id": 123,
@@ -292,16 +465,84 @@
       "half": false
     },
     {
+      "logical_id": 129,
+      "sequence_id": 117,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 130,
+      "sequence_id": 117,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 131,
+      "sequence_id": 117,
+      "loop": false,
+      "half": true
+    },
+    {
       "logical_id": 132,
       "sequence_id": 118,
       "loop": false,
       "half": false
     },
     {
+      "logical_id": 133,
+      "sequence_id": 118,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 134,
+      "sequence_id": 119,
+      "loop": false,
+      "half": true
+    },
+    {
       "logical_id": 135,
       "sequence_id": 119,
       "loop": false,
       "half": false
+    },
+    {
+      "logical_id": 136,
+      "sequence_id": 119,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 138,
+      "sequence_id": 120,
+      "loop": false,
+      "half": true,
+      "duration_evidence": "The ROM driver ends it after 0.44 s (one key-on)."
+    },
+    {
+      "logical_id": 139,
+      "sequence_id": 120,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "The ROM driver repeats a 4.994 s phrase; selector 9 silences it at once.",
+      "loop_window": {
+        "start_frame": 0,
+        "end_frame": 220224,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      },
+      "controls": {
+        "9": {
+          "stop": true
+        }
+      }
+    },
+    {
+      "logical_id": 140,
+      "sequence_id": 121,
+      "loop": false,
+      "half": true
     },
     {
       "logical_id": 142,
@@ -441,16 +682,107 @@
       "half": false
     },
     {
+      "logical_id": 167,
+      "sequence_id": 142,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 168,
+      "sequence_id": 143,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 169,
+      "sequence_id": 143,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 170,
+      "sequence_id": 143,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "The ROM driver rendered 48 s: the waveform repeats every 5.244 s. Selector 9 ends it within 2.6 s; the port stops it at once.",
+      "loop_window": {
+        "start_frame": 231240,
+        "end_frame": 462480,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      },
+      "controls": {
+        "9": {
+          "stop": true
+        }
+      }
+    },
+    {
+      "logical_id": 171,
+      "sequence_id": 144,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 173,
+      "sequence_id": 146,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 174,
+      "sequence_id": 147,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 175,
+      "sequence_id": 148,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 176,
+      "sequence_id": 149,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 177,
+      "sequence_id": 149,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 178,
+      "sequence_id": 149,
+      "loop": false,
+      "half": true
+    },
+    {
       "logical_id": 181,
       "sequence_id": 151,
       "loop": false,
       "half": false
     },
     {
+      "logical_id": 182,
+      "sequence_id": 152,
+      "loop": false,
+      "half": true
+    },
+    {
       "logical_id": 183,
       "sequence_id": 153,
       "loop": false,
       "half": false
+    },
+    {
+      "logical_id": 185,
+      "sequence_id": 155,
+      "loop": false,
+      "half": true
     },
     {
       "logical_id": 188,
@@ -469,6 +801,30 @@
       "sequence_id": 160,
       "loop": false,
       "half": false
+    },
+    {
+      "logical_id": 191,
+      "sequence_id": 161,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 192,
+      "sequence_id": 162,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 193,
+      "sequence_id": 163,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 194,
+      "sequence_id": 164,
+      "loop": false,
+      "half": true
     },
     {
       "logical_id": 197,
@@ -497,10 +853,22 @@
       "half": false
     },
     {
+      "logical_id": 203,
+      "sequence_id": 173,
+      "loop": false,
+      "half": true
+    },
+    {
       "logical_id": 206,
       "sequence_id": 176,
       "loop": false,
       "half": false
+    },
+    {
+      "logical_id": 207,
+      "sequence_id": 177,
+      "loop": false,
+      "half": true
     },
     {
       "logical_id": 208,

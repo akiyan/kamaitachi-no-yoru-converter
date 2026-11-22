@@ -127,6 +127,8 @@ def record(source, mapping, only=None, jobs=None):
         sequence, control = sound_descriptor(rom, entry['logical_id'])
         if sequence != entry['sequence_id']:
             raise ValueError('Source logical/sequence mapping changed')
+        if entry.get('silent'):         # nothing to render; the port plays nothing
+            continue
         groups.setdefault((sequence, control), []).append(entry)
     audio = source / 'out/audio'
     waves = audio / 'wav_trimmed'

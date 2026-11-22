@@ -180,7 +180,7 @@ def build(route_path,music_path,decode,output):
             if token==0x1025:hidden=False
             if not hidden and token in (0x1041,0x1043):
                 raw=e['arguments'][-1]['value']
-                if str(raw) not in music['bgm']:ids.add(raw)
+                if str(raw) not in music['bgm'] and not timing.get(raw,{}).get('silent'):ids.add(raw)
     output.mkdir(parents=True,exist_ok=True);pcm=output/'pcm';pcm.mkdir(exist_ok=True)
     rom=(decode/'original.smc').read_bytes()
     converted={};entries=[]
@@ -209,6 +209,9 @@ def build(route_path,music_path,decode,output):
         transitions=timing.get(base['logical_id'],{}).get('controls',{})
         base['controls']={}
         for control,rule in transitions.items():
+            if rule.get('stop'):
+                base['controls'][control] = None    # the selector ends the sound: the port stops it
+                continue
             if rule.get('continue_base'):
                 base['controls'][control] = base['md_id']
                 continue

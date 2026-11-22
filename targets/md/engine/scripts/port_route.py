@@ -536,6 +536,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             raw_id=event['arguments'][1]['value']
             if active_ambience == raw_id:
                 effect_id=sound_effects[raw_id]['controls'][str(event['arguments'][0]['value'])]
+                if effect_id is None:       # a selector that ends the sound
+                    emit('PORT_SFX_STOP', current_effects.get(raw_id, sound_effects[raw_id]['md_id']))
+                    scene['ambience'] = 0xFFFF; active_ambience = None
+                    return
                 if effect_id == current_effects.get(raw_id):
                     return
                 effect=effects_by_id[effect_id]
