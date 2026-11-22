@@ -76,6 +76,7 @@ static void (*nvlFadeOutHook)(u8 speed);   // [FADEOUT] 到達時に main.c が�
 static u8   nvlState;
 static u16  nvlFrame;
 static u16  nvlSpeed;         // 現在の 1 文字あたりフレーム数（[SLOW]/[/SLOW] で変化）
+static u32  nvlInputAt;       // the frame the last input wait ended (input or AUTO); fades are timed from it
 static u16  nvlBlink;
 static bool nvlMarkOn;        // カーソル/▼ の点滅状態
 static bool nvlAuto;          // AUTO モード（C で ON/OFF）。待ち状態で自動送り
@@ -249,6 +250,7 @@ static void enterMidWait(void)
 
 static void resumeMidWait(void)
 {
+    nvlInputAt = vtimer;
     showCursor(FALSE);
     nvlFrame = 0;
     nvlPause = 0;
@@ -802,9 +804,13 @@ void NVL_update(void)
     }
 }
 
+void NVL_markInput(void) { nvlInputAt = vtimer; }
+u32 NVL_inputAt(void) { return nvlInputAt; }
+
 // 段落送り: カーソルを消して次段落のタイプライタを再開（入力 / AUTO 共通）。
 static void advancePara(void)
 {
+    nvlInputAt = vtimer;
     showCursor(FALSE);
     if (nvlParaAtEnd)
     {
@@ -821,6 +827,7 @@ static void advancePara(void)
 // ページ末送り: このページ終了（次は呼び出し側のインタプリタが決める。入力 / AUTO 共通）。
 static void advancePage(void)
 {
+    nvlInputAt = vtimer;
     showArrow(FALSE);
     nvlState = ST_DONE;
 }

@@ -368,10 +368,13 @@ volatile u16 port_bgfade_events, port_bgfade_arg, port_bgfade_frames;
 static bool gSourceFade = FALSE;
 static u32 gSourceBgIssuedAt, gSourceFadeReadyAt;
 static u16 gSourceNextLoadFrames = 0xFFFF;   // one command's load latency (PORT_BG_LATENCY)
+static u16 gSourceNextInputDelay = 0xFFFF;   // the next fade's first step from the last input (PORT_INPUT_DELAY)
 static u16 gSourceFadeDelta, gSourceFadeMaximum;
 
 static void configureSourceFade(u16 arg)
 {
+    u16 fromInput = gSourceNextInputDelay;
+    gSourceNextInputDelay = 0xFFFF;
     gSourceFade = (arg & 0x4000) != 0;
     if (!gSourceFade) return;
     port_bgfade_arg = arg;
@@ -385,6 +388,10 @@ static void configureSourceFade(u16 arg)
     u16 load = gSourceNextLoadFrames != 0xFFFF ? gSourceNextLoadFrames : PORT_BG_LOAD_FRAMES[gFadeBg];
     if (gFadeDir > 0) gSourceNextLoadFrames = 0xFFFF;
     gSourceFadeReadyAt = gFadeDir > 0 ? gSourceBgIssuedAt + load : vtimer + 4;
+    // The source's script reaches the fade later than the MD after an input (page clear,
+    // silhouettes, loading behind other work): no earlier than measured from the input.
+    if (fromInput != 0xFFFF && (s32)(NVL_inputAt() + fromInput - gSourceFadeReadyAt) > 0)
+        gSourceFadeReadyAt = NVL_inputAt() + fromInput;
 #else
     gSourceFadeReadyAt = vtimer;
 #endif
@@ -448,6 +455,27 @@ static u16 sourceShadowColor(u16 color, u16 half)
     return result;
 }
 
+// The picture-effect fades ($103A 30, 34, 69) lower the master brightness in 15 even steps.
+// Each component times brightness/15; in shadow mode (dark half) twice that, for twice the steps.
+static bool gFadeBrightness = FALSE;
+static u8 gBrightLevel[8];                  // component -> level at the current brightness
+static u16 gBrightKey = 0xFFFF;             // brightness | shadow << 8 the table was made for
+static void brightnessLevels(u16 brightness, bool shadow)
+{
+    u16 key = brightness | (shadow ? 0x100 : 0);
+    if (key == gBrightKey) return;
+    gBrightKey = key;
+    for (u16 c = 0; c < 8; c++)
+    {
+        u16 v = (c * brightness * (shadow ? 2 : 1) + 7) / 15;
+        gBrightLevel[c] = v > 7 ? 7 : v;
+    }
+}
+static inline u16 brightnessColor(u16 color)
+{
+    return gBrightLevel[(color >> 1) & 7] << 1 | gBrightLevel[(color >> 5) & 7] << 5 | gBrightLevel[(color >> 9) & 7] << 9;
+}
+
 static u16 sourceFadeColor(u16 color)
 {
     u32 elapsed = (u32)(gFadeStep + 1) * gSourceFadeDelta;
@@ -497,8 +525,26 @@ static void bgFadeApply(void)
         if (port_credits) shadow = FALSE;
 #endif
     }
+    u16 bright = 15;
+    if (!gSourceFade && gFadeBrightness)
+    {
+        bright = ((gFadeDir > 0 ? step : fr - step) * 15 + fr / 2) / fr;
+        shadow = gFadeStep < gFadeFrames && !gShadowForbid && !gPortLuma && 2 * bright <= 15;
+#ifdef NVL_PORT_SAVE
+        if (port_credits) shadow = FALSE;
+#endif
+    }
     shadow = shadowSet(shadow);
+    if (!gSourceFade && gFadeBrightness)
+    {
+        // The palette changes only when the brightness step does (every few frames).
+        u16 key = bright | (shadow ? 0x100 : 0);
+        if (key == gBrightKey && gFadeStep > 0 && gFadeStep < gFadeFrames) return;
+        brightnessLevels(bright, shadow);
+    }
 #define FADE_COLOR(c) (shadow ? sourceShadowColor((c), half) : sourceFadeColor(c))
+#define OTHER_COLOR(c) (gFadeBrightness ? brightnessColor(c) : (gFadeDir > 0) \
+    ? fadeColorFromBlack((c), step, fr) : fadeColorToBlack((c), step, fr))
 #ifndef PORT_SOURCE_GLYPHS
     if (gSnowActive && gFadeDir < 0)
         gSnowPalStep = ((fr - step) * SNOW_PAL_FULL) / fr;
@@ -506,8 +552,7 @@ static void bgFadeApply(void)
     // PAL0: 0=黒(予約) / 1..12=背景フェード / 13=選択肢 / 14=影(黒) / 15=白（固定）
     pal0[0]  = RGB24_TO_VDPCOLOR(0x000000);
     for (u16 k = 0; k < 12; k++)
-        pal0[1 + k] = gSourceFade ? FADE_COLOR(back_pal[i][0][1 + k]) : (gFadeDir > 0) ? fadeColorFromBlack(back_pal[i][0][1 + k], step, fr)
-                                     : fadeColorToBlack(back_pal[i][0][1 + k], step, fr);
+        pal0[1 + k] = gSourceFade ? FADE_COLOR(back_pal[i][0][1 + k]) : OTHER_COLOR(back_pal[i][0][1 + k]);
     pal0[13] = CHOICE_COLOR;
     pal0[14] = RGB24_TO_VDPCOLOR(0x000000);
     pal0[15] = RGB24_TO_VDPCOLOR(0xFFFFFF);
@@ -532,9 +577,7 @@ static void bgFadeApply(void)
     }
     for (u16 p = 1; p < BG_PAL_COUNT; p++)
         for (u16 k = 0; k < 16; k++)
-            pal123[(p - 1) * 16 + k] = gSourceFade ? FADE_COLOR(back_pal[i][p][k]) : (gFadeDir > 0)
-                ? fadeColorFromBlack(back_pal[i][p][k], step, fr)
-                : fadeColorToBlack(back_pal[i][p][k], step, fr);
+            pal123[(p - 1) * 16 + k] = gSourceFade ? FADE_COLOR(back_pal[i][p][k]) : OTHER_COLOR(back_pal[i][p][k]);
     if (gPortLuma)
     {
         for (u16 k = 0; k < 16; k++) pal0[k] = portGray(pal0[k]);
@@ -543,6 +586,7 @@ static void bgFadeApply(void)
     PAL_setColors(0,  pal0,   16, DMA_QUEUE);
     PAL_setColors(16, pal123, 48, DMA_QUEUE);
 #undef FADE_COLOR
+#undef OTHER_COLOR
 }
 
 // Leave shadow mode now: send the step last drawn again in normal mode (it reaches CRAM in
@@ -699,6 +743,7 @@ static void bgFadeStartIn(u16 i, u16 frames)
     gSourceFade = FALSE;
     loadBackgroundTilesHidden(i);     // 黒のまま転送。ここから FADEIN で溶明する
     gFadeBg = i; gFadeStep = 0; gFadeFrames = frames; gFadeDir = 1; gFadeActive = TRUE;
+    gFadeBrightness = FALSE;
 }
 // フェードアウト開始（現在背景を黒へ）。
 static void bgFadeStartOut(u16 i, u16 frames)
@@ -706,6 +751,7 @@ static void bgFadeStartOut(u16 i, u16 frames)
     shadowAbort();
     gSourceFade = FALSE;
     gFadeBg = i; gFadeStep = 0; gFadeFrames = frames; gFadeDir = -1; gFadeActive = TRUE;
+    gFadeBrightness = FALSE;
 }
 
 // 瞬時切替（CUT）。黒にしてタイル差し替え（見えない）→ 一気に実パレットへ。テキストは消えない。
@@ -1685,6 +1731,7 @@ static void unburnSilhouette(u16 arg)
 // フェード速度コード（0=通常 / 1=少しゆっくり / 2=とてもゆっくり / 3=速い）→ フレーム数。
 static u16 fadeFrames(u16 speed)
 {
+    if (speed & 0x2000) return speed & 0x1FFF;   // a measured length (picture-effect fades)
     return (speed == 3) ? FAST_FADE_FRAMES
          : (speed == 2) ? VERY_SLOW_FADE_FRAMES
          : (speed == 1) ? SLOW_FADE_FRAMES
@@ -2150,7 +2197,19 @@ static void execAsyncOp(u16 op, u16 arg)
             break;
         case NVL_OP_FADEOUT:
             if (gFadeActive) bgFadeRun();
+#ifdef NVL_PORT_SAVE
+            // A fade the MD runs at once (not timed by the source fade rules) still starts no
+            // earlier after the input than on the source.
+            if (!(arg & 0x4000) && gSourceNextInputDelay != 0xFFFF)
+            {
+                while ((s32)(NVL_inputAt() + gSourceNextInputDelay - 1 - vtimer) > 0)
+                    { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
+                gSourceNextInputDelay = 0xFFFF;
+            }
+#endif
             bgFadeStartOut(curBg, fadeFrames(arg & 0x7FFF));
+            gFadeBrightness = (arg & 0x6000) == 0x2000;
+            gBrightKey = 0xFFFF;
             configureSourceFade(arg);
             if (!(arg & 0x8000)) bgFadeRun();
             break;
@@ -2160,6 +2219,7 @@ static void execAsyncOp(u16 op, u16 arg)
         case NVL_OP_PORT_STRETCH: portStretch(); break;
         case NVL_OP_PORT_LUMA: portApplyLuma(); break;
         case NVL_OP_PORT_BG_LATENCY: gSourceNextLoadFrames = arg; break;
+        case NVL_OP_PORT_INPUT_DELAY: gSourceNextInputDelay = arg; break;
         case NVL_OP_PORT_BLANK:
         {
             static const u16 blackScreen[64] = {[15] = RGB24_TO_VDPCOLOR(0xFFFFFF)};
@@ -2849,6 +2909,7 @@ static void portCulprit(u16 arg)
     VDP_clearPlane(BG_B, TRUE);
     bgLoaded = FALSE; gBgPreloaded = FALSE; gActiveN = 0;
     PRF_culprit(&host, TILE_USER_INDEX, arg >> 8, arg & 0xFF, NVL_isAuto(), CULPRIT_SHOW_FRAMES);
+    NVL_markInput();
 }
 #endif
 
@@ -3056,7 +3117,7 @@ int main(bool hardReset)
 #endif
 #ifdef NVL_PORT_SAVE
                 case NVL_OP_PORT_CURY: case NVL_OP_PORT_FLASH: case NVL_OP_PORT_LUMA: case NVL_OP_PORT_BLANK: case NVL_OP_PORT_STRETCH:
-                case NVL_OP_PORT_BG_LATENCY:
+                case NVL_OP_PORT_BG_LATENCY: case NVL_OP_PORT_INPUT_DELAY:
 #endif
                 case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
                 case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:
@@ -3101,6 +3162,7 @@ int main(bool hardReset)
                         if (NVL_isAuto() && elapsed >= limit) break;
                     }
                     NVL_hideChoiceCursor();
+                    NVL_markInput();
                     port_choice_active = 0;
                     prevJoy = pj;
                     break;
@@ -3121,6 +3183,7 @@ int main(bool hardReset)
                         pj = j;
                         if (pr) break;
                     }
+                    NVL_markInput();
                     break;
                 }
                 case NVL_OP_TEXT:
