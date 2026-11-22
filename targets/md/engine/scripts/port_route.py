@@ -111,7 +111,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # Copies with the flashback vignette subtracted (build_route_backgrounds.vignette_backgrounds).
     vignette_map = {(e['vignette_of'], e['vignette']): e['md_id'] for e in backgrounds['resources'] if 'vignette_of' in e}
     # Copies with the silhouette ink, for the ways to endings of branches' own (build_route_backgrounds.silhouette_copies).
-    ink_map = {(e['ink_of'], e.get('vignette')): e['md_id'] for e in backgrounds['resources'] if 'ink_of' in e}
+    ink_map = {(e['ink_of'], e.get('vignette')): e['md_id'] for e in backgrounds['resources']
+               if 'ink_of' in e and 'tint' not in e}
+    # Copies whose ink has the color $103C-$103E gave the people of those showings (silhouette_tints).
+    tint_map = {cursor: e['md_id'] for e in backgrounds['resources'] for cursor in e.get('shown_at', ())}
     own_ending = False
     vignette = vignette_ended = None
     fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
@@ -454,7 +457,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             scene['palette_mode'] = 0
             palette_full = False
             raw_bg = event['arguments'][1]['value']
-            if own_ending and (raw_bg, vignette) in ink_map: scene['bg'] = ink_map[(raw_bg, vignette)]
+            shown_at = event['source_ready_cursor'].get('lorom')
+            if own_ending and shown_at in tint_map: scene['bg'] = tint_map[shown_at]
+            elif own_ending and (raw_bg, vignette) in ink_map: scene['bg'] = ink_map[(raw_bg, vignette)]
             else: scene['bg'] = mapping[raw_bg] if vignette is None else vignette_map[(raw_bg, vignette)]
             emit('BG', scene['bg'])
             scene['silhouettes'] = []; active_controls.clear()
@@ -504,6 +509,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # Engine service $01 starts the staff roll task ($01:D96D). It runs
             # beside the scenario, which goes on with the ending pictures.
             flush(); emit('PORT_CREDITS')
+        elif own_ending and tint_map and 0x103C <= token <= 0x103E:
+            pass                            # the color is in the picture copy of the people's showing
         elif token == 0x103A and event['arguments'][0]['value'] == 14:
             # Picture effect $0E: red runs down the black screen and fills it, and the text waits.
             # The argument: frames from the input to the first red, measured on the source.

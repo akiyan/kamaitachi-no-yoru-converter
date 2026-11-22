@@ -8,7 +8,7 @@ sys.path[:0] = [str(ROOT / 'decoder/tools'), str(ROOT / 'converter/md')]
 import picture_effect_30 as effect  # noqa: E402
 import picture_effect_0b as vignette  # noqa: E402
 from build_route_backgrounds import (curtain_backgrounds, curtain_files, silhouette_backgrounds,  # noqa: E402
-                                    silhouette_copies, vignette_backgrounds)
+                                    silhouette_copies, silhouette_tints, tint_inks, vignette_backgrounds)
 
 
 class Decompress(unittest.TestCase):
@@ -128,6 +128,22 @@ class Vignette(unittest.TestCase):
             silhouette_copies(route)
         route['branches'][0]['merge'] = dict(index=5)               # a branch that rejoins has no copies
         self.assertEqual(silhouette_copies(route), ({5, 6, 8, 12, ('vignette', 9, 0)}, set()))
+
+    def test_an_endings_colored_people_get_copies_with_that_ink(self):
+        def event(address, token, *values):
+            return dict(event=dict(token=token, arguments=[dict(value=v) for v in values],
+                                   source_ready_cursor=dict(lorom=f'$01:{address:04X}')))
+        route = dict(events=[dict(event=dict(op='choice'))], branches=[dict(choice=dict(index=0), merge=None, events=[
+            event(0x8000, 0x1028, 122), event(0x8002, 0x103E, 6), event(0x8004, 0x103C, 10), event(0x8006, 0x103D, 10),
+            event(0x8008, 0x1031, 1), event(0x800A, 0x1027, 122, 5), event(0x800C, 0x1027, 122, 7),
+            event(0x800E, 0x103C, 31), event(0x8010, 0x103D, 0), event(0x8012, 0x103E, 31), event(0x8014, 0x1031, 2),
+            event(0x8016, 0x1027, 122, 8), event(0x8018, 0x1031, 3)])])  # the color is for one person only
+        red, green = 10 << 10 | 10 << 5 | 6, 31 << 10 | 31
+        self.assertEqual(silhouette_tints(route), {(5, red): {'$01:800A'}, (7, green): {'$01:800C'}})
+        self.assertEqual(tint_inks(red), [(73, 0, 0), (109, 36, 36), (146, 73, 73)])
+        self.assertEqual(tint_inks(green), [(0, 73, 0), (0, 109, 0), (0, 146, 0)])
+        route['branches'][0]['merge'] = dict(index=0)
+        self.assertEqual(silhouette_tints(route), {})
 
     def test_subtraction_in_source_levels(self):
         import numpy as np
