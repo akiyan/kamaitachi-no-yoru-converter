@@ -77,8 +77,45 @@ def groups(backgrounds, drawn):
     return result
 
 
-def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn):
-    """Lay the groups out in pages (first fit). Return pages and window addresses."""
+def burn_tiles(tile_data, tile_map, palette, nsil, mask):
+    """The tiles of the mask's cells with the silhouette burned in, as main.c applySilSetInPage
+    draws one silhouette: each picture byte (two pixels) maps through the palette's table to
+    the reserved colors of its luminance bucket, for the pixels the mask sets."""
+    levels = 2 * nsil - 1
+    tables = []
+    for g, row in enumerate(palette):
+        base = (13 - nsil) if g == 0 else (16 - nsil)
+        nibble = []
+        for color in row:
+            lum = ((color >> 1) & 7) * 77 + ((color >> 5) & 7) * 151 + ((color >> 9) & 7) * 28
+            bucket = min(lum * levels // 1793, levels - 1)
+            nibble.append(base + (bucket >> 1))
+        tables.append(bytes(nibble[v >> 4] << 4 | nibble[v & 15] for v in range(256)))
+    out = bytearray()
+    for i in range(0, len(mask), CELL_BYTES):
+        cell = int.from_bytes(mask[i:i + 2], 'big')
+        word = int.from_bytes(tile_map[2 * cell:2 * cell + 2], 'big')
+        tile = bytearray(tile_data[(word & 0x07FF) * TILE_BYTES:(word & 0x07FF) * TILE_BYTES + TILE_BYTES])
+        table = tables[word >> 13]
+        for r in range(8):
+            bits = mask[i + 2 + r]
+            for k in range(4):
+                pair = (bits << (2 * k)) & 0xC0
+                if not pair:
+                    continue
+                v = tile[4 * r + k]
+                burned = table[v]
+                tile[4 * r + k] = burned if pair == 0xC0 else (burned & 0xF0) | (v & 0x0F) if pair == 0x80 else (v & 0xF0) | (burned & 0x0F)
+        out += tile
+    return bytes(out)
+
+
+def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burned=None):
+    """Lay the groups out in pages (first fit). Return pages and window addresses.
+
+    burned: {mask: tiles} of masks drawn on one picture, stored after the mask (long aligned)
+    in the same order as its cells."""
+    burned = burned or {}
     if len(maps) != MAP_BYTES * len(tile_counts):
         raise ValueError('Background maps do not match the manifest')
     mask_offsets = [0]
@@ -98,7 +135,10 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn):
             start = tile_offsets[i] * TILE_BYTES
             parts.append((('back', i), tiles[start:start + tile_counts[i] * TILE_BYTES] + maps[i * MAP_BYTES:(i + 1) * MAP_BYTES]))
         for m in mask_ids:
-            parts.append((('sil', m), masks[mask_offsets[m]:mask_offsets[m + 1]]))
+            data = masks[mask_offsets[m]:mask_offsets[m + 1]]
+            if m in burned:
+                data = data + bytes(aligned(len(data)) - len(data)) + burned[m]
+            parts.append((('sil', m), data))
         size = sum(aligned(len(data)) for _, data in parts)
         if size > PAGE_BYTES:
             raise ValueError(f'Backgrounds {picture_ids} and their masks exceed one mapper page')
@@ -121,8 +161,10 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn):
     return pages, back, sil
 
 
-def sources(header, back, sil):
-    """C tables for the window addresses; sil entries are None for masks never drawn."""
+def sources(header, back, sil, burned_on=None):
+    """C tables for the window addresses; sil entries are None for masks never drawn.
+    burned_on: {mask: picture} of masks stored with their burned tiles."""
+    burned_on = burned_on or {}
     h = ['#ifndef _BANK_IMG_H_', '#define _BANK_IMG_H_', '#include <genesis.h>', '#include "back_img.h"',
          '#include "silhouette_img.h"',
          f'#define BANK_WINDOW 0x{WINDOW:06X}UL', '#define BANK_REGISTER 0xA130FF',
@@ -133,6 +175,8 @@ def sources(header, back, sil):
          '#if SIL_COUNT > 0',
          'extern const u8 sil_bank[SIL_COUNT];',
          'extern const SilCell *const sil_cells[SIL_COUNT];',
+         '// The picture whose burned tiles follow the mask (long aligned), BANK_NONE if none.',
+         'extern const u8 sil_burned_on[SIL_COUNT];',
          '#endif', '#endif']
     c = [f'#include "{header}"',
          'const u8 back_bank[BACK_IMAGES] = {' + ','.join(str(b) for b, _, _ in back) + '};',
@@ -140,7 +184,8 @@ def sources(header, back, sil):
          'const u16 *const back_map[BACK_IMAGES] = {' + ','.join(f'(const u16 *)0x{m:06X}UL' for _, _, m in back) + '};']
     if sil:
         c += ['const u8 sil_bank[SIL_COUNT] = {' + ','.join(str(e[0]) if e else str(NO_BANK) for e in sil) + '};',
-              'const SilCell *const sil_cells[SIL_COUNT] = {' + ','.join(f'(const SilCell *)0x{e[1]:06X}UL' if e else '0' for e in sil) + '};']
+              'const SilCell *const sil_cells[SIL_COUNT] = {' + ','.join(f'(const SilCell *)0x{e[1]:06X}UL' if e else '0' for e in sil) + '};',
+              'const u8 sil_burned_on[SIL_COUNT] = {' + ','.join(str(burned_on.get(i, NO_BANK)) for i in range(len(sil))) + '};']
     return '\n'.join(h) + '\n', '\n'.join(c) + '\n'
 
 
@@ -156,16 +201,39 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out):
     silhouettes = json.loads(silhouettes_path.read_text())
     if silhouettes.get('version', 0) < 4:
         raise ValueError('Stale silhouette assets: rebuild them for the checkerboard masks')
+    tiles, maps = (assets / 'back_tiles.bin').read_bytes(), (assets / 'back_maps.bin').read_bytes()
+    masks = (assets / 'silhouette_masks.bin').read_bytes()
+    drawn = drawn_masks(program, ops, scenes)
+    # The steps of a silhouette animation are drawn every few frames; burning a large step
+    # takes the MD several frames, so the steps drawn on one picture keep it burned in ROM.
+    steps = {s['md_id'] for r in silhouettes.get('resources', []) if len(r.get('steps', [])) > 1 for s in r['steps']}
+    pictures = {}
+    for picture, used in drawn.items():
+        for m in used: pictures.setdefault(m, set()).add(picture)
+    offsets = [0]
+    for cells in silhouettes['mask_cells']: offsets.append(offsets[-1] + cells * CELL_BYTES)
+    burned_on, burned = {}, {}
+    for m in sorted(steps):
+        if len(pictures.get(m, ())) != 1 or 'palettes' not in manifest:
+            continue
+        picture = next(iter(pictures[m]))
+        nsil = entries[picture]['settings'].get('silhouette_colors', 0)
+        if not nsil:
+            continue
+        start = entries[picture]['tile_offset'] * TILE_BYTES
+        burned[m] = burn_tiles(tiles[start:start + entries[picture]['tiles'] * TILE_BYTES],
+                               maps[picture * MAP_BYTES:(picture + 1) * MAP_BYTES],
+                               manifest['palettes'][picture], nsil, masks[offsets[m]:offsets[m + 1]])
+        burned_on[m] = picture
     pages, back, sil = pack([e['tiles'] for e in entries], [e['tile_offset'] for e in entries],
-                            (assets / 'back_tiles.bin').read_bytes(), (assets / 'back_maps.bin').read_bytes(),
-                            silhouettes['mask_cells'], (assets / 'silhouette_masks.bin').read_bytes(),
-                            drawn_masks(program, ops, scenes))
-    header, source = sources('bank_img.h', back, sil)
+                            tiles, maps, silhouettes['mask_cells'], masks, drawn, burned)
+    header, source = sources('bank_img.h', back, sil, burned_on)
     (src / 'bank_img.h').write_text(header)
     (src / 'bank_img.c').write_text(source)
     (out / 'banks.bin').write_bytes(b''.join(bytes(p) + b'\xff' * (PAGE_BYTES - len(p)) for p in pages))
     report = dict(window=WINDOW, page_bytes=PAGE_BYTES, first_bank=FIRST_BANK,
                   pages=[dict(bank=FIRST_BANK + i, bytes=len(p)) for i, p in enumerate(pages)],
-                  undrawn_masks=[i for i, e in enumerate(sil) if e is None])
+                  undrawn_masks=[i for i, e in enumerate(sil) if e is None],
+                  burned_masks={str(m): p for m, p in burned_on.items()})
     (out / 'banks.json').write_text(json.dumps(report, indent=2) + '\n')
     return report
