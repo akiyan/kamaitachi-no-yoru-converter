@@ -536,3 +536,30 @@ class RouteCompiler(unittest.TestCase):
         jumps_into_shared = [i for i, (op, arg) in enumerate(pairs) if op == 'GOTO' and i > at and at - 2 <= arg // 2 <= at]
         self.assertEqual(len(jumps_into_shared), 2)
         self.assertEqual([op for op, _ in pairs].count('PORT_ON_CHOICE'), 3)
+
+    def test_branch_pages_with_another_scene_resume_in_the_branch(self):
+        def item(op, address, **kw):
+            return dict(node='fixture', event=dict(op=op, source_ready_cursor=dict(bank=1, address=address, bit_buffer=1), **kw))
+        def control(address, token, *args):
+            return item('control', address, token=token, arguments=[dict(value=x) for x in args])
+        choice = item('choice', 0x9000, token=0x1054, selected_option=0,
+                      options=[dict(option_index=i, preview=[dict(op='text', text='o', glyph_codes=[9])]) for i in range(2)])
+        # The route and the branch reach the merge with different people on the same picture.
+        events = [choice, control(0x9100, 0x1031, 2), control(0x9200, 0x1025),
+                  item('text', 0x9202, text='m', glyph_codes=[1]), control(0x9204, 0x1025),
+                  control(0x9206, 0x1028, 122), control(0x9208, 0x1027, 122, 1),
+                  item('text', 0x920A, text='z', glyph_codes=[2]), control(0x920C, 0x1025)]
+        route = dict(names={}, events=events, branches=[dict(
+            choice=dict(node='fixture', cursor=[1, 0x9000, 1], index=0), option=1, events=[control(0xA000, 0x1031, 3)],
+            merge=dict(node='fixture', index=2))])
+        people = dict(resources=[dict(sfc_id=i, steps=[dict(md_id=i + 10)]) for i in (2, 3)])
+        pages, _, program, pcs, _ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
+                                            compile_port.PUNCT, compile_port.key, people)
+        end = 2 * program[::2].index(compile_port.OPS['END'])
+        shown = [(p, pc) for p, pc in zip(pages, pcs) if p['key'][2] == 0x9202]
+        self.assertEqual([p['scene']['silhouettes'] for p, _ in shown], [[12], [13]])
+        self.assertEqual(shown[0][0]['key'][0], 1)        # the route's key does not change
+        self.assertNotEqual(shown[1][0]['key'][0], 1)
+        self.assertLess(shown[0][1], end)
+        self.assertGreater(shown[1][1], end)              # and the branch's goes on in the branch
+        self.assertEqual([p['key'][2] for p in pages].count(0x920A), 1)
