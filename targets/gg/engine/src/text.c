@@ -22,6 +22,7 @@
  * table at the blank tile 0 instead.
  * The background colors fade like the source's (CRAM computed every frame); the
  * text's colors (slots 13-15 of both palettes) never fade.
+ * The culprit's name entry (OP_CULPRIT) runs in profile.c from bank 1, mapped into slot 1 for it.
  */
 #include "layout.h"
 #include "text.h"
@@ -54,7 +55,7 @@ __sfr __at 0x7E vcount_port;
 
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
-       OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS };
+       OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -92,6 +93,10 @@ static unsigned int pending;                    /* glyph index + 1; 0: none */
 
 static unsigned char text_bank;
 static const unsigned char *text_ptr;
+/* Where the program starts. A check can start the text later (at a culprit's entry: scripts/
+ * verify_gg_culprit.py writes these before the text runs). */
+unsigned char text_start_bank = TEXT_BANK;
+const unsigned char *text_start_ptr = (const unsigned char *)0x8000;
 
 static unsigned char dirty_count;
 static unsigned int dirty[QUEUE];
@@ -901,9 +906,10 @@ static unsigned char peek(void)
     return *text_ptr;
 }
 
-/* The bytes of the ops that change no text, with the op. */
-static unsigned char skip_size(unsigned char op)
+/* The bytes of the ops that change no text, with the op; args: the bytes after the op. */
+static unsigned char skip_size(unsigned char op, const unsigned char *args)
 {
+    if (op == OP_CULPRIT) return 4 + args[2];
     if (op == OP_SYNC || op == OP_DARKEN || op == OP_SNOW || op == OP_SOUND || op == OP_SOUND_STOP) return 2;
     if (op == OP_PICTURE) return 6;
     if (op == OP_FADE_OUT || op == OP_CURTAINS) return 3;
@@ -1002,7 +1008,7 @@ static unsigned char fits(void)
         }
         if (op == OP_NAME) name(next_byte(), 0);
         else if (op == OP_LF) { flush(0); newline(); }
-        else if (skip_size(op)) text_ptr += skip_size(op) - 1;
+        else if (skip_size(op, text_ptr)) text_ptr += skip_size(op, text_ptr) - 1;
         else if (op == OP_NEXT_BANK) { text_bank++; map_text(); text_ptr = (const unsigned char *)0x8000; }
         else {
             if (op == OP_PARA || op == OP_WAIT) flush(op == OP_WAIT);
@@ -1029,8 +1035,8 @@ static unsigned char following(void)
     const unsigned char *ptr = text_ptr;
     for (;;) {
         op = peek();
-        if (!skip_size(op)) break;
-        text_ptr += skip_size(op);
+        if (!skip_size(op, text_ptr + 1)) break;
+        text_ptr += skip_size(op, text_ptr + 1);
     }
     text_bank = bank;
     map_text();
@@ -1139,6 +1145,19 @@ static void choice(void)
     clear_screen();
 }
 
+/* The culprit's name entry (text_ptr past OP_CULPRIT: the check's list, the route's branch and the
+ * buttons AUTO types): profile.c, from bank 1. The screen is black before and after it. */
+#define CULPRIT_KEYS 64
+static void culprit(void)
+{
+    static unsigned char keys[CULPRIT_KEYS];
+    unsigned char list = next_byte(), branch = next_byte(), count = next_byte(), k;
+    for (k = 0; k < count; k++) keys[k] = next_byte();
+    *(volatile unsigned char *)0xFFFE = 1;
+    profile_culprit(list, branch, keys, count);
+    map_text();
+}
+
 void text_run(void)
 {
     unsigned char k;
@@ -1152,9 +1171,9 @@ void text_run(void)
     vdp_control = 0x86;
     __asm__("ei");
     frame();
-    text_bank = TEXT_BANK;
+    text_bank = text_start_bank;
     map_text();
-    text_ptr = (const unsigned char *)0x8000;
+    text_ptr = text_start_ptr;
     for (;;) {
         unsigned char op = next_byte();
         if (op & 0x80) {
@@ -1254,6 +1273,9 @@ void text_run(void)
         case OP_CREDITS:
             credits_begin = vblank_count;
             credits_next = 0;
+            break;
+        case OP_CULPRIT:
+            culprit();
             break;
         case OP_SOUND:
             sound_play(next_byte());

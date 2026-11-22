@@ -4,8 +4,10 @@
 The runtime in targets/gg/engine/src is compiled with SDCC's Z80 port. Its main
 part must end below $4000 (slot 0): slot 1 maps the font banks while the text
 runs. The bookmark, name check and name entry screens (BANKED_SOURCES) run
-before the text, from bank 1 in slot 1 (SDCC area _BANK1 at $4000, below the
-header); they read their data through slot 2 only. The converter's data goes
+before the text, and the culprit's name entry during it, from bank 1 in slot 1
+(SDCC area _BANK1 at $4000, below the header); they read their data through
+slot 2 only. The culprit's name check is the Mega Drive runtime's culprit.c
+(SHARED_SOURCES), plain C. The converter's data goes
 into 16 KiB banks from bank 2 on (streams and text through slot 2, the font
 through slot 1); layout.h tells the runtime where. The ROM carries the "TMR SEGA"
 header with the checksum of the first 32 KiB. See docs/gg.md.
@@ -21,7 +23,8 @@ ENGINE = ROOT / 'targets/gg/engine'
 BANK = 0x4000
 HEADER = 0x7FF0
 CODE_LIMIT = 0x4000             # slot 1 maps the font banks
-BANKED_SOURCES = ('profile.c',)  # code and constants in bank 1 (slot 1); overlay.s puts its code there too
+BANKED_SOURCES = ('profile.c', 'culprit.c')  # code and constants in bank 1 (slot 1); overlay.s puts its code there too
+SHARED_SOURCES = ROOT / 'targets/md/engine/src'  # culprit.c and culprit.h, shared with the Mega Drive runtime
 BANKED_LIMIT = HEADER
 FIRST_DATA_BANK = 2
 # Power-on frames that pass before the runtime counts its first VBlank (setting
@@ -119,11 +122,12 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
         target = work / source.replace('.s', '.rel')
         subprocess.run([asm, '-plosgff', '-o', str(target), str(ENGINE / 'src' / source)], check=True)
         objects.append(target)
-    for source in ('main.c', 'text.c', 'profile.c', 'sound.c'):
+    for source in ('main.c', 'text.c', 'profile.c', 'sound.c', 'culprit.c'):
         target = work / source.replace('.c', '.rel')
         banked = ['--codeseg', 'BANK1', '--constseg', 'BANK1'] if source in BANKED_SOURCES else []
-        subprocess.run([cc, '-mz80', '-c', '--opt-code-speed', *banked, '-I', str(work), '-o', str(target),
-                        str(ENGINE / 'src' / source)], check=True)
+        path = SHARED_SOURCES / source if source == 'culprit.c' else ENGINE / 'src' / source
+        subprocess.run([cc, '-mz80', '-c', '--opt-code-speed', *banked, '-I', str(work), '-I', str(SHARED_SOURCES),
+                        '-o', str(target), str(path)], check=True)
         objects.append(target)
     ihx = work / 'rom.ihx'
     subprocess.run([cc, '-mz80', '--no-std-crt0', '--code-loc', '0x0100', '--data-loc', '0xC000',

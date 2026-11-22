@@ -29,6 +29,9 @@ docs/runtime.md):
   controls of songs and sound effects) with its argument values; the logical sound ID is the last.
 - ('credits',): engine service $01 ($103B $01) starts the staff roll, which runs beside the
   scenario's ending pictures (docs/staff-roll.md).
+- ('culprit', list, branch): engine service $04 ($103B $04) opens the culprit's name entry; a later
+  service $20-$22 checks the name with list 0-2 ($04:9629) and the next choice (no previews)
+  branches on the result. branch is the fixed route's (docs/profile.md).
 - ('choice', selected, options): a text choice. options are (label, tokens) for every
   alternative: the source's A-E glyph ($01:AC41) and the preview the source shows
   ($0097DE: the target up to its $1015 marker, extract_route.choice_preview) as glyphs,
@@ -36,7 +39,9 @@ docs/runtime.md):
   the fixed route's option. The name-entry dispatch ($103B/33, no previews) is left out.
 
 Hidden blocks ($1024 up to the next $1025: chapter titles the source keeps for
-the bookmarks) are left out. A $1002 / $1003 before a punctuation token keeps
+the bookmarks) are left out, and so is the chosen option shown again from a choice's
+target when the target starts with $1016 (through the next $1015; the source's readers
+$00:A7B7, $A855, $A8A7 skip it, as the Mega Drive's port_route). A $1002 / $1003 before a punctuation token keeps
 that token from waiting.
 """
 import json
@@ -45,11 +50,13 @@ from pathlib import Path
 PUNCTUATION = dict(zip(range(0x1058, 0x1062), '。」』、！？！？「『'))
 SYNCWAIT, LINE_FEED, KEY_WAIT, NAME_0, NAME_1 = 0x1000, 0x100E, 0x100D, 0x101B, 0x101C
 HIDDEN, PAGE_CLEAR = 0x1024, 0x1025
+ECHO, ECHO_END = 0x1016, 0x1015
 BG_IN, BG_OUT, BG_IN_ASYNC, BG_OUT_ASYNC = 0x1027, 0x1028, 0x1029, 0x102A
 FIGURE_FIRST, FIGURE_LAST = 0x102B, 0x1036
 EFFECT = 0x103A
 AUDIO_FIRST, AUDIO_LAST = 0x1040, 0x1047
-SERVICE, SERVICE_CREDITS = 0x103B, 0x01
+SERVICE, SERVICE_CREDITS, SERVICE_CULPRIT = 0x103B, 0x01, 0x04
+NAME_CHECKS = {0x20: 0, 0x21: 1, 0x22: 2}       # services that check an entered name, and their list
 SUPPRESS = (0x1002, 0x1003)
 CHOICE_LABELS = (0x678, 0x68F, 0x6A0, 0x6A1, 0x690)    # Ａ-Ｅ, source table $01:AC41
 
@@ -92,11 +99,28 @@ def drawn(out):
     return False
 
 
+def culprit(events):
+    """('culprit', list, branch) of a name entry: the check's list and the branch of the choice after it."""
+    check = None
+    for item in events:
+        event = item['event']
+        if event.get('token') == SERVICE and event['arguments'] and event['arguments'][0]['value'] in NAME_CHECKS:
+            check = NAME_CHECKS[event['arguments'][0]['value']]
+        elif event['op'] == 'choice':
+            if check is None or all(o.get('preview') for o in event.get('options', [])):
+                raise ValueError('The name entry is not followed by its check and branch')
+            return ('culprit', check, event['selected_option'])
+    raise ValueError('The name entry is not followed by its branch')
+
+
 def tokens(route, punctuation):
     """The route's text tokens in order (see the module docstring)."""
-    out, quote, suppress, hidden = [], 0, False, False
-    for item in route['events']:
+    out, quote, suppress, hidden, echo = [], 0, False, False, False
+    for index, item in enumerate(route['events']):
         event = item['event']
+        if echo or event.get('token') == ECHO:
+            echo = event.get('token') != ECHO_END
+            continue
         if event['op'] == 'choice':
             options = event.get('options', [])
             if options and all(o.get('preview') for o in options) and not hidden:
@@ -158,6 +182,8 @@ def tokens(route, punctuation):
             out.append(('audio', token, [a['value'] for a in event['arguments']]))
         elif token == SERVICE and event['arguments'] and event['arguments'][0]['value'] == SERVICE_CREDITS:
             out.append(('credits',))
+        elif token == SERVICE and event['arguments'] and event['arguments'][0]['value'] == SERVICE_CULPRIT:
+            out.append(culprit(route['events'][index + 1:]))
         elif FIGURE_FIRST <= token <= FIGURE_LAST:
             args = [a['value'] for a in event['arguments']]
             if token >= 0x1031:

@@ -145,7 +145,9 @@ class PackTests(unittest.TestCase):
                                                                entry=118),
                       auto_frames=120, blink_frames=16, places=dict(screens=[(0, 0x8000), (1, 0x8000)], entry=(1, 0x8100),
                                                                      pool_bank=2),
+                      culprit_auto=dict(first=60, gap=16),
                       entry=dict(offsets=dict(kanji=0, labels=10), kanji_rows=116, placeholder=3, space=0, pulse=[1, 2],
+                                 culprit_results=13,
                                  strip_tiles={n: 1 for n in gg_profile.CHECK_STRIPS},
                                  strip_widths={n: 8 for n in gg_profile.CHECK_STRIPS},
                                  strip_ink={n: 8 for n in gg_profile.CHECK_STRIPS}, labels=labels))
@@ -156,6 +158,20 @@ class PackTests(unittest.TestCase):
         rows = [int(v) for v in values['PROFILE_CELL_ROWS'].strip('{}').split(',')]
         self.assertEqual((len(rows), rows[0], rows[19], rows[20], rows[-1]), (360, 0, 0, 1, 17))
         self.assertEqual((values['PROFILE_BOOKMARKS'], values['PROFILE_FADE_IN_STEPS']), (1051, 19))
+        self.assertEqual((values['PROFILE_CULPRIT'], values['PROFILE_CULPRIT_CURSORS'], values['PROFILE_CULPRIT_BLACK'],
+                          values['PROFILE_CULPRIT_RESUME'], values['CULPRIT_RESULTS']), (40, 2, 4, 25, 13))
+
+    def test_culprit_tables_in_font_indices(self):
+        check = dict(drop=[0x50], suffixes=[[0x60, 0x61]], separator=0x39, people=[[[0x10, 0x11]], [[0x99]]],
+                     results=[[9, 1, 2], [8, 2, 1]])
+        index = {0x50: 3, 0x60: 4, 0x61: 5, 0x10: 6, 0x11: 7}             # 0x99 is not in the font
+        tables = gg_profile.culprit_tables(check, index)
+        words = lambda data: [int.from_bytes(data[k:k + 2], 'little') for k in range(0, len(data), 2)]  # noqa: E731
+        end, sep, untyped = 0xFFFF, gg_profile.CULPRIT_SEPARATOR, gg_profile.CULPRIT_UNTYPED
+        self.assertEqual(words(tables['culprit_drop']), [3, end])
+        self.assertEqual(words(tables['culprit_suffixes']), [4, 5, end, end])
+        self.assertEqual(words(tables['culprit_names']), [6, 7, end, sep, untyped, end, end])
+        self.assertEqual(tables['culprit_results'], bytes([9, 1, 2, 8, 2, 1]))
 
     def test_auto_timeline(self):
         index = dict(bookmarks=0, black=1, fade_in=2, check=21, fade_out=22)
