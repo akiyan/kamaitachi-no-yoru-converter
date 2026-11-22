@@ -10,8 +10,11 @@
  * A button wait shows the source's cursor, blinking every 15 frames: when the screen
  * is cleared next the page glyph after the last glyph (on the next line after
  * hanging punctuation), otherwise the arrow at the pen. A choice shows
- * every alternative (label at LABEL_X, text from OPTION_X), then the fixed route's
- * in the selected color (slot 13) with the arrow left of it.
+ * every alternative (label at LABEL_X, text from OPTION_X) or, when they do not fit
+ * a screen, the one under the cursor in full and the others cut to a line with an
+ * ellipsis; the cursor's in the selected color (slot 13) with the arrow left of it.
+ * The cursor starts on the fixed route's, moves with up and down, and only the fixed
+ * route's goes on.
  *
  * Every window cell has its own VRAM tile: the cell of the picture behind the
  * text (converter/gg/gg_scene.py) with the text and its shadow drawn over it.
@@ -59,6 +62,8 @@ enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
+#define OPTIONS 5                               /* alternatives at most (A-E) */
+enum { UP = 0x01, DOWN = 0x02, GO = 0xB0 };     /* buttons: up, down; 1, 2 and Start go on */
 #define CHOICE_GAP 30                           /* frames between the alternatives, as the source */
 #define GLYPH_ROWS 14
 
@@ -72,6 +77,7 @@ void draw_rows(void);
 void compose_cell(void);
 void write_cell(unsigned int cell, const unsigned char *tile);
 void write_picture_cell(unsigned int cell);
+void refresh_cell(unsigned int cell);           /* draw.s: compose() and write_cell() in one, faster */
 void mark_changes(const unsigned int *cells);
 void clear_stale(void);                         /* draw.s: every stale cell from the picture, back to back */
 extern unsigned char write_names;               /* draw.s: 0 leaves the cells' name table entries */
@@ -84,7 +90,7 @@ unsigned int text_names[2][7];                  /* glyph indices, 0xFFFF ends; p
 static unsigned char pen_x, line, edge, measuring, overflow;
 static unsigned char indent = X0;               /* where a new line starts (OPTION_X in a choice) */
 static unsigned char end_x = X0, end_line;      /* the pen after the last glyph drawn */
-static unsigned char select_top, select_bottom; /* display rows of the selected alternative (0, 0: none) */
+unsigned char select_top, select_bottom;        /* display rows of the selected alternative (0, 0: none; draw.s) */
 static unsigned char cursor_x, cursor_line, cursor_save[GLYPH_ROWS * 3];
 static unsigned int cursor_glyph;
 static unsigned char cursor_on;                 /* the wait's cursor is drawn into the ink */
@@ -115,7 +121,7 @@ unsigned char stale[CELLS / 8];                 /* cells to write again (draw.s 
 static unsigned char inked[CELLS / 8];          /* cells drawn into since the last clear */
 unsigned int text_stale;                        /* stale cells (verification: the screen is settled at 0) */
 static unsigned int stale_next;
-static const unsigned char row_of[CELLS] = SCENE_CELL_ROWS;
+const unsigned char row_of[CELLS] = SCENE_CELL_ROWS;      /* draw.s refresh_cell reads it */
 static unsigned char black = 1;                 /* the background colors are black */
 
 static unsigned char fade_active, fade_in, cram_due;
@@ -204,7 +210,6 @@ static void compose(unsigned int cell, unsigned char *out)
  * display nears its end. */
 static void refresh(unsigned char all)
 {
-    static unsigned char tile[32];
     static unsigned int cell;
     while (text_stale) {
         if (!all) {
@@ -217,8 +222,7 @@ static void refresh(unsigned char all)
         text_stale--;
         stale_next = cell;
         if (IS_SET(inked, cell)) {
-            compose(cell, tile);
-            write_cell(cell, tile);
+            refresh_cell(cell);
         } else {
             write_picture_cell(cell);
         }
@@ -462,6 +466,8 @@ static void credits_frame(void)
 
 static void frame(void);
 
+static unsigned char bulk;                      /* glyphs drawn now are marked afterwards (mark_area) */
+
 static void mark(unsigned char r0, unsigned char r1, unsigned char c0, unsigned char c1)
 {
     unsigned char r, c, k;
@@ -526,7 +532,7 @@ static void frame(void)
     snow_upload();
     __asm__("ei");
     text_cursor = cursor;
-    now = (~pad_port & 0x30) | (~start_port & 0x80);
+    now = (~pad_port & 0x3F) | (~start_port & 0x80);
     buttons = now;
 }
 
@@ -585,7 +591,7 @@ static void wait_button(unsigned int glyph, unsigned char x, unsigned char row, 
         (void)before;
 #else
         (void)frames;
-        if (buttons & ~before) break;
+        if (buttons & ~before & GO) break;
         before = buttons;
 #endif
     }
@@ -828,7 +834,7 @@ static void draw_at(unsigned int index, unsigned char x, unsigned char row)
     draw_shift = x & 7;
     draw_bytes = COLUMNS - xb > 3 ? 3 : COLUMNS - xb;
     draw_rows();
-    mark(y >> 3, (y + 14) >> 3, xb, last);
+    if (!bulk) mark(y >> 3, (y + 14) >> 3, xb, last);
 }
 
 static void put(unsigned int index)
@@ -1013,12 +1019,19 @@ static unsigned char fits(void)
         else {
             if (op == OP_PARA || op == OP_WAIT) flush(op == OP_WAIT);
             if (op == OP_CHOICE) {
+                unsigned char before = overflow, top, total = 0, longest = 0, count = 0;
                 text_ptr += 2;
                 start_choice();
+                top = line;
                 while (peek() == OP_OPTION) {
+                    unsigned char first = line;
                     text_ptr++;
                     option(0);
+                    total += line - first;
+                    if (line - first > longest) longest = line - first;
+                    count++;
                 }
+                if (total > LINES) overflow = before || top + count - 1 + longest > LINES;   /* cut but one */
             }
             break;
         }
@@ -1053,20 +1066,6 @@ static void text_wait(void)
     if (!fit) clear_screen();
 }
 
-/* The lines `count` alternatives from text_ptr (at an OP_OPTION) take. */
-static unsigned char options_lines(unsigned char count)
-{
-    unsigned char first = line, lines;
-    save();
-    while (count-- && peek() == OP_OPTION) {
-        text_ptr++;
-        option(0);
-    }
-    lines = line - first;
-    restore();
-    return lines;
-}
-
 /* A wait before the screen is cleared within a choice. */
 static void choice_page(void)
 {
@@ -1074,72 +1073,268 @@ static void choice_page(void)
     clear_screen();
 }
 
-/* Mark the cells of the rows r0-r1 with text for writing again (refresh). */
-static void restale(unsigned char r0, unsigned char r1)
+/* The choice shown: where every alternative's text starts and the lines it takes in full, whether the ones
+ * not under the cursor are cut to a line, its first line and the cursor. */
+static unsigned char option_bank[OPTIONS], option_lines[OPTIONS];
+static const unsigned char *option_ptr[OPTIONS];
+static unsigned char choice_count, choice_short, choice_top, choice_cursor;
+
+/* An alternative cut to one line (text_ptr past its OP_OPTION): its label, its glyphs while they and the
+ * ellipsis end before HARD, up to its first line feed, then the ellipsis; ends on the line after it
+ * (gg_text.Layout.short). */
+static void option_short(unsigned char typing)
 {
-    unsigned int cell;
-    for (cell = (r0 << 4) + (r0 << 2); cell < ((r1 + 1) << 4) + ((r1 + 1) << 2); cell++)
-        if (IS_SET(inked, cell) && !IS_SET(stale, cell)) {
-            stale[cell >> 3] |= bit_of[cell & 7];
-            text_stale++;
+    unsigned int label = next_byte() << 8, one[2];
+    unsigned char room = 1, ellipsis = glyph_width(TEXT_ELLIPSIS) + 2;
+    label |= next_byte();
+    pen_x = LABEL_X;
+    edge = 0;
+    put(label);
+    if (typing) frame();
+    pen_x = indent = OPTION_X;
+    one[1] = 0xFFFF;
+    while (room) {
+        unsigned char op = peek();
+        const unsigned int *p;
+        if (op & 0x80) {
+            text_ptr++;
+            one[0] = ((op & 0x7F) << 8) | next_byte();
+            p = one;
+        } else if (op == OP_NAME) {
+            text_ptr++;
+            p = text_names[next_byte()];
+        } else {
+            break;                              /* a line feed, the next alternative or the choice's end */
+        }
+        for (; *p != 0xFFFF; p++) {
+            if (pen_x + glyph_width(*p) + ellipsis > HARD) {
+                room = 0;
+                break;
+            }
+            put(*p);
+            if (typing) frame();
+        }
+    }
+    put(TEXT_ELLIPSIS);
+    if (typing) frame();
+    newline();
+}
+
+/* The first line of alternative k as the choice shows it now. */
+static unsigned char option_line(unsigned char k)
+{
+    unsigned char j, l = choice_top;
+    for (j = 0; j < k; j++) l += choice_short && j != choice_cursor ? 1 : option_lines[j];
+    return l;
+}
+
+/* Alternative k from the pen's line (typing: a glyph a frame), cut unless it is under the cursor. */
+static void option_at(unsigned char k, unsigned char typing)
+{
+    text_bank = option_bank[k];
+    map_text();
+    text_ptr = option_ptr[k];
+    if (choice_short && k != choice_cursor && option_lines[k] > 1) option_short(typing);
+    else option(typing);
+}
+
+/* The text pixels of display rows y0 to y1 - 1, right of the cursor's column, in the selected color (slot 13:
+ * plane 1 off) or the text's (15), changed in VRAM: the tiles compose_cell would give, without composing them
+ * again (8 bytes a cell). Cells still to be written are left to refresh(), which uses select_top/bottom. */
+static void recolor(unsigned char y0, unsigned char y1, unsigned char selected)
+{
+    unsigned char r, c, k, y, bits, b;
+    for (r = y0 >> 3; r <= (unsigned char)(y1 - 1) >> 3; r++)
+        for (c = 1; c < COLUMNS; c++) {
+            unsigned int cell = (r << 4) + (r << 2) + c, address = ((FIRST_SLOT + cell) << 5) + 1;
+            if (!IS_SET(inked, cell) || IS_SET(stale, cell)) continue;
+            for (k = 0, y = r << 3; k < 8; k++, y++, address += 4) {
+                if (y < y0 || y >= y1 || !(bits = ink[y][c])) continue;
+                __asm__("di");
+                vdp_control = address & 0xFF;
+                vdp_control = (address >> 8) & 0x3F;    /* read plane 1 of the row */
+                __asm__("ex (sp), hl\n ex (sp), hl");  /* 38 cycles for the VDP to fetch it */
+                b = vdp_data;
+                __asm__("ex (sp), hl\n ex (sp), hl");  /* and the next one it fetches after a read */
+                vdp_control = address & 0xFF;
+                vdp_control = 0x40 | (address >> 8);
+                vdp_data = selected ? b & ~bits : b | bits;
+                __asm__("ei");
+            }
+        }
+}
+
+/* After drawing in bulk from cell row r0 down: the cells that had ink or have it now (or its shadow) are
+ * written again by refresh(), from the picture when they have none left. */
+static void mark_area(unsigned char r0)
+{
+    unsigned char r, c, any, bit;
+    unsigned int cell = (r0 << 4) + (r0 << 2);
+    unsigned char *in = inked + (cell >> 3), *st = stale + (cell >> 3);
+    const unsigned char *p = ink[r0 << 3];
+    bit = bit_of[cell & 7];
+    for (r = r0; r < ROWS; r++, p += 7 * COLUMNS)
+        for (c = 0; c < COLUMNS; c++, p++) {
+            /* the cell's 8 rows, the row above, and the last pixel of the cells to the left (the shadow) */
+            any = p[0] | p[20] | p[40] | p[60] | p[80] | p[100] | p[120] | p[140];
+            if (r) any |= p[-20];
+            if (c) any |= (p[-1] | p[19] | p[39] | p[59] | p[79] | p[99] | p[119] | p[139] | (r ? p[-21] : 0)) & 1;
+            if (any || (*in & bit)) {
+                if (any) *in |= bit;
+                else *in &= ~bit;
+                if (!(*st & bit)) {
+                    *st |= bit;
+                    text_stale++;
+                }
+            }
+            bit <<= 1;
+            if (!bit) {
+                bit = 1;
+                in++;
+                st++;
+            }
         }
     stale_next = 0;
 }
 
-/* A choice (text_ptr past OP_CHOICE): every alternative, then the fixed route's in the selected color
- * with the arrow left of its label, a wait, and a clear. */
-static void choice(void)
+/* The rows of the cursor's alternative. */
+static void cursor_rows(void)
 {
-    unsigned char count = next_byte(), selected = next_byte(), k, first = 0, last = 0, shown = 0;
-    unsigned char option_bank = 0;
-    const unsigned char *option_ptr = 0;
-    start_choice();
-    if (line && line + options_lines(count) > LINES) choice_page();
-    for (k = 0; k < count; k++) {
-        if (line && line + options_lines(1) > LINES) {
-            choice_page();
-            shown = 0;
-        } else if (k) {
-            unsigned char f;
-            for (f = 0; f < CHOICE_GAP; f++) frame();
-        }
-        peek();
-        text_ptr++;                             /* OP_OPTION */
-        if (k == selected) {
-            option_bank = text_bank;
-            option_ptr = text_ptr;
-            first = line;
-        }
-        option(1);
-        if (k == selected) {
-            last = line - 1;
-            shown = 1;
-        }
-    }
-    peek();
-    text_ptr++;                                 /* OP_CHOOSE */
-    if (!shown) {
-        unsigned char bank = text_bank;
-        const unsigned char *ptr = text_ptr;
-        choice_page();
-        text_bank = option_bank;
-        map_text();
-        text_ptr = option_ptr;
-        first = line;
-        option(1);
-        last = line - 1;
+    unsigned char first = option_line(choice_cursor);
+    select_top = Y0 + first * PITCH;
+    select_bottom = Y0 + (first + option_lines[choice_cursor] - 1) * PITCH + GLYPH_ROWS;
+}
+
+/* The cursor to alternative `to` (the one above or below). In a cut choice the alternatives are laid out again
+ * from the first that changes (its cells written over the next frames, in the colors of the new cursor);
+ * otherwise only the color moves. */
+static void move_cursor(unsigned char to)
+{
+    unsigned char k, from = to < choice_cursor ? to : choice_cursor, bank = text_bank;
+    const unsigned char *ptr = text_ptr;
+    cursor_hide();
+    if (choice_short) {
+        unsigned char y;
+        /* The arrow first (in the next frame), then the alternatives below it written again. */
+        choice_cursor = to;
+        cursor_line = option_line(to);
+        cursor_draw();
+        frame();
+        cursor_hide();
+        line = option_line(from);                       /* the same before and after: the ones above are cut */
+        y = Y0 + line * PITCH;
+        memset(ink[y], 0, (unsigned int)(HEIGHT - y) * COLUMNS);
+        cursor_rows();
+        bulk = 1;
+        for (k = from; k < choice_count; k++) option_at(k, 0);
+        bulk = 0;
+        mark_area(y >> 3);
+        indent = pen_x = X0;
         text_bank = bank;
         map_text();
         text_ptr = ptr;
+    } else {
+        recolor(select_top, select_bottom, 0);
+        choice_cursor = to;
+        cursor_rows();
+        recolor(select_top, select_bottom, 1);
     }
+    cursor_line = option_line(to);
+    cursor_draw();
+}
+
+/* The choice's wait: the arrow left of the cursor's label, blinking as wait_button's; up and down move the
+ * cursor, and 1, 2 or Start go on from the fixed route's alternative (AUTO: after TEXT_CHOICE_FRAMES). */
+static void choose(unsigned char selected)
+{
+    unsigned char blink = 16;
+#if TEXT_AUTO
+    unsigned char frames = TEXT_CHOICE_FRAMES;
+    (void)selected;
+#else
+    unsigned char before = 0xFF;
+#endif
+    cursor_glyph = TEXT_CURSOR_ARROW;
+    cursor_x = CURSOR_X;
+    cursor_line = option_line(choice_cursor);
+    cursor_draw();
+    frame();
+    text_waits++;
+    text_waiting = 1;
+    for (;;) {
+        if (!--blink) {
+            if (cursor_on) cursor_hide();
+            else cursor_draw();
+            blink = 15;
+        }
+        frame();
+#if TEXT_AUTO
+        if (!--frames) break;
+#else
+        {
+            unsigned char pressed = buttons & ~before;
+            before = buttons;
+            if ((pressed & GO) && choice_cursor == selected) break;
+            if ((pressed & UP) && choice_cursor > 0) {
+                move_cursor(choice_cursor - 1);
+                blink = 16;
+            } else if ((pressed & DOWN) && choice_cursor + 1 < choice_count) {
+                move_cursor(choice_cursor + 1);
+                blink = 16;
+            }
+        }
+#endif
+    }
+    text_waiting = 0;
+}
+
+/* A choice (text_ptr past OP_CHOICE): every alternative (cut when they do not fit a screen), the fixed
+ * route's under the cursor in the selected color with the arrow left of its label, the wait, and a clear. */
+static void choice(void)
+{
+    unsigned char count = next_byte(), selected = next_byte(), k, total = 0, longest = 0, size, bank;
+    const unsigned char *ptr;
+    start_choice();
+    /* Every alternative's text and its lines in full (measured), then past OP_CHOOSE. */
+    save();
+    for (k = 0; k < count; k++) {
+        unsigned char first = line;
+        peek();
+        text_ptr++;                             /* OP_OPTION */
+        option_bank[k] = text_bank;
+        option_ptr[k] = text_ptr;
+        option(0);
+        option_lines[k] = line - first;
+        total += option_lines[k];
+        if (option_lines[k] > longest) longest = option_lines[k];
+    }
+    peek();
+    bank = text_bank;
+    ptr = text_ptr + 1;
+    restore();
+    choice_count = count;
+    choice_short = total > LINES;
+    size = choice_short ? count - 1 + longest : total;
+    if (line && line + size > LINES) choice_page();
+    choice_top = line;
+    choice_cursor = selected;
+    for (k = 0; k < count; k++) {
+        if (k) {
+            unsigned char f;
+            for (f = 0; f < CHOICE_GAP; f++) frame();
+        }
+        option_at(k, 1);
+    }
+    text_bank = bank;
+    map_text();
+    text_ptr = ptr;
     indent = pen_x = X0;
     /* The source polls 3 frames after the last glyph and shows the color a frame later. */
     frame();
-    select_top = Y0 + first * PITCH;
-    select_bottom = Y0 + last * PITCH + GLYPH_ROWS;
-    restale(select_top >> 3, (select_bottom - 1) >> 3);
+    cursor_rows();
+    recolor(select_top, select_bottom, 1);
     frame();
-    wait_button(TEXT_CURSOR_ARROW, CURSOR_X, first, TEXT_CHOICE_FRAMES);
+    choose(selected);
     cursor_hide();
     select_top = select_bottom = 0;
     clear_screen();

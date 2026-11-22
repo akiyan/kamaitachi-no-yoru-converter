@@ -22,7 +22,7 @@ def control(token, *values):
 
 def font(widths):
     """A synthetic font: code -> width, one ink pixel per glyph (the cursors' in their second row)."""
-    widths = {gg_text.CURSOR_ARROW: 6, gg_text.CURSOR_PAGE: 9, **widths}
+    widths = {gg_text.CURSOR_ARROW: 6, gg_text.CURSOR_PAGE: 9, gg_text.ELLIPSIS: 12, **widths}
     rows = {c: (w, [0, 0, 0x8000] + [0] * 13) for c, w in widths.items()}
     rows[gg_text.CURSOR_ARROW] = (6, [0, 0, 0, 0x8000] + [0] * 12)
     rows[gg_text.CURSOR_PAGE] = (9, [0, 0, 0, 0x4000] + [0] * 12)
@@ -193,16 +193,37 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(report['cursors'][0], (gg_text.CURSOR_ARROW, gg_text.CURSOR_X, 2))
         self.assertTrue(shots[0][gg_text.Y0 + gg_text.PITCH, gg_text.LABEL_X])  # the first label
         self.assertTrue(shots[1][gg_text.Y0, gg_text.X0])                       # cleared after the choice
-        # 3 + 3 + 3 lines: the third starts a new screen; the first (selected) is shown again on its own.
+        # 3 + 3 + 3 lines do not fit a screen: the selected one open, the others cut to a line.
         tokens = [('choice', 0, [three, three, three])]
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
-        self.assertEqual((report['waits'], report['added_waits']), (3, 2))
-        self.assertEqual(report['highlights'], [None, None, (gg_text.Y0, gg_text.Y0 + 2 * gg_text.PITCH + 14)])
-        # Text before that does not fit with them: a wait after it, the alternatives on a new screen.
+        self.assertEqual((report['waits'], report['added_waits']), (1, 0))
+        self.assertEqual(report['highlights'], [(gg_text.Y0, gg_text.Y0 + 2 * gg_text.PITCH + 14)])
+        third = gg_text.Y0 + 4 * gg_text.PITCH                    # the cut ones: 8 glyphs and the ellipsis
+        self.assertTrue(shots[0][third, gg_text.OPTION_X + 7 * 13])
+        self.assertTrue(shots[0][third, gg_text.OPTION_X + 8 * 13])
+        self.assertFalse(shots[0][third, gg_text.OPTION_X + 9 * 13:].any())
+        self.assertFalse(shots[0][gg_text.Y0 + 5 * gg_text.PITCH:].any())
+        # The cursor on the second: the first cut, the second open below it.
+        layout_model = gg_text.Layout(self.font, [[1], [1]])
+        layout_model.choice(tokens[0])
+        ink, highlight, cursor = layout_model.choice_view(tokens[0][2], 1, layout_model.choice_bases[0])
+        self.assertEqual(highlight, (gg_text.Y0 + gg_text.PITCH, gg_text.Y0 + 3 * gg_text.PITCH + 14))
+        self.assertEqual(cursor, (gg_text.CURSOR_ARROW, gg_text.CURSOR_X, 1))
+        # Text before that does not fit with them, without a wait between: a wait is added.
         tokens = [('glyph', 1)] * 60 + [('choice', 0, [three, three])]
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
         self.assertEqual((report['waits'], report['added_waits']), (2, 1))
         self.assertEqual(report['highlights'][1][0], gg_text.Y0)
+        # After a wait the screen is cleared there instead (the page cursor), and cut ones count as cut.
+        tokens = [('glyph', 1)] * 60 + [('para',), ('choice', 0, [three, three, three])]
+        shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
+        self.assertEqual((report['waits'], report['added_waits'], report['cursors'][0][0]), (2, 0, gg_text.CURSOR_PAGE))
+        tokens = [('glyph', 1)] * 12 + [('para',), ('choice', 0, [three, three, three])]
+        shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
+        self.assertEqual(report['cursors'][0][0], gg_text.CURSOR_ARROW)  # 2 lines of text and 5 of the choice
+        # A choice that does not fit even cut is an error.
+        with self.assertRaises(ValueError):
+            gg_text.layout([('choice', 0, [option(45)] * 5)], self.font, [[1], [1]])
 
     def test_effects(self):
         tokens = [('effect', 0x11), ('effect', 0x01), ('effect', 0x22), ('effect', 0x30), ('effect', 0x00), ('wait',)]

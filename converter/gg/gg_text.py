@@ -19,10 +19,13 @@ A button wait shows the source's blinking cursor: when the screen is cleared nex
 the page glyph right after the last glyph (on the next line after hanging
 punctuation); otherwise the arrow at the pen (at the label's column when a choice
 follows; after the last glyph when the pen is below the last line). Choices (decided 2026-11-22) show every alternative as
-the source does, the label at LABEL_X and the text from OPTION_X; alternatives that
-do not fit below the text before them start a new screen after a wait, and when the
-fixed route's alternative is not on the last screen it is shown again on its own.
-It is then drawn in the selected color with the arrow left of its label.
+the source does, the label at LABEL_X and the text from OPTION_X. When the alternatives do not
+fit one screen (8 lines; 5 of the route's 22 choices), the one under the cursor is shown in full
+and every other on one line, cut with an ellipsis (revised 2026-11-22 at the user's direction).
+A choice that does not fit below the text before it starts a new screen at the wait before it,
+so no wait is added. The cursor (the arrow left of the label, the alternative in the selected
+color) starts on the fixed route's alternative and moves with up and down, opening the cut
+alternatives as it reaches them; only the fixed route's goes on (no branches yet).
 """
 import argparse
 import json
@@ -61,6 +64,7 @@ CURSOR_ARROW, CURSOR_PAGE = 0x6F4, 0x6E4
 # Choices: the cursor, the A-E label and the text of every alternative (the source: 7, 16 and 32 with
 # the text at 13). The source leaves 30 frames between alternatives.
 CURSOR_X, LABEL_X, OPTION_X = 0, 8, 20
+ELLIPSIS = 0x6EA                # … ends an alternative cut to one line
 # Picture effects ($103A) the runtime shows: the camera flash ($11), the luma transform ($01) and the
 # effects that end black, as a fade of the whole screen over the frames the source's effect runs
 # (decoder docs/scenario_presentation_runtime_v000.md): the four-blade iris ($1E), the fast and slow
@@ -100,7 +104,7 @@ def bdf(path):
 
 def codes(tokens, names):
     """Every glyph the text uses: the route's, the names', the choices' and the cursors."""
-    used = {CURSOR_ARROW, CURSOR_PAGE} | {c for n in names for c in n}
+    used = {CURSOR_ARROW, CURSOR_PAGE, ELLIPSIS} | {c for n in names for c in n}
     for token in tokens:
         if token[0] == 'glyph':
             used.add(token[1])
@@ -146,7 +150,8 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None):
     effect; SOUND_WAIT effect, frames (2 bytes); a pause as SYNC); without it the sounds are left out.
     CREDITS starts the staff roll (gg_credits). CULPRIT list, branch, count, buttons: the culprit's name
     entry (profile.c) with the buttons AUTO types, culprit[(list, branch)] (gg_names.culprit_keys).
-    places: gets (kind, offset) of every CULPRIT (where a check can start the text, scripts/verify_gg_culprit.py)."""
+    places: gets (kind, offset) of every CHOICE and CULPRIT (where a check can start the text,
+    scripts/verify_gg_culprit.py and verify_gg_choice.py)."""
     out = bytearray()
     scene = iter(scene)
     music = iter(music or ())
@@ -165,6 +170,8 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None):
             emit(NAME, token[1])
         elif kind == 'choice':
             emit(CHOICE, len(token[2]), token[1])
+            if places is not None:
+                places.append(('choice', len(out) - 3))
             for label, body in token[2]:
                 emit(OPTION, font.index[label] >> 8, font.index[label] & 0xFF)
                 for part in body:
@@ -253,6 +260,7 @@ class Layout:
         self.cursors = []                               # every wait's cursor: (glyph, x, line)
         self.picture, self.pictures = None, []          # the picture shown last, and at every shot
         self.scene = None                               # gg_scene.commands() as an iterator
+        self.choice_bases = []                          # every choice: (ink before it, its line, cut)
         self.indent = X0                                # where a new line starts (OPTION_X in a choice)
         self.home()
 
@@ -403,33 +411,78 @@ class Layout:
         if self.x != X0:
             self.newline()
 
-    def choice(self, token):
-        """A choice: the alternatives, then the fixed route's in the selected color, and a wait."""
-        _, selected, options = token
-        self.start_choice()
-        if self.line and self.line + self.lines(options) > LINES:
-            self.wait(True, added=True)
-            self.clear()
+    def short(self, label, body):
+        """An alternative cut to one line: its label, its glyphs while they and the ellipsis end before HARD,
+        up to its first line feed, then the ellipsis; ends on the line after it. One that takes a line is
+        whole."""
+        if self.lines([(label, body)]) == 1:
+            self.option(label, body)
+            return
+        self.x, self.edge = LABEL_X, False
+        self.put(label)
+        self.x, self.indent = OPTION_X, OPTION_X
+        ellipsis = self.font.width[ELLIPSIS]
+        codes_ = []
+        for part in body:
+            if part[0] == 'lf':
+                break
+            codes_ += [part[1]] if part[0] == 'glyph' else list(self.names[part[1]])
+        for code in codes_:
+            if self.x + self.font.width[code] + 2 + ellipsis > HARD:
+                break
+            self.put(code)
+        self.put(ELLIPSIS)
+        self.newline()
+
+    def choice_size(self, options):
+        """The lines of every alternative, whether the choice cuts them (they do not fit a screen), and the
+        lines it takes (with one alternative open when cut)."""
+        per = [self.lines([option]) for option in options]
+        short = sum(per) > LINES
+        return per, short, len(per) - 1 + max(per) if short else sum(per)
+
+    def draw_choice(self, options, cursor, short):
+        """The alternatives from the pen's line with `cursor`'s open; returns its first and last lines."""
         shown = None
         for k, option in enumerate(options):
-            if self.line and self.line + self.lines([option]) > LINES:
-                self.wait(True, added=True)
-                self.clear()
-                shown = None
             first = self.line
-            self.option(*option)
-            if k == selected:
+            if short and k != cursor:
+                self.short(*option)
+            else:
+                self.option(*option)
+            if k == cursor:
                 shown = first, self.line - 1
-        if shown is None:
+        self.indent = self.x = X0
+        return shown
+
+    def choice(self, token):
+        """A choice: the alternatives (the ones not under the cursor cut when they do not all fit), then the
+        fixed route's in the selected color, and a wait."""
+        _, selected, options = token
+        self.start_choice()
+        per, short, size = self.choice_size(options)
+        if size > LINES:
+            raise ValueError('A choice does not fit a screen even with its alternatives cut')
+        if self.line and self.line + size > LINES:
             self.wait(True, added=True)
             self.clear()
-            first = self.line
-            self.option(*options[selected])
-            shown = first, self.line - 1
-        self.indent = self.x = X0
+        self.choice_bases.append((self.ink.copy(), self.line, short))
+        shown = self.draw_choice(options, selected, short)
         top, bottom = Y0 + PITCH * shown[0], Y0 + PITCH * shown[1] + GLYPH_ROWS
         self.wait(False, cursor=(CURSOR_X, shown[0]), highlight=(top, bottom))
         self.clear()
+
+    def choice_view(self, options, cursor, base):
+        """The screen of a choice with the cursor on `cursor`: (ink, highlight rows, cursor (glyph, x, line)).
+        base: the choice's entry in choice_bases (the screen before the alternatives, their line, cut)."""
+        ink, line, short = base
+        saved = self.state()
+        self.ink = ink.copy()
+        self.x, self.line, self.edge, self.pending, self.indent = X0, line, False, None, X0
+        shown = self.draw_choice(options, cursor, short)
+        out = self.ink[:, :WIDTH].copy()
+        self.restore(saved)
+        return out, (Y0 + PITCH * shown[0], Y0 + PITCH * shown[1] + GLYPH_ROWS), (CURSOR_ARROW, CURSOR_X, shown[0])
 
     def fits(self, tokens, start):
         """Whether the text from tokens[start] up to the next wait or clear (a choice's alternatives
@@ -444,8 +497,14 @@ class Layout:
             self.flush(tokens[k][0] == 'wait')
         elif k < len(tokens) and tokens[k][0] == 'choice':
             self.start_choice()
+            before, top, per = self.overflow, self.line, []
             for option in tokens[k][2]:
+                first = self.line
                 self.option(*option)
+                per.append(self.line - first)
+            if sum(per) > LINES:
+                # Cut to one line but the open alternative.
+                self.overflow = before or top + len(per) - 1 + max(per) > LINES
         fits = not self.overflow
         self.restore(saved)
         return fits
@@ -506,11 +565,14 @@ def build(source, output, rom, music=None, sfx=None):
     (output / 'font.bin').write_bytes(data)
     (output / 'text.bin').write_bytes(text)
     result = dict(format='kamaitachi-gg-text', version=2, auto_frames=AUTO_FRAMES, choice_frames=CHOICE_FRAMES,
-                  cursors=[font.index[CURSOR_ARROW], font.index[CURSOR_PAGE]], glyphs=len(font.codes), font_bytes=len(data),
+                  cursors=[font.index[CURSOR_ARROW], font.index[CURSOR_PAGE]], ellipsis=font.index[ELLIPSIS],
+                  glyphs=len(font.codes), font_bytes=len(data),
                   program_bytes=len(text), tokens=len(tokens), names=[[font.index[c] for c in n] for n in names],
                   pages=sum(1 for t in tokens if t[0] == 'clear'), codes=font.codes,
                   culprit=[dict(list=t[1], branch=t[2], keys=culprit[t[1:]], offset=offset)
-                           for t, (_, offset) in zip((t for t in tokens if t[0] == 'culprit'), places)], **report)
+                           for t, offset in zip((t for t in tokens if t[0] == 'culprit'),
+                                                (o for kind, o in places if kind == 'culprit'))],
+                  choice_offsets=[o for kind, o in places if kind == 'choice'], **report)
     (output / 'text.json').write_text(json.dumps(result, indent=2) + '\n')
     return result
 
