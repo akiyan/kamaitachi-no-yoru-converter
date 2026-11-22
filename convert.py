@@ -2,8 +2,8 @@
 """Convert a user-supplied SFC ROM into a fixed-route ROM for a target console.
 
 Targets: the Mega Drive (md) and, in progress, the Game Gear (gg, the power-on
-logo, copyright, title, bookmarks and name check, the route's text, backgrounds, figures and effects, and
-the music on the PSG so far; docs/gg.md). Every asset except music is decoded from the SFC ROM.
+logo, copyright, title, bookmarks and name check, the route's text, backgrounds, figures and effects, the
+music and sound effects on the PSG and the staff roll so far; docs/gg.md). Every asset except music is decoded from the SFC ROM.
 Music is arranged from the fan-made MIDI files named in
 data/audio/early-solution-music.json, with PCM drums taken from the SFC ROM
 (on the Game Gear, PSG only with the drums on the noise channel).
@@ -30,6 +30,7 @@ from link_route_music import link  # noqa: E402
 from prepare_music import DEFAULT_CONVERTER, prepare as prepare_music  # noqa: E402
 from build_rom import build as build_md, source_state  # noqa: E402
 import gg_boot  # noqa: E402
+import gg_credits  # noqa: E402
 import gg_music  # noqa: E402
 import gg_profile  # noqa: E402
 import gg_scene  # noqa: E402
@@ -95,6 +96,7 @@ def convert_gg(source, output, report, demo=False, download_cache=None):
     try:
         music = gg_music.build(output / 'assets/music', (source / 'original.smc').read_bytes(), cache=download_cache)
         sfx = gg_sfx.build(source, output / 'assets/sfx', route_text.load(source, ROOT))
+        credits = gg_credits.build(source, output / 'assets/credits')
         boot = gg_boot.build(source, output / 'assets/boot')
         text = gg_text.build(source, output / 'assets/text', (source / 'original.smc').read_bytes(), music, sfx)
         profile = gg_profile.build(source, output / 'assets/profile', (source / 'original.smc').read_bytes())
@@ -107,10 +109,11 @@ def convert_gg(source, output, report, demo=False, download_cache=None):
                    'scene': ((output / 'assets/scene/scene.bin').read_bytes(), {}),
                    'tiles': ((output / 'assets/scene/tiles.bin').read_bytes(), {}),
                    'music': ((output / 'assets/music/music.bin').read_bytes(), {}),
-                   'sfx': ((output / 'assets/sfx/sfx.bin').read_bytes(), {})}
+                   'sfx': ((output / 'assets/sfx/sfx.bin').read_bytes(), {}),
+                   'credits': ((output / 'assets/credits/credits.bin').read_bytes(), {})}
         defines = {**gg_rom.text_defines(text, demo), **gg_profile.defines(profile, boot['last_frame']),
                    **gg_scene.defines(scene), **gg_music.defines(music, boot['title']['first'], boot['title']['black']),
-                   **gg_sfx.defines(sfx)}
+                   **gg_sfx.defines(sfx), **gg_credits.defines(credits)}
         report['result'] = gg_rom.build(output / 'build', streams, defines=defines)
         report['status'] = 'passed'
     except BaseException as exc:

@@ -27,6 +27,8 @@ docs/runtime.md):
 - ('effect', n): picture effect n ($103A; decoder docs/scenario_presentation_runtime_v000.md).
 - ('audio', token, arguments): a sound command $1040-$1047 (play, stop, fades, waits and volume
   controls of songs and sound effects) with its argument values; the logical sound ID is the last.
+- ('credits',): engine service $01 ($103B $01) starts the staff roll, which runs beside the
+  scenario's ending pictures (docs/staff-roll.md).
 - ('choice', selected, options): a text choice. options are (label, tokens) for every
   alternative: the source's A-E glyph ($01:AC41) and the preview the source shows
   ($0097DE: the target up to its $1015 marker, extract_route.choice_preview) as glyphs,
@@ -47,6 +49,7 @@ BG_IN, BG_OUT, BG_IN_ASYNC, BG_OUT_ASYNC = 0x1027, 0x1028, 0x1029, 0x102A
 FIGURE_FIRST, FIGURE_LAST = 0x102B, 0x1036
 EFFECT = 0x103A
 AUDIO_FIRST, AUDIO_LAST = 0x1040, 0x1047
+SERVICE, SERVICE_CREDITS = 0x103B, 0x01
 SUPPRESS = (0x1002, 0x1003)
 CHOICE_LABELS = (0x678, 0x68F, 0x6A0, 0x6A1, 0x690)    # Ａ-Ｅ, source table $01:AC41
 
@@ -153,6 +156,8 @@ def tokens(route, punctuation):
             out.append(('effect', event['arguments'][0]['value']))
         elif AUDIO_FIRST <= token <= AUDIO_LAST:
             out.append(('audio', token, [a['value'] for a in event['arguments']]))
+        elif token == SERVICE and event['arguments'] and event['arguments'][0]['value'] == SERVICE_CREDITS:
+            out.append(('credits',))
         elif FIGURE_FIRST <= token <= FIGURE_LAST:
             args = [a['value'] for a in event['arguments']]
             if token >= 0x1031:
