@@ -133,10 +133,11 @@ HEAD_TILES = (0x08E, 0x08F, 0x09E, 0x09F)   # reading box of the source UI sheet
 UI_COLORS = (0, 1, 2, 15)                    # profile.c UI_MAP
 
 
-def grid_strips(font, table, ui):
+def grid_strips(font, table, ui, banked):
     """Pre-drawn rows of the name-entry grid: 20x2 MD tiles per row.
 
-    Each 16px cell holds its glyph centered like the source, one pixel higher
+    The kanji rows (about 150 KB, read by the name screens only) go to banked,
+    for the mapper pages. Each 16px cell holds its glyph centered like the source, one pixel higher
     than the tile row (no table glyph uses the top glyph row), over the gray
     reading box at the start of a reading in the kanji table."""
     def strip(codes, reading):
@@ -175,6 +176,10 @@ def grid_strips(font, table, ui):
         data = bytearray()
         for r in range(rows):
             data += strip(codes[r * GRID_COLUMNS:(r + 1) * GRID_COLUMNS], name == 'KANJI' and r in readings)
+        if name == 'KANJI':
+            banked['KANJI_GRID'] = bytes(data)
+            lines.append('#define PRF_GRID_KANJI ((const u32 *)BANK_KANJI_GRID_DATA)')
+            continue
         lines.append(f'static const unsigned long PRF_GRID_{name}[] = {{' +
                      ','.join(f'0x{int.from_bytes(data[i:i + 4], "big"):08x}' for i in range(0, len(data), 4)) + '};')
     lines.append(f'#define PRF_GRID_STRIP_LONGS {GRID_COLUMNS * 4 * 8}')
@@ -190,8 +195,9 @@ def chapter_numbers(pages, count):
     return numbers
 
 
-def profile_header(font, profile, chapters, numbers=()):
-    """Data for profile.c: names, bookmark glyphs, menu strips and chapter titles."""
+def profile_header(font, profile, chapters, numbers, banked):
+    """Data for profile.c: names, bookmark glyphs, menu strips and chapter titles. Tables for the
+    mapper pages are added to banked."""
     data = json.loads(profile.read_text()) if profile is not None else None
     defaults, name_glyphs = name_data(font, profile)
     font.used.update(name_glyphs)
@@ -243,7 +249,7 @@ def profile_header(font, profile, chapters, numbers=()):
                   str((5 in rows) | (6 in rows) << 1) for rows in data['shadow_rows']) + '};']
     table = data['name_table']
     ui = bytes.fromhex(data['ui_tiles'])
-    lines += grid_strips(font, table, ui)
+    lines += grid_strips(font, table, ui, banked)
     ui4 = bytearray()
     for t in range(len(ui) // 16):
         for y in range(8):
@@ -503,9 +509,11 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     if backgrounds is None or silhouettes is None:
         raise ValueError('Mapper pages need the background and silhouette assets')
     from rom_banks import build as build_banks
+    banked = {}
+    profile_text = profile_header(font, profile, chapters, chapter_numbers(pages, len(chapters)), banked)
     build_banks(backgrounds, silhouettes, program, OPS,
                 [(page['scene']['bg'], page['scene']['silhouettes']) for page, _ in resumes],
-                header.parent, header.parent.parent / 'out')
+                header.parent, header.parent.parent / 'out', banked)
     if logo is not None and (title_art is not None or title_source is not None):
         # Power-on logo before the title (converter/md/build_logo.py).
         import shutil
@@ -532,7 +540,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                      f"}}, {pc}, {scene['bg']}, {scene['bgm']}, {scene['snow']}, {len(sils)}, {{{','.join(map(str,sils)) or '0'}}}, {scene.get('ambience', 65535)}, {scene.get('ambience_layer', 65535)}, {scene.get('text_y', 65535)}, {scene.get('palette_mode', 0)}, {scene.get('bgm_level', 128)}, {scene.get('chapter', 0)}" + "},")
     lines += ["};", "#endif"]
     header.write_text('\n'.join(lines) + '\n')
-    (header.parent / 'profile_data.h').write_text(profile_header(font, profile, chapters, chapter_numbers(pages, len(chapters))))
+    (header.parent / 'profile_data.h').write_text(profile_text)
     if OPS['PORT_CREDITS'] in program[::2] and credits is None:
         raise ValueError('The route starts the staff roll; pass --credits')
     (header.parent / 'credits_data.h').write_text(credits_header(credits))

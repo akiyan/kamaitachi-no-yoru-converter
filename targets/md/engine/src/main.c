@@ -682,7 +682,7 @@ static void loadYield(bool yield, u16 row)
 
 // 背景のタイル・マップと、その背景に焼く人物のマスクは、セガのマッパーの切り替え窓
 // （$380000〜$3FFFFF、$A130FF）に背景ごとのページとして置く（scripts/rom_banks.py）。
-// 窓を読むのはこの後の背景の読み込みとシルエットの焼き込みだけで、どちらも CPU で読む
+// 窓を読むのは背景の読み込み、シルエットの焼き込み、名前入力の漢字表の写しだけで、どれも CPU で読む
 // （窓からの DMA はない）。SRAM を開いている間は窓が隠れるが、セーブ処理は割り込みを止めて
 // 開き、閉じるとカートリッジがこのページを戻す。
 static u8 gBankPage = BANK_FIRST;
@@ -693,6 +693,8 @@ static void bankSelect(u8 bank)
     *(vu8 *)BANK_REGISTER = bank;
     gBankPage = bank;
 }
+// 名前入力の漢字表も窓に置く（profile.c）。窓の持ち主はここだけにして、選んだページの記憶とずれないようにする。
+void PRF_selectBank(u8 bank) { bankSelect(bank); }
 
 // 背景タイル/マップを VRAM へ転送する。背景パレットを黒にしてから読み込むので、途中の状態は見えない。
 // 本文も雪も出ていなければ、転送のあいだ表示をオフにして VRAM の帯域を使い切る。

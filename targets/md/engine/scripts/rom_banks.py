@@ -5,6 +5,8 @@ The cartridge keeps $000000-$37FFFF fixed. Only the last 512 KB window,
 $380000-$3FFFFF, is switched through $A130FF. Music and PCM stay in the fixed
 area because the Z80 reads them at any time. A background, its map and every
 mask drawn on it share one page, so drawing never needs two pages at once.
+Tables that only the CPU copies, outside drawing (the name entry's kanji), can
+take the room that is left in the pages.
 See docs/rom-layout.md.
 """
 import json
@@ -173,7 +175,25 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burne
     return pages, back, sil
 
 
-def sources(header, back, sil, burned_on=None):
+def place_tables(pages, tables):
+    """Put {name: bytes} where the pages have room. Return {name: (bank, window address)}."""
+    placed = {}
+    for name, data in tables.items():
+        if len(data) > PAGE_BYTES:
+            raise ValueError(f'Table {name} exceeds one mapper page')
+        number = next((n for n, p in enumerate(pages) if aligned(len(p)) + len(data) <= PAGE_BYTES), len(pages))
+        if number == len(pages):
+            pages.append(bytearray())
+        if FIRST_BANK + number > MAX_BANK:
+            raise ValueError('Mapper pages exceed the six-bit page registers')
+        page = pages[number]
+        page.extend(bytes(aligned(len(page)) - len(page)))
+        placed[name] = (FIRST_BANK + number, WINDOW + len(page))
+        page.extend(data)
+    return placed
+
+
+def sources(header, back, sil, burned_on=None, tables=None):
     """C tables for the window addresses; sil entries are None for masks never drawn.
     burned_on: {mask: picture} of masks stored with their burned tiles."""
     burned_on = burned_on or {}
@@ -189,7 +209,10 @@ def sources(header, back, sil, burned_on=None):
          'extern const SilCell *const sil_cells[SIL_COUNT];',
          '// The picture whose burned tiles follow the mask (long aligned), BANK_NONE if none.',
          'extern const u8 sil_burned_on[SIL_COUNT];',
-         '#endif', '#endif']
+         '#endif']
+    for name, (bank, address) in (tables or {}).items():
+        h += [f'#define BANK_{name} {bank}', f'#define BANK_{name}_DATA 0x{address:06X}UL']
+    h.append('#endif')
     c = [f'#include "{header}"',
          'const u8 back_bank[BACK_IMAGES] = {' + ','.join(str(b) for b, _, _ in back) + '};',
          'const u8 *const back_tile_data[BACK_IMAGES] = {' + ','.join(f'(const u8 *)0x{a:06X}UL' for _, a, _ in back) + '};',
@@ -201,7 +224,7 @@ def sources(header, back, sil, burned_on=None):
     return '\n'.join(h) + '\n', '\n'.join(c) + '\n'
 
 
-def build(manifest_path, silhouettes_path, program, ops, scenes, src, out):
+def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, tables=None):
     """Write src/bank_img.[ch], out/banks.bin and out/banks.json from the converted assets."""
     assets = manifest_path.parent
     manifest = json.loads(manifest_path.read_text())
@@ -239,7 +262,8 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out):
         burned_on[m] = picture
     pages, back, sil = pack([e['tiles'] for e in entries], [e['tile_offset'] for e in entries],
                             tiles, maps, silhouettes['mask_cells'], masks, drawn, burned)
-    header, source = sources('bank_img.h', back, sil, burned_on)
+    placed = place_tables(pages, tables or {})
+    header, source = sources('bank_img.h', back, sil, burned_on, placed)
     (src / 'bank_img.h').write_text(header)
     (src / 'bank_img.c').write_text(source)
     (out / 'banks.bin').write_bytes(b''.join(bytes(p) + b'\xff' * (PAGE_BYTES - len(p)) for p in pages))
@@ -247,5 +271,7 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out):
                   pages=[dict(bank=FIRST_BANK + i, bytes=len(p)) for i, p in enumerate(pages)],
                   undrawn_masks=[i for i, e in enumerate(sil) if e is None],
                   burned_masks={str(m): p for m, p in burned_on.items()})
+    if placed:
+        report['tables'] = {name: dict(bank=bank, bytes=len(tables[name])) for name, (bank, _) in placed.items()}
     (out / 'banks.json').write_text(json.dumps(report, indent=2) + '\n')
     return report
