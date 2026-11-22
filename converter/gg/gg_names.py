@@ -31,6 +31,13 @@ name from the next tile, then the strip after it from the tile after the name
 (the source's rule, docs/profile.md), or on the next line from INDENT_X when it
 does not fit; the lines share the space between the welcome and the menu.
 
+The culprit's name entry in the story (docs/profile.md) is the same screen with the hiragana
+table only: band 1 is empty, the label at the top left is the source's "culprit", the
+name starts empty, and the cursor does not leave the table to the left or the top. "End"
+goes on only with a name the source's check takes to the fixed route's branch; another
+is cleared for another try (as the Mega Drive version). AUTO types the route's name
+(culprit_keys).
+
 entry_screen() and check_screen() are the same layout in Python, for the checks.
 """
 from pathlib import Path
@@ -212,13 +219,15 @@ def centered(width, code, x):
     return x + (16 - width[code]) // 2
 
 
-def frames(base, glyphs):
+def frames(base, glyphs, modes=True):
     """The name entry's fixed parts: the name's frame and the labels with their glyphs (the runtime draws the
-    filled boxes over them)."""
+    filled boxes over them); modes: with the tables' labels (not on the culprit's)."""
     width = {c: g[0] for c, g in glyphs.items()}
     slots, ink = base.copy(), np.zeros((HEIGHT, WIDTH), dtype=bool)
     box(slots, NAME_BOX[0], 0, NAME_BOX[1], 15)
     for name, y in (('modes', MODE_Y), ('buttons', BUTTON_Y)):
+        if name == 'modes' and not modes:
+            continue
         for x0, x1, row in layout(width)[name]:
             box(slots, x0, y, x1, y + 15)
             for code, x in row:
@@ -257,23 +266,28 @@ def quadrant_masks(fill):
 def entry_screen(base, glyphs, data, state, popup=False):
     """Slots of the name entry. base: the screen's slots from the pack (the person's label or the prompt);
     state: name (6 codes, None empty), place, mode (0 kanji, 1 hiragana, 2 katakana), top, row, column
-    (-1: the tables' labels, TABLE_COLUMNS: the buttons), side (the label under the cursor there);
+    (-1: the tables' labels, TABLE_COLUMNS: the buttons), side (the label under the cursor there),
+    culprit (no tables' labels), cursors (False: the name has ended and the cursors are gone);
     popup: the prompt shows (nothing is drawn over its frame). The cursors show under the prompt too,
     as in the source (their slot is gray for the screen's first PULSE_DELAY frames)."""
+    cursors = state.get('cursors', True)
     width = {c: g[0] for c, g in glyphs.items()}
     slots, ink = base.copy(), np.zeros((HEIGHT, WIDTH), dtype=bool)
     labels = layout(width)
     box(slots, NAME_BOX[0], 0, NAME_BOX[1], 15)
-    box(slots, NAME_X + 16 * state['place'], 0, NAME_X + 16 * state['place'] + 15, 15, GREEN)
+    if cursors:
+        box(slots, NAME_X + 16 * state['place'], 0, NAME_X + 16 * state['place'] + 15, 15, GREEN)
     for k, code in enumerate(state['name']):
         code = data['placeholder'] if code is None else code
         stamp(ink, glyphs[code][1], centered(width, code, NAME_X + 16 * k), 1)
     for name, y, cursor_side in (('modes', MODE_Y, -1), ('buttons', BUTTON_Y, TABLE_COLUMNS)):
+        if name == 'modes' and state.get('culprit'):
+            continue
         for k, (x0, x1, row) in enumerate(labels[name]):
             fill = None
             if name == 'modes' and k == state['mode']:
                 fill = GRAY
-            if state['column'] == cursor_side and state['side'] == k:
+            if cursors and state['column'] == cursor_side and state['side'] == k:
                 fill = GREEN
             box(slots, x0, y, x1, y + 15, fill)
             for code, x in row:
@@ -285,7 +299,7 @@ def entry_screen(base, glyphs, data, state, popup=False):
         for c, code in enumerate(rows[source_row]):
             if state['mode'] == 0 and c == 0 and source_row in data['readings']:
                 box(slots, 16 * c, y, 16 * c + 15, y + 15, GRAY)
-            if state['row'] == r and state['column'] == c:
+            if cursors and state['row'] == r and state['column'] == c:
                 box(slots, 16 * c, y, 16 * c + 15, y + 15, GREEN)
             if code:
                 stamp(ink, glyphs[code][1], centered(width, code, 16 * c), y + 1)
@@ -355,21 +369,37 @@ def check_screen(base, glyphs, strips, names, name_slot):
 
 class Entry:
     """The name entry's state as the runtime (profile.c edit_name) moves it, for the checks. Buttons: up,
-    down, left, right, one (A), two (back) and pause (Start, end)."""
+    down, left, right, one (A), two (back) and pause (Start, end). culprit: (check, list, branch) for the
+    culprit's entry (profile_source.culprit and the route's 'culprit' token): hiragana only, and "end"
+    goes on only with a name the check takes to `branch` (another is cleared)."""
     MODES_SIDE, BUTTONS_SIDE = -1, TABLE_COLUMNS
 
-    def __init__(self, data, name):
+    def __init__(self, data, name, culprit=None):
         self.data = data
+        self.culprit = culprit
         self.name = list(name) + [None] * (NAME_PLACES - len(name))
         self.place = self.mode = self.top = self.row = self.column = self.side = 0
         self.table_row = self.table_column = 0
+        if culprit:
+            self.mode = 1
 
     def rows(self):
         return len(self.data[('kanji', 'hiragana', 'katakana')[self.mode]])
 
     def state(self):
-        return dict(name=self.name, place=self.place, mode=self.mode, top=self.top, row=self.row,
-                    column=self.column, side=self.side)
+        return dict(name=list(self.name), place=self.place, mode=self.mode, top=self.top, row=self.row,
+                    column=self.column, side=self.side, culprit=bool(self.culprit))
+
+    def end(self):
+        """True when the name ends here; the culprit's name is cleared instead unless it takes the branch."""
+        if not self.culprit:
+            return True
+        check, list_index, branch = self.culprit
+        typed = [source_data.CULPRIT_END if c is None else c for c in self.name]
+        if source_data.culprit_branch(check, list_index, typed) == branch:
+            return True
+        self.name, self.place = [None] * NAME_PLACES, 0
+        return False
 
     def put(self, code):
         self.name[self.place] = code
@@ -388,7 +418,7 @@ class Entry:
     def press(self, button):
         """Move with a button; True when the name is ended."""
         if button == 'pause':
-            return True
+            return self.end()
         if button == 'two':
             self.back()
         if self.column == self.MODES_SIDE:
@@ -415,7 +445,7 @@ class Entry:
                 elif self.side == 2:
                     self.name, self.place = [None] * NAME_PLACES, 0
                 else:
-                    return True
+                    return self.end()
         else:
             leave = None
             if button == 'up':
@@ -423,7 +453,7 @@ class Entry:
                     self.row -= 1
                 elif self.top > 0:
                     self.top -= 1
-                else:
+                elif not self.culprit:
                     leave = self.MODES_SIDE
             elif button == 'down':
                 if self.row + 1 < ROWS_SHOWN:
@@ -435,7 +465,7 @@ class Entry:
             elif button == 'left':
                 if self.column > 0:
                     self.column -= 1
-                else:
+                elif not self.culprit:
                     leave = self.MODES_SIDE
             elif button == 'right':
                 if self.column + 1 < TABLE_COLUMNS:
@@ -455,3 +485,30 @@ class Entry:
         """The entered name: its glyphs in order, or the default when it is empty."""
         name = [c for c in self.name if c is not None]
         return name or list(default)
+
+
+def culprit_keys(data, check, list_index, branch):
+    """Buttons (Entry.press) that type the first name of the people the check takes to `branch` that the
+    hiragana table can type and that the check takes there, then end it (pause); [] when there is none.
+    The cursor moves down or up to the name's glyph's row, then left or right (as the Mega Drive's AUTO)."""
+    cells = {code: (r, c) for r, row in enumerate(data['hiragana']) for c, code in enumerate(row) if code}
+    for person, names in enumerate(check['people']):
+        if check['results'][list_index][person + 1] != branch:
+            continue
+        for name in names:
+            if len(name) > NAME_PLACES or any(code not in cells for code in name):
+                continue
+            entry, keys = Entry(data, [], (check, list_index, branch)), []
+            for code in name:
+                r, c = cells[code]
+                while entry.top + entry.row != r:
+                    keys.append('down' if entry.top + entry.row < r else 'up')
+                    entry.press(keys[-1])
+                while entry.column != c:
+                    keys.append('right' if entry.column < c else 'left')
+                    entry.press(keys[-1])
+                keys.append('one')
+                entry.press('one')
+            if entry.press('pause'):
+                return keys + ['pause']
+    return []

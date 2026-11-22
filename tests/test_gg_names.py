@@ -80,6 +80,52 @@ class EntryTest(unittest.TestCase):
         self.assertEqual(entry.result([9]), [gg_names.SPACE])
 
 
+    def culprit(self):
+        """A check whose list 0 takes person 0 (one name the table lacks, then 100 101) to branch 1."""
+        check = dict(drop=[7], suffixes=[[180, 181]], separator=0x39, people=[[[999], [100, 101]], [[150]]],
+                     results=[[9, 1, 2]])
+        return check, 0, 1
+
+    def test_culprit_entry(self):
+        data = self.data()
+        entry = gg_names.Entry(data, [], self.culprit())
+        self.assertEqual(entry.mode, 1)                                      # hiragana only
+        for button in ('left', 'up'):                                        # no labels to the left or above
+            entry.press(button)
+        self.assertEqual((entry.row, entry.column), (0, 0))
+        for button in ('down', 'down', 'down', 'down', 'down', 'one'):      # 150: another person's name
+            entry.press(button)
+        self.assertEqual(entry.name[0], 150)
+        self.assertFalse(entry.press('pause'))                              # cleared for another try
+        self.assertEqual((entry.name, entry.place, entry.row), ([None] * 6, 0, 5))
+        for button in ('up',) * 5 + ('one', 'right', 'one'):
+            entry.press(button)
+        self.assertEqual(entry.name[:3], [100, 101, None])
+        for _ in range(8):
+            entry.press('right')
+        entry.press('right')                                                # past the last column: the buttons
+        self.assertEqual((entry.column, entry.side), (gg_names.Entry.BUTTONS_SIDE, 0))
+        entry.press('right')
+        entry.press('right')
+        entry.press('right')
+        self.assertTrue(entry.press('one'))                                 # "end" with the route's name
+
+    def test_culprit_keys(self):
+        self.assertEqual(gg_names.culprit_keys(self.data(), *self.culprit()), ['one', 'right', 'one', 'pause'])
+        check, _, _ = self.culprit()
+        self.assertEqual(gg_names.culprit_keys(self.data(), check, 0, 2), ['down'] * 5 + ['one', 'pause'])
+        self.assertEqual(gg_names.culprit_keys(self.data(), check, 0, 3), [])
+
+    def test_culprit_screen_has_no_tables_labels(self):
+        glyphs = {c: glyph(8) for group in gg_names.MODES + gg_names.BUTTONS for c in group}
+        base = np.zeros((gg_names.HEIGHT, gg_names.WIDTH), dtype=np.int64)
+        with_modes, without = gg_names.frames(base, glyphs), gg_names.frames(base, glyphs, modes=False)
+        band = slice(gg_names.MODE_Y, gg_names.MODE_Y + 16)
+        self.assertTrue(with_modes[band].any())
+        self.assertFalse(without[band].any())
+        self.assertTrue((without[gg_names.BUTTON_Y:] == with_modes[gg_names.BUTTON_Y:]).all())
+
+
 class CheckTest(unittest.TestCase):
     def strips(self):
         def strip(tiles, ink):

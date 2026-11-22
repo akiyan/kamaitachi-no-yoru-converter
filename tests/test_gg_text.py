@@ -67,6 +67,23 @@ class TokenTests(unittest.TestCase):
             (0x678, [('glyph', 5), ('glyph', 6), ('glyph', PUNCT[0x1058]), ('lf',), ('name', 0)]),
             (0x68F, [('glyph', 7)])])])
 
+    def test_culprit_entry(self):
+        branch = dict(event=dict(op='choice', token=0x1053, selected_option=1,
+                                 options=[dict(option_index=k, preview=[]) for k in range(5)]))
+        # The chosen option again ($1016 through $1015) is left out, as the source does.
+        route = dict(events=[control(0x1016), text(7), control(0x101C), control(0x1015), text(8),
+                             control(0x103B, 4), control(0x103B, 0x21), control(0x1031, 64), branch])
+        self.assertEqual(route_text.tokens(route, PUNCT), [('glyph', 8), ('culprit', 1, 1), ('figure', 64, True)])
+        with self.assertRaises(ValueError):
+            route_text.tokens(dict(events=[control(0x103B, 4), branch]), PUNCT)
+
+    def test_culprit_command(self):
+        places = []
+        program = gg_text.program([('culprit', 1, 1)], font({}), culprit={(1, 1): ['down', 'one', 'pause']},
+                                  places=places)
+        self.assertEqual(list(program), [gg_text.CULPRIT, 1, 1, 3, 0x02, 0x10, 0x80, gg_text.END])
+        self.assertEqual(places, [('culprit', 0)])
+
     def test_default_names(self):
         rom = bytearray(0x20000)
         offset = 0xAC6D                                  # LoROM $01:AC6D

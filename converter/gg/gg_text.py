@@ -32,6 +32,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
+import profile_source  # noqa: E402
 import route_text  # noqa: E402
 import gg_music  # noqa: E402
 import gg_names  # noqa: E402
@@ -51,7 +52,10 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
-    STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS = range(26)
+    STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT = range(27)
+# The runtime's buttons (profile.c), for the culprit's name that AUTO types.
+BUTTON_BITS = dict(up=0x01, down=0x02, left=0x04, right=0x08, one=0x10, two=0x20, pause=0x80)
+CULPRIT_KEYS = 64               # at most (text.c)
 # The source's cursor glyphs at a button wait ($00:ADC0 draws them; they blink every 15 frames).
 CURSOR_ARROW, CURSOR_PAGE = 0x6F4, 0x6E4
 # Choices: the cursor, the A-E label and the text of every alternative (the source: 7, 16 and 32 with
@@ -131,7 +135,7 @@ class Font:
         return bytes(out)
 
 
-def program(tokens, font, scene=(), music=None):
+def program(tokens, font, scene=(), music=None, culprit=None, places=None):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
     FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
@@ -140,7 +144,9 @@ def program(tokens, font, scene=(), music=None):
     then CHOOSE. music: one command per 'audio' token, gg_music.commands() or gg_sfx.commands() (MUSIC
     song, fade-in frames (2 bytes); MUSIC_FADE level, frames (2 bytes), stop; SOUND effect; SOUND_STOP
     effect; SOUND_WAIT effect, frames (2 bytes); a pause as SYNC); without it the sounds are left out.
-    CREDITS starts the staff roll (gg_credits)."""
+    CREDITS starts the staff roll (gg_credits). CULPRIT list, branch, count, buttons: the culprit's name
+    entry (profile.c) with the buttons AUTO types, culprit[(list, branch)] (gg_names.culprit_keys).
+    places: gets (kind, offset) of every CULPRIT (where a check can start the text, scripts/verify_gg_culprit.py)."""
     out = bytearray()
     scene = iter(scene)
     music = iter(music or ())
@@ -201,6 +207,13 @@ def program(tokens, font, scene=(), music=None):
                 emit(DARKEN, EFFECT_DARKEN[token[1]])
         elif kind == 'credits':
             emit(CREDITS)
+        elif kind == 'culprit':
+            keys = [BUTTON_BITS[k] for k in (culprit or {}).get(token[1:], [])]
+            if len(keys) > CULPRIT_KEYS:
+                raise ValueError('Too many buttons for the culprit\'s name')
+            emit(CULPRIT, token[1], token[2], len(keys), *keys)
+            if places is not None:
+                places.append(('culprit', len(out) - 4 - len(keys)))
         elif kind == 'audio':
             command = next(music, None)
             if command and command[0] == 'play':
@@ -481,7 +494,13 @@ def build(source, output, rom, music=None, sfx=None):
     songs = gg_music.commands(tokens, music) if music else [None] * count
     effects = gg_sfx.commands(tokens, sfx) if sfx else [None] * count
     sounds = [a or b for a, b in zip(songs, effects)]
-    data, text = font.data(), program(tokens, font, gg_scene.commands(tokens, source, rom), sounds)
+    check, tables = profile_source.culprit(rom), gg_names.tables(rom)
+    culprit = {t[1:]: gg_names.culprit_keys(tables, check, *t[1:]) for t in tokens if t[0] == 'culprit'}
+    if not all(culprit.values()):
+        raise ValueError('No name the hiragana table can type takes the route\'s branch of the culprit\'s entry')
+    places = []
+    data = font.data()
+    text = program(tokens, font, gg_scene.commands(tokens, source, rom), sounds, culprit, places)
     _, report = layout(tokens, font, names, screens=False)
     output.mkdir(parents=True, exist_ok=True)
     (output / 'font.bin').write_bytes(data)
@@ -489,7 +508,9 @@ def build(source, output, rom, music=None, sfx=None):
     result = dict(format='kamaitachi-gg-text', version=2, auto_frames=AUTO_FRAMES, choice_frames=CHOICE_FRAMES,
                   cursors=[font.index[CURSOR_ARROW], font.index[CURSOR_PAGE]], glyphs=len(font.codes), font_bytes=len(data),
                   program_bytes=len(text), tokens=len(tokens), names=[[font.index[c] for c in n] for n in names],
-                  pages=sum(1 for t in tokens if t[0] == 'clear'), codes=font.codes, **report)
+                  pages=sum(1 for t in tokens if t[0] == 'clear'), codes=font.codes,
+                  culprit=[dict(list=t[1], branch=t[2], keys=culprit[t[1:]], offset=offset)
+                           for t, (_, offset) in zip((t for t in tokens if t[0] == 'culprit'), places)], **report)
     (output / 'text.json').write_text(json.dumps(result, indent=2) + '\n')
     return result
 

@@ -43,7 +43,7 @@
     "123": 13,
     "125": 12
   },
-  "commands_method": "Command-to-first-palette-step latency of individual commands where the per-background minimum does not apply: the staff roll pictures, measured once from a savestate before the ending (MesenCE, $B0D9/$B133 to $01:D2EC).",
+  "commands_method": "Command-to-first-palette-step latency of individual commands where the per-background minimum does not apply: the staff roll pictures, measured once from a savestate before the ending, and the picture after the culprit's name entry, from a savestate before the entry (MesenCE, $B0D9/$B133 to $01:D2EC).",
   "commands": {
     "$0A:B62C": 13,
     "$0A:B634": 13,
@@ -59,7 +59,8 @@
     "$0A:B6BA": 24,
     "$0A:B6C2": 41,
     "$0A:B6D2": 28,
-    "$0A:B6DC": 16
+    "$0A:B6DC": 16,
+    "$0E:E6D8": 28
   },
   "fade_out_frames": 4,
   "from_input_method": "Frames from the input that ended the last wait to the first palette step of each fade on the source (MesenCE, the 2026-11-22 full comparison input replayed; ops scripts/mesen/fade_timing_trace.lua and scripts/measure_fade_timing.py). Key: the command cursor, \"#n\" for its n-th run on the route. The MD starts a fade no earlier than this after the input. Picture-effect fades ($103A 30, 34, 69) are measured as the first change of the screen brightness (MesenCE frames of the same run). The screen blank that ends picture effect $30 ($103A 0) is the frame the source screen turns black.",

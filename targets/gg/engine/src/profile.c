@@ -25,11 +25,18 @@
  * fades in, the text appears; "start" clears the text, the pension fades out and the
  * story follows; "change the names" clears the text, shows the name entry for both
  * people, then the name check again.
+ *
+ * The story's culprit entry (profile_culprit, called by text.c with bank 1 mapped into slot 1) is the
+ * name entry with the hiragana table only, drawn while the colors are black and shown on the source's
+ * frame; "end" goes on only with a name the source's check (culprit.c, shared with the Mega Drive)
+ * takes to the route's branch, another is cleared for another try. It leaves the screen black, the ink
+ * clear and the window's name table on the cells' own tiles, as text.c had them.
  */
 #include "layout.h"
 #include "text.h"
 #include "profile.h"
 #include "sound.h"
+#include "culprit.h"
 #include <string.h>
 
 __sfr __at 0xBF vdp_control;
@@ -45,9 +52,12 @@ __sfr __at 0x7E vcount_port;
 #define FIRST_SLOT 1
 #define STEP_STOP 0x98                  /* step() starts no cell from this display line (VBlank at $C0) */
 #define ARROW_TILE 443                  /* VRAM tiles 443-446: the arrows' sprite patterns (from $2000) */
+#define BARE_TILE 401                   /* VRAM tiles 401-404: the culprit's name place without its box */
 
 enum { BOOKMARK_0, BOOKMARK_1, BOOKMARK_2, PENSION, START_ON, START_OFF, RENAME_ON, RENAME_OFF,
-       ENTRY_HERO, ENTRY_HEROINE, PROMPT_HERO, PROMPT_HEROINE, NAMED };      /* NAMED: START_ON.. with the default names */
+       ENTRY_HERO, ENTRY_HEROINE, PROMPT_HERO, PROMPT_HEROINE, NAMED,         /* NAMED: START_ON.. with the default names */
+       ENTRY_CULPRIT = NAMED + 4 };
+enum { HERO, HEROINE, CULPRIT };                /* whose name is entered */
 enum { PLAIN, CHECK, ENTRY };          /* how the cells are composed */
 enum { GREEN = 12, GRAY = 13, DARK = 14, WHITE = 15 };
 enum { UP = 0x01, DOWN = 0x02, LEFT = 0x04, RIGHT = 0x08, ONE = 0x10, TWO = 0x20, START = 0x80 };
@@ -69,6 +79,7 @@ unsigned int profile_shown[CELLS];              /* pool index | palette << 15 of
 unsigned int profile_changes[CELLS];            /* cells that differ from the target, in screen order */
 unsigned int profile_pending;                   /* cells of the last change still to upload (verification) */
 unsigned char profile_screen;                   /* screen shown or being shown (verification) */
+unsigned int profile_culprit_frame;             /* the frame the culprit's entry was called on (verification) */
 unsigned char profile_pressed;                  /* buttons newly pressed in the last frame */
 static const unsigned int *target;              /* the target screen's cells in slot 2 */
 static unsigned char target_bank;
@@ -78,6 +89,7 @@ static const unsigned char screen_banks[] = PROFILE_SCREEN_BANKS;
 static const unsigned int screen_addresses[] = PROFILE_SCREEN_ADDRESSES;
 static unsigned char pad_before, pressed_since;
 static unsigned char compose_mode;
+static unsigned char blank;                     /* the display is off: step() uploads everything at once */
 static unsigned char composed[32];
 
 /* ---- Data through slot 2 ---------------------------------------------------- */
@@ -326,48 +338,64 @@ static void write_name(unsigned char r, unsigned char c, unsigned int slot, unsi
 
 static unsigned int label_want(unsigned char r, unsigned char c, unsigned int want);
 
+/* Upload a cell of the target screen (composed on the name check and the name entry). */
+static void upload_one(unsigned int cell)
+{
+    unsigned int want;
+    unsigned char row, column;
+    map(target_bank);
+    want = target[cell];
+    profile_shown[cell] = want;
+    uc_cell = cell;
+    uc_want = want;
+    if (compose_mode == PLAIN) {
+        upload_cell();
+        return;
+    }
+    row = row_of[cell];
+    column = cell - (row << 4) - (row << 2);
+    if (compose_mode == ENTRY && !(boxed[cell >> 3] & bit_of[cell & 7]) && !table_row_of(row) &&
+        (row >= ENTRY_MODE_Y / 8 || !inked(row, column))) {
+        /* the screen's own tile or a filled label's: no box, and no name over it */
+        uc_want = label_want(row, column, want);
+        upload_cell();
+        return;
+    }
+    if (compose_mode == CHECK) {
+        if (overlaid[cell >> 3] & bit_of[cell & 7]) {
+            sc_c = column;
+            sc_cy = row << 3;
+            check_cell();
+        } else {
+            upload_cell();
+        }
+        return;
+    }
+    if (compose_mode != ENTRY || !table_row_of(row)) {
+        write_tile(FIRST_SLOT + cell, row, column, want);
+        write_name(row, column, FIRST_SLOT + cell, want);
+    }
+}
+
 /* Upload the cells that differ from the target screen until the display nears its end (or a composed cell
- * took the frame past it). */
+ * took the frame past it); all of them while the display is off. */
 static void step(void)
 {
     unsigned char frame = (unsigned char)vblank_count;
     while (change_next < change_count) {
-        unsigned int cell, want;
-        unsigned char row, column, line = vcount_port;
-        if ((line >= STEP_STOP && line < 0xC0) || (unsigned char)vblank_count != frame) break;
+        unsigned int cell;
+        unsigned char line = vcount_port;
+        if (!blank && ((line >= STEP_STOP && line < 0xC0) || (unsigned char)vblank_count != frame)) break;
         cell = profile_changes[change_next++];
+        if (compose_mode != PLAIN) {
+            upload_one(cell);
+            continue;
+        }
+        /* upload_one's plain case, without the call (the bookmarks and the pension) */
         map(target_bank);
-        want = target[cell];
-        profile_shown[cell] = want;
+        uc_want = profile_shown[cell] = target[cell];
         uc_cell = cell;
-        uc_want = want;
-        if (compose_mode == PLAIN) {
-            upload_cell();
-            continue;
-        }
-        row = row_of[cell];
-        column = cell - (row << 4) - (row << 2);
-        if (compose_mode == ENTRY && !(boxed[cell >> 3] & bit_of[cell & 7]) && !table_row_of(row) &&
-            (row >= ENTRY_MODE_Y / 8 || !inked(row, column))) {
-            /* the screen's own tile or a filled label's: no box, and no name over it */
-            uc_want = label_want(row, column, want);
-            upload_cell();
-            continue;
-        }
-        if (compose_mode == CHECK) {
-            if (overlaid[cell >> 3] & bit_of[cell & 7]) {
-                sc_c = column;
-                sc_cy = row << 3;
-                check_cell();
-            } else {
-                upload_cell();
-            }
-            continue;
-        }
-        if (compose_mode != ENTRY || !table_row_of(row)) {
-            write_tile(FIRST_SLOT + cell, row, column, want);
-            write_name(row, column, FIRST_SLOT + cell, want);
-        }
+        upload_cell();
     }
     profile_pending = change_count - change_next;
 }
@@ -430,10 +458,11 @@ static void tick(void)
     pressed_since = 0;
 }
 
-/* Run frames until changes made now become visible on power-on frame `frame`. */
+/* Run frames until changes made now become visible on power-on frame `frame` (16 bits: the frames wrap every
+ * 65,536, so `frame` is compared by its distance from now, as the culprit's entry may come at any time). */
 static void until(unsigned int frame)
 {
-    while (power_on_frame() + 1 < frame) tick();
+    while ((int)(frame - power_on_frame() - 1) > 0) tick();
 }
 
 static void settle(void)
@@ -571,6 +600,8 @@ enum { BUTTON_SPACE, BUTTON_BACK, BUTTON_CLEAR, BUTTON_END };
 
 static unsigned int entry_name[NAME_MAX];
 static unsigned char place, mode, top, row, column, side, table_row, table_column;
+static unsigned char culprit;                   /* the culprit's entry: hiragana only, no tables' labels */
+static unsigned char cursors;                   /* the cursors show (not after the culprit's name ended) */
 
 static unsigned char table_rows(void)
 {
@@ -609,10 +640,10 @@ static void build_boxes(void)
     box_count = 0;
     memset(boxed, 0, sizeof(boxed));
     /* The labels' fills are the converter's tiles (label_want). */
-    add_box(ENTRY_NAME_X + 16 * place, 0, ENTRY_NAME_X + 16 * place + 15, 15, GREEN);
+    if (cursors) add_box(ENTRY_NAME_X + 16 * place, 0, ENTRY_NAME_X + 16 * place + 15, 15, GREEN);
     for (k = 0; k < ENTRY_ROWS_SHOWN; k++)
         if (reading(k)) add_box(0, ENTRY_TABLE_Y + 16 * k, 15, ENTRY_TABLE_Y + 16 * k + 15, GRAY);
-    if (column < BUTTONS)
+    if (cursors && column < BUTTONS)
         add_box(16 * column, ENTRY_TABLE_Y + 16 * row, 16 * column + 15, ENTRY_TABLE_Y + 16 * row + 15, GREEN);
 }
 
@@ -710,7 +741,8 @@ static void draw_place(unsigned char k)
 static void draw_labels(void)
 {
     unsigned char k;
-    for (k = 0; k < sizeof(mode_glyphs) / 2; k++) ink_glyph(mode_glyphs[k], mode_x[k], ENTRY_MODE_Y + 1);
+    if (!culprit)
+        for (k = 0; k < sizeof(mode_glyphs) / 2; k++) ink_glyph(mode_glyphs[k], mode_x[k], ENTRY_MODE_Y + 1);
     for (k = 0; k < sizeof(button_glyphs) / 2; k++) ink_glyph(button_glyphs[k], button_x[k], (unsigned char)(ENTRY_BUTTON_Y + 1));
 }
 
@@ -795,7 +827,7 @@ static unsigned int label_want(unsigned char r, unsigned char c, unsigned int wa
 {
     const unsigned char *x;
     unsigned char k, n, first, h, fill;
-    if (r == ENTRY_MODE_Y / 8 || r == ENTRY_MODE_Y / 8 + 1) {
+    if ((r == ENTRY_MODE_Y / 8 || r == ENTRY_MODE_Y / 8 + 1) && !culprit) {
         x = mode_boxes;
         n = 3;
         first = 0;
@@ -810,11 +842,41 @@ static unsigned int label_want(unsigned char r, unsigned char c, unsigned int wa
     }
     for (k = 0; k < n; k++, x += 2) {
         if (c < (x[0] >> 3) || c > (x[1] >> 3)) continue;
-        fill = column == (first ? BUTTONS : MODES) && side == k ? 2 : !first && k == mode ? 1 : 0;
+        fill = cursors && column == (first ? BUTTONS : MODES) && side == k ? 2 : !first && k == mode ? 1 : 0;
         if (fill)
             return ((const unsigned int *)data(PROFILE_DATA_LABELS))[(((first + k) * 2 + fill - 1) * 2 + h) * 20 + c];
     }
     return want;
+}
+
+/* The cells reaching the pixels x0-x1, y0-y1 (and their shadow), but the table's, written now. */
+static void redraw(unsigned char x0, unsigned char y0, unsigned char x1, unsigned char y1)
+{
+    unsigned char r, c, c1 = (x1 < 159 ? x1 + 1 : x1) >> 3, r1 = (y1 < 143 ? y1 + 1 : y1) >> 3;
+    for (r = y0 >> 3; r <= r1; r++)
+        if (!table_row_of(r))
+            for (c = x0 >> 3; c <= c1; c++) upload_one((r << 4) + (r << 2) + c);
+}
+
+/* The culprit's entry keeps the 4 tiles of the name's place without its box in BARE_TILE.. (made while it
+ * waits for a button), so that "end" takes the cursor away within a VBlank. */
+static unsigned char bare_place = 0xFF;
+
+static unsigned char bare_column(unsigned char i)
+{
+    return (ENTRY_NAME_X >> 3) + 2 * bare_place + i;
+}
+
+static void bare_tiles(void)
+{
+    unsigned char h, i;
+    bare_place = place;
+    cursors = 0;
+    build_boxes();
+    for (h = 0; h < 2; h++)
+        for (i = 0; i < 2; i++) write_tile(BARE_TILE + 2 * h + i, h, bare_column(i), want_of(h, bare_column(i)));
+    cursors = 1;
+    build_boxes();
 }
 
 /* The cells of the name's place and of the label under the cursor go through step() again. */
@@ -826,26 +888,52 @@ static void mark_cursors(void)
         dirty(button_boxes[2 * side], (unsigned char)ENTRY_BUTTON_Y, button_boxes[2 * side + 1], (unsigned char)(ENTRY_BUTTON_Y + 15));
 }
 
+static void start_pulse(void)
+{
+    pulse_on = 1;
+    pulse_step = 0;
+    pulse_wait = ENTRY_PULSE_DELAY + 1;
+}
+
 /* The prompt's screen, then the person's: the source shows the prompt over the table for PROFILE_PROMPT
- * frames; the cursor's green starts ENTRY_PULSE_DELAY frames after the screen. */
+ * frames; the cursor's green starts ENTRY_PULSE_DELAY frames after the screen. The culprit's has no
+ * prompt: it is drawn with the colors black and they come on frame `shown`. */
 static void open_entry(unsigned char who, unsigned int shown)
 {
     unsigned char k;
-    const unsigned int *p = text_names[who];
-    for (k = 0; k < NAME_MAX; k++) entry_name[k] = *p != END ? *p++ : END;
-    place = mode = top = row = column = side = ring = 0;
+    const unsigned int *p = text_names[who == CULPRIT ? 0 : who];
+    culprit = who == CULPRIT;
+    cursors = 1;
+    for (k = 0; k < NAME_MAX; k++) entry_name[k] = !culprit && *p != END ? *p++ : END;
+    place = top = row = column = side = ring = 0;
+    mode = culprit ? 1 : 0;
     memset(ink, 0, sizeof(ink));
     draw_labels();
     for (k = 0; k < NAME_MAX; k++) draw_place(k);
     table_ink();
     build_boxes();
+    if (culprit) {
+        /* Black: drawn with the display off, uploading without the display's pace. */
+        compose_mode = ENTRY;
+        popup = 0;
+        memset(profile_shown, 0xFF, sizeof(profile_shown));
+        show(ENTRY_CULPRIT);
+        write_table();
+        table_names();
+        arrows();
+        step();
+        blank = 0;
+        until(shown);
+        cram(PROFILE_CRAM_ENTRY);
+        display(1);
+        start_pulse();
+        return;
+    }
     until(shown - 1);
     compose_mode = ENTRY;
     popup = 1;
     cram(PROFILE_CRAM_ENTRY);
-    pulse_on = 1;
-    pulse_step = 0;
-    pulse_wait = ENTRY_PULSE_DELAY + 1;
+    start_pulse();
     memset(profile_shown, 0xFF, sizeof(profile_shown));
     show(who ? PROMPT_HEROINE : PROMPT_HERO);
     write_table();
@@ -858,22 +946,69 @@ static void open_entry(unsigned char who, unsigned int shown)
         write_table_row(k, slot_of_row(k));
 }
 
+/* The culprit's check (culprit.c on the tables in font indices, gg_profile.culprit_tables) and what the
+ * route takes; AUTO types the route's name with these buttons (gg_names.culprit_keys). */
+static unsigned char culprit_list, culprit_route;
+#if TEXT_AUTO
+static const unsigned char *auto_keys;
+static unsigned char auto_left;
+static unsigned int auto_due;
+#endif
+
+static unsigned char culprit_takes(void)
+{
+    CulpritCheck check;
+    check.drop = (const unsigned short *)data(PROFILE_DATA_CULPRIT_DROP);
+    check.suffixes = (const unsigned short *)data(PROFILE_DATA_CULPRIT_SUFFIXES);
+    check.names = (const unsigned short *)data(PROFILE_DATA_CULPRIT_NAMES);
+    check.separator = CULPRIT_SEPARATOR;
+    check.results = data(PROFILE_DATA_CULPRIT_RESULTS) + culprit_list * CULPRIT_RESULTS;
+    return culprit_branch(&check, (const unsigned short *)entry_name) == culprit_route;
+}
+
+static void clear_name(void)
+{
+    unsigned char k;
+    for (k = 0; k < NAME_MAX; k++) {
+        entry_name[k] = END;
+        draw_place(k);
+    }
+    place = 0;
+}
+
 /* Edit one name until "end" (Start, or the button); returns the frame the button went down. */
 static unsigned int edit_name(unsigned char who, unsigned int shown)
 {
     unsigned char k, n;
     open_entry(who, shown);
+#if TEXT_AUTO
+    auto_due = shown + CULPRIT_AUTO_FIRST;
+#endif
     for (;;) {
-        unsigned char e, old_row, old_column;
+        unsigned char e, old_row, old_column, end;
         tick();
         e = profile_pressed;
+        if (culprit && bare_place != place && change_next == change_count) bare_tiles();
+#if TEXT_AUTO
+        if (culprit) {
+            e = 0;
+            if (auto_left && (int)(power_on_frame() - auto_due) >= 0) {
+                e = *auto_keys++;
+                auto_left--;
+                auto_due += CULPRIT_AUTO_GAP;
+            }
+        }
+#endif
         if (!e) continue;
-        if (e & START) break;
+        end = e & START;
+        if (end && !culprit) break;
         old_row = row;
         old_column = column;
         mark_cursors();
-        if (e & TWO) backspace();
-        if (column == MODES) {
+        if (end) {
+        } else if (e & TWO) backspace();
+        if (end) {
+        } else if (column == MODES) {
             /* The table changes as the cursor moves onto its label (the source). */
             if ((e & LEFT) && side > 0) set_mode(--side);
             else if ((e & RIGHT) && side < 2) set_mode(++side);
@@ -890,13 +1025,9 @@ static unsigned int edit_name(unsigned char who, unsigned int shown)
             } else if (e & ONE) {
                 if (side == BUTTON_SPACE) put_glyph(ENTRY_SPACE);
                 else if (side == BUTTON_BACK) backspace();
-                else if (side == BUTTON_CLEAR) {
-                    for (k = 0; k < NAME_MAX; k++) {
-                        entry_name[k] = END;
-                        draw_place(k);
-                    }
-                    place = 0;
-                } else break;
+                else if (side == BUTTON_CLEAR) clear_name();
+                else if (culprit) end = 1;
+                else break;
             }
         } else {
             /* Past the table's left or top edge: the tables' labels; right or bottom: the buttons. */
@@ -904,14 +1035,14 @@ static unsigned int edit_name(unsigned char who, unsigned int shown)
             if (e & UP) {
                 if (row > 0) row--;
                 else if (top > 0) scroll(-1);
-                else leave = MODES;
+                else if (!culprit) leave = MODES;
             } else if (e & DOWN) {
                 if (row + 1 < ENTRY_ROWS_SHOWN) row++;
                 else if (top + ENTRY_ROWS_SHOWN < table_rows()) scroll(1);
                 else leave = BUTTONS;
             } else if (e & LEFT) {
                 if (column > 0) column--;
-                else leave = MODES;
+                else if (!culprit) leave = MODES;
             } else if (e & RIGHT) {
                 if (column + 1 < 10) column++;
                 else leave = BUTTONS;
@@ -926,12 +1057,19 @@ static unsigned int edit_name(unsigned char who, unsigned int shown)
                 column = leave;
             }
         }
+        if (end) {
+            /* The route's name goes on; another is cleared for another try. */
+            if (culprit_takes()) break;
+            clear_name();
+        }
+        bare_place = 0xFF;                      /* the name or its place may have changed */
         build_boxes();
         if (old_column < BUTTONS && (old_column != column || old_row != row)) write_table_cell(old_row, old_column);
         if (column < BUTTONS) write_table_cell(row, column);
         mark_cursors();
         rescan();
     }
+    if (culprit) return power_on_frame();
     /* Keep the glyphs in order; an empty name is the default again. */
     for (k = n = 0; k < NAME_MAX; k++)
         if (entry_name[k] != END) text_names[who][n++] = entry_name[k];
@@ -983,6 +1121,66 @@ static unsigned int rename(unsigned int chosen)
     settle();
     cram(PROFILE_CRAM_CHECK);
     return ended + PROFILE_CHECK_AGAIN;
+}
+
+/* The story's culprit entry (text.c, engine service $04 of the source) on frame `start`: shown at
+ * start + PROFILE_CULPRIT; "end" at E with the route's name takes the cursors away at E +
+ * PROFILE_CULPRIT_CURSORS and the screen to black at E + PROFILE_CULPRIT_BLACK; returns on frame E +
+ * PROFILE_CULPRIT_RESUME, when the source goes on with the story. keys: the buttons AUTO types. */
+void profile_culprit(unsigned char list, unsigned char branch, const unsigned char *keys, unsigned char count)
+{
+    unsigned int start = power_on_frame() + 1, ended;
+    unsigned char r, k;
+    profile_culprit_frame = start;
+    uc_pool_bank = PROFILE_BANK + PROFILE_POOL_BANK;
+    uc_data_bank = PROFILE_BANK + PROFILE_DATA_BANK;
+    culprit_list = list;
+    culprit_route = branch;
+#if TEXT_AUTO
+    auto_keys = keys;
+    auto_left = count;
+#else
+    (void)keys;
+    (void)count;
+#endif
+    cram(PROFILE_CRAM_BLACK);                   /* the source's screen is black: the entry is drawn unseen */
+    display(0);
+    blank = 1;
+    pad_before = 0xFF;                          /* a button held from the story does not count */
+    arrow_patterns();
+    ended = edit_name(CULPRIT, start + PROFILE_CULPRIT);
+    /* The cursors go in the VBlank before E + 2 (the source): the arrows, the table's cursor, the name's place
+     * (its bare tiles when they are ready) and the button's fill. */
+    until(ended + PROFILE_CULPRIT_CURSORS);
+    cursors = 0;
+    pulse_on = 0;
+    sprite_y[0] = 0xD0;
+    __asm__("di");
+    vdp_control = 0x00;
+    vdp_control = 0x7F;
+    vdp_data = 0xD0;
+    __asm__("ei");
+    build_boxes();
+    if (bare_place == place) {
+        for (r = 0; r < 2; r++)
+            for (k = 0; k < 2; k++) write_name(r, bare_column(k), BARE_TILE + 2 * r + k, want_of(r, bare_column(k)));
+    } else {
+        redraw(ENTRY_NAME_X + 16 * place, 0, ENTRY_NAME_X + 16 * place + 15, 15);
+    }
+    if (column < BUTTONS) write_table_cell(row, column);
+    if (column == BUTTONS)
+        redraw(button_boxes[2 * side], (unsigned char)ENTRY_BUTTON_Y, button_boxes[2 * side + 1],
+               (unsigned char)(ENTRY_BUTTON_Y + 15));
+    until(ended + PROFILE_CULPRIT_BLACK);
+    cram(PROFILE_CRAM_BLACK);
+    /* What text.c had: no ink, the window's cells on their own tiles. */
+    memset(ink, 0, sizeof(ink));
+    compose_mode = PLAIN;
+    profile_screen = 0xFF;
+    bare_place = 0xFF;
+    for (r = 0; r < CELLS / COLUMNS; r++)
+        name_row(0x3800 + (((WINDOW_ROW + r) << 5) + WINDOW_COLUMN) * 2, FIRST_SLOT + r * COLUMNS);
+    until(ended + PROFILE_CULPRIT_RESUME);
 }
 
 void profile_run(void)

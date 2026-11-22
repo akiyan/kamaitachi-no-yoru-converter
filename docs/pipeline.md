@@ -66,8 +66,9 @@ ROMは3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333` の版に対応�
 原典の音源ドライバを動かして効果音をPSGの列にし（`converter/gg/gg_sfx.py`）、
 スタッフロールをページにし（`converter/gg/gg_credits.py`）、
 起動時のロゴ、著作権表示、タイトルをGGのVDPへの書き込み列にし（`converter/gg/gg_boot.py`）、
-本文（選択肢を含む）と名前の入力の字形と本文の命令を作り（`converter/gg/gg_text.py`）、しおり・名前の確認・名前の入力の
-画面とデータをパックにし（`converter/gg/gg_profile.py`、名前の配置と入力の画面は `converter/gg/gg_names.py`）、
+本文（選択肢と犯人の名前入力を含む）と名前の入力の字形と本文の命令を作り（`converter/gg/gg_text.py`）、しおり・名前の確認・
+名前の入力（犯人の名前入力を含む）の画面とデータをパックにし（`converter/gg/gg_profile.py`、名前の配置と入力の画面は
+`converter/gg/gg_names.py`）、
 背景と人物の状態の絵を作り（`converter/gg/gg_scene.py`）、
 SDCCでランタイムをビルドしてROMにします（`converter/gg/gg_rom.py`）。MD用の音楽の準備と段階3〜10は行いません。
 出力は `assets/music/`（取得したMIDI、PSGのVGM、曲の列と記録）、`assets/sfx/`（効果音の列と記録）、`assets/credits/`（ページの切り替えのセルと記録）、`assets/boot/`（書き込み列と記録）、

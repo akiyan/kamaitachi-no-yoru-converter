@@ -41,14 +41,22 @@ import gg_video as video  # noqa: E402
 # clears the text at R+2 too, the name entry shows at R+57 with its prompt for
 # 184 frames; "end" at S shows the next person's at S+9, and after the second one
 # the entry goes at S+5 and the name check's text shows again at S+32.
+# The culprit's entry in the story (engine service $04 in frame C, MesenCE from a savestate before
+# it) shows at C+40; "end" at E (with a name that takes the route's branch) takes the cursors away
+# at E+2 and the screen to black at E+4, and the story goes on at E+25 (the next picture command).
 FRAMES = dict(bookmarks_after_black=51, cut=4, fade_in=44, text=74, clear=2, fade_out=23, fade_out_frames=96,
-              story=329, entry=57, prompt=184, next_person=9, entry_clear=5, check_again=32)
+              story=329, entry=57, prompt=184, next_person=9, entry_clear=5, check_again=32,
+              culprit=40, culprit_cursors=2, culprit_black=4, culprit_resume=25)
 # Both fades subtract levels from every color (gg_boot.fade_color, as the copyright's). The
 # accumulator of the fade-in is 19,120 at P+44 and falls by fade_delta(122) a frame; the
 # fade-out's rises by fade_delta(100) a frame from 0 at Q+21 (fitted to the source's CGRAM).
 FADE_IN_ACC, FADE_IN_SELECTOR = 19120, 122
 FADE_OUT_ZERO, FADE_OUT_SELECTOR = 21, 100
 AUTO_FRAMES = 120               # AUTO (--demo): each screen answers after this many frames, like the MD build
+CULPRIT_AUTO_FIRST, CULPRIT_AUTO_GAP = 60, 16   # AUTO types the culprit's name from 60 frames after the entry
+                                                # shows, a button every 16 frames (the MD build's)
+# The culprit's check tables in font indices (entry_data): the separator, and the codes the font lacks.
+CULPRIT_SEPARATOR, CULPRIT_UNTYPED = 0x7FFD, 0x7FFE
 BLINK_FRAMES = 16               # the cursor blinks every 16 frames
 # The names are drawn by the runtime's text composition, whose second ink color is slot 13.
 SLOT_SELECTED, SLOT_NAME, SLOT_SHADOW, SLOT_TEXT = 12, 13, 14, 15
@@ -56,7 +64,8 @@ TEXT_COLORS = {SLOT_NAME: (16, 29, 28), SLOT_SELECTED: (27, 15, 19), SLOT_SHADOW
 PEOPLE = ('hero', 'heroine')
 CHECK_NAMES = ['start_on', 'start_off', 'rename_on', 'rename_off']
 SCREENS = ['bookmark_0', 'bookmark_1', 'bookmark_2', 'pension'] + CHECK_NAMES + \
-    [f'entry_{who}' for who in PEOPLE] + [f'prompt_{who}' for who in PEOPLE] + [f'{name}_named' for name in CHECK_NAMES]
+    [f'entry_{who}' for who in PEOPLE] + [f'prompt_{who}' for who in PEOPLE] + [f'{name}_named' for name in CHECK_NAMES] + \
+    ['entry_culprit']
 # The name check without the names (the runtime places other names), and with the default ones (shown as they are).
 CHECK_SCREENS = range(4, 8)
 NAMED_SCREENS = range(12, 16)
@@ -161,6 +170,14 @@ def entry_screens(base, tiles, glyphs):
     return out
 
 
+def culprit_screen(base, tiles, glyphs):
+    """The culprit's entry in the story: black, the name's and the buttons' frames (no tables' labels), and the
+    source's "culprit" label at the top left."""
+    canvas = Canvas(names_layout.frames(np.full_like(base, names_layout.DARK), glyphs, modes=False))
+    canvas.ui(names_layout.ui_block(tiles, *names_layout.UI_PEOPLE['culprit']), 0, 0)
+    return canvas.slots
+
+
 def screens(rom, source):
     """The screens (SCREENS) as (slots (144, 160), cell palettes (18, 20)) and their two palette sets."""
     books = [picture.shrink(im) for im in source_data.bookmark_screens(rom, source)]
@@ -179,6 +196,7 @@ def screens(rom, source):
     names = source_data.names(rom)
     result += [(names_layout.check_screen(slots, glyphs, strips, names, SLOT_NAME), check_palette)
                for slots, _ in result[CHECK_SCREENS.start:CHECK_SCREENS.stop]]
+    result.append((culprit_screen(base, names_layout.ui_tiles(rom), glyphs), check_palette))
     return result, book_words, check_words
 
 
@@ -286,10 +304,28 @@ def arrow_tiles(tiles):
     return out
 
 
+def culprit_tables(check, index):
+    """The culprit's check (profile_source.culprit) for the runtime's culprit.c, in font indices (codes the font
+    lacks, which no typed name holds, as CULPRIT_UNTYPED): drop, suffixes, names (words, $FFFF ends) and the
+    lists' results (bytes)."""
+    word = lambda code: index.get(code, CULPRIT_UNTYPED)  # noqa: E731
+    words = lambda values: b''.join(v.to_bytes(2, 'little') for v in values)  # noqa: E731
+    end = [source_data.CULPRIT_END]
+    drop = [word(c) for c in check['drop']] + end
+    suffixes = [w for suffix in check['suffixes'] for w in [word(c) for c in suffix] + end] + end
+    names = []
+    for person, group in enumerate(check['people']):
+        names += ([CULPRIT_SEPARATOR] if person else []) + [w for name in group for w in [word(c) for c in name] + end]
+    if max(index.values()) >= CULPRIT_SEPARATOR:
+        raise ValueError('Font indices reach the culprit check\'s marks')
+    return dict(culprit_drop=words(drop), culprit_suffixes=words(suffixes), culprit_names=words(names + end),
+                culprit_results=bytes(b for results in check['results'] for b in results))
+
+
 def entry_data(rom, source, index):
     """The name entry's data for the runtime, as bytes with the offsets of its parts: the three tables
     (rows of 10 font indices), the kanji rows that start a reading (a byte each), the name check's strips
-    (strip_planes) and the arrows' sprite tiles."""
+    (strip_planes), the arrows' sprite tiles and the culprit's check (culprit_tables)."""
     tables = names_layout.tables(rom)
     strips = {k: strip_image(v) for k, v in source_data.strips(rom).items()}
     blob, offsets = bytearray(), {}
@@ -307,9 +343,13 @@ def entry_data(rom, source, index):
         planes, strip_tiles[name] = strip_planes(strips[name], names_layout.CHECK_LEFT % 8 if name in ('guest', 'companion') else 0)
         add(name, planes)
     add('arrows', b''.join(arrow_tiles(names_layout.ui_tiles(rom))))
+    check = source_data.culprit(rom)
+    for name, data in culprit_tables(check, index).items():
+        add(name, data)
     ink = {name: int(np.nonzero(strips[name].any(axis=0))[0][-1]) + 1 for name in CHECK_STRIPS}
     return dict(blob=bytes(blob), offsets=offsets, kanji_rows=len(tables['kanji']), strip_tiles=strip_tiles,
-                strip_widths={name: strips[name].shape[1] for name in CHECK_STRIPS}, strip_ink=ink)
+                strip_widths={name: strips[name].shape[1] for name in CHECK_STRIPS}, strip_ink=ink,
+                culprit_results=len(check['people']) + 1)
 
 
 def pack(rom, source, font_codes):
@@ -406,7 +446,9 @@ def build(source, output, rom, font_codes):
     report = dict(format='kamaitachi-gg-profile', version=2, screens=SCREENS, tiles=len(data['pool']),
                   palettes=len(data['cram']), cram_index=data['cram_index'], bytes=len(blob), frames=FRAMES,
                   auto_frames=AUTO_FRAMES, blink_frames=BLINK_FRAMES, places=places,
+                  culprit_auto=dict(first=CULPRIT_AUTO_FIRST, gap=CULPRIT_AUTO_GAP),
                   entry=dict(offsets=entry['offsets'], kanji_rows=entry['kanji_rows'], strip_tiles=entry['strip_tiles'],
+                             culprit_results=entry['culprit_results'],
                              strip_widths=entry['strip_widths'],
                              strip_ink=entry['strip_ink'], placeholder=index[source_data.table(rom)['placeholder']],
                              space=index[names_layout.SPACE], pulse=pulse_words(),
@@ -438,7 +480,11 @@ def defines(report, boot_last_frame):
                PROFILE_SCREEN_BANKS=c_array(b for b, _ in places['screens']),
                PROFILE_SCREEN_ADDRESSES=c_array(a for _, a in places['screens']),
                PROFILE_POOL_BANK=places['pool_bank'], PROFILE_DATA_BANK=places['entry'][0],
-               PROFILE_DATA=places['entry'][1])
+               PROFILE_DATA=places['entry'][1], PROFILE_CULPRIT=frames['culprit'],
+               PROFILE_CULPRIT_CURSORS=frames['culprit_cursors'], PROFILE_CULPRIT_BLACK=frames['culprit_black'],
+               PROFILE_CULPRIT_RESUME=frames['culprit_resume'], CULPRIT_AUTO_FIRST=report['culprit_auto']['first'],
+               CULPRIT_AUTO_GAP=report['culprit_auto']['gap'], CULPRIT_SEPARATOR=CULPRIT_SEPARATOR,
+               CULPRIT_RESULTS=entry['culprit_results'])
     for name, offset in entry['offsets'].items():
         out[f'PROFILE_DATA_{name.upper()}'] = offset
     out.update(ENTRY_KANJI_ROWS=entry['kanji_rows'], ENTRY_PLACEHOLDER=entry['placeholder'], ENTRY_SPACE=entry['space'],
