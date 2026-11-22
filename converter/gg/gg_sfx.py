@@ -45,6 +45,10 @@ MAX_SECONDS = 12.0
 TRACE_VERSION = 1                       # change when trace() records something else
 FLOOR = 24.0                            # voice level (mean |output|) below which a voice is silent
 MAX_LAG = 800                           # longest period of a tone at 32 kHz (40 Hz)
+PEAK_MERGE = 100                        # Hz: spectral peaks closer than this are one partial
+PARTIAL_MAX = 4000                      # Hz: highest partial played on a square (higher ones are shrill)
+CLICK_RISE = 1.4                        # a voice this much louder than the frame before is struck again
+CLICK_FLOOR = 0.25                      # of the effect's loudest voice: quieter rises make no click
 NOISE_RATES = [PSG_CLOCK / 512, PSG_CLOCK / 1024, PSG_CLOCK / 2048]    # noise shift rates 0-2
 # S-DSP noise clock (FLG bits 0-4): samples per step (sdsp.RATES).
 DSP_NOISE_STEP = (0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128, 96, 80,
@@ -119,8 +123,18 @@ def sample_traits(data, loop):
                         and corr[candidate] >= corr[candidate + 1]:
                     lag = candidate
                     break
+    # The strongest spectral peaks (Hz at 32 kHz, strength against the strongest), peaks closer than
+    # PEAK_MERGE kept once: a bell's partials.
+    peaks = [k for k in range(2, len(spectrum) - 1) if spectrum[k] > spectrum[k - 1] and spectrum[k] >= spectrum[k + 1]]
+    partials = []
+    for k in sorted(peaks, key=lambda k: -spectrum[k]):
+        if all(abs(freqs[k] - f) > PEAK_MERGE for f, _ in partials):
+            partials.append((float(freqs[k]), float(np.sqrt(spectrum[k]))))
+        if len(partials) == 8:
+            break
+    strongest = partials[0][1] if partials else 1.0
     return dict(noise=not periodic or flatness > 0.3, f0=32000 / lag if periodic else None, brightness=brightness,
-                flatness=flatness)
+                flatness=flatness, partials=[(f, a / strongest) for f, a in partials])
 
 
 def trace(tools, rom, logicals, frames):
@@ -219,14 +233,20 @@ def attenuation(level, reference):
     return max(0, min(15, round(20 * math.log10(reference / level) / 2)))
 
 
-def psg(frames, reference, tones=1):
-    """PSG register changes a frame ({register: value}, as gg_music.frames()) for a trace."""
+def psg(frames, reference, tones=1, partials=0, clicks=False):
+    """PSG register changes a frame ({register: value}, as gg_music.frames()) for a trace.
+
+    partials > 0: the loudest tonal voice plays its strongest partials (up to PARTIAL_MAX) on that many
+    squares, at their strengths, instead of its fundamental on one (a bell's metallic sound).
+    clicks: a struck tonal voice (keyed, or CLICK_RISE louder than the frame before) also gives a
+    short burst of white noise (a clapper's hit), when no noise voice sounds."""
     tonal_voices = {i for f in frames for i, v in enumerate(f['voices'])
                     if amplitude(f, v) >= FLOOR and v['traits'] and not v['traits']['noise']}  # noqa: F841
     noise_follows = not tonal_voices        # the noise may take square 2's period
-    channels = [2, 1, 0][:tones]
+    channels = [2, 1, 0][:max(tones, partials)]
+    loudest = max((amplitude(f, v) for f in frames for v in f['voices']), default=0)
     owner = {}                              # square -> voice
-    state, out = {}, []
+    state, out, before, click = {}, [], {}, None
     for f in frames:
         voices = [(amplitude(f, v), i, v) for i, v in enumerate(f['voices'])]
         loud = [x for x in voices if x[0] >= FLOOR]
@@ -244,13 +264,34 @@ def psg(frames, reference, tones=1):
                 free = [c for c in channels if c not in owner]
                 if free:
                     owner[free[0]] = i
-        for c in channels:
+        if partials and tonal:
+            a, i, v = tonal[0]
+            scale = v['pitch'] / 4096
+            chosen = [(fq * scale, strength) for fq, strength in v['traits'].get('partials', [])
+                      if fq * scale <= PARTIAL_MAX][:partials] or [(v['traits']['f0'] * scale, 1.0)]
+            top = chosen[0][1]
+            for c, (fq, strength) in zip(channels, chosen):
+                regs[2 * c] = period(fq)
+                regs[2 * c + 1] = attenuation(a * strength / top, reference)
+            for c in channels[len(chosen):]:
+                regs[2 * c + 1] = 15
+        elif partials:
+            for c in channels:
+                if not (noise_follows and c == 2):
+                    regs[2 * c + 1] = 15
+        for c in ([] if partials else channels):
             if c in owner:
                 a, i, v = next(x for x in tonal if x[1] == owner[c])
                 regs[2 * c] = period(v['traits']['f0'] * v['pitch'] / 4096)
                 regs[2 * c + 1] = attenuation(a, reference)
             elif not (noise_follows and c == 2):
                 regs[2 * c + 1] = 15
+        if clicks:
+            struck = [a for a, i, v in tonal if a >= CLICK_FLOOR * loudest
+                      and (v['keyed'] or a >= CLICK_RISE * before.get(i, 0))]
+            if struck:
+                click = [attenuation(max(struck), reference), 0]
+            before = {i: a for a, i, _ in tonal}
         if noisy:
             a, i, v = noisy[0]
             if v['noise']:
@@ -266,6 +307,11 @@ def psg(frames, reference, tones=1):
                 regs[6] = 0b100 | min(range(3), key=lambda r: abs(math.log(NOISE_RATES[r] / rate)))
             # The noise channel carries every noise voice: their levels add up (as powers).
             regs[7] = attenuation(math.sqrt(sum(x[0] ** 2 for x in noisy)), reference)
+        elif click:
+            # The clapper's hit: white noise at the highest rate for two frames, falling 8 dB.
+            regs[6] = 0b100
+            regs[7] = min(15, click[0] + 4 * click[1])
+            click = [click[0], click[1] + 1] if click[1] < 1 else None
         else:
             regs[7] = 15
             if noise_follows:
@@ -273,7 +319,8 @@ def psg(frames, reference, tones=1):
         changed = {}
         for register, value in sorted(regs.items()):
             # The noise register restarts the noise: write it only when it changes or a voice is keyed.
-            keyed = register == 6 and noisy and noisy[0][2]['keyed']
+            keyed = register == 6 and ((noisy and noisy[0][2]['keyed']) or (regs.get(7, 15) < 15 and not noisy
+                                                                              and state.get(7, 15) == 15))
             if state.get(register) != value or keyed:
                 changed[register] = state[register] = value
         out.append(changed)
@@ -392,7 +439,8 @@ def build(source, output, tokens, jobs=None):
             body = frames[start:loop[1]]
         else:
             body = frames[start:last + 1]
-        changes = psg(body, reference * 10 ** (settings.get('gain_db', 0) / 20), settings.get('tones', 1))
+        changes = psg(body, reference * 10 ** (settings.get('gain_db', 0) / 20), settings.get('tones', 1),
+                      settings.get('partials', 0), settings.get('clicks', False))
         loop_frame = None if loop is None else max(0, loop[0] - start)
         silence = {r: 15 for r in (1, 3, 5, 7) if channels_of(changes) >> (r >> 1) & 1}
         streams.append(stream_items(changes, loop_frame, silence))
