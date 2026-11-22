@@ -42,7 +42,7 @@ class BackgroundTileTests(unittest.TestCase):
             resources = []
             for bg, mutable in ((201, False), (202, True)):
                 source = root / f'{bg}.png'
-                source.write_bytes(b'prequantized fixture')
+                source.write_bytes(b'prequantized fixture %d' % bg)      # two pictures
                 resources.append(dict(gfx_id=bg, variants=[dict(role='primary', output=[source.name])],
                                       palette_pointer=dict(file_offset='$0000'), palette=dict(color_count=1)))
                 params = dict(version=2, converter_sha256=converter_hash,
