@@ -17,7 +17,10 @@ registers are kept. Stream bytes (music.s plays them, one group a frame):
 - 0x00: end of the song; play again from its start.
 - 0x7F: continue at the start of the next bank.
 
-All songs are packed into one run of banks; songs() gives each start.
+All songs are packed into one run of banks; songs() gives each start. The table's
+"selections" (a song the source starts inside it, with $1048 [control, logical]) come
+after them as songs of their own, made from the MIDI cut at its tick
+(prepare_music.py) with the parts of the whole song.
 """
 import hashlib
 import json
@@ -158,8 +161,11 @@ def commands(tokens, report):
     """One entry per 'audio' token (route_text): ('play', song, fade-in frames), ('fade', level,
     frames, stop) or None for what the songs leave alone (sound effects; a stop or a volume control
     of a song that is not playing). Like the Mega Drive: starting the song that plays already
-    changes nothing, and the volume controls are the ROM's (build_route_sfx.volume_controls)."""
+    changes nothing, and the volume controls are the ROM's (build_route_sfx.volume_controls).
+    $1048 [control, logical] starts the song again, from where its control starts it when the
+    table has that selection."""
     music = {int(k): v for k, v in report['bgm'].items()}
+    selections = {tuple(map(int, k.split(':'))): v for k, v in report.get('selections', {}).items()}
     tempo = {int(k): v for k, v in report['tempo'].items()}
     controls = report['controls']
     out, active = [], None
@@ -169,7 +175,10 @@ def commands(tokens, report):
         code, args = token[1], token[2]
         logical = args[-1] if args else None
         command = None
-        if code in (0x1041, 0x1043, 0x1048) and logical in music:
+        if code == 0x1048 and logical in music:
+            command = ('play', selections.get((logical, args[0]), music[logical]), 0)
+            active = logical
+        elif code in (0x1041, 0x1043) and logical in music:
             if logical != active:
                 command = ('play', music[logical], fade_frames(args[0], tempo[logical]) if code == 0x1043 else 0)
             active = logical
@@ -201,6 +210,15 @@ def build(output, rom, cache=None, genpsg=GENPSG):
     order = sorted(table['songs'], key=int)
     if set(order) != set(voices):
         raise ValueError('data/audio/gg-psg.json must give the parts of every song')
+    # A selection is a song of its own after the table's, with the parts of the whole song it starts inside.
+    selected = {}
+    for selection in table.get('selections', []):
+        whole = str(table['bgm'][str(selection['logical'])])
+        selected[f"{selection['logical']}:{selection['control']}"] = len(order) + len(selected)
+        order.append(str(selection['song']))
+        voices[str(selection['song'])] = voices[whole]
+    titles = {**{k: v['title'] for k, v in table['songs'].items()},
+              **{str(s['song']): s['title'] for s in table.get('selections', [])}}
     songs, report = [], []
     for song in order:
         options = [f'--{k}={v}' for k, v in voices[song].items()]
@@ -209,7 +227,7 @@ def build(output, rom, cache=None, genpsg=GENPSG):
                        check=True, stdout=subprocess.DEVNULL)
         stream = frames(vgm.read_bytes())
         songs.append(items(stream))
-        report.append(dict(song=int(song), title=table['songs'][song]['title'], options=options, frames=len(stream),
+        report.append(dict(song=int(song), title=titles[song], options=options, frames=len(stream),
                            channels=channels(stream),
                            vgm_sha256=hashlib.sha256(vgm.read_bytes()).hexdigest()))
     data, starts = pack(songs)
@@ -220,7 +238,7 @@ def build(output, rom, cache=None, genpsg=GENPSG):
                   genpsg_revision=prepare_music.converter_revision(genpsg),
                   expected_revision=table['converter']['revision'],
                   bgm={k: order.index(str(v)) for k, v in table['bgm'].items()},
-                  screens={k: order.index(str(v)) for k, v in table['screens'].items()},
+                  screens={k: order.index(str(v)) for k, v in table['screens'].items()}, selections=selected,
                   tempo=table['tempo'], controls=build_route_sfx.volume_controls(rom))
     (output / 'music.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
     if result['genpsg_revision'] != result['expected_revision']:
