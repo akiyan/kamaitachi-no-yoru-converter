@@ -50,7 +50,7 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
-    STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT = range(25)
+    STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS = range(26)
 # The source's cursor glyphs at a button wait ($00:ADC0 draws them; they blink every 15 frames).
 CURSOR_ARROW, CURSOR_PAGE = 0x6F4, 0x6E4
 # Choices: the cursor, the A-E label and the text of every alternative (the source: 7, 16 and 32 with
@@ -138,7 +138,8 @@ def program(tokens, font, scene=(), music=None):
     alternative OPTION and its label's glyph index (2 bytes), then its glyphs, names and line feeds;
     then CHOOSE. music: one command per 'audio' token, gg_music.commands() or gg_sfx.commands() (MUSIC
     song, fade-in frames (2 bytes); MUSIC_FADE level, frames (2 bytes), stop; SOUND effect; SOUND_STOP
-    effect; SOUND_WAIT effect, frames (2 bytes); a pause as SYNC); without it the sounds are left out."""
+    effect; SOUND_WAIT effect, frames (2 bytes); a pause as SYNC); without it the sounds are left out.
+    CREDITS starts the staff roll (gg_credits)."""
     out = bytearray()
     scene = iter(scene)
     music = iter(music or ())
@@ -197,6 +198,8 @@ def program(tokens, font, scene=(), music=None):
                 emit(GRAY)
             elif token[1] in EFFECT_DARKEN:
                 emit(DARKEN, EFFECT_DARKEN[token[1]])
+        elif kind == 'credits':
+            emit(CREDITS)
         elif kind == 'audio':
             command = next(music, None)
             if command and command[0] == 'play':

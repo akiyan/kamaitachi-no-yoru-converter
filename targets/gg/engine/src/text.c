@@ -54,7 +54,7 @@ __sfr __at 0x7E vcount_port;
 
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
-       OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT };
+       OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -405,6 +405,51 @@ static void curtains_frame(void)
     curtain_wait = curtain_script[curtain_step * 2] + 1;
 }
 
+/* Staff roll ---------------------------------------------------------------------------- */
+/* converter/gg/gg_credits.py: page by page over the ending pictures. A page shows from its frame after
+ * the roll's start (CREDITS_TABLE: frame, bank from CREDITS_BANK, address in slot 2, cells); its cells
+ * (2 bytes: the cell, bit 15 when ink or shadow is in it; 8 ink bytes) replace the ink, CREDITS_STEP a
+ * frame, and are written again from the picture as stale cells. The last page stays. */
+#define CREDITS_STEP 40
+static const unsigned int credits_table[CREDITS_PAGES][4] = CREDITS_TABLE;
+static unsigned char credits_next = 0xFF;      /* the next page (0xFF: no roll) */
+static unsigned int credits_left;              /* cells of that page still to put in the ink */
+static const unsigned char *credits_ptr;
+unsigned int credits_begin;                     /* vblank_count at the roll's start (verification) */
+unsigned char credits_page = 0xFF;              /* the last page put in the ink (verification) */
+
+static void credits_frame(void)
+{
+    unsigned char bank, k, y, r, c;
+    unsigned int cell;
+    unsigned char *p;
+    if (credits_next == 0xFF) return;
+    if (!credits_left) {
+        if (credits_next == CREDITS_PAGES || (unsigned int)(vblank_count - credits_begin) < credits_table[credits_next][0])
+            return;
+        credits_left = credits_table[credits_next][3];
+        credits_ptr = (const unsigned char *)credits_table[credits_next][2];
+        stale_next = 0;                         /* written from the top */
+    }
+    bank = *(volatile unsigned char *)0xFFFF;
+    *(volatile unsigned char *)0xFFFF = CREDITS_BANK + credits_table[credits_next][1];
+    for (k = 0; k < CREDITS_STEP && credits_left; k++, credits_left--, credits_ptr += 10) {
+        cell = credits_ptr[0] | ((credits_ptr[1] & 0x7F) << 8);
+        if (credits_ptr[1] & 0x80) inked[cell >> 3] |= bit_of[cell & 7];
+        else inked[cell >> 3] &= ~bit_of[cell & 7];
+        r = row_of[cell];
+        c = cell - (r << 4) - (r << 2);
+        p = &ink[r << 3][c];
+        for (y = 0; y < 8; y++, p += COLUMNS) *p = credits_ptr[2 + y];
+        if (!IS_SET(stale, cell)) {
+            stale[cell >> 3] |= bit_of[cell & 7];
+            text_stale++;
+        }
+    }
+    *(volatile unsigned char *)0xFFFF = bank;
+    if (!credits_left) credits_page = credits_next++;
+}
+
 /* Frames and input ------------------------------------------------------------------ */
 
 static void frame(void);
@@ -462,6 +507,7 @@ static void frame(void)
 {
     unsigned char now, cursor = cursor_on;     /* the cursor's cells are queued below */
     curtains_frame();
+    credits_frame();
     snow_frame();
     queue_dirty();
     fade_frame();
@@ -858,7 +904,7 @@ static unsigned char skip_size(unsigned char op)
     if (op == OP_FADE_OUT || op == OP_CURTAINS) return 3;
     if (op == OP_SHOW || op == OP_MUSIC || op == OP_SOUND_WAIT) return 4;
     if (op == OP_MUSIC_FADE) return 5;
-    if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL) return 1;
+    if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL || op == OP_CREDITS) return 1;
     return 0;
 }
 
@@ -1199,6 +1245,10 @@ void text_run(void)
             music_fade(level, frames, next_byte());
             break;
         }
+        case OP_CREDITS:
+            credits_begin = vblank_count;
+            credits_next = 0;
+            break;
         case OP_SOUND:
             sound_play(next_byte());
             break;
