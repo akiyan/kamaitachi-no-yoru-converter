@@ -76,8 +76,9 @@ void clear_stale(void);                         /* draw.s: every stale cell from
 extern unsigned char write_names;               /* draw.s: 0 leaves the cells' name table entries */
 void snow_move(unsigned char count);
 
-static unsigned char ink[HEIGHT][COLUMNS];
-static const unsigned int names[2][7] = TEXT_NAMES;
+unsigned char ink[HEIGHT][COLUMNS];            /* the text's ink (profile.c draws in it before the text) */
+const unsigned int text_default_names[2][7] = TEXT_NAMES;
+unsigned int text_names[2][7];                  /* glyph indices, 0xFFFF ends; profile.c sets them */
 
 static unsigned char pen_x, line, edge, measuring, overflow;
 static unsigned char indent = X0;               /* where a new line starts (OPTION_X in a choice) */
@@ -883,7 +884,7 @@ static void flush(unsigned char new_line_first)
 static void name(unsigned char which, unsigned char typing)
 {
     const unsigned int *p;
-    for (p = names[which]; *p != 0xFFFF; p++) {
+    for (p = text_names[which]; *p != 0xFFFF; p++) {
         glyph(*p);
         if (typing) frame();
     }

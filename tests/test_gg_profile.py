@@ -71,16 +71,18 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(second.shape[1], 10)
         self.assertTrue(second[:, 0].any())
 
-    def test_name_glyphs_draw_with_a_shadow(self):
-        slots = np.zeros((video.HEIGHT, video.WIDTH), dtype=np.int64)
-        rows = [0, 0, 0x8000] + [0] * 13            # one ink pixel on the glyph's first row
-        canvas = gg_profile.Canvas(slots, {7: (5, rows)})
-        x = canvas.name([7, 7], 10, 20)
-        self.assertEqual(x, 10 + 2 * (5 + 2))
-        self.assertEqual(canvas.slots[20, 10], gg_profile.SLOT_NAME)
-        self.assertEqual(canvas.slots[21, 11], gg_profile.SLOT_SHADOW)
-        self.assertEqual(canvas.slots[20, 17], gg_profile.SLOT_NAME)
-        self.assertEqual(canvas.width([7, 7]), 12)
+    def test_ui_tiles_take_the_entry_slots(self):
+        canvas = gg_profile.Canvas(np.zeros((video.HEIGHT, video.WIDTH), dtype=np.int64))
+        canvas.ui(np.array([[0, 1, 2, 3]]), 5, 6)
+        self.assertEqual(list(canvas.slots[6, 5:9]), [0, 14, 13, 15])
+
+    def test_strip_planes_shift_to_a_tile_column(self):
+        image = np.zeros((16, 8), dtype=np.int64)
+        image[0, 0], image[0, 7] = 1, 2
+        planes, tiles = gg_profile.strip_planes(image, 4)
+        self.assertEqual(tiles, 2)
+        self.assertEqual(planes[0:2], bytes([0x08, 0x00]))               # the text, 4 pixels right
+        self.assertEqual(planes[32:34], bytes([0x00, 0x10]))             # the outline, column 11
 
 
 class PackTests(unittest.TestCase):
@@ -111,38 +113,53 @@ class PackTests(unittest.TestCase):
     def test_palette_table_order(self):
         book, check = [[1] * 16, [2] * 16], [[3] * 16, [4] * 16]
         table, index = gg_profile.palettes(book, check)
-        self.assertEqual(index, dict(bookmarks=0, black=1, fade_in=2, check=21, fade_out=22))
-        self.assertEqual(len(table), 22 + gg_profile.FRAMES['fade_out_frames'])
+        entry = 22 + gg_profile.FRAMES['fade_out_frames']
+        self.assertEqual(index, dict(bookmarks=0, black=1, fade_in=2, check=21, fade_out=22, entry=entry))
+        self.assertEqual(len(table), entry + 1)
         self.assertEqual(table[0], [1] * 16 + [2] * 16)
         self.assertEqual(table[1], [0] * 32)
         self.assertEqual(table[21], [3] * 16 + [4] * 16)
-        self.assertEqual(table[-1], [0] * 32)
+        self.assertEqual(table[entry - 1], [0] * 32)
+        self.assertEqual(table[entry][:12], [3] * 12)                    # the pension's colors stay
+        self.assertEqual(table[entry][14], 0)                            # dark
 
     def test_binary_layout(self):
         tiles = [bytes(32), bytes(range(32))]
-        data = dict(cram=[[k] * 32 for k in range(3)], cells=[[0] * 360, [1 | 0x8000] * 360], pool=tiles)
-        blob = gg_profile.binary(data)
-        header = [int.from_bytes(blob[2 * k:2 * k + 2], 'little') for k in range(5)]
-        screens, palettes, cram_at, cells_at, pool_at = header
-        self.assertEqual((screens, palettes, cram_at), (2, 3, 10))
-        self.assertEqual(cells_at, cram_at + 3 * 64)
-        self.assertEqual(pool_at % 32, 0)
-        self.assertEqual(int.from_bytes(blob[cells_at + 720:cells_at + 722], 'little'), 0x8001)
-        self.assertEqual(blob[pool_at + 32:pool_at + 64], tiles[1])
-        with self.assertRaises(ValueError):
-            gg_profile.binary(dict(data, cells=[[0] * 360] * 23))
+        data = dict(cram=[[k] * 32 for k in range(3)], cells=[[0] * 360] * 25 + [[1 | 0x8000] * 360], pool=tiles,
+                    entry=dict(blob=b'abc'))
+        blob, places = gg_profile.binary(data)
+        self.assertEqual(blob[:64], bytes([0]) * 64)                     # the CRAM table first
+        # 22 screens fit the first bank after the CRAM; the next ones start the second, none across.
+        self.assertEqual(places['screens'][0], (0, 0x8000 + 3 * 64))
+        self.assertEqual(places['screens'][22], (1, 0x8000))
+        bank, address = places['screens'][25]
+        offset = 0x4000 * bank + address - 0x8000
+        self.assertEqual(int.from_bytes(blob[offset:offset + 2], 'little'), 0x8001)
+        self.assertEqual(places['entry'], (1, 0x8000 + 4 * 720))
+        self.assertEqual(places['pool_bank'], 2)
+        self.assertEqual(blob[0x8000 + 32:0x8000 + 64], tiles[1])
 
     def test_cell_rows_for_the_runtime(self):
-        report = dict(frames=gg_profile.FRAMES, cram_index=dict(bookmarks=0, black=1, fade_in=2, check=21, fade_out=22),
-                      auto_frames=120, blink_frames=16)
+        labels = dict(modes=[(2, 29, [(5, 4)])], buttons=[(2, 50, [(6, 4), (7, 15)])])
+        report = dict(frames=gg_profile.FRAMES, cram_index=dict(bookmarks=0, black=1, fade_in=2, check=21, fade_out=22,
+                                                               entry=118),
+                      auto_frames=120, blink_frames=16, places=dict(screens=[(0, 0x8000), (1, 0x8000)], entry=(1, 0x8100),
+                                                                     pool_bank=2),
+                      entry=dict(offsets=dict(kanji=0, labels=10), kanji_rows=116, placeholder=3, space=0, pulse=[1, 2],
+                                 strip_tiles={n: 1 for n in gg_profile.CHECK_STRIPS},
+                                 strip_widths={n: 8 for n in gg_profile.CHECK_STRIPS},
+                                 strip_ink={n: 8 for n in gg_profile.CHECK_STRIPS}, labels=labels))
         values = gg_profile.defines(report, 1000)
+        self.assertEqual(values['PROFILE_SCREEN_BANKS'], '{0,1}')
+        self.assertEqual(values['ENTRY_BUTTONS_X'], '{4,15}')
+        self.assertEqual(len(values['ENTRY_QUADRANTS'].split(',')), 192)
         rows = [int(v) for v in values['PROFILE_CELL_ROWS'].strip('{}').split(',')]
         self.assertEqual((len(rows), rows[0], rows[19], rows[20], rows[-1]), (360, 0, 0, 1, 17))
         self.assertEqual((values['PROFILE_BOOKMARKS'], values['PROFILE_FADE_IN_STEPS']), (1051, 19))
 
     def test_auto_timeline(self):
         index = dict(bookmarks=0, black=1, fade_in=2, check=21, fade_out=22)
-        timeline, marks = gg_profile.auto_timeline(1000, index, reveal_cells=220)
+        timeline, marks = gg_profile.auto_timeline(1000, index)
         self.assertEqual(marks, dict(bookmarks=1051, chosen=1171, text=1245, start=1365, story=1694))
         self.assertEqual(timeline[1001], 'black')
         self.assertEqual(timeline[1051], (0, 0))
@@ -151,15 +168,11 @@ class PackTests(unittest.TestCase):
         self.assertEqual(timeline[1233], (3, 20))
         self.assertEqual(timeline[1244], (3, 20))
         self.assertEqual(timeline[1245], (3, 21))
-        reveal = -(-220 // gg_profile.CELLS_PER_FRAME) + 1
-        self.assertIsNone(timeline[1245 + reveal])
-        self.assertEqual(timeline[1245 + reveal + 1], (4, 21))
+        self.assertEqual(timeline[1246], (4, 21))            # the uploads after it are the check's to skip
         self.assertEqual(timeline[1245 + 16], (5, 21))
         self.assertEqual(timeline[1245 + 32], (4, 21))
         self.assertEqual(timeline[1366], (5, 21))            # start: the text stays two frames
-        self.assertIsNone(timeline[1367])
-        self.assertIsNone(timeline[1365 + 2 + reveal - 2])
-        self.assertEqual(timeline[1365 + 2 + reveal - 1], (3, 21))
+        self.assertEqual(timeline[1367], (3, 21))
         self.assertEqual(timeline[1365 + 23], (3, 22))
         self.assertEqual(timeline[1365 + 23 + 95], (3, 22 + 95))
         self.assertEqual(timeline[1693], 'black')

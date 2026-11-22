@@ -99,7 +99,8 @@ def convert_gg(source, output, report, demo=False, download_cache=None):
         credits = gg_credits.build(source, output / 'assets/credits')
         boot = gg_boot.build(source, output / 'assets/boot')
         text = gg_text.build(source, output / 'assets/text', (source / 'original.smc').read_bytes(), music, sfx)
-        profile = gg_profile.build(source, output / 'assets/profile', (source / 'original.smc').read_bytes())
+        profile = gg_profile.build(source, output / 'assets/profile', (source / 'original.smc').read_bytes(),
+                                   text['codes'])
         scene = gg_scene.build(source, output / 'assets/scene', (source / 'original.smc').read_bytes())
         streams = {'boot': ((output / 'assets/boot/boot.stream').read_bytes(),
                             {'BOOT_FRAMES': boot['frames'], 'BOOT_FIRST_FRAME': boot['first_frame']}),
