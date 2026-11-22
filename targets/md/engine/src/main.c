@@ -1611,13 +1611,20 @@ static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wan
         // The wanted masks of this cell: one bit per pixel and row, the checkerboard
         // already applied by the converter. Old masks only send the picture's tile again.
         u8 bits[8] = {0};
+        u16 wantHere = 0;
+        const u32 *preTile = NULL;  // this cell burned in ROM (rom_banks.py), for one silhouette
         for (u16 i = 0; i < sN; i++)
         {
             const SilCell *sc = &sil_cells[scan[i]][ptr[i]];
             if (ptr[i] >= sil_ncells[scan[i]] || sc->cell != cell)
                 continue;
             if (inWant[i])
+            {
                 for (u16 r = 0; r < 8; r++) bits[r] |= sc->rows[r];
+                wantHere++;
+                if (sil_burned_on[scan[i]] == curBg)
+                    preTile = (const u32 *)(((u32)(sil_cells[scan[i]] + sil_ncells[scan[i]]) + 3) & ~3UL) + (u32)ptr[i] * 8;
+            }
             ptr[i]++;
         }
 
@@ -1637,6 +1644,12 @@ static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wan
 #else
         u32 t32[8];
 #endif
+        if (wantHere == 1 && preTile)
+        {
+            for (u16 r = 0; r < 8; r++) t32[r] = preTile[r];
+        }
+        else
+        {
         for (u16 r = 0; r < 8; r++) t32[r] = src[r];
         // A byte holds two pixels (left in the high nibble): replace the burned ones.
         u8 *t = (u8 *)t32;
@@ -1652,6 +1665,7 @@ static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wan
                 t[k] = pair == 0xC0 ? burned : pair == 0x80 ? (u8)((burned & 0xF0) | (v & 0x0F))
                                                             : (u8)((v & 0xF0) | (burned & 0x0F));
             }
+        }
         }
 #ifndef BACK_PACKED_TILES
         VDP_loadTileData(t32, TILE_USER_INDEX + li, 1, DMA);

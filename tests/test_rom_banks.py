@@ -86,6 +86,29 @@ class MapperPageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rom_banks.pack([1], [0], tiles(1), bytes(MAP_BYTES), [1], bytes(CELL_BYTES), {0: {3}})
 
+    def test_burned_tiles_follow_their_mask_and_match_the_runtime_burn(self):
+        # One cell (cell 1) of a picture whose map points cell 1 at tile 0, palette row 1.
+        tile = bytes(range(32))
+        tile_map = bytearray(rom_banks.MAP_BYTES)
+        tile_map[2:4] = (1 << 13).to_bytes(2, 'big')
+        palette = [[0] * 16, [i * 0x222 for i in range(8)] * 2, [0] * 16, [0] * 16]
+        mask = (1).to_bytes(2, 'big') + bytes([0xC0, 0x80, 0x40, 0, 0, 0, 0, 0])
+        burned = rom_banks.burn_tiles(tile, tile_map, palette, 3, mask)
+        self.assertEqual(len(burned), 32)
+        # Row 0: both pixels of byte 0; row 1: the left pixel of byte 4; row 2: the right of byte 8.
+        reserved = {13, 14, 15}                               # PAL1-3: the last three colors
+        self.assertTrue({burned[0] >> 4, burned[0] & 15} <= reserved)
+        self.assertEqual(burned[1:4], tile[1:4])
+        self.assertIn(burned[4] >> 4, reserved); self.assertEqual(burned[4] & 15, tile[4] & 15)
+        self.assertIn(burned[8] & 15, reserved); self.assertEqual(burned[8] >> 4, tile[8] >> 4)
+        self.assertEqual(burned[12:], tile[12:])
+        self.assertEqual(burned[5:8] + burned[9:12], tile[5:8] + tile[9:12])
+        pages, back, sil = rom_banks.pack([1], [0], tile, bytes(tile_map), [1], mask, {0: {0}}, {0: burned})
+        page = pages[0]
+        start = sil[0][1] - rom_banks.WINDOW
+        stored = page[start + rom_banks.aligned(len(mask)):start + rom_banks.aligned(len(mask)) + 32]
+        self.assertEqual(bytes(stored), burned)
+
     def test_build_writes_tables_and_padded_pages(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
