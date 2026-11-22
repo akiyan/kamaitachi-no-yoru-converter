@@ -19,13 +19,17 @@ BACKGROUND_CELLS = 32 * 28
 
 
 def silhouette_backgrounds(route):
-    """Reserve ink whenever a source load can draw onto a background."""
-    required, current, black, pending = set(), 1, False, False
+    """Reserve ink whenever a source load can draw onto a background; ('vignette', id) is the
+    copy shown while the flashback vignette is on (vignette_backgrounds)."""
+    required, current, black, pending, vignette = set(), 1, False, False, False
     for item in route['events']:
         e = item['event']; t = e.get('token', 0)
-        if t in (0x1028, 0x102A): black = True
+        if t == 0x103A and e['arguments'][0]['value'] in VIGNETTE_EFFECTS: vignette = True
+        elif t == 0x103A and e['arguments'][0]['value'] == 0: vignette = False
+        elif t in (0x1028, 0x102A): black = True
         elif t in (0x1027, 0x1029):
             current = e['arguments'][1]['value']
+            if vignette: current = ('vignette', current)
             if pending: required.add(current)
             pending, black = False, False
         elif 0x102B <= t <= 0x1036:
@@ -328,7 +332,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
             names.append(f'SFC_{raw_id:03d}' + (f'_V{vignette}' if vignette is not None else ''))
             primary = next(v for v in resources[raw_id]['variants'] if v['role'] == 'primary')
             source = decode / primary['output'][0]
-            settings = conversion_settings(tuning, raw_id, raw_id in needs_silhouette)
+            needs = (raw_id if vignette is None else ('vignette', raw_id)) in needs_silhouette
+            settings = conversion_settings(tuning, raw_id, needs)
             source_kind = 'rom'
         name = settings.get('name')
         if source_kind == 'rom' and background_art is not None and name:
