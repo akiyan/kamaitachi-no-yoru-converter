@@ -3441,6 +3441,70 @@ static void noiseStop(void)
 }
 #endif
 
+#if defined(PORT_COLLAPSES) && defined(PORT_SOURCE_GLYPHS)
+// Picture effect $4E (scripts/collapse.py): the person sinks out at the bottom. PORT_COLLAPSE n puts
+// person n as black sprites over the burned person (whose picture the people's sync then restores
+// under them); PORT_COLLAPSE 0 slides them down by port_collapse_drop and takes them away. Their
+// tiles go to the snow's tiles (no snow then) and the text's 9th line (hidden on such a page),
+// which is cleared again afterwards.
+static u8 gCollapseFirst, gCollapseEnd;          // the shown person's sprites (the RAM is short)
+static void collapseShow(u16 n)
+{
+    static const u16 base[3] = {PORT_SNOW_WINDOW_TILE, PORT_SNOW_TAIL_TILE, TFB_EXT_TILE_BASE};
+    u16 free[3] = {PORT_SNOW_WINDOW_TILES, PORT_SNOW_TAIL_TILES, TFB_EXT_TILES};
+    u16 gCollapseTile[64];
+    TFB_lendRows(TFB_MAIN_HT, TFB_MAIN_HT + TFB_EXT_HT - 1, TRUE);   // the 9th line's tiles are lent
+    doVBlankFrame();
+    gCollapseFirst = port_collapse_first[n - 1]; gCollapseEnd = port_collapse_first[n];
+    u16 filledAt[17] = {0};                           // the filled block of each size, shared
+    for (u16 i = gCollapseFirst; i < gCollapseEnd; i++)
+    {
+        const PortCollapseSprite *sp = &port_collapse_sprites[i];
+        u16 size = sp->w * sp->h, k = 0;
+        if (sp->tile < 0 && filledAt[size]) { gCollapseTile[i - gCollapseFirst] = filledAt[size]; continue; }
+        while (k < 3 && free[k] < size) k++;
+        if (k == 3) { gCollapseEnd = i; break; }      // collapse.place checks the fit at build time
+        u16 tile = base[k] + (u16)((k == 0 ? PORT_SNOW_WINDOW_TILES : k == 1 ? PORT_SNOW_TAIL_TILES : TFB_EXT_TILES) - free[k]);
+        free[k] -= size;
+        gCollapseTile[i - gCollapseFirst] = tile;
+        if (sp->tile < 0) { VDP_fillTileData(PORT_COLLAPSE_COLOR * 0x11, tile, size, TRUE); filledAt[size] = tile; }
+        else VDP_loadTileData((const u32 *)&port_collapse_tiles[(u32)sp->tile * 8], tile, size, DMA);
+    }
+    for (u16 i = gCollapseFirst; i < gCollapseEnd; i++)
+    {
+        const PortCollapseSprite *sp = &port_collapse_sprites[i];
+        u16 s = i - gCollapseFirst;
+        VDP_setSpriteFull(s, sp->x, sp->y, SPRITE_SIZE(sp->w, sp->h),
+                          TILE_ATTR_FULL(PAL_TEXT, FALSE, FALSE, FALSE, gCollapseTile[s]),
+                          i + 1 < gCollapseEnd ? s + 1 : 0);
+    }
+    VDP_updateSprites(gCollapseEnd - gCollapseFirst, DMA_QUEUE);
+    doVBlankFrame();                                  // the sprites cover the person before it goes
+}
+static void collapseRun(void)
+{
+    for (u16 n = 1; n <= PORT_COLLAPSE_FRAMES; n++)
+    {
+        for (u16 i = gCollapseFirst; i < gCollapseEnd; i++)
+        {
+            const PortCollapseSprite *sp = &port_collapse_sprites[i];
+            u16 s = i - gCollapseFirst;
+            s16 y = n >= PORT_COLLAPSE_HIDDEN ? 240 : sp->y + port_collapse_drop[n - 1];
+            if (y > 240) y = 240;
+            VDP_setSpritePosition(s, sp->x, y);
+        }
+        VDP_updateSprites(gCollapseEnd - gCollapseFirst, DMA_QUEUE);
+        updateSfxAdvanceBlock(); doVBlankFrame();
+    }
+    VDP_setSpriteFull(0, 0, 240, SPRITE_SIZE(1, 1), 0, 0);
+    VDP_updateSprites(1, DMA_QUEUE);
+    doVBlankFrame();
+    VDP_fillTileData(0, TFB_EXT_TILE_BASE, TFB_EXT_TILES, TRUE);   // the text's 9th line is blank again
+    TFB_lendRows(TFB_MAIN_HT, TFB_MAIN_HT + TFB_EXT_HT - 1, FALSE);
+    gCollapseFirst = gCollapseEnd = 0;
+}
+#endif
+
 // 背景/BGM 系の命令を 1 つ実行する。インタプリタ本体と、本文「表示しきり」時の ONTYPED 発火の
 // 両方から呼ぶ（TEXT/WAIT/LABEL/RESTART/ONTYPED は pc/表示状態に関わるので本体側で処理）。
 // arg 最上位ビット(0x8000)＝非同期（フェードを開始だけして戻る。tick は呼び側のループが進める）。
@@ -3565,6 +3629,10 @@ static void execAsyncOp(u16 op, u16 arg)
 #endif
 #ifdef PORT_WAVES
         case NVL_OP_PORT_WAVE: if (arg) waveStart(); else waveStop(); break;
+#endif
+#if defined(PORT_COLLAPSES) && defined(PORT_SOURCE_GLYPHS)
+        case NVL_OP_PORT_COLLAPSE: if (arg) collapseShow(arg); else collapseRun(); break;
+        case NVL_OP_PORT_COLLAPSE_SIL: break;     // the sprites are in the table
 #endif
 #ifdef PORT_NOISES
         case NVL_OP_PORT_NOISE: if (arg) noiseStart(arg, FALSE); else noiseStop(); break;
@@ -4545,6 +4613,9 @@ int main(bool hardReset)
 #endif
 #ifdef PORT_NOISES
                 case NVL_OP_PORT_NOISE: case NVL_OP_PORT_NOISE_SIL:
+#endif
+#if defined(PORT_COLLAPSES) && defined(PORT_SOURCE_GLYPHS)
+                case NVL_OP_PORT_COLLAPSE: case NVL_OP_PORT_COLLAPSE_SIL:
 #endif
                 case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
                 case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:

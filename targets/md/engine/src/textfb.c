@@ -406,6 +406,12 @@ bool TFB_quiet(bool on)
     return TRUE;
 }
 
+// Rows r0..r1 show blank (lend: their tiles hold something else for a while) or their own again.
+void TFB_lendRows(u16 r0, u16 r1, bool lend)
+{
+    for (u16 tr = r0; tr <= r1; tr++) queueRows(tr, tr, lend || tfbHidden[tr] ? tfbBlankMap : tfbMap);
+}
+
 void TFB_release(void)
 {
     for (u16 tr = 0; tr < TFB_HT; tr++)
@@ -421,6 +427,7 @@ void TFB_release(void)
 bool TFB_isClearing(void) { return FALSE; }
 void TFB_service(void) {}
 void TFB_release(void) {}
+void TFB_lendRows(u16 r0, u16 r1, bool lend) { (void)r0; (void)r1; (void)lend; }
 bool TFB_quiet(bool on) { return !on; }
 #endif
 

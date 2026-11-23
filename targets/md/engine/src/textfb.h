@@ -76,6 +76,8 @@ void TFB_service(void);
 bool TFB_isClearing(void);
 /** 領域の面とタイルを他の表示へ渡す。残った消去の転送と、隠した行を戻す転送をやめる（VRAMは触らない）。 */
 void TFB_release(void);
+/** 行 r0..r1 を空白にする（lend: その行のタイルをしばらく他に使う）か、元に戻す。 */
+void TFB_lendRows(u16 r0, u16 r1, bool lend);
 /** 何も表示していない間、領域を優先度の低いタイル0へ向ける（シャドウで背景を暗くするため）。描くと行は戻る。
  *  on のとき、本文がある・消去の転送中なら何もせず FALSE。off は隠した行を戻す。 */
 bool TFB_quiet(bool on);
