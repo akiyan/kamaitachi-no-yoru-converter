@@ -63,6 +63,9 @@ WAVE = 42
 # Measured on the source: the texture starts to fade in 119-140 frames after the input.
 NOISE = 29
 NOISE_DELAY = 121
+# $4C moves the people to BG2 (nothing shows) and $4E sinks them out at the bottom: the MD slides them
+# down as sprites (collapse.py; PORT_COLLAPSE n shows the n-th, then the people go, then 0 runs it).
+COLLAPSE_PREPARE, COLLAPSE = 76, 78
 
 
 def morph_lut(step):
@@ -140,6 +143,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     blades_open = False                 # $14: the next background opens with the blades
     morph = MORPH_FULL                  # $103F: the step the next backgrounds fade in to
     noise_scenes = 0                    # PORT_NOISE scenes so far
+    collapses = 0                       # PORT_COLLAPSE people so far
     fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
     fade_luma_max = {e['md_id']: e.get('source_fade_luma_max', fade_max[e['md_id']]) for e in backgrounds['resources']}
     # Load latency of individual commands that differ from the per-background value.
@@ -329,7 +333,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     text_delay = 0
     title = False   # the hidden block collects a new chapter title
     def compile_event(index, item):
-        nonlocal blades_open, morph, noise_scenes, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, text_delay, title
+        nonlocal blades_open, morph, noise_scenes, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, text_delay, title
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -542,6 +546,17 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             phase = SNOW_WIND_PHASES.get((cursor['bank'], cursor['address']), 0)
             scene['snow'] = effect | (phase << 8)
             emit('SNOWSTART', scene['snow'])
+        elif token == 0x103A and effect == COLLAPSE_PREPARE:
+            pass
+        elif token == 0x103A and effect == COLLAPSE and active_controls:
+            flush()
+            for raw, md_id in list(active_controls.items()):
+                collapses += 1
+                emit('PORT_COLLAPSE', collapses); emit('PORT_COLLAPSE_SIL', md_id)
+                del active_controls[raw]
+                silhouette_slots[:] = [None if v == raw else v for v in silhouette_slots]
+            sync_silhouettes()                  # the picture without them, under the sprites
+            emit('PORT_COLLAPSE', 0)
         elif token == 0x103A and effect == NOISE:
             flush()
             people = [sil_map[raw]['steps'][-1]['md_id'] for raw in pending_sil] if black else list(active_controls.values())
