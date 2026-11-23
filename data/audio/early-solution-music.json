@@ -207,6 +207,14 @@
       "member": "kama14-hitotsunosuiri-1.06.mid",
       "midi_sha256": "bd6d7d51df8055db80bded2c818925c11f3b80407c584578aaa75b38510cfc02"
     },
+    "18": {
+      "title": "レクイエム",
+      "version": "1.08",
+      "archive": "https://kamamidi.otogirisou.com/kama15-108.lzh",
+      "archive_sha256": "40f8852749448c75ed29ab96ca38d8b3047d6220a3eebbcc8e019c5c479143d8",
+      "member": "kama15-requiem-1.08.mid",
+      "midi_sha256": "2e563012ac961a38a597cefb0edeffeb97482ada49316879453d323fa6d2629d"
+    },
     "20": {
       "title": "俊夫の怒り",
       "version": "1.07",
