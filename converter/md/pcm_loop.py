@@ -140,8 +140,12 @@ def periodic_resample(samples, length):
 
 def prepare_loop(samples, input_rate, start_frame, end_frame, half,
                  crossfade_frames=0, max_cycles=8, max_bytes=65536, preserve_intro=False,
-                 intro_start_frame=0, fade_intro=False):
-    """Use an exclusive end frame and preserve the period through any splice."""
+                 intro_start_frame=0, fade_intro=False, equal_power=False):
+    """Use an exclusive end frame and preserve the period through any splice.
+
+    ``equal_power`` crossfades with sine and cosine weights, which keep the level of uncorrelated
+    signals (noise such as wind) through the splice; the default weights sum to one, which keeps the
+    level of a signal that matches across the splice."""
     if not 0 <= start_frame < end_frame <= len(samples):
         raise ValueError('Loop frames must select a non-empty range inside the WAV')
     cycle = samples[start_frame:end_frame].copy()
@@ -158,11 +162,16 @@ def prepare_loop(samples, input_rate, start_frame, end_frame, half,
         # Crossfade with adjacent source audio. The samples on either side of
         # the resulting seam remain contiguous in the source, and the cycle
         # keeps its length. Leave this off for rhythmic sounds.
-        weight = 0.5 - 0.5 * np.cos(np.pi * np.arange(n + 1) / n)
+        u = np.arange(n + 1) / n
+        if equal_power:
+            weight, other = np.sin(0.5 * np.pi * u), np.cos(0.5 * np.pi * u)
+        else:
+            weight = 0.5 - 0.5 * np.cos(np.pi * u)
+            other = 1 - weight
         if start_frame >= n and (preserve_intro or end_frame + n > len(samples)):
-            cycle[-n:] = cycle[-n:] * (1 - weight[1:]) + samples[start_frame - n:start_frame] * weight[1:]
+            cycle[-n:] = cycle[-n:] * other[1:] + samples[start_frame - n:start_frame] * weight[1:]
         elif end_frame + n <= len(samples):
-            cycle[:n] = cycle[:n] * weight[:-1] + samples[end_frame:end_frame + n] * (1 - weight[:-1])
+            cycle[:n] = cycle[:n] * weight[:-1] + samples[end_frame:end_frame + n] * other[:-1]
         else:
             raise ValueError('Crossfade needs adjacent WAV frames before the start or after the end')
     playback_rate = NTSC_FULL_RATE / (2 if half else 1)
@@ -197,7 +206,7 @@ def prepare_loop(samples, input_rate, start_frame, end_frame, half,
 def convert_loop(source, target, *, start_frame=None, end_frame=None, half=False,
                  crossfade_frames=0, max_cycles=8, max_bytes=65536,
                  gain_db=0, peak_ceiling=0.8, invert_right=False, preserve_intro=False,
-                 intro_start_frame=0, fade_intro=False):
+                 intro_start_frame=0, fade_intro=False, equal_power=False):
     samples, input_rate = read_pcm16_wave(source)
     if start_frame is None and end_frame is None:
         start_frame, end_frame = forward_loop_bounds(read_wave_loops(source, len(samples)))
@@ -208,7 +217,7 @@ def convert_loop(source, target, *, start_frame=None, end_frame=None, half=False
     mono = samples.mean(axis=1) / 32768
     output, timing = prepare_loop(mono, input_rate, start_frame, end_frame, half,
                                   crossfade_frames, max_cycles, max_bytes, preserve_intro,
-                                  intro_start_frame, fade_intro)
+                                  intro_start_frame, fade_intro, equal_power)
     raw, level = quantize_pcm(output, gain_db, peak_ceiling)
     target.write_bytes(raw)
     return dict(bytes=len(raw), half=half, loop_window=timing, level=level)
