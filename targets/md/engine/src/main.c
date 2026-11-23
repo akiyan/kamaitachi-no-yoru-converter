@@ -250,6 +250,12 @@ static void silBlindTick(void);
 static void silBlindFinish(void);
 #endif
 
+#ifdef PORT_BLADES
+static void bladesTick(void);
+static void bladesArm(void);
+#endif
+static bool gBgOwnTiles;             // the loaded picture has a VRAM tile per cell (else shared patterns)
+
 static void doVBlankFrame(void)
 {
 #if PORT_CURTAIN_BG != 0xFFFF
@@ -265,6 +271,9 @@ static void doVBlankFrame(void)
     SYS_doVBlankProcess();
 #if SIL_COUNT > 0
     silBlindTick();
+#endif
+#ifdef PORT_BLADES
+    bladesTick();
 #endif
     if (gShadowOn != gShadowWant) { VDP_setHilightShadow(gShadowWant); gShadowOn = gShadowWant; }
 #ifdef PORT_SFX_COUNT
@@ -882,6 +891,10 @@ static void loadBackgroundTilesHidden(u16 i)
 #endif
 #if BACK_LENSES
     lensSelect(i);
+    if (gLensCells) ownTiles = TRUE;
+#endif
+    gBgOwnTiles = ownTiles;
+#if BACK_LENSES
     if (gLensCells) lensLoad(i, src, yield);
     else
 #endif
@@ -923,6 +936,9 @@ static void loadBackgroundTilesHidden(u16 i)
         VDP_setTileMapDataRectEx(BG_B, back_map[i], TILE_USER_INDEX,
                                  BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H, BACK_W, CPU);
     }
+#ifdef PORT_BLADES
+    bladesArm();                      // $14: the picture stays hidden until the blades open it
+#endif
     if (blank) VDP_setEnable(TRUE);   // 背景は黒。呼び側が最終パレットを確定させる
 #if PORT_CURTAIN_BG != 0xFFFF
     if (i == PORT_CURTAIN_BG) curtainStart();
@@ -1918,6 +1934,13 @@ static void silBlindFinish(void)
     gBlindHold = FALSE;
 }
 
+#ifdef BACK_PACKED_TILES
+static u32 gBurnRun[32][8];                   // consecutive burned tiles, sent in one DMA
+#endif
+#ifdef PORT_BLADES
+static void bladesStop(void);
+static bool gBladeStarted;
+#endif
 // lens: the picture's lens or NULL; without one, applySilSetInPage runs the code it ran before the lens.
 static inline __attribute__((always_inline)) void applySilSetWith(const u16 *want, u16 wantN, const u16 *lens)
 {
@@ -1941,7 +1964,7 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
     // Burned cells that follow each other on a row have consecutive VRAM tiles; they go
     // out in one DMA instead of one per cell.
 #ifdef BACK_PACKED_TILES
-    static u32 burnRun[32][8];
+    u32 (*burnRun)[8] = gBurnRun;
     u16 runStart = 0, runLen = 0;
 #endif
     // セル番号でストリーミング k-way マージ（各 sil_cells は昇順前提）。
@@ -2046,6 +2069,9 @@ static void __attribute__((noinline)) applySilSetInPage(const u16 *want, u16 wan
 // 除いたマスクは旧集合にも残さない。
 static void applySilSet(const u16 *want, u16 wantN)
 {
+#ifdef PORT_BLADES
+    if (gBladeStarted) bladesStop();          // the blades stage their tiles in gBurnRun once they turn
+#endif
     if (back_nsil[curBg] == 0)
         return;
     bankSelect(back_bank[curBg]);                 // 背景と、そこに焼くマスクは同じページ
@@ -2560,6 +2586,9 @@ static void portStretchTable(s16 *rows, s16 boundary)
 }
 static void portStretch(void)
 {
+#ifdef PORT_BLADES
+    bladesStop();                             // the blades stage their tiles in portStretchOffsets
+#endif
     static const u16 blackScreen[64] = {[15]=RGB24_TO_VDPCOLOR(0xFFFFFF)};
     if (gFadeActive) bgFadeRun();
     /* The original clears these off-screen rows before enabling HDMA. */
@@ -2679,6 +2708,301 @@ static void portRedScreen(u16 delay)
 }
 #endif
 
+#ifdef PORT_BLADES
+// Picture effects $1E (close the picture) and $14 (open the next one): two opposite blades turn
+// counterclockwise from the ray up and right of the middle, half a turn in PORT_BLADE_FRAMES
+// frames (scripts/blades.py, measured on the source). The text stays. A table in a mapper page
+// (BANK_BLADES) lists, frame by frame, the cells whose covered pixels change: a cell the blades
+// have passed shows the blank tile (closing) or its picture (opening); a cell an edge crosses
+// shows its picture tile with the covered (closing) or uncovered (opening) pixels cleared, in a
+// tile of its own from a pool that the snow uses when it falls.
+enum { BLADE_NONE, BLADE_CLOSE, BLADE_OPEN };
+#define BLADE_CELLS (BACK_W * BACK_H)
+#define BLADE_NO_SLOT 0xFF                    // the cell shows what it showed before the blades
+#define BLADE_DONE 0xFE                       // the blades have passed the cell
+#define BLADE_STEPS 90                        // table entries applied in one frame at most
+#define BLADE_STAGED 60                       // tiles sent in one frame at most (the stage's size)
+_Static_assert(BACK_W == 32, "Blade cells are numbered row * 32 + column");
+_Static_assert(PORT_BLADE_POOL <= PORT_SNOW_WINDOW_TILES + PORT_SNOW_TAIL_TILES && PORT_BLADE_POOL < BLADE_DONE,
+               "The blades' tiles exceed the snow's");
+static u8 gBladeMode;
+static u32 gBladeStart;                       // vtimer of frame 0
+static s16 gBladeDone;                        // the last frame shown, -1 before the first
+// gBladeStarted (declared before the burn): the first frame has been worked out (the buffers are in use)
+static u16 gBladeOpenNext;                    // PORT_BLADES of the next load (opening), 0 if none
+static u8 gBladeFreeN, gBladeLaterN;
+static u16 gBladeMapN;
+// The RAM is short, and the VDP takes few bytes per line while the screen shows: a frame's tiles
+// are made in RAM and sent by DMA in the next VBlank, and their cells' map entries are written in
+// the frame after, when the tiles are there; a tile given up is reused only after that. Each
+// cell's picture tile is read once, into the snow's frame buffer (refilled by the snow every
+// frame, idle without snow). The cells' tiles, the lists and the table entries go into the staff
+// roll's tile buffer (idle before the roll); the tiles being sent into the burn's run buffer and
+// the stretch's line table (idle while the blades turn: people and the stretch stop them).
+typedef struct
+{
+    u8 slot[BLADE_CELLS];
+    u8 free[PORT_BLADE_POOL], later[PORT_BLADE_POOL];
+    u16 mapCell[BLADE_STEPS], mapEntry[BLADE_STEPS];
+    u16 cells[BLADE_STEPS];                   // this frame's entries: cell | PORT_BLADE_FULL
+    u8 burned[BLADE_CELLS / 8];               // cells with people burned in: their tile is read from VRAM
+    u8 seen[BLADE_CELLS / 8];                 // cells already taken from a later frame in this update
+} BladeRam;
+_Static_assert(PORT_BLADE_POOL * 8 <= sizeof(portSnowTiles) / 4, "The blades' tiles exceed the snow's buffer");
+_Static_assert(BLADE_STAGED <= 32 + sizeof(portStretchOffsets) / 32, "The blades' stage exceeds its buffers");
+static BladeRam *gBladeRam;
+#define gBladeSlot (gBladeRam->slot)
+#define gBladeFree (gBladeRam->free)
+#define gBladeOriginal ((u32 (*)[8])portSnowTiles)
+
+static u32 *bladeStage(u16 i)
+{
+    return i < 32 ? gBurnRun[i] : ((u32 (*)[8])portStretchOffsets)[i - 32];
+}
+
+// Whether the buffers are free for the blades now.
+static bool bladesCanTurn(void)
+{
+    u16 bytes;
+    gBladeRam = (BladeRam *)CRD_scratch(&bytes);
+    return gBladeRam && bytes >= sizeof(BladeRam) && !gSnowActive && !CRD_isActive();
+}
+
+static u16 bladeSlotTile(u8 slot)
+{
+    return slot < PORT_SNOW_WINDOW_TILES ? PORT_SNOW_WINDOW_TILE + slot
+                                         : PORT_SNOW_TAIL_TILE + slot - PORT_SNOW_WINDOW_TILES;
+}
+
+// The cells with people burned in, taken when the blades start (people may be burned on a picture
+// that the blades are to open, before they start).
+static void bladeFindBurned(void)
+{
+    memset(gBladeRam->burned, 0, sizeof(gBladeRam->burned));
+#if SIL_COUNT > 0
+    bankSelect(back_bank[curBg]);                 // the masks are in the picture's page
+    for (u16 i = 0; i < gActiveN; i++)
+    {
+        const SilCell *sc = sil_cells[gActiveSil[i]];
+        for (u16 n = sil_ncells[gActiveSil[i]]; n; n--, sc++)
+            gBladeRam->burned[sc->cell >> 3] |= (u8)(1 << (sc->cell & 7));
+    }
+#endif
+}
+
+static void bladeReset(void)
+{
+    gBladeMode = BLADE_NONE;
+    gBladeStarted = FALSE;
+    memset(gBladeSlot, BLADE_NO_SLOT, sizeof(gBladeSlot));
+    gBladeFreeN = gBladeLaterN = 0;
+    gBladeMapN = 0;
+    gBladeDone = -1;
+    for (u16 i = PORT_BLADE_POOL; i--; ) gBladeFree[gBladeFreeN++] = (u8)i;
+}
+
+// The cell's map entry without the base TILE_USER_INDEX, as the loader writes it.
+static u16 bladeEntry(u16 cell, u16 word)
+{
+    return (word & 0xF800) | (gBgOwnTiles ? cell : (word & 0x07FF));
+}
+
+static void bladeLaterMap(u16 cell, u16 entry)
+{
+    gBladeRam->mapCell[gBladeMapN] = cell;
+    gBladeRam->mapEntry[gBladeMapN++] = entry;
+}
+
+// Make a table entry's tile from its covered pixels in the stage (sent in the next VBlank) and keep
+// its map entry for the frame after; a cell covered whole only changes its map entry.
+static void bladeApply(u16 cell, u32 *tile)
+{
+    u16 word = back_map[curBg][cell];
+    u16 entry = bladeEntry(cell, word) + TILE_USER_INDEX;
+    u8 slot = gBladeSlot[cell];
+    if (!tile)
+    {
+        bladeLaterMap(cell, gBladeMode == BLADE_OPEN ? entry : 0);
+        if (slot < BLADE_DONE) gBladeRam->later[gBladeLaterN++] = slot;
+        gBladeSlot[cell] = BLADE_DONE;
+        return;
+    }
+    if (slot >= BLADE_DONE)
+    {
+        if (!gBladeFreeN) return;                // never with PORT_BLADE_POOL (blades.most_partial)
+        slot = gBladeFree[--gBladeFreeN];
+        gBladeSlot[cell] = slot;
+        u32 *original = gBladeOriginal[slot];
+        // The picture's pattern from its page; a cell with people burned in (or under a lens) is
+        // read back from VRAM, which is slow while the screen shows.
+        if ((gBladeRam->burned[cell >> 3] >> (cell & 7)) & 1 || lensChanges(cell))
+        {
+            vu32 *ctrl = (vu32 *)VDP_CTRL_PORT, *data = (vu32 *)VDP_DATA_PORT;
+            *ctrl = VDP_READ_VRAM_ADDR((u32)(entry & 0x07FF) * 32);
+            for (u16 r = 0; r < 8; r++) original[r] = *data;
+        }
+        else
+        {
+            const u32 *pattern = (const u32 *)back_tile_data[curBg] + (u32)(word & 0x07FF) * 8;
+            for (u16 r = 0; r < 8; r++) original[r] = pattern[r];
+        }
+    }
+    const u32 *original = gBladeOriginal[slot];
+    if (gBladeMode == BLADE_CLOSE)
+        for (u16 r = 0; r < 8; r++) tile[r] = original[r] & ~tile[r];
+    else
+        for (u16 r = 0; r < 8; r++) tile[r] &= original[r];
+    u16 at = bladeSlotTile(slot);
+    DMA_queueDmaFast(DMA_VRAM, tile, (u32)at * 32, 16, 2);   // RAM: no 128 KB boundary in a tile
+    bladeLaterMap(cell, (entry & 0xF800) | at);
+}
+
+// The map entries of the tiles sent in the last VBlank, and the tiles given up before them.
+static void bladeShowSent(void)
+{
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT;
+    vu16 *data = (vu16 *)VDP_DATA_PORT;
+    for (u16 i = 0; i < gBladeMapN; i++)
+    {
+        u16 cell = gBladeRam->mapCell[i];
+        u16 x = BG_MARGIN_X + (cell & 31), y = BG_MARGIN_Y + (cell >> 5);
+        *ctrl = VDP_WRITE_VRAM_ADDR((u32)bgb_addr + (((u32)y << planeWidthSft) + x) * 2);
+        *data = gBladeRam->mapEntry[i];
+    }
+    gBladeMapN = 0;
+    while (gBladeLaterN) gBladeFree[gBladeFreeN++] = gBladeRam->later[--gBladeLaterN];
+}
+
+static void bladesFinish(void)
+{
+    if (gBladeMode == BLADE_CLOSE)
+        VDP_fillTileMapRect(BG_B, 0, BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H);
+    else if (gBladeMode == BLADE_OPEN)
+    {
+        u16 map[BACK_W];
+        for (u16 y = 0; y < BACK_H; y++)
+        {
+            for (u16 x = 0; x < BACK_W; x++) map[x] = bladeEntry(y * BACK_W + x, back_map[curBg][y * BACK_W + x]);
+            VDP_setTileMapDataRectEx(BG_B, map, TILE_USER_INDEX, BG_MARGIN_X, BG_MARGIN_Y + y, BACK_W, 1, BACK_W, CPU);
+        }
+    }
+    bladeReset();
+}
+
+// Show the end at once (a new picture, people, the stretch, the roll or snow need the buffers).
+static void bladesStop(void)
+{
+    if (gBladeMode == BLADE_NONE) return;
+    u8 page = gBankPage;
+    bankSelect(back_bank[curBg]);
+    bladesFinish();
+    bankSelect(page);
+}
+
+static void bladesTick(void)
+{
+    if (gBladeMode == BLADE_NONE) return;
+    s32 f = (s32)(vtimer - gBladeStart);
+    if (f < 0) return;
+    if (f >= PORT_BLADE_FRAMES - 1 || gSnowActive || CRD_isActive()) { bladesStop(); return; }
+    bladeShowSent();
+    // The cells that changed since the last frame shown, each as the latest frame has it: the frames
+    // are read from the newest back, and a cell is taken once. Their covered pixels are copied to the
+    // stage in the table's page, then made into tiles in the picture's. If the stage fills, the rest
+    // is left for the next update, which starts again from the same frame.
+    u8 page = gBankPage;
+    if (!gBladeStarted) { bladeFindBurned(); gBladeStarted = TRUE; }
+    const u16 *table = (const u16 *)BANK_BLADES_DATA;
+    bankSelect(BANK_BLADES);
+    memset(gBladeRam->seen, 0, sizeof(gBladeRam->seen));
+    u16 n = 0, staged = 0;
+    bool whole = TRUE;
+    for (s16 k = (s16)f; k > gBladeDone && whole; k--)
+    {
+        for (u16 at = table[k], end = table[k + 1]; at < end; )
+        {
+            u16 word = table[at], cell = word & ~PORT_BLADE_FULL;
+            u16 next = at + ((word & PORT_BLADE_FULL) ? 1 : 17);
+            u8 bit = (u8)(1 << (cell & 7)), *seen = &gBladeRam->seen[cell >> 3];
+            if (!(*seen & bit))
+            {
+                if (!(word & PORT_BLADE_FULL))
+                {
+                    if (staged == BLADE_STAGED || n == BLADE_STEPS) { whole = FALSE; break; }
+                    const u32 *rows = (const u32 *)(table + at + 1);
+                    u32 *tile = bladeStage(staged++);
+                    for (u16 r = 0; r < 8; r++) tile[r] = rows[r];
+                }
+                else if (n == BLADE_STEPS) { whole = FALSE; break; }
+                *seen |= bit;
+                gBladeRam->cells[n++] = word;
+            }
+            at = next;
+        }
+    }
+    bankSelect(back_bank[curBg]);
+    staged = 0;
+    for (u16 k = 0; k < n; k++)
+    {
+        u16 cell = gBladeRam->cells[k];
+        if (cell & PORT_BLADE_FULL) bladeApply(cell & ~PORT_BLADE_FULL, NULL);
+        else bladeApply(cell, bladeStage(staged++));
+    }
+    if (whole) gBladeDone = (s16)f;
+    bankSelect(page);
+}
+
+// $1E: close the picture on the screen; the text waits until it is closed.
+static void bladesClose(u16 delay)
+{
+    u32 start = vtimer + delay;
+    if (gSourceNextInputDelay != 0xFFFF)
+    {
+        u32 at = NVL_inputAt() + gSourceNextInputDelay;
+        if ((s32)(at - start) > 0) start = at;
+        gSourceNextInputDelay = 0xFFFF;
+    }
+    if (!bgLoaded || gScreenBlack) return;
+    if (!bladesCanTurn())
+    {
+        VDP_fillTileMapRect(BG_B, 0, BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H);
+        return;
+    }
+    bladeReset();
+    gBladeMode = BLADE_CLOSE;
+    gBladeStart = start;
+    while (gBladeMode != BLADE_NONE) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
+}
+
+// Called by the loader: a picture that $14 opens is hidden behind the blank tile until then.
+static void bladesArm(void)
+{
+    if (!gBladeOpenNext) return;
+    u16 delay = gBladeOpenNext & ~PORT_BLADE_OPEN;
+    gBladeOpenNext = 0;
+    if (!bladesCanTurn()) return;             // shown at once
+    VDP_fillTileMapRect(BG_B, 0, BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H);
+    bladeReset();
+    gBladeMode = BLADE_OPEN;
+    gBladeStart = gSourceBgIssuedAt + delay;
+    if ((s32)(vtimer - gBladeStart) > 0) gBladeStart = vtimer;
+}
+#endif
+
+// The frames a script wait has waited since at (vtimer before the frame's work, turning: the blades
+// were turning then). A frame of the blades can take two, and the second counts too: the source
+// turns its blades for free. Else 1, as the waits counted before the blades.
+#ifdef PORT_BLADES
+#define BLADES_TURNING() (gBladeMode != BLADE_NONE)
+#else
+#define BLADES_TURNING() FALSE
+#endif
+static u16 waitedFrames(u32 at, bool turning)
+{
+    u32 n = vtimer - at;
+    return (turning || BLADES_TURNING()) && n > 1 && n < 8 ? (u16)n : 1;
+}
+
 // 背景/BGM 系の命令を 1 つ実行する。インタプリタ本体と、本文「表示しきり」時の ONTYPED 発火の
 // 両方から呼ぶ（TEXT/WAIT/LABEL/RESTART/ONTYPED は pc/表示状態に関わるので本体側で処理）。
 // arg 最上位ビット(0x8000)＝非同期（フェードを開始だけして戻る。tick は呼び側のループが進める）。
@@ -2719,6 +3043,10 @@ static void execAsyncOp(u16 op, u16 arg)
             gSourceBgIssuedAt = vtimer;
 #if BACK_LENSES
             gLensNext = 0;
+#endif
+#ifdef PORT_BLADES
+            gBladeOpenNext = 0;
+            bladesStop();
 #endif
 #ifdef NVL_PORT_SAVE
             gPortLuma = FALSE;
@@ -2782,6 +3110,12 @@ static void execAsyncOp(u16 op, u16 arg)
 #endif
             break;
 #endif
+#ifdef PORT_BLADES
+        case NVL_OP_PORT_BLADES:
+            if (arg & PORT_BLADE_OPEN) gBladeOpenNext = arg;
+            else bladesClose(arg);
+            break;
+#endif
 #ifdef NVL_OP_PORT_RED
         case NVL_OP_PORT_RED: portRedScreen(arg); break;
 #endif
@@ -2824,7 +3158,11 @@ static void execAsyncOp(u16 op, u16 arg)
         case NVL_OP_BGMFADE:      XGM2_fadeOutAndStop(fadeFrames(arg)); curBgmId = 0xFFFF; break;
         case NVL_OP_SILHOUETTE:   burnSilhouette(arg); break;
         case NVL_OP_UNSILHOUETTE: unburnSilhouette(arg); break;
-        case NVL_OP_SNOWSTART:    snowStart(arg ? arg : 1); break;
+        case NVL_OP_SNOWSTART:
+#ifdef PORT_BLADES
+            bladesStop();                        // the snow takes the blades' tiles and buffer
+#endif
+            snowStart(arg ? arg : 1); break;
         case NVL_OP_SNOWSTOP:     snowStop(); break;
 #ifdef PORT_SFX_COUNT
         case NVL_OP_PORT_SFX_PLAY: portPlaySfx(arg); break;
@@ -3431,6 +3769,10 @@ static void portRestoreScene(u16 page)
 #if BACK_LENSES
     gLensNext = resume->lens;
 #endif
+#ifdef PORT_BLADES
+    gBladeOpenNext = 0;
+    gBladeMode = BLADE_NONE;
+#endif
     setBackgroundInstant(resume->bg);
     bgLoaded = TRUE;
     gScreenBlack = FALSE;
@@ -3720,6 +4062,9 @@ int main(bool hardReset)
 #ifdef NVL_OP_PORT_LENS
                 case NVL_OP_PORT_LENS:
 #endif
+#ifdef PORT_BLADES
+                case NVL_OP_PORT_BLADES:
+#endif
                 case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
                 case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:
                     execAsyncOp(op, arg); break;
@@ -3728,7 +4073,15 @@ int main(bool hardReset)
                     // staff roll, count the frames spent drawing the step against its duration.
                     if (afterSil && CRD_isActive()) arg = vtimer - silAt >= arg ? 0 : arg - (u16)(vtimer - silAt);
                     // fall through
-                case NVL_OP_WAIT:    for (u16 i = 0; i < arg; i++) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); } break;
+                case NVL_OP_WAIT:
+                    for (u16 i = 0; i < arg; )
+                    {
+                        u32 at = vtimer;
+                        bool turning = BLADES_TURNING();
+                        updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame();
+                        i += waitedFrames(at, turning);
+                    }
+                    break;
                 case NVL_OP_DEMOWAIT:
 #ifdef DEMO
                     // DEMO ビルドのみ待つ（録画で末尾の曲を聞かせるため）。通常ビルドでは即スキップ。
@@ -3853,6 +4206,9 @@ int main(bool hardReset)
                     silBlindFinish();
 #endif
                     TFB_release();         // the roll clears BG_A and reuses the text tiles
+#ifdef PORT_BLADES
+                    bladesStop();          // the roll's tile buffer holds the blades' state
+#endif
                     CRD_start(BG_A, TILE_USER_INDEX + BACK_MAXTILES, PAL_TEXT);
                     break;
 #endif
