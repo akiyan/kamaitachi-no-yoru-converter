@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 from render_route_sfx import render_control, sound_descriptor  # noqa: E402
 from extract_route import route_paths  # noqa: E402
 import numpy as np
-from pcm_loop import ALIGNMENT, convert_loop, quantize_pcm
+from pcm_loop import ALIGNMENT, convert_loop, pack_silent_loop, quantize_pcm
 
 ROOT=Path(__file__).resolve().parents[2]
 
@@ -166,6 +166,26 @@ def append_fade_releases(entries, timing, pcm):
             release_phases=phases, release_bytes=len(tails[0])))
 
 
+def pack_loops(entries, pcm):
+    """Drop silent PCM after fade tails have been rendered from the full timeline."""
+    packed_files = {}
+    for entry in entries:
+        if not entry['loop']:
+            continue
+        name = entry['file']
+        if name not in packed_files:
+            path = pcm / name
+            data = path.read_bytes()
+            packed = pack_silent_loop(data, entry.get('loop_offset_bytes', 0))
+            packed_files[name] = {}
+            if packed is not None:
+                samples, segments = packed
+                path.write_bytes(samples)
+                packed_files[name] = dict(bytes=len(samples), sha256=hashlib.sha256(samples).hexdigest(),
+                                          timeline_bytes=len(data), segments=segments)
+        entry.update(packed_files[name])
+
+
 def build(route_path,music_path,decode,output):
     route=json.loads(route_path.read_text());music=json.loads(music_path.read_text())
     catalog=json.loads((decode/'docs/scenario/disasm/audio_catalog_v000.json').read_text())
@@ -232,6 +252,7 @@ def build(route_path,music_path,decode,output):
                 marker_min_frames=rule.get('marker_min_frames', 0),marker_frames=[],
                 selector_render=evidence, **selector_timing(rule), **converted_control))
     append_fade_releases(entries, timing, pcm)
+    pack_loops(entries, pcm)
     music['sfx']=entries
     music['pcm_levels']=json.loads((ROOT/'data/audio/pcm-levels.json').read_text())
     music['volume_controls']=volume_controls(rom)

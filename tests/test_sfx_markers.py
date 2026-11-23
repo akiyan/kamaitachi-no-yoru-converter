@@ -28,7 +28,7 @@ typedef uint8_t u8; typedef volatile u8 vu8; typedef uint16_t u16;
 typedef uint32_t u32; typedef unsigned SoundPCMChannel;
 #define TRUE true
 #define FALSE false
-#define PORT_SFX_COUNT 7
+#define PORT_SFX_COUNT 9
 #define PORT_JINGLE_CASES case 6: *frames = 125; return 203;
 #define SOUND_PCM_CH1 0
 #define SOUND_PCM_CH2 1
@@ -38,12 +38,18 @@ static u8 zram[8192];
 #define Z80_DRV_COMMAND (Z80_RAM+0x100)
 #define Z80_DRV_STATUS (Z80_RAM+0x102)
 #define GET_VCOUNTER 230
+static bool isPal;
+#define IS_PAL_SYSTEM isPal
 static const u16 markers[]={143,195,248,300,353,405,458,510};
 static const u16 points[]={160,320};
 static const u16 firstSwitchPoint[]={320};
 static const unsigned long releasePhases[]={0,220};
+static const unsigned long sparseReleasePhases[]={2048,4608};
+static const u16 sparseMarkers[]={13,35};
 static const u8 pcm[3072];
-typedef struct { const u8 *data; unsigned long size,loop_offset; u16 half,loop,ambience,transition,marker_min_frames,marker_count,switch_delay,switch_period,switch_count,switch_first; const u16 *markers,*switch_points; u16 release_parent,release_count,release_bytes; const unsigned long *release_phases; } PortSfx;
+typedef struct { unsigned long start,offset,size; } PortSfxSegment;
+static const PortSfxSegment sparseSegments[]={ {256,0,512}, {3072,512,512}, {5120,1024,512} };
+typedef struct { const u8 *data; unsigned long size,loop_offset; u16 half,loop,ambience,transition,marker_min_frames,marker_count,switch_delay,switch_period,switch_count,switch_first; const u16 *markers,*switch_points; u16 release_parent,release_count,release_bytes; const unsigned long *release_phases; unsigned long timeline_size; u16 segment_count; const PortSfxSegment *segments; } PortSfx;
 static const PortSfx PORT_SFX[]={
   {.data=pcm,.size=256,.marker_count=8,.markers=markers},
   {.data=pcm,.size=256,.half=1,.loop=1,.ambience=1},
@@ -54,14 +60,18 @@ static const PortSfx PORT_SFX[]={
     .release_parent=1,.release_count=2,.release_bytes=512,.release_phases=releasePhases},
   {.data=pcm,.size=256,.half=1,.ambience=1,.transition=1,.marker_min_frames=61,
     .switch_period=120,.switch_count=1,.switch_first=85,.switch_points=firstSwitchPoint},
-  {.data=pcm,.size=256,.half=1}
+  {.data=pcm,.size=256,.half=1},
+  {.data=pcm,.size=1536,.loop_offset=2048,.half=1,.loop=1,.ambience=1,
+    .timeline_size=8192,.segment_count=3,.segments=sparseSegments,.marker_count=2,.markers=sparseMarkers},
+  {.data=pcm,.size=1024,.half=1,.transition=1,
+    .release_parent=7,.release_count=2,.release_bytes=512,.release_phases=sparseReleasePhases},
 };
 static u16 curBgmId=0xFFFF, port_bgm_fade_active;
 static unsigned songPlays,lastSong,musicStops,pcmPlays;
 static void playBgm(u16 song) { songPlays++;lastSong=song;curBgmId=song; }
 void XGM2_stop(void) { musicStops++; }
 static u32 vtimer,pcmEnd; static bool blocked, serviceDuringWait;
-static unsigned doubled,lastChannel; static bool lastLoop;
+static unsigned doubled,lastChannel,pcmStops,lastStopChannel; static bool lastLoop;
 static const void *lastData;
 static unsigned long lastSize;
 void NVL_doubleNextCursorWait(void) { doubled++; }
@@ -73,7 +83,7 @@ bool XGM2_isPlayingPCM(unsigned mask) { return vtimer<pcmEnd; }
 bool XGM2_playPCMEx(const void *p,unsigned long size,unsigned c,unsigned pr,bool h,bool l) {
  pcmPlays++;lastChannel=c;lastLoop=l;lastData=p;lastSize=size;zram[0x100]|=1<<c;return true;
 }
-void XGM2_stopPCM(unsigned c) {}
+void XGM2_stopPCM(unsigned c) { pcmStops++; lastStopChannel=c; }
 bool Z80_isBusTaken(void) { return false; }
 bool Z80_getAndRequestBus(bool wait) { return false; }
 void Z80_releaseBus(void) {}
@@ -81,6 +91,40 @@ void SYS_disableInts(void) {}
 void SYS_enableInts(void) {}
 '''
         main=r'''
+static u32 sampleFrame(u32 samples, u32 step)
+{
+ return (samples*224 + step/2)/step;
+}
+
+static void checkSparseCycles(bool pal)
+{
+ isPal=pal;
+ const u32 step=pal?29624:24797;
+ const u32 start=0xfffffff0;
+ vtimer=start;
+ unsigned plays=pcmPlays, starts=port_sfx_started, waits=doubled, stops=pcmStops;
+ portPlaySfxNow(7, true);
+ // Resume skips the intro and replaces the old slot even during initial silence.
+ assert(pcmPlays==plays && pcmStops==stops+1 && lastStopChannel==SOUND_PCM_CH3);
+ assert(portSfxPlaying[1]==7 && port_sfx_started==starts+1 && doubled==waits+1);
+ u32 cycle=0, offset=1024;
+ for (u32 elapsed=1; elapsed<=1600; elapsed++) {
+  vtimer=start+elapsed;
+  portServiceSfx();
+  if (elapsed==sampleFrame(cycle+offset,step)) {
+   assert(pcmPlays==++plays && lastSize==512 && !lastLoop);
+   assert(lastChannel==SOUND_PCM_CH3 && lastData==pcm+(offset==1024?512:1024));
+   if (offset==3072) { offset=1024; cycle+=6144; }
+   else offset=3072;
+  } else assert(pcmPlays==plays);
+ }
+ assert(port_sfx_started==starts+1 && doubled==waits+1);
+ portStopSfx(7);
+ vtimer+=100;
+ portServiceSfx();
+ assert(portSfxPlaying[1]==0xffff && pcmPlays==plays);
+}
+
 int main(void) {
  pcmEnd=620;portPlaySfx(0);
  for(unsigned i=0;i<8;i++) {
@@ -141,6 +185,38 @@ int main(void) {
  port_bgm_fade_active=0;portPlaySfx(6);portPlaySfx(6);
  assert(songPlays==3 && pcmPlays==3);                              // again, from its start
  portStopSfx(6);assert(musicStops==1);
+
+ portStopSfx(5);
+ checkSparseCycles(false);
+ checkSparseCycles(true);
+ isPal=false;
+
+ // A sparse segment missed by several frames seeks by whole PCM blocks.
+ vtimer=7000;portPlaySfx(7);before=pcmPlays;
+ vtimer=7005;portServiceSfx();
+ assert(pcmPlays==before+1 && lastData==pcm+256 && lastSize==256);
+ portServiceSfx();assert(pcmPlays==before+1);
+ vtimer=7034;portServiceSfx(); // the first loop segment expired during the gap
+ assert(pcmPlays==before+1);
+ portPlaySfx(2);
+ before=pcmPlays;vtimer=7050;portServiceSfx();
+ assert(portSfxPlaying[1]==2 && pcmPlays==before);
+
+ // Restarting the layer resets only the PCM clock. Markers stay relative to
+ // the scenario's play command, and a release selects from the new phase.
+ vtimer=8000;portPlaySfx(7|0x8000);before=pcmPlays;
+ serviceDuringWait=true;pcmEnd=0;
+ portWaitSfx(7);assert(vtimer==8013 && portSfxMarkerRead[2]==1 && pcmPlays==before+1);
+ portRestartLayer();portServiceSfx();
+ for (;vtimer<8022;vtimer++) portServiceSfx();
+ assert(pcmPlays==before+1);
+ portServiceSfx();
+ assert(pcmPlays==before+2 && lastChannel==SOUND_PCM_CH1 && lastData==pcm+512);
+ portWaitSfx(7);assert(vtimer==8035 && portSfxMarkerRead[2]==2 && pcmPlays==before+2);
+ portPlaySfx(8);
+ assert(lastData==pcm+512 && lastSize==512 && lastChannel==SOUND_PCM_CH2);
+ assert(portSfxPlaying[2]==0xffff && lastStopChannel==SOUND_PCM_CH1);
+ before=pcmPlays;vtimer+=80;portServiceSfx();assert(pcmPlays==before);
  return 0;
 }
 '''

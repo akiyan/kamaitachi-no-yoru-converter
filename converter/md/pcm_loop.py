@@ -11,6 +11,42 @@ import numpy as np
 # XGM2 Timer A, NTSC. SGDK requires 256-byte alignment for address and size.
 NTSC_FULL_RATE = 53_693_175 / (7 * 144 * 4)
 ALIGNMENT = 256
+MIN_SILENCE = 4 * ALIGNMENT
+
+
+def pack_silent_loop(data, loop_offset):
+    """Return packed PCM and its sample schedule, or None for a continuous loop."""
+    audible = [start for start in range(0, len(data), ALIGNMENT)
+               if any(data[start:start + ALIGNMENT])]
+    intro = [start for start in audible if start < loop_offset]
+    cycle = [start for start in audible if start >= loop_offset]
+    # Require room for frame-aligned starts at the wrap and at the intro seam.
+    if not cycle or cycle[0] - loop_offset + len(data) - cycle[-1] - ALIGNMENT < MIN_SILENCE:
+        return None
+    if intro and cycle[0] - intro[-1] - ALIGNMENT < MIN_SILENCE:
+        return None
+
+    ranges = []
+    for region in (intro, cycle):
+        if not region:
+            continue
+        start = region[0]
+        end = start + ALIGNMENT
+        for block in region[1:]:
+            if block - end >= MIN_SILENCE:
+                ranges.append((start, end))
+                start = block
+            end = block + ALIGNMENT
+        ranges.append((start, end))
+
+    packed = bytearray()
+    segments = []
+    for start, end in ranges:
+        segments.append(dict(start_sample=start, offset_bytes=len(packed), bytes=end - start))
+        packed.extend(data[start:end])
+    if len(data) - len(packed) < MIN_SILENCE:
+        return None
+    return bytes(packed), segments
 
 
 def read_wave_loops(path, frame_count):

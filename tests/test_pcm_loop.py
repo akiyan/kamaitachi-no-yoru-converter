@@ -9,10 +9,35 @@ import numpy as np
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'converter/common'), str(Path(__file__).resolve().parents[1] / 'converter/md')]
 from inspect_pcm_loops import cadence, inspect
-from pcm_loop import NTSC_FULL_RATE, convert_loop, prepare_loop
+from pcm_loop import ALIGNMENT, NTSC_FULL_RATE, convert_loop, pack_silent_loop, prepare_loop
 
 
 class LoopTests(unittest.TestCase):
+    def test_packed_loop_reconstructs_every_sample_and_keeps_intro_separate(self):
+        data = bytearray(32 * ALIGNMENT)
+        data[4 * ALIGNMENT + 127] = 255  # signed PCM -1 is still audible
+        data[10 * ALIGNMENT + 1] = 1
+        data[12 * ALIGNMENT + 9] = 41
+        data[20 * ALIGNMENT - 1] = 128
+        packed, schedule = pack_silent_loop(data, 9 * ALIGNMENT)
+        self.assertEqual(schedule, [
+            dict(start_sample=4 * ALIGNMENT, offset_bytes=0, bytes=ALIGNMENT),
+            dict(start_sample=10 * ALIGNMENT, offset_bytes=ALIGNMENT, bytes=3 * ALIGNMENT),
+            dict(start_sample=19 * ALIGNMENT, offset_bytes=4 * ALIGNMENT, bytes=ALIGNMENT),
+        ])
+        reconstructed = bytearray(len(data))
+        for segment in schedule:
+            start, offset, size = (segment[key] for key in ('start_sample', 'offset_bytes', 'bytes'))
+            reconstructed[start:start + size] = packed[offset:offset + size]
+        self.assertEqual(reconstructed, data)
+
+    def test_packing_leaves_continuous_intro_seams_and_loop_wraps_to_xgm2(self):
+        data = bytearray(32 * ALIGNMENT)
+        data[3 * ALIGNMENT] = data[4 * ALIGNMENT] = 1
+        self.assertIsNone(pack_silent_loop(data, 4 * ALIGNMENT))
+        data[0] = data[-1] = 1
+        self.assertIsNone(pack_silent_loop(data, 0))
+
     def test_click_cadence_including_wrap_after_alignment(self):
         rate = 32000
         spacing = 12517

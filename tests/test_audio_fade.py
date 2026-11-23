@@ -9,7 +9,8 @@ class AudioFade(unittest.TestCase):
     def test_long_fades_are_monotonic_and_finish_on_time(self):
         source=(ROOT/'targets/md/engine/src/main.c').read_text()
         begin=source.index('// Source scalar is')
-        end=source.index('#endif',begin)
+        tick=source.index('static void portBgmFadeTick(void)',begin)
+        end=source.index('\n}\n',tick)+3
         code=source[begin:end]
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)
@@ -18,11 +19,13 @@ class AudioFade(unittest.TestCase):
 #include <assert.h>
 typedef uint16_t u16; typedef uint32_t u32;
 #define GET_VCOUNTER 16
+#define PORT_SFX_COUNT 1
 static bool Z80_isBusTaken(void) { return false; }
-static u32 vtimer; static unsigned volume,stops;
+static u32 vtimer; static unsigned volume,stops,restarts;
 void XGM2_setFMVolume(u16 n) { assert(n<=100); volume=n; }
 void XGM2_setPSGVolume(u16 n) { assert(n==volume); }
 void XGM2_stop(void) { stops++; }
+static void portRestartLayer(void) { assert(stops==restarts+1); restarts++; }
 '''+code+'''
 int main(void) {
  const u16 lengths[]={24,158,240,511,512,1024,65535};
@@ -53,6 +56,7 @@ int main(void) {
  for(unsigned i=0;i<96;i++){vtimer++;portBgmFadeTick();}
  assert(portBgmLevel==64);
  portBgmFade(192,false);assert(port_bgm_fade_frames==96);
+ assert(restarts==stops);
  return 0;
 }
 ''')
