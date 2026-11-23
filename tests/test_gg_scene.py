@@ -121,6 +121,18 @@ class SceneTests(unittest.TestCase):
         self.assertLess(at[0 * columns + 17], 10)
         self.assertGreater(at[2 * columns + 19], gg_scene.BLADE_FRAMES - 10)
 
+    def test_lowered_picture(self):
+        from PIL import Image
+        source = np.zeros((224, 256, 3), dtype=np.uint8)
+        source[8:160, 8:248] = 200                      # a framed picture above the source's text at y 168
+        source[168:] = 90                               # below it: left out
+        shown = gg_scene.lowered(Image.fromarray(source), 168, 90)
+        self.assertEqual(shown.shape, (video.HEIGHT, video.WIDTH, 3))
+        rows, columns = np.nonzero(shown.sum(axis=2) > 0)
+        self.assertLess(rows.max(), 90)
+        self.assertEqual((columns.min() + columns.max()) // 2, video.WIDTH // 2 - 1)   # centered
+        self.assertLess(columns.max() - columns.min(), 130)  # 240 of 256 at 5/6 of the usual 160
+
     def test_defines(self):
         values = gg_scene.defines(dict(record=gg_scene.RECORD, per_bank=gg_scene.PER_BANK, curtain_script=[[2, 0], [4, 1]]))
         self.assertEqual((values['SCENE_CURTAIN_STEPS'], values['SCENE_CURTAIN_SCRIPT']), (2, '{2,0,4,1}'))

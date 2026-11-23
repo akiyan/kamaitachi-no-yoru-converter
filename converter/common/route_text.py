@@ -18,6 +18,8 @@ docs/runtime.md):
 - ('clear',): page clear ($1025). When glyphs were drawn since the last wait (their
   punctuation kept from waiting by $1002 / $1003), the source waits first: ('wait',)
   comes before it (observed in MesenCE, 4 places on the route).
+- ('top', y): the next page's first line starts at the source's y ($101A, once; the low 3 bits dropped, as
+  the Mega Drive's docs/runtime.md). The route has it on the pages of one scene, written below the picture.
 - ('sync', n): n x 10 frames ($1000 SYNCWAIT); $1001 n waits n frames ($00:AC51), to the nearest 10 here.
 - ('delay', n): frames more after each glyph from here ($1004-$1007, the display delays 1-4 of their
   effects 14-17; $1002 and $1003 set 0). Only changes are given.
@@ -63,6 +65,7 @@ from extract_route import branch_prefix
 PUNCTUATION = dict(zip(range(0x1058, 0x1062), '。」』、！？！？「『'))
 SYNCWAIT, LINE_FEED, KEY_WAIT, NAME_0, NAME_1 = 0x1000, 0x100E, 0x100D, 0x101B, 0x101C
 WAIT_FRAMES = 0x1001
+TEXT_Y = 0x101A
 HIDDEN, PAGE_CLEAR = 0x1024, 0x1025
 ECHO, ECHO_END = 0x1016, 0x1015
 BG_IN, BG_OUT, BG_IN_ASYNC, BG_OUT_ASYNC = 0x1027, 0x1028, 0x1029, 0x102A
@@ -201,6 +204,8 @@ def tokens(route, punctuation):
             if DELAYS.get(token, 0) != delay:
                 delay = DELAYS.get(token, 0)
                 out.append(('delay', delay))
+        elif token == TEXT_Y:
+            out.append(('top', event['arguments'][0]['value'] & ~7))
         elif token == SYNCWAIT:
             out.append(('sync', event['arguments'][0]['value']))
         elif token == WAIT_FRAMES:

@@ -484,7 +484,21 @@ def expected(cram, slots, palette):
     return picture.render([list(cram[:16]), list(cram[16:])], slots, palette)
 
 
-def build(source, output, rom, tokens=None, jobs=None):
+def lowered(image, y, rows):
+    """A source screen (PIL, 256x224) whose pages the source writes below the picture from its line y:
+    its part above y reduced to the Game Gear screen's top `rows` (the text starts below them, gg_text.tops)
+    with the usual proportions, centered, the rest black; (144, 160, 3) as picture.shrink()."""
+    from PIL import Image
+    scale = rows / (y * picture.HEIGHT / 224)
+    width = round(picture.WIDTH * scale)
+    screen = Image.new('RGB', (picture.WIDTH, picture.HEIGHT))
+    screen.paste(image.convert('RGB').crop((0, 0, 256, y)).resize((width, rows), Image.BOX),
+                 ((picture.WIDTH - width) // 2, 0))
+    return np.asarray(screen, dtype=np.float64)
+
+
+def build(source, output, rom, tokens=None, jobs=None, low=None):
+    """low: {background: dict(y, rows)} of the pictures whose pages start lower (gg_text's 'lowered')."""
     ways = route_text.load_ways(source, ROOT) if tokens is None else [route_text.Way(tokens)]
     found = resources(source)
     sets = figure_sets(source)
@@ -499,7 +513,9 @@ def build(source, output, rom, tokens=None, jobs=None):
             own = sum(1 for k in members if k < route_states) or len(members)
             # The cells the figures leave alone keep the tiles of the background alone (or of its first state).
             reference = next((i for i, k in enumerate(members[:own]) if not states[k][1] and states[k][2] is None), 0)
-            images = [picture.shrink(render(source, found, sets, states[k], rom)) for k in members]
+            images = [picture.shrink(render(source, found, sets, states[k], rom)) if background not in (low or {})
+                      else lowered(render(source, found, sets, states[k], rom), low[background]['y'],
+                                   low[background]['rows']) for k in members]
             waiting.append((members, executor.submit(fit, images[:own], largest(background, rom, found),
                                                      reference, background in snowy, images[own:])))
         for members, future in waiting:
