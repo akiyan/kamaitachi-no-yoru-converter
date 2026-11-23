@@ -59,7 +59,7 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
     STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT, HELD, \
-    BRANCH, DELAY, LINE, BLADES, JUMP = range(33)
+    BRANCH, DELAY, LINE, BLADES, JUMP, TOP = range(34)
 SELECTED_BITS = 3               # of a CHOICE's second byte; the alternatives with a branch above them
 LINE_PAUSE = 100                # frames before a LINE's page clears by itself (text.c)
 SOUND_HOLD = 0x1046             # the source's wait for a sound effect's end or next marker
@@ -169,7 +169,8 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
     second byte, and after CHOOSE, for each, BRANCH alternative, bank from TEXT_BANK, address (2
     bytes): the runtime goes on there when the cursor took that alternative. A way that rejoins the route
     (route_text.Way.merge) ends its own tokens with JUMP bank from TEXT_BANK, address (2 bytes): the
-    route's code from the token it rejoins at."""
+    route's code from the token it rejoins at. TOP line: the page starts at that line (a 'top' token as
+    with_tops() gives it)."""
     out = bytearray()
     leaving = {}                        # (way, its choice's token): [(alternative, way leaving there)]
     for number, (way, _, _) in enumerate(branches, 1):
@@ -232,6 +233,8 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
                 for option, taken in left:
                     emit(BRANCH, option, 0, 0, 0)
                     jumps[taken] = len(out) - 3
+            elif kind == 'top':
+                emit(TOP, token[2])
             elif kind == 'sync':
                 emit(SYNC, min(token[1], 255))
             elif kind == 'bg':
@@ -458,6 +461,8 @@ class Layout:
         elif kind == 'clear':
             self.flush(True)
             self.clear()
+        elif kind == 'top' and not self.measuring:
+            self.line, self.end = token[2], (self.x, token[2])
         elif kind == 'audio' and token[1] == SOUND_HOLD and not self.measuring:
             self.held = True
         elif kind in ('bg', 'bg_out', 'figure', 'effect') and not self.measuring:
@@ -613,12 +618,54 @@ def following(tokens, start):
     return next((t[0] for t in tokens[start:] if t[0] in TEXT_KINDS), None)
 
 
+def page_lines(tokens, start, font, names):
+    """The lines the page from tokens[start] (up to its clear) takes from the top of a screen."""
+    model, used = Layout(font, names, draw=False), 0
+    for token in tokens[start:]:
+        if token[0] in ('clear', 'choice'):
+            break
+        model.run(token)
+        if token[0] in ('glyph', 'name'):
+            used = max(used, model.end[1] + 1)
+    return used
+
+
+def tops(tokens, font, names):
+    """{picture: (y, line)} for the pictures shown with pages the source starts lower at y ('top', written
+    below the picture): the pages that start at the same y start at the line that leaves room for the
+    longest of them, and their pictures are reduced to the screen above it (gg_scene.lowered)."""
+    shown, lines, picture = {}, {}, None
+    for k, token in enumerate(tokens):
+        if token[0] == 'bg':
+            picture = token[1]
+        elif token[0] == 'top':
+            used = page_lines(tokens, k + 1, font, names)
+            if not 0 < used < LINES:
+                raise ValueError(f'A page the source starts lower takes {used} lines')
+            if shown.setdefault(picture, token[1]) != token[1]:
+                raise ValueError('The pages on a picture the source starts lower start at different heights')
+            lines[token[1]] = min(lines.get(token[1], LINES), LINES - used)
+    return {picture: (y, lines[y]) for picture, y in shown.items()}
+
+
+def with_tops(tokens, lines):
+    """tokens with every ('top', y) as ('top', y, line) of the picture shown (tops())."""
+    out, picture = [], None
+    for token in tokens:
+        if token[0] == 'bg':
+            picture = token[1]
+        out.append(token[:2] + (lines[picture][1],) if token[0] == 'top' else token)
+    return out
+
+
 def layout(tokens, font, names, screens=True, scene=None):
     """Run the whole text; returns the screens at every button wait (ink bitmaps, without the blinking
     cursor) and a report whose 'pictures' holds the picture shown at every wait (None before the first):
     the state of gg_scene.commands() `scene`, or without it the source background loaded last;
     'highlights' the pixel rows drawn in the selected color (top, bottom) or None; 'cursors' the
     cursor (glyph, x, line) to stamp() while it shows."""
+    if any(t[0] == 'top' and len(t) == 2 for t in tokens):
+        tokens = with_tops(tokens, tops(tokens, font, names))
     model = Layout(font, names, draw=screens)
     model.scene = None if scene is None else iter(scene)
     cleared = choices = 0
@@ -651,6 +698,14 @@ def build(source, output, rom, music=None, sfx=None):
     # The font also holds every glyph the name entry can type or shows (gg_names), as the names go into the text.
     glyphs = gg_names.glyphs_with_labels(rom, bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf'))
     font = Font(glyphs, set().union(*(codes(way.tokens, names) for way in ways)) | gg_names.codes(rom))
+    lines = {}
+    for way in ways:
+        for picture, (y, line) in tops(way.tokens, font, names).items():
+            lines[picture] = (y, min(lines.get(picture, (y, LINES))[1], line))
+    for picture, (y, line) in lines.items():            # the same y on every way: the same line
+        lines[picture] = (y, min(other for z, other in lines.values() if z == y))
+    ways = [way._replace(tokens=with_tops(way.tokens, lines)) for way in ways]
+    tokens = ways[0].tokens
     sounds = []
     for way in ways:
         count = sum(1 for t in way.tokens if t[0] == 'audio')
@@ -684,7 +739,9 @@ def build(source, output, rom, music=None, sfx=None):
                   culprit=[dict(list=t[1], branch=t[2], keys=culprit[t[1:]], offset=offset)
                            for t, offset in zip((t for t in own if t[0] == 'culprit'),
                                                 (o for kind, o in places if kind == 'culprit'))],
-                  choice_offsets=[o for kind, o in places if kind == 'choice'], branches=branches, **report)
+                  choice_offsets=[o for kind, o in places if kind == 'choice'], branches=branches,
+                  lowered={p: dict(y=y, line=line, rows=Y0 + PITCH * line - 1) for p, (y, line) in lines.items()},
+                  **report)
     (output / 'text.json').write_text(json.dumps(result, indent=2) + '\n')
     return result
 

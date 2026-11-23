@@ -182,6 +182,31 @@ class LayoutTests(unittest.TestCase):
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]], scene=scene)
         self.assertEqual(report['pictures'], [None, 4, 4])
 
+    def test_pages_the_source_starts_lower(self):
+        self.assertEqual(route_text.tokens(dict(events=[control(0x101A, 175), text(1)]), PUNCT),
+                         [('top', 168), ('glyph', 1)])
+        line = [('glyph', 1)] * 11
+        bg = ('bg', 7, 122, True, '$06:8146')
+        # Two pages on picture 7 that the source starts at y 168: 3 lines and 2. Both start where 3 fit.
+        tokens = [bg, ('clear',), ('top', 168)] + line * 3 + [('wait',), ('clear',), ('top', 168)] + line * 2 + [
+            ('wait',), ('clear',)] + line + [('wait',)]
+        self.assertEqual(gg_text.tops(tokens, self.font, [[1], [1]]), {7: (168, gg_text.LINES - 3)})
+        # A picture whose own pages are shorter starts where the longest page at the same y does.
+        other = [('bg', 8, 122, True, '$06:8150'), ('clear',), ('top', 168)] + line + [('wait',)]
+        self.assertEqual(gg_text.tops(tokens + other, self.font, [[1], [1]]), {7: (168, 5), 8: (168, 5)})
+        lowered = gg_text.with_tops(tokens, {7: (168, 5)})
+        self.assertEqual(lowered[2], ('top', 168, 5))
+        shots, _ = gg_text.layout(tokens, self.font, [[1], [1]])
+        top = gg_text.Y0 + gg_text.PITCH * 5
+        self.assertFalse(shots[0][:top].any())
+        self.assertEqual(sorted(set(np.nonzero(shots[0])[0])), [top, top + gg_text.PITCH, top + 2 * gg_text.PITCH])
+        self.assertEqual(sorted(set(np.nonzero(shots[1])[0])), [top, top + gg_text.PITCH])
+        self.assertEqual(sorted(set(np.nonzero(shots[2])[0])), [gg_text.Y0])     # the next page from the top
+        self.assertEqual(list(gg_text.program([lowered[1], lowered[2]], self.font)), [gg_text.CLEAR, gg_text.TOP, 5,
+                                                                                         gg_text.END])
+        with self.assertRaises(ValueError):                              # more than a screen below
+            gg_text.tops([bg, ('top', 168)] + line * 8 + [('wait',)], self.font, [[1], [1]])
+
     def test_cursors(self):
         line = [('glyph', 1)] * 5
         end = gg_text.X0 + 5 * 13

@@ -62,7 +62,7 @@ __sfr __at 0x7E vcount_port;
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
        OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT, OP_HELD,
-       OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES, OP_JUMP };
+       OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES, OP_JUMP, OP_TOP };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -967,7 +967,7 @@ static unsigned char skip_size(unsigned char op, const unsigned char *args)
 {
     if (op == OP_CULPRIT) return 4 + args[2];
     if (op == OP_SYNC || op == OP_DELAY || op == OP_DARKEN || op == OP_SNOW || op == OP_SOUND || op == OP_SOUND_STOP
-        || op == OP_BLADES) return 2;
+        || op == OP_BLADES || op == OP_TOP) return 2;
     if (op == OP_PICTURE) return 6;
     if (op == OP_FADE_OUT || op == OP_CURTAINS) return 3;
     if (op == OP_SHOW || op == OP_MUSIC || op == OP_SOUND_WAIT) return 4;
@@ -1570,6 +1570,10 @@ void text_run(void)
             break;
         case OP_DELAY:
             glyph_delay = next_byte();
+            break;
+        case OP_TOP:
+            /* A page the source writes below its picture: from this line (gg_text.tops). */
+            line = end_line = next_byte();
             break;
         case OP_BRANCH: {
             /* After a choice: the alternative taken goes on in its own code. */
