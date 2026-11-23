@@ -23,7 +23,7 @@ ENGINE = ROOT / 'targets/gg/engine'
 BANK = 0x4000
 HEADER = 0x7FF0
 CODE_LIMIT = 0x4000             # slot 1 maps the font banks
-BANKED_SOURCES = ('profile.c', 'culprit.c')  # code and constants in bank 1 (slot 1); overlay.s puts its code there too
+BANKED_SOURCES = ('profile.c', 'culprit.c', 'blades.c')  # code and constants in bank 1 (slot 1); overlay.s puts its code there too
 SHARED_SOURCES = ROOT / 'targets/md/engine/src'  # culprit.c and culprit.h, shared with the Mega Drive runtime
 BANKED_LIMIT = HEADER
 FIRST_DATA_BANK = 2
@@ -123,7 +123,7 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
         target = work / source.replace('.s', '.rel')
         subprocess.run([asm, '-plosgff', '-o', str(target), str(ENGINE / 'src' / source)], check=True)
         objects.append(target)
-    for source in ('main.c', 'text.c', 'profile.c', 'sound.c', 'culprit.c'):
+    for source in ('main.c', 'text.c', 'profile.c', 'sound.c', 'culprit.c', 'blades.c'):
         target = work / source.replace('.c', '.rel')
         banked = ['--codeseg', 'BANK1', '--constseg', 'BANK1'] if source in BANKED_SOURCES else []
         path = SHARED_SOURCES / source if source == 'culprit.c' else ENGINE / 'src' / source

@@ -94,15 +94,32 @@ class SceneTests(unittest.TestCase):
         levels = np.full((32, 3), 7)
         fitted = [(cram, levels, slots, palette)] * (gg_scene.PER_BANK + 1)
         records, tiles, count = gg_scene.pack(fitted)
-        self.assertEqual(count, 2)                              # the blank tile and color 3
-        self.assertEqual(tiles[32:64], bytes([0xFF, 0xFF, 0, 0] * 8))
+        self.assertEqual(count, 3)                              # the blank tile, the shadow's and color 3
+        self.assertEqual(tiles[32:64], bytes([0, 0xFF, 0xFF, 0xFF] * 8))     # slot 14 in every pixel
+        self.assertEqual(tiles[64:96], bytes([0xFF, 0xFF, 0, 0] * 8))
         self.assertEqual(len(records), 0x4000 + gg_scene.RECORD)  # the last record starts a new bank
         first = records[:gg_scene.RECORD]
         self.assertEqual(int.from_bytes(first[2:4], 'little'), 1)
         self.assertEqual(first[64:67], bytes([7, 7, 7]))
         cells = [int.from_bytes(first[160 + 2 * k:162 + 2 * k], 'little') for k in range(360)]
-        self.assertEqual(cells[:3], [0, 1 | 0x8000, 0])
+        self.assertEqual(cells[:3], [0, 2 | 0x8000, 0])
         self.assertEqual(records[0x4000:0x4000 + gg_scene.RECORD], first)
+
+    def test_blades(self):
+        order = gg_scene.blades()
+        cells, frames = [e & 511 for e in order], [e >> 9 for e in order]
+        self.assertEqual(sorted(cells), list(range(gg_scene.CELLS)))
+        self.assertEqual(frames, sorted(frames))
+        self.assertLess(frames[-1], gg_scene.BLADE_FRAMES)
+        columns = video.WIDTH // 8
+        at = {cell: frame for cell, frame in zip(cells, frames)}
+        # Counterclockwise from up and right: the top middle before the left middle, opposite cells together.
+        top, left = 0 * columns + columns // 2, (9 * columns)
+        self.assertLess(at[top], at[left])
+        self.assertLessEqual(abs(at[3 * columns + 3] - at[14 * columns + 16]), 1)
+        # Just past the ray up and right goes first, just before it last.
+        self.assertLess(at[0 * columns + 17], 10)
+        self.assertGreater(at[2 * columns + 19], gg_scene.BLADE_FRAMES - 10)
 
     def test_defines(self):
         values = gg_scene.defines(dict(record=gg_scene.RECORD, per_bank=gg_scene.PER_BANK, curtain_script=[[2, 0], [4, 1]]))
