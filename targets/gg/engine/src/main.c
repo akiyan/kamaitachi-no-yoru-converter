@@ -21,7 +21,7 @@ unsigned char *player_ptr;
 unsigned int boot_played;               /* power-on frames played */
 unsigned int boot_frame;                /* power-on frame of the picture just shown */
 
-void player_frame(void);
+unsigned int boot_run(void);
 
 /* Mode 4, display off, frame interrupt on; name table $3800, sprites $3F00 with
  * patterns at $0000; no line interrupt. */
@@ -50,7 +50,7 @@ void wait_vblank(void)
 
 void main(void)
 {
-    unsigned char i, title_music = 0;
+    unsigned char i;
     for (i = 0; i < sizeof(registers); i++) vdp_register(i, registers[i]);
     vdp_fill(0x4000, 0x4000);           /* VRAM */
     vdp_fill(0xC000, 64);               /* CRAM: black */
@@ -62,26 +62,7 @@ void main(void)
     vdp_register(1, 0xE0);              /* display on */
     __asm__("ei");
     music_stop();                       /* the PSG's channels may start loud */
-    while (boot_played < BOOT_FRAMES) {
-        wait_vblank();
-        boot_frame = vblank_count + BOOT_FRAME_OFFSET;
-        /* Music started now plays its first frame in the next VBlank. */
-        if (!title_music && boot_frame + 1 >= MUSIC_TITLE_START) {
-            music_play(MUSIC_TITLE, 0);
-            title_music = 1;
-        }
-        /* The frame played now is shown next: stream frame n at BOOT_FIRST_FRAME + n. */
-        if (boot_frame + 1 >= BOOT_FIRST_FRAME + boot_played) {
-            __asm__("di");
-            player_frame();
-            __asm__("ei");
-            boot_played++;
-        }
-    }
-    /* The title's song fades out from the frame after its black. */
-    while (vblank_count + BOOT_FRAME_OFFSET + 1 < MUSIC_TITLE_FADE) wait_vblank();
-    music_fade(0, MUSIC_TITLE_FADE_FRAMES, 1);
-    *(volatile unsigned char *)0xFFFE = 1;      /* profile.c runs from bank 1 in slot 1 (gg_rom.py) */
-    profile_run();
+    *(volatile unsigned char *)0xFFFE = 1;      /* boot.c and profile.c run from bank 1 in slot 1 */
+    profile_run(boot_run());
     text_run();
 }
