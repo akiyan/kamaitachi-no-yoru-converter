@@ -58,6 +58,11 @@ BLADES_CLOSE, BLADES_OPEN = 30, 20
 MORPH_FULL = 30
 # $2A: the picture waves sideways line by line until $103A 0 (PORT_WAVE 1 / 0).
 WAVE = 42
+# $1D: a dark red texture that random walkers draw, with the loaded people on it as black, until
+# $103A 0 (PORT_NOISE: the scene's number, then PORT_NOISE_SIL for each person; 0 stops it).
+# Measured on the source: the texture starts to fade in 119-140 frames after the input.
+NOISE = 29
+NOISE_DELAY = 121
 
 
 def morph_lut(step):
@@ -134,6 +139,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     vignette = vignette_ended = None
     blades_open = False                 # $14: the next background opens with the blades
     morph = MORPH_FULL                  # $103F: the step the next backgrounds fade in to
+    noise_scenes = 0                    # PORT_NOISE scenes so far
     fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
     fade_luma_max = {e['md_id']: e.get('source_fade_luma_max', fade_max[e['md_id']]) for e in backgrounds['resources']}
     # Load latency of individual commands that differ from the per-background value.
@@ -172,7 +178,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # the picture change with them (PORT_SIL_COLOR); the picture has one conversion.
     next_tint, sil_tints = None, {}
     pages, deferred, program, pcs = [], [], [], []
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0)
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0)
     # The hidden $1024 blocks hold the chapter titles that the source shows on
     # the bookmarks; pages after the n-th title belong to chapter n.
     chapters = []
@@ -323,7 +329,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     text_delay = 0
     title = False   # the hidden block collects a new chapter title
     def compile_event(index, item):
-        nonlocal blades_open, morph, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, text_delay, title
+        nonlocal blades_open, morph, noise_scenes, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, text_delay, title
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -536,6 +542,15 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             phase = SNOW_WIND_PHASES.get((cursor['bank'], cursor['address']), 0)
             scene['snow'] = effect | (phase << 8)
             emit('SNOWSTART', scene['snow'])
+        elif token == 0x103A and effect == NOISE:
+            flush()
+            people = [sil_map[raw]['steps'][-1]['md_id'] for raw in pending_sil] if black else list(active_controls.values())
+            noise_scenes += 1
+            scene['noise'] = noise_scenes
+            emit('PORT_NOISE', noise_scenes)
+            for md_id in people: emit('PORT_NOISE_SIL', md_id)
+        elif token == 0x103A and effect == 0 and scene['noise']:
+            flush(); emit('PORT_NOISE', 0); scene['noise'] = 0
         elif token == 0x103A and effect == WAVE:
             # The picture waves sideways ($03:913D) until $103A 0; the text goes on.
             flush(); emit('PORT_WAVE', 1); scene['wave'] = 1
