@@ -65,6 +65,7 @@ NOISE_DELAY = 121
 # $4C moves the people to BG2 (nothing shows) and $4E sinks them out at the bottom: the MD slides them
 # down as sprites (collapse.py; PORT_COLLAPSE n shows the n-th, then the people go, then 0 runs it).
 COLLAPSE_PREPARE, COLLAPSE = 76, 78
+END_GLYPH = 75             # picture effect $4B: 「終」 (end_glyph_tables.py)
 
 
 def morph_lut(step):
@@ -84,6 +85,9 @@ BLIND_PHASE_FRAMES = 3
 # How far past its merge a branch may run on in the route's events before its state (text on the
 # page, picture, people, sounds) is the route's, so that it can jump into the route's code.
 BRANCH_SYNC_EVENTS = 4000
+
+
+SWAP_PASS_FRAMES = 13
 
 
 def blind_arg(load_slots=None):
@@ -269,6 +273,45 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 silhouette_slots[start:start+count] = [raw_id]*count
                 return True
         return False
+
+    def unsynced():
+        return not black and list(dict.fromkeys(active_controls.values())) != scene['silhouettes']
+
+    def joins_next(index, load):
+        # Loads (or frees) of people that follow each other are drawn in one pass: the MD burns
+        # every person of the set again on each pass (the stabbing's poses, a person and a stock).
+        # A free and the load after it stay two passes; the source shows the picture between them.
+        event = following(index)
+        token = event.get('token') if event.get('op') == 'control' else None
+        if black or token is None or not 0x102B <= token <= 0x1036: return False
+        if token < 0x1031 and event['arguments'][0]['value'] == 80: return False     # a blind
+        return (token <= 0x1033 if token >= 0x1031 else token % 2 == 1) == load
+
+    def figure(event):
+        """(raw ID, load) of a person's load or free, else None."""
+        token = event.get('token') if event.get('op') == 'control' else None
+        if token is None or not 0x102B <= token <= 0x1036: return None
+        args = [a['value'] for a in event['arguments']]
+        if token >= 0x1031: return args[0] + ((token - 0x1031) % 3) * 256, token <= 0x1033
+        return args[1] + ((token - 0x102B) // 2) * 256, token % 2 == 1
+
+    def swap_gap(index):
+        # A scripted swap of people (frees, then loads, with a $1001 wait before or after: the
+        # stabbing's poses): the source shows the picture alone while it loads the new people,
+        # 1.5 + 7.6 frames for each graphics block, as measured for the blinds (36 and 32 frames
+        # between the poses on MesenCE, 2026-11-23).
+        def control(event): return event.get('token') if event.get('op') == 'control' else None
+        steps = [item['event'] for item in seq[:index + 1] if item['event']['op'] not in ('jump', 'conditional_jump')]
+        at, slots = len(steps) - 1, 0
+        while at >= 0 and (figure(steps[at]) or (0, False))[1]:
+            slots += sil_map.get(figure(steps[at])[0], {}).get('allocation_slots', 1); at -= 1
+        if at < 0 or not figure(steps[at]): return 0
+        while at >= 0 and figure(steps[at]) and not figure(steps[at])[1]: at -= 1
+        before = control(steps[at]) if at >= 0 else None
+        if before != 0x1001 and control(following(index)) != 0x1001: return 0
+        # The MD's own passes (clearing the old people, drawing the new: 7 and 6 frames for the
+        # poses) come out of the wait, so that the new people are complete when the source's are.
+        return max(0, round(1.5 + 7.6 * slots) - SWAP_PASS_FRAMES)
 
     def show_sil(raw_id, first_only=False):
         steps = sil_map[raw_id]['steps']
@@ -523,7 +566,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); input_delay(event); emit('FADEOUT', background_fade_arg(token, event['arguments'][0]['value'], max(0, (fade_luma_max if scene['palette_mode'] else fade_max)[scene['bg']] - (0 if palette_full else 1)))); black = True
             silhouette_slots[:] = [None]*4
             overlay_fade_max = 0
-        elif token in (0x1000, 0x1020, 0x1021):
+        elif token in (0x1000, 0x1001, 0x1020, 0x1021):
+            # $1001 waits its argument in frames (the stabbing's poses, 10 frames each).
             flush()
             frames = event['arguments'][0]['value'] * (10 if token == 0x1000 else 1)
             if frames > 65535: raise ValueError('Delay exceeds u16 frames')
@@ -596,6 +640,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # Picture effect $0E: red runs down the black screen and fills it, and the text waits.
             # The argument: frames from the input to the first red, measured on the source.
             flush(); emit('PORT_RED', RED_DELAY)
+        elif token == 0x103A and effect == END_GLYPH:
+            flush(); emit('PORT_END_GLYPH', 0)
         elif token == 0x103A and effect == BLADES_CLOSE:
             # The text waits until the blades have closed the picture; they start after the
             # command, and no earlier after the input than on the source (from_input).
@@ -701,14 +747,21 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             blind = token < 0x1031 and args[0] == 80 and not black
             if load:
                 color, next_tint = next_tint, None
-                if not allocate_sil(raw_id): return
+                if not allocate_sil(raw_id):
+                    if unsynced(): sync_silhouettes()
+                    return
                 if color is None: sil_tints.pop(raw_id, None)
                 else: sil_tints[raw_id] = color
                 if black:
                     if raw_id not in pending_sil: pending_sil.append(raw_id)
+                elif not blind and len(sil_map[raw_id]['steps']) == 1 and joins_next(index, True):
+                    active_controls[raw_id] = sil_map[raw_id]['steps'][0]['md_id']
                 else:
                     if blind and len(sil_map[raw_id]['steps']) == 1:
                         emit('PORT_SIL_BLIND', blind_arg(sil_map[raw_id].get('allocation_slots', 1)))
+                    elif not blind:
+                        gap = swap_gap(index)
+                        if gap: emit('WAIT', gap)
                     show_sil(raw_id)
             else:
                 silhouette_slots[:] = [None if v == raw_id else v for v in silhouette_slots]
@@ -717,6 +770,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 if raw_id in active_controls:
                     del active_controls[raw_id]
                     if blind: emit('PORT_SIL_BLIND', blind_arg())
+                    if blind or not joins_next(index, False): sync_silhouettes()
+                elif unsynced() and not joins_next(index, False):
                     sync_silhouettes()
         elif token == 0x100D:
             chars = wait_chars(index, '\x0b') or None
