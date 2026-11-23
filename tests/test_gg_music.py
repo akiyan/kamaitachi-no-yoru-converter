@@ -88,7 +88,7 @@ class MusicTest(unittest.TestCase):
                           ('play', 16, 0)])
 
     def test_an_effect_played_as_a_song(self):
-        # Effect 9 is BGM 62's piece (gg-sfx.json `music`): the build gives it 62's song and tempo.
+        # Effect 9 is BGM 62's piece: the music table maps it to 62's song, with its own sequence's tempo.
         report = dict(bgm={'62': 10, '9': 10}, tempo={'62': 60, '9': 60}, controls={})
         tokens = [('audio', 0x1040, [9]), ('audio', 0x1041, [9]), ('audio', 0x1042, [9]),
                   ('audio', 0x1041, [62]), ('audio', 0x1041, [9]),               # the same song: no restart

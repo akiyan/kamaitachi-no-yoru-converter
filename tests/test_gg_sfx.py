@@ -152,7 +152,10 @@ class StreamTest(unittest.TestCase):
                 table, voices = Path(folder) / 'sounds.json', Path(folder) / 'voices.json'
                 table.write_text(json.dumps(dict(sounds=[dict(logical_id=5, loop=False), dict(logical_id=6, loop=False)])))
                 voices.write_text(json.dumps(dict(sounds=settings)))
+                music = Path(folder) / 'music.json'
+                music.write_text(json.dumps(dict(bgm={})))
                 with mock.patch.object(gg_sfx, 'SOUNDS', table), mock.patch.object(gg_sfx, 'VOICES', voices), \
+                        mock.patch.object(gg_sfx, 'MUSIC', music), \
                         mock.patch.object(gg_sfx, 'traces', return_value={(5,): quiet, (6,): loud}):
                     return gg_sfx.build(Path(folder), Path(folder) / 'out', played)
         alone = built({}, tokens[:1])
@@ -197,7 +200,10 @@ class StreamTest(unittest.TestCase):
             table, voices = Path(folder) / 'sounds.json', Path(folder) / 'voices.json'
             table.write_text(json.dumps(dict(sounds=[dict(logical_id=5, loop=True)])))
             voices.write_text(json.dumps(dict(sounds={'5': dict(loop_frames=[10, 30])})))
+            music = Path(folder) / 'music.json'
+            music.write_text(json.dumps(dict(bgm={})))
             with mock.patch.object(gg_sfx, 'SOUNDS', table), mock.patch.object(gg_sfx, 'VOICES', voices), \
+                    mock.patch.object(gg_sfx, 'MUSIC', music), \
                     mock.patch.object(gg_sfx, 'traces', return_value={(5,): song}) as traced:
                 report = gg_sfx.build(Path(folder), Path(folder) / 'out', tokens)
         self.assertEqual(traced.call_args.args[3], {(5,): 30})
@@ -206,10 +212,10 @@ class StreamTest(unittest.TestCase):
 
     def test_an_effect_played_as_a_song_is_no_effect(self):
         with tempfile.TemporaryDirectory() as folder:
-            table, voices = Path(folder) / 'sounds.json', Path(folder) / 'voices.json'
+            table, music = Path(folder) / 'sounds.json', Path(folder) / 'music.json'
             table.write_text(json.dumps(dict(sounds=[dict(logical_id=9, loop=True), dict(logical_id=5, loop=False)])))
-            voices.write_text(json.dumps(dict(sounds={'9': dict(music=62)})))
-            with mock.patch.object(gg_sfx, 'SOUNDS', table), mock.patch.object(gg_sfx, 'VOICES', voices):
+            music.write_text(json.dumps(dict(bgm={'9': 14, '62': 14})))
+            with mock.patch.object(gg_sfx, 'SOUNDS', table), mock.patch.object(gg_sfx, 'MUSIC', music):
                 tokens = [('audio', 0x1041, [9]), ('audio', 0x1041, [5]), ('audio', 0x1042, [9])]
                 self.assertEqual(gg_sfx.plays(tokens), {1: (5,)})
 
