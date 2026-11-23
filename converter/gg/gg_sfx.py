@@ -41,6 +41,7 @@ import render_route_sfx  # noqa: E402
 import gg_music  # noqa: E402
 
 SOUNDS = ROOT / 'data/audio/early-solution-sfx.json'
+MUSIC = ROOT / 'data/audio/early-solution-music.json'
 VOICES = ROOT / 'data/audio/gg-sfx.json'
 DSP_RATE = render_route_sfx.DSP_RATE
 FRAME = DSP_RATE / gg_music.FPS         # DSP samples a Game Gear frame (534.7)
@@ -423,11 +424,11 @@ def plays(tokens):
     """{index of a start token ($1041 / $1043) of an effect: the key it starts}. Looping effects the
     source starts together (only sound commands between them) make one key, given at the first start
     and None at the others: one effect with the voices of both, as the runtime plays one looping
-    effect at a time. An effect that data/audio/gg-sfx.json gives a `music` plays as that song (gg_music)
-    and is no effect here."""
+    effect at a time. A sound that the music table maps (`bgm` of data/audio/early-solution-music.json: the
+    songs the source starts as effects, such as 20, レクイエム) plays as that song (gg_music) and is no
+    effect here."""
     config = {s['logical_id']: s for s in json.loads(SOUNDS.read_text())['sounds']}
-    voices = json.loads(VOICES.read_text())['sounds'] if VOICES.exists() else {}
-    songs = {int(k) for k, v in voices.items() if 'music' in v}
+    songs = {int(k) for k in json.loads(MUSIC.read_text())['bgm']}
     out, group, run, group_run = {}, [], 0, -1
     for k, token in enumerate(tokens):
         if token[0] != 'audio':
