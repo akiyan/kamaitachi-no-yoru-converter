@@ -42,10 +42,17 @@ def allocation_slots(rom, control_id):
 CHECKER = np.indices((256, 256)).sum(0) % 2 == 0
 
 
-def cells(alpha):
+def solid(color):
+    """Blood: what its colour subtracts leaves red (it takes less red than green and blue). The MD
+    burns blood whole, and people (the default colour) on every other pixel, as a shadow."""
+    red, green, blue = color & 31, color >> 5 & 31, color >> 10 & 31
+    return red < green and red < blue
+
+
+def cells(alpha, whole=False):
     """Cells with burned pixels: [cell, 8 rows of 8 bits, bit 7 = left pixel]."""
     if alpha.shape != (256, 256): raise ValueError('Expected original 256x256 OAM image')
-    burn = (alpha != 0) & CHECKER
+    burn = (alpha != 0) & (True if whole else CHECKER)
     result = []
     for y in range(28):
         for x in range(32):
@@ -77,7 +84,7 @@ def build(route_path, decode, output):
             if frame.get('render_path') != 'direct_oam_selected_bitplane':
                 raise ValueError('Stale silhouette masks: regenerate with the OAM bitplane selection fix')
             path = decode / frame['output']
-            mask = cells(np.asarray(Image.open(path).convert('RGBA'))[:,:,3])
+            mask = cells(np.asarray(Image.open(path).convert('RGBA'))[:,:,3], solid(source['silhouette_color_bgr15']))
             digest = hashlib.sha256(json.dumps(mask).encode()).hexdigest()
             if digest not in hashes:
                 hashes[digest] = len(masks); masks.append(mask)
