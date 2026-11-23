@@ -3,9 +3,6 @@
   "version": 1,
   "method": "Game Gear sound effects (converter/gg/gg_sfx.py): the loudest tonal voice of each frame on square 2, the loudest noise voice on the noise channel. tones lets an effect that plays chords use squares 1 and 0 too (they leave the song while it plays); gain_db moves an effect's attenuations. partials plays the loudest tonal voice as its strongest partials on that many squares (a bell), clicks adds a short burst of noise where a tonal voice is struck, same_pitch plays every strike at the first one's pitch; omit leaves an effect out; a wait for it ($1046) becomes a silent pause of its length. reference false plays an effect without letting it set the levels of the others. swell false keeps a steady noise's loop as the trace's window instead of the slow swell (gg_sfx.swell). loop_frames [first, end] (Game Gear frames from the start command): a song the source starts as an effect loops from first to end, one turn measured on the ROM's driver (key-ons that recur, within a frame, one turn later); it is traced that long.",
   "sounds": {
-    "21": {
-      "tones": 3
-    },
     "34": {
       "tones": 3
     },
