@@ -1,7 +1,7 @@
 {
   "format": "kamaitachi-gg-sfx",
   "version": 1,
-  "method": "Game Gear sound effects (converter/gg/gg_sfx.py): the loudest tonal voice of each frame on square 2, the loudest noise voice on the noise channel. tones lets an effect that plays chords use squares 1 and 0 too (they leave the song while it plays); gain_db moves an effect's attenuations. partials plays the loudest tonal voice as its strongest partials on that many squares (a bell), clicks adds a short burst of noise where a tonal voice is struck, same_pitch plays every strike at the first one's pitch; omit leaves an effect out; a wait for it ($1046) becomes a silent pause of its length. reference false plays an effect without letting it set the levels of the others.",
+  "method": "Game Gear sound effects (converter/gg/gg_sfx.py): the loudest tonal voice of each frame on square 2, the loudest noise voice on the noise channel. tones lets an effect that plays chords use squares 1 and 0 too (they leave the song while it plays); gain_db moves an effect's attenuations. partials plays the loudest tonal voice as its strongest partials on that many squares (a bell), clicks adds a short burst of noise where a tonal voice is struck, same_pitch plays every strike at the first one's pitch; omit leaves an effect out; a wait for it ($1046) becomes a silent pause of its length. reference false plays an effect without letting it set the levels of the others. swell false keeps a steady noise's loop as the trace's window instead of the slow swell (gg_sfx.swell).",
   "sounds": {
     "6": {
       "tones": 2
@@ -54,6 +54,10 @@
       "clicks": true,
       "same_pitch": true,
       "note": "玄関ドアのベル。単音では「ピンポーン」、原典どおり2打目を低くすると電子ベルに聞こえたため、金属の部分音2つと打音のノイズにし、2打目も1打目の高さで鳴らす（2026-11-22のユーザー指摘）"
+    },
+    "149": {
+      "swell": false,
+      "note": "The ski lift at the start, a machine: its loop repeats the steady period the Mega Drive measured; a swell would sound like it speeding up and slowing down."
     }
   }
 }
