@@ -12,7 +12,9 @@ docs/runtime.md):
 - ('lf',): new line without waiting ($100E).
 - ('para',): new line and wait for a button: 。 outside quotes, and 」！？
   closing a quote level 0 ($1058, $1059, $105C, $105D).
-- ('wait',): wait without a new line ($100D, 。 inside quotes, 』 outside).
+- ('wait',): wait without a new line ($100D, 。 inside quotes, 』 outside). When the next event
+  (past jumps) is $100E, the source breaks the line first and then waits ($00:A29F, $A1C7; the Mega
+  Drive's port_route): ('para',), and that $100E is left out.
 - ('clear',): page clear ($1025). When glyphs were drawn since the last wait (their
   punctuation kept from waiting by $1002 / $1003), the source waits first: ('wait',)
   comes before it (observed in MesenCE, 4 places on the route).
@@ -130,7 +132,18 @@ def culprit(events):
 def tokens(route, punctuation):
     """The route's text tokens in order (see the module docstring)."""
     out, quote, suppress, hidden, echo, delay = [], 0, False, False, False, 0
-    tint = 0
+    tint, skip_line_feed = 0, False
+    events = route['events']
+
+    def wait(index):
+        """A wait without a new line, or ('para',) before a $100E (which is then left out)."""
+        nonlocal skip_line_feed
+        following = next((e['event'] for e in events[index + 1:]
+                          if e['event']['op'] not in ('jump', 'conditional_jump')), {})
+        if following.get('op') == 'control' and following.get('token') == LINE_FEED:
+            skip_line_feed = True
+            return ('para',)
+        return ('wait',)
     for index, item in enumerate(route['events']):
         event = item['event']
         if echo or event.get('token') == ECHO:
@@ -170,17 +183,19 @@ def tokens(route, punctuation):
             out.append(('glyph', punctuation[token]))
             if not suppress:
                 if token == 0x1058:
-                    out.append(('para',) if not quote else ('wait',))
+                    out.append(('para',) if not quote else wait(index))
                 elif not quote and token in (0x1059, 0x105C, 0x105D):
                     out.append(('para',))
                 elif not quote and token == 0x105A:
-                    out.append(('wait',))
+                    out.append(wait(index))
             if token not in (0x105E, 0x105F):
                 suppress = False
         elif token == LINE_FEED:
-            out.append(('lf',))
+            if not skip_line_feed:
+                out.append(('lf',))
+            skip_line_feed = False
         elif token == KEY_WAIT:
-            out.append(('wait',))
+            out.append(wait(index))
         elif token in SUPPRESS or token in DELAYS:
             suppress = suppress or token in SUPPRESS
             if DELAYS.get(token, 0) != delay:

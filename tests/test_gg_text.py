@@ -35,6 +35,15 @@ def choice_event(selected, *previews):
 
 
 class TokenTests(unittest.TestCase):
+    def test_a_wait_before_a_line_feed_breaks_the_line_first(self):
+        route = dict(events=[text(1), control(0x100D), dict(event=dict(op='jump')), control(0x100E), text(2),
+                             control(0x1060), text(3), control(0x1058), control(0x100E), text(4),
+                             control(0x100D), text(5), control(0x100E), text(6)])
+        self.assertEqual(route_text.tokens(route, PUNCT), [
+            ('glyph', 1), ('para',), ('glyph', 2),
+            ('glyph', PUNCT[0x1060]), ('glyph', 3), ('glyph', PUNCT[0x1058]), ('para',), ('glyph', 4),
+            ('wait',), ('glyph', 5), ('lf',), ('glyph', 6)])
+
     def test_waits_quotes_and_hidden_blocks(self):
         route = dict(events=[
             text(1, 2), control(0x1058),                         # 。 outside quotes: para
