@@ -2535,6 +2535,18 @@ static void portServiceSfx(void)
     if (!alreadyTaken) Z80_releaseBus();
     SYS_enableInts();
 }
+static bool portSfxPcmBusy(u16 mask)
+{
+    SYS_disableInts();
+    bool alreadyTaken = Z80_getAndRequestBus(TRUE);
+    u8 flags = *(vu8 *)Z80_DRV_COMMAND | *(vu8 *)Z80_DRV_STATUS;
+    // XGM2 clears COMMAND before publishing STATUS, with ACCESS_CMD set.
+    bool updating = (*(vu8 *)(Z80_RAM + 0x160) & 1) != 0;
+    if (!alreadyTaken) Z80_releaseBus();
+    SYS_enableInts();
+    return (flags & mask) || updating;
+}
+
 // SFC marker barriers are not user input waits. Keep servicing the display
 // while rejecting both AUTO and manual advance until a marker or finite end.
 volatile u16 port_sfx_wait_active;
@@ -2569,7 +2581,7 @@ static void portWaitSfx(u16 id)
         if (portSfxJingleFrames[slot] > least) least = portSfxJingleFrames[slot];
 #endif
         while (portSfxPlaying[slot] == id &&
-               (effect->segment_count || XGM2_isPlayingPCM(mask) || vtimer - portSfxStartedAt[slot] < least)) {
+               (effect->segment_count || portSfxPcmBusy(mask) || vtimer - portSfxStartedAt[slot] < least)) {
             bgFadeTick(); snowTick(FALSE); doVBlankFrame();
         }
         if (portSfxPlaying[slot] == id) portSfxPlaying[slot] = 0xFFFF;
