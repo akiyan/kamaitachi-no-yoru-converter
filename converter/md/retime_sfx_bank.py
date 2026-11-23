@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import shutil
 
-from build_route_sfx import append_fade_releases, convert_pcm, selector_timing
+from build_route_sfx import append_fade_releases, convert_pcm, pack_loops, selector_timing
 
 
 def retime(assets, source_wavs, settings, output):
@@ -74,10 +74,15 @@ def retime(assets, source_wavs, settings, output):
         target = output / 'pcm' / f"loop-{entry['md_id']:03}.pcm"
         converted = convert_pcm(inputs[key], target, entry['half'], loop_window=rule['loop_window'])
         report.append(dict(logical_id=key, md_id=entry['md_id'], before_bytes=entry['bytes'],
-                           after_bytes=converted['bytes'], **converted['loop_window']))
+                           **converted['loop_window']))
+        entry.pop('timeline_bytes', None)
+        entry.pop('segments', None)
         entry.update(converted, ambience_layer=rule.get('ambience_layer', False),
                      **selector_timing(rule))
     append_fade_releases(bank['sfx'], rules, output / 'pcm')
+    pack_loops(bank['sfx'], output / 'pcm')
+    for entry in report:
+        entry['after_bytes'] = bank['sfx'][entry['md_id']]['bytes']
     bank['sfx_limitations'] = [
         'Loop windows are tuned for the existing WAVs. Some ambience cycles are perceptual approximations.',
         'An explicitly layered ambience can use the music PCM slot while music is stopped.',

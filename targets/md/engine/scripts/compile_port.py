@@ -19,6 +19,39 @@ OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
            TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, DEMOWAIT=22, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48, PORT_MORPH=49, PORT_SHUTTER=50, PORT_WAVE=51, PORT_NOISE=52, PORT_NOISE_SIL=53)
 PUNCT = dict(zip(range(0x1058, 0x1062), "。」』、！？！？「『"))
 NAME_MAX = 6  # source name entry box
+MIN_PCM_SEGMENT_GAP = 4 * 256  # keep enough silence to quantize starts to video frames
+
+
+def sfx_segments(effect):
+    timeline = effect.get('timeline_bytes', 0)
+    segments = effect.get('segments', [])
+    if not timeline and not segments:
+        return []
+    loop_offset = effect.get('loop_offset_bytes', 0)
+    limit = 65535 * (32 if effect['half'] else 64)
+    if (not effect['loop'] or not isinstance(timeline, int) or timeline % 256
+            or not effect['bytes'] < timeline <= limit or not 0 < len(segments) < 65536
+            or not isinstance(loop_offset, int) or loop_offset % 256 or not 0 <= loop_offset < timeline):
+        raise ValueError('Invalid sparse PCM loop timeline')
+    result = []
+    packed_end = previous_end = 0
+    cycle_start = None
+    for segment in segments:
+        start, offset, size = (segment[key] for key in ('start_sample', 'offset_bytes', 'bytes'))
+        if (any(not isinstance(value, int) or value % 256 for value in (start, offset, size))
+                or offset != packed_end or size <= 0 or start < previous_end
+                or (result and start - previous_end < MIN_PCM_SEGMENT_GAP)
+                or start + size > timeline or start < loop_offset < start + size):
+            raise ValueError('Invalid sparse PCM loop segment')
+        if cycle_start is None and start >= loop_offset:
+            cycle_start = start
+        result.append((start, offset, size))
+        packed_end = offset + size
+        previous_end = start + size
+    if (packed_end != effect['bytes'] or cycle_start is None
+            or cycle_start - loop_offset + timeline - previous_end < MIN_PCM_SEGMENT_GAP):
+        raise ValueError('Sparse PCM loop segments must cover the packed file and leave silence across the wrap')
+    return result
 
 
 def key(cursor, context=1):
@@ -443,8 +476,10 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             if filename not in resources: resources[filename] = f'port_pcm_resource_{len(resources)}'
         (header.parent.parent/'res/sfx.res').write_text(''.join(
             f'BIN {symbol} "port_pcm/{name}" 256 256 0 NONE FALSE\n' for name,symbol in resources.items()))
+        schedules = [sfx_segments(effect) for effect in effects]
         lines += ['#include "sfx.h"', f'#define PORT_SFX_COUNT {len(effects)}',
-                  'typedef struct { const unsigned char *data; unsigned long size, loop_offset; unsigned short half, loop, ambience, transition, marker_min_frames, marker_count, switch_delay, switch_period, switch_count, switch_first; const unsigned short *markers, *switch_points; unsigned short release_parent, release_count, release_bytes; const unsigned long *release_phases; } PortSfx;']
+                  'typedef struct { unsigned long start, offset, size; } PortSfxSegment;',
+                  'typedef struct { const unsigned char *data; unsigned long size, loop_offset; unsigned short half, loop, ambience, transition, marker_min_frames, marker_count, switch_delay, switch_period, switch_count, switch_first; const unsigned short *markers, *switch_points; unsigned short release_parent, release_count, release_bytes; const unsigned long *release_phases; unsigned long timeline_size; unsigned short segment_count; const PortSfxSegment *segments; } PortSfx;']
         for i,effect in enumerate(effects):
             markers=effect.get('marker_frames',[])
             if any(not isinstance(m,int) or not 0 < m < 65536 for m in markers) or markers!=sorted(set(markers)):
@@ -457,6 +492,9 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             phases = effect.get('release_phases', [])
             if phases:
                 lines.append(f'static const unsigned long PORT_RELEASE_PHASES_{i}[] = {{'+','.join(map(str,phases))+'};')
+            if schedules[i]:
+                initializers = ','.join(f'{{{start}, {offset}, {size}}}' for start, offset, size in schedules[i])
+                lines.append(f'static const PortSfxSegment PORT_SEGMENTS_{i}[] = {{{initializers}}};')
         lines += jingle_cases(effects, audio_config.get('jingles', {}))
         lines.append('static const PortSfx PORT_SFX[] = {')
         for i,effect in enumerate(effects):
@@ -474,20 +512,23 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             release_parent = effect.get('release_parent', 0)
             release_bytes = effect.get('release_bytes', 0)
             phase_pointer = f'PORT_RELEASE_PHASES_{i}' if phases else '0'
+            timeline = effect.get('timeline_bytes', 0)
+            segment_pointer = f'PORT_SEGMENTS_{i}' if schedules[i] else '0'
             if phases:
                 slot = effect['release_slot']
             if phases and (not 0 <= release_parent < i or release_bytes % 256
                            or slot not in (0, 1, 2)
                            or release_bytes * len(phases) != effect['bytes']
                            or not 0 < release_bytes < 65536
-                           or any(not 0 <= phase < effects[release_parent]['bytes'] for phase in phases)
+                           or any(not 0 <= phase < effects[release_parent].get('timeline_bytes', effects[release_parent]['bytes'])
+                                  for phase in phases)
                            or phases != sorted(set(phases)) or effect['loop']):
                 raise ValueError('Invalid PCM fade-release bank')
             if slot == 2 and not phases and (not effect['loop'] or effect.get('transition')):
                 raise ValueError('Layered SFX must be a base loop or a fade tail')
-            if not isinstance(offset, int) or offset < 0 or offset % 256 or offset >= effect['bytes']:
+            if not isinstance(offset, int) or offset < 0 or offset % 256 or offset >= (timeline or effect['bytes']):
                 raise ValueError('Invalid SFX loop offset')
-            if offset and (not effect['loop'] or not effect.get('ambience', True) or effect['bytes'] < 2048):
+            if offset and (not effect['loop'] or not effect.get('ambience', True) or (timeline or effect['bytes']) < 2048):
                 raise ValueError('SFX intro needs a sufficiently long ambience loop')
             if not isinstance(delay, int) or not 0 <= delay < 65536 or (delay and not effect.get('transition')):
                 raise ValueError('Invalid SFX switch delay')
@@ -495,7 +536,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                 raise ValueError('Invalid SFX switch schedule')
             if not isinstance(first, int) or not 0 <= first < 65536 or (first and (not points or first * 16 < points[0])):
                 raise ValueError('Invalid SFX first switch time')
-            lines.append(f"{{{symbol}, sizeof({symbol}), {offset}, {int(effect['half'])}, {int(effect['loop'])}, {slot}, {int(effect.get('transition',False))}, {effect.get('marker_min_frames',0)}, {len(markers)}, {delay}, {period}, {len(points)}, {first}, {pointer}, {point_pointer}, {release_parent}, {len(phases)}, {release_bytes}, {phase_pointer}}},")
+            lines.append(f"{{{symbol}, sizeof({symbol}), {offset}, {int(effect['half'])}, {int(effect['loop'])}, {slot}, {int(effect.get('transition',False))}, {effect.get('marker_min_frames',0)}, {len(markers)}, {delay}, {period}, {len(points)}, {first}, {pointer}, {point_pointer}, {release_parent}, {len(phases)}, {release_bytes}, {phase_pointer}, {timeline}, {len(schedules[i])}, {segment_pointer}}},")
         lines += ['};']
     lines += [f"#define NVL_OP_{name} {value}" for name, value in OPS.items()]
     lines.append(f"#define PORT_CHAPTERS {len(chapters)}")

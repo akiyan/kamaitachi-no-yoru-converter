@@ -2254,7 +2254,7 @@ volatile u16 port_sfx_started, port_sfx_failed, port_sfx_last;
 volatile u16 port_sfx_loop_armed, port_sfx_switch_queued, port_sfx_switch_delay;
 volatile u16 port_sfx_armed_count[PORT_SFX_COUNT];
 static const SoundPCMChannel portSfxChannel[] = {SOUND_PCM_CH2, SOUND_PCM_CH3, SOUND_PCM_CH1};
-static u16 portSfxPlaying[3] = {0xFFFF, 0xFFFF, 0xFFFF};
+static volatile u16 portSfxPlaying[3] = {0xFFFF, 0xFFFF, 0xFFFF};
 static u32 portSfxStartedAt[3];
 static u32 portSfxInitialOffset[3];
 static u16 portSfxMarkerRead[3];
@@ -2262,13 +2262,84 @@ static const PortSfx *portSfxReload[3];
 static u16 portSfxPending = 0xFFFF;
 static u16 portSfxPendingDelay;
 static u32 portSfxPendingAt;
+static volatile bool portSfxLayerRestart;
+
+// XGM2 plays about 110.7 half-rate samples per NTSC frame in BlastEM. Scale
+// by 313/262 scanlines for PAL. Keep the fraction across each loop wrap so
+// the playback commands stay on the original PCM timeline.
+#define SFX_SAMPLE_UNITS 224UL
+typedef struct {
+    u32 phase, frame;
+    u16 step, next, firstLoop;
+} PortSfxTimeline;
+static PortSfxTimeline portSfxTimeline[3];
+
+static u32 portSfxTimelineWrap(const PortSfx *effect, u32 phase)
+{
+    u32 end = effect->timeline_size * SFX_SAMPLE_UNITS;
+    if (phase < end) return phase;
+    u32 start = effect->loop_offset * SFX_SAMPLE_UNITS;
+    return start + (phase - end) % (end - start);
+}
+
+static void portSfxResetTimeline(const PortSfx *effect, u16 slot, u32 offset)
+{
+    PortSfxTimeline *timeline = &portSfxTimeline[slot];
+    u16 halfRate = IS_PAL_SYSTEM ? 29624 : 24797;
+    timeline->step = halfRate * (effect->half ? 1 : 2);
+    timeline->phase = offset * SFX_SAMPLE_UNITS + timeline->step / 2;
+    timeline->frame = vtimer;
+    u16 firstLoop = 0;
+    while (firstLoop < effect->segment_count && effect->segments[firstLoop].start < effect->loop_offset)
+        firstLoop++;
+    timeline->firstLoop = firstLoop;
+    timeline->next = offset ? firstLoop : 0;
+}
+
+static void portSfxServiceTimeline(const PortSfx *effect, u16 slot)
+{
+    PortSfxTimeline *timeline = &portSfxTimeline[slot];
+    u32 now = vtimer;
+    u32 phase = timeline->phase + (now - timeline->frame) * timeline->step;
+    if (phase >= effect->timeline_size * SFX_SAMPLE_UNITS) {
+        phase = portSfxTimelineWrap(effect, phase);
+        timeline->next = timeline->firstLoop;
+    }
+    timeline->phase = phase;
+    timeline->frame = now;
+
+    const PortSfxSegment *segment = NULL;
+    while (timeline->next < effect->segment_count &&
+           effect->segments[timeline->next].start * SFX_SAMPLE_UNITS <= phase)
+        segment = &effect->segments[timeline->next++];
+    if (!segment) return;
+
+    // If a frame was missed, skip expired segments. XGM2's start address is
+    // aligned to 256 bytes, so a late start can only seek in whole blocks.
+    u32 late = phase - segment->start * SFX_SAMPLE_UNITS;
+    u16 rounding = timeline->step / 2;
+    u32 skip = late > rounding ? ((late - rounding) / (256 * SFX_SAMPLE_UNITS)) * 256 : 0;
+    if (skip < segment->size &&
+        !XGM2_playPCMEx(effect->data + segment->offset + skip, segment->size - skip,
+                       portSfxChannel[slot], 15, effect->half, FALSE))
+        port_sfx_failed++;
+}
 
 static u16 portSfxReleasePhase(const PortSfx *effect, u16 slot)
 {
     const PortSfx *base = &PORT_SFX[effect->release_parent];
-    u32 cycle = base->size - base->loop_offset;
-    u32 phase = portSfxInitialOffset[slot] + (vtimer - portSfxStartedAt[slot]) * 110UL;
-    if (phase >= base->size) phase = base->loop_offset + (phase - base->loop_offset) % cycle;
+    u32 size = base->segment_count ? base->timeline_size : base->size;
+    u32 cycle = size - base->loop_offset;
+    u32 phase;
+    if (base->segment_count) {
+        const PortSfxTimeline *timeline = &portSfxTimeline[slot];
+        u32 elapsed = (vtimer - timeline->frame) * timeline->step;
+        phase = portSfxTimelineWrap(base, timeline->phase + elapsed) / SFX_SAMPLE_UNITS;
+        if (slot == 2 && portSfxLayerRestart) phase = base->loop_offset;
+    } else {
+        phase = portSfxInitialOffset[slot] + (vtimer - portSfxStartedAt[slot]) * 110UL;
+        if (phase >= size) phase = base->loop_offset + (phase - base->loop_offset) % cycle;
+    }
     u32 best = 0xFFFFFFFFUL;
     u16 variant = 0;
     for (u16 i = 0; i < effect->release_count; i++) {
@@ -2319,7 +2390,8 @@ static void portPlaySfxNow(u16 id, bool resume)
     u16 slot = layer ? 2 : effect->ambience;
     SoundPCMChannel channel = portSfxChannel[slot];
     u32 offset = resume ? effect->loop_offset : 0;
-    u32 length = effect->size - offset;
+    bool segmented = effect->segment_count != 0;
+    u32 length = segmented ? 0 : effect->size - offset;
     u16 sourceSlot = slot;
     if (effect->release_count) {
         for (sourceSlot = 0; sourceSlot < 3; sourceSlot++)
@@ -2330,9 +2402,9 @@ static void portPlaySfxNow(u16 id, bool resume)
     }
     bool jingle = FALSE;
 #ifdef PORT_JINGLE_CASES
-    if (!resume && !effect->release_count) jingle = portPlayJingle(id, slot);
+    if (!segmented && !resume && !effect->release_count) jingle = portPlayJingle(id, slot);
 #endif
-    if (jingle || XGM2_playPCMEx(effect->data + offset, length, channel, 15, effect->half, effect->loop))
+    if (segmented || jingle || XGM2_playPCMEx(effect->data + offset, length, channel, 15, effect->half, effect->loop))
     {
 #ifdef PORT_JINGLE_CASES
         if (!jingle) portSfxJingleFrames[slot] = 0;
@@ -2342,12 +2414,18 @@ static void portPlaySfxNow(u16 id, bool resume)
             portSfxPlaying[sourceSlot] = 0xFFFF;
             portSfxReload[sourceSlot] = NULL;
         }
+        if (slot == 2 || sourceSlot == 2) portSfxLayerRestart = FALSE;
         if (slot == 1 || sourceSlot == 1) portSfxPending = 0xFFFF;
-        portSfxReload[slot] = effect->loop_offset && !resume ? effect : NULL;
+        portSfxReload[slot] = !segmented && effect->loop_offset && !resume ? effect : NULL;
         portSfxPlaying[slot] = id;
         portSfxStartedAt[slot] = vtimer;
         portSfxInitialOffset[slot] = offset;
         portSfxMarkerRead[slot] = 0;
+        if (segmented) {
+            XGM2_stopPCM(channel);
+            portSfxResetTimeline(effect, slot, offset);
+            portSfxServiceTimeline(effect, slot);
+        }
         port_sfx_last = id;
         port_sfx_started++;
         if (!effect->transition) NVL_doubleNextCursorWait();
@@ -2363,6 +2441,12 @@ static void portRestartLayer(void)
     u16 id = portSfxPlaying[2];
     if (id == 0xFFFF) return;
     const PortSfx *effect = &PORT_SFX[id];
+    if (effect->segment_count) {
+        // The BGM fade can finish inside V-Int. Let the foreground reset
+        // the timeline state together with all the other segment updates.
+        portSfxLayerRestart = TRUE;
+        return;
+    }
     XGM2_playPCMEx(effect->data + effect->loop_offset, effect->size - effect->loop_offset, portSfxChannel[2], 15,
                    effect->half, effect->loop);
 }
@@ -2408,7 +2492,18 @@ static void portServiceSfx(void)
         portSfxPending = 0xFFFF;
         portPlaySfxNow(id, FALSE);
     }
-    if ((!portSfxReload[1] && !portSfxReload[2]) || Z80_isBusTaken()) return;
+    if (Z80_isBusTaken()) return;
+    bool restart = portSfxLayerRestart;
+    if (restart) portSfxLayerRestart = FALSE;
+    for (u16 slot = 0; slot < 3; slot++) {
+        u16 id = portSfxPlaying[slot];
+        if (id == 0xFFFF) continue;
+        const PortSfx *effect = &PORT_SFX[id];
+        if (!effect->segment_count) continue;
+        if (slot == 2 && restart) portSfxResetTimeline(effect, slot, effect->loop_offset);
+        portSfxServiceTimeline(effect, slot);
+    }
+    if (!portSfxReload[1] && !portSfxReload[2]) return;
 
     // SGDK 2.11 XGM2: once a PCM command is consumed, the current
     // address/count are private to the mixer. Only the descriptor
@@ -2473,11 +2568,11 @@ static void portWaitSfx(u16 id)
         // No PCM to ask: a jingle is waited for as long as its PCM lasts.
         if (portSfxJingleFrames[slot] > least) least = portSfxJingleFrames[slot];
 #endif
-        while (XGM2_isPlayingPCM(mask) ||
-               vtimer - portSfxStartedAt[slot] < least) {
+        while (portSfxPlaying[slot] == id &&
+               (effect->segment_count || XGM2_isPlayingPCM(mask) || vtimer - portSfxStartedAt[slot] < least)) {
             bgFadeTick(); snowTick(FALSE); doVBlankFrame();
         }
-        portSfxPlaying[slot] = 0xFFFF;
+        if (portSfxPlaying[slot] == id) portSfxPlaying[slot] = 0xFFFF;
     }
     NVL_setAdvanceBlocked(FALSE);
     port_sfx_wait_active = 0;
@@ -2498,6 +2593,7 @@ static void portStopSfx(u16 id)
 #endif
         portSfxPlaying[slot] = 0xFFFF;
         portSfxReload[slot] = NULL;
+        if (slot == 2) portSfxLayerRestart = FALSE;
         if (slot == 1) portSfxPending = 0xFFFF;
     }
 }
@@ -4165,6 +4261,7 @@ static void portRestoreScene(u16 page)
     }
 #ifdef PORT_SFX_COUNT
     portSfxPending = 0xFFFF;
+    portSfxLayerRestart = FALSE;
     for (u16 slot = 0; slot < 3; slot++) {
         portSfxPlaying[slot] = 0xFFFF;
         portSfxReload[slot] = NULL;
