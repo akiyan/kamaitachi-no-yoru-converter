@@ -62,7 +62,7 @@ __sfr __at 0x7E vcount_port;
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
        OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT, OP_HELD,
-       OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES };
+       OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES, OP_JUMP };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -935,14 +935,31 @@ static void name(unsigned char which, unsigned char typing)
 }
 
 /* The next op, past a bank's end. */
+/* OP_JUMP's bytes: a way that rejoins the route goes on at the route's code (bank from TEXT_BANK, address). */
+static void jump(void)
+{
+    unsigned char bank = next_byte();
+    unsigned int to = next_byte() << 8;
+    to |= next_byte();
+    text_bank = TEXT_BANK + bank;
+    map_text();
+    text_ptr = (const unsigned char *)to;
+}
+
 static unsigned char peek(void)
 {
-    if (*text_ptr == OP_NEXT_BANK) {
-        text_bank++;
-        map_text();
-        text_ptr = (const unsigned char *)0x8000;
+    for (;;) {
+        if (*text_ptr == OP_NEXT_BANK) {
+            text_bank++;
+            map_text();
+            text_ptr = (const unsigned char *)0x8000;
+        } else if (*text_ptr == OP_JUMP) {
+            text_ptr++;
+            jump();
+        } else {
+            return *text_ptr;
+        }
     }
-    return *text_ptr;
 }
 
 /* The bytes of the ops that change no text, with the op; args: the bytes after the op. */
@@ -1055,6 +1072,7 @@ static unsigned char fits(unsigned char to_line_feed)
         }
         else if (skip_size(op, text_ptr)) text_ptr += skip_size(op, text_ptr) - 1;
         else if (op == OP_NEXT_BANK) { text_bank++; map_text(); text_ptr = (const unsigned char *)0x8000; }
+        else if (op == OP_JUMP) jump();
         else {
             if (op == OP_PARA || op == OP_WAIT) flush(op == OP_WAIT);
             if (op == OP_CHOICE) {
@@ -1565,6 +1583,9 @@ void text_run(void)
             }
             break;
         }
+        case OP_JUMP:
+            jump();
+            break;
         case OP_NEXT_BANK:
             text_bank++;
             map_text();

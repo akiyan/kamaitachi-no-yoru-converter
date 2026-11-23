@@ -59,7 +59,7 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
     STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT, HELD, \
-    BRANCH, DELAY, LINE, BLADES = range(32)
+    BRANCH, DELAY, LINE, BLADES, JUMP = range(33)
 SELECTED_BITS = 3               # of a CHOICE's second byte; the alternatives with a branch above them
 LINE_PAUSE = 100                # frames before a LINE's page clears by itself (text.c)
 SOUND_HOLD = 0x1046             # the source's wait for a sound effect's end or next marker
@@ -167,7 +167,9 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
     their whole tokens), in ways()' order. Their own tokens follow the route's END, each to an END. A
     choice they leave from has its alternatives with a branch as bits from SELECTED_BITS of CHOICE's
     second byte, and after CHOOSE, for each, BRANCH alternative, bank from TEXT_BANK, address (2
-    bytes): the runtime goes on there when the cursor took that alternative."""
+    bytes): the runtime goes on there when the cursor took that alternative. A way that rejoins the route
+    (route_text.Way.merge) ends its own tokens with JUMP bank from TEXT_BANK, address (2 bytes): the
+    route's code from the token it rejoins at."""
     out = bytearray()
     leaving = {}                        # (way, its choice's token): [(alternative, way leaving there)]
     for number, (way, _, _) in enumerate(branches, 1):
@@ -175,6 +177,7 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
             raise ValueError('An alternative does not fit the choice\'s byte')
         leaving.setdefault((way.parent, way.start - 1), []).append((way.option, number))
     jumps = {}                          # way: where its BRANCH has the bank and the address
+    route_at = {}                       # the route's token: where its code starts (for JUMP)
 
     def emit(*values):
         if len(out) % BANK + len(values) + 1 > BANK:
@@ -182,11 +185,18 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
             out.extend(bytes(-len(out) % BANK))
         out.extend(values)
 
-    def lower(number, tokens, start, scene, music):
-        """Way `number`'s own tokens; scene and music are its whole tokens' commands."""
+    def lower(number, tokens, start, scene, music, merge=None, rejoin=None):
+        """Way `number`'s own tokens; scene and music are its whole tokens' commands. One that rejoins
+        the route stops at tokens[merge] and jumps to the route's token `rejoin`."""
         scene, music = iter(scene), iter(music or ())
         paging = False                  # Layout.paging
         for index, token in enumerate(tokens):
+            if index == merge:
+                at = route_at[rejoin]
+                emit(JUMP, at // BANK, (0x8000 + at % BANK) >> 8, at & 0xFF)
+                return
+            if number == 0:
+                route_at[index] = len(out)
             kind = token[0]
             if kind == 'bg':
                 paging = False
@@ -305,7 +315,7 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
         at, bank = jumps.pop(number), len(out) // BANK
         address = 0x8000 + len(out) % BANK
         out[at:at + 3] = bytes((bank, address >> 8, address & 0xFF))
-        lower(number, way.tokens, way.start, scenes_, sounds)
+        lower(number, way.tokens, way.start, scenes_, sounds, way.merge, way.rejoin)
     return bytes(out)
 
 
