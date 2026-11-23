@@ -277,6 +277,14 @@
       "member": "kama21-semarikurukyoufu-1.04.mid",
       "midi_sha256": "8af20392fee17bb3a6992d057897d66e27b1f89da4db16db798ad4a2ec41e92c"
     },
+    "28": {
+      "title": "遠い日の幻影",
+      "version": "1.07",
+      "archive": "https://kamamidi.otogirisou.com/kama24-107.lzh",
+      "archive_sha256": "06aad83a4441cad9c2b9afe0ae5f3ac968230b0eb3a855f29dfe4e6b3d2fb771",
+      "member": "kama24-tooihinogenei-1.07.mid",
+      "midi_sha256": "3b4749d8fa689f95aef7371abbc99b7e2840cf4ce5c9cba9348801d42f7eec47"
+    },
     "29": {
       "title": "琥珀色の三日月",
       "version": "1.05",
@@ -315,6 +323,7 @@
     "11": 23,
     "16": 24,
     "20": 18,
+    "21": 28,
     "27": 42,
     "42": 3,
     "43": 9,
@@ -385,6 +394,7 @@
     "11": 120,
     "16": 90,
     "20": 80,
+    "21": 80,
     "27": 80,
     "42": 128,
     "43": 78,
