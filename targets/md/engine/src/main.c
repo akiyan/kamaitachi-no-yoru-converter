@@ -254,6 +254,11 @@ static void silBlindFinish(void);
 static void bladesTick(void);
 static void bladesArm(void);
 #endif
+#ifdef PORT_WAVES
+static void waveTick(void);
+static void waveStop(void);
+static bool gWaveOn;
+#endif
 static bool gBgOwnTiles;             // the loaded picture has a VRAM tile per cell (else shared patterns)
 
 static void doVBlankFrame(void)
@@ -274,6 +279,9 @@ static void doVBlankFrame(void)
 #endif
 #ifdef PORT_BLADES
     bladesTick();
+#endif
+#ifdef PORT_WAVES
+    waveTick();
 #endif
     if (gShadowOn != gShadowWant) { VDP_setHilightShadow(gShadowWant); gShadowOn = gShadowWant; }
 #ifdef PORT_SFX_COUNT
@@ -390,7 +398,7 @@ static u16 silInk(u16 color, u16 k)
 }
 
 // The picture's palette with the inks of its people. A palette of PAL0 without inks is left as it is.
-static const u16 (*bgPalette(u16 bg))[16]
+static const u16 (*bgPaletteInked(u16 bg))[16]
 {
     static u16 inked[BG_PAL_COUNT][16];
     static u16 inkedBg = 0xFFFF, inkedColor;
@@ -409,7 +417,43 @@ static const u16 (*bgPalette(u16 bg))[16]
     return (const u16 (*)[16])inked;
 }
 #else
-#define bgPalette(bg) back_pal[bg]
+#define bgPaletteInked(bg) back_pal[bg]
+#endif
+
+#ifdef PORT_MORPHS
+// $103F: the source fades the pictures loaded after it in to a step of their colors (30 of 31
+// normally, the MD's full colors; the snowy night 12 and 20). PORT_MORPH, after BG, gives the step
+// of the next picture; the loader takes it, and every fade and palette of that picture uses the
+// darkened colors (each component through port_morph_lut).
+static u8 gMorphNext, gMorph;
+static const u16 (*bgPalette(u16 bg))[16]
+{
+    const u16 (*base)[16] = bgPaletteInked(bg);
+    if (!gMorph) return base;
+    static u16 dark[BG_PAL_COUNT][16];
+    static const u16 (*darkBase)[16];
+    static u16 darkBg = 0xFFFF;
+    static u8 darkMorph;
+#ifdef NVL_OP_PORT_SIL_COLOR
+    static u16 darkColor;
+    if (darkColor != gSilColor) darkBg = 0xFFFF;
+    darkColor = gSilColor;
+#endif
+    if (darkBg != bg || darkMorph != gMorph || darkBase != base)
+    {
+        const u8 *lut = port_morph_lut[gMorph];
+        for (u16 p = 0; p < BG_PAL_COUNT; p++)
+            for (u16 k = 0; k < 16; k++)
+            {
+                u16 c = base[p][k];
+                dark[p][k] = lut[(c >> 1) & 7] << 1 | lut[(c >> 5) & 7] << 5 | lut[(c >> 9) & 7] << 9;
+            }
+        darkBg = bg; darkMorph = gMorph; darkBase = base;
+    }
+    return (const u16 (*)[16])dark;
+}
+#else
+#define bgPalette(bg) bgPaletteInked(bg)
 #endif
 
 static void setBackgroundPaletteInstant(u16 i)
@@ -504,7 +548,7 @@ static u16 fadeMaxComp(u16 bg)
     for (u16 p = 0; p < BG_PAL_COUNT; p++)
         for (u16 k = 1; k < (p ? 16 : 13); k++)
         {
-            u16 c = back_pal[bg][p][k];
+            u16 c = bgPalette(bg)[p][k];
             for (u16 shift = 1; shift <= 9; shift += 4)
                 if (((c >> shift) & 7) > m) m = (c >> shift) & 7;
         }
@@ -875,6 +919,10 @@ static void loadBackgroundTilesHidden(u16 i)
     bool blank = TFB_isBlank() && !gSnowActive && !yield;
     if (blank) VDP_setEnable(FALSE);   // 表示オフ＝VRAM 全帯域。以後の DMA/CPU 書き込みが最速
     setBackgroundPaletteBlack();   // 黒で戻す（FADEIN は黒から溶明、CUT/SILHOUETTE はこの後実色へ）
+#ifdef PORT_MORPHS
+    gMorph = gMorphNext;           // $103F: this picture's step (screens outside the story have none)
+    gMorphNext = 0;
+#endif
 #ifdef NVL_OP_PORT_RED
     gRedScreen = FALSE;
 #endif
@@ -2584,10 +2632,39 @@ static void portStretchTable(s16 *rows, s16 boundary)
         offset++; run++;
     }
 }
-static void portStretch(void)
+#ifdef NVL_OP_PORT_SHUTTER
+/* Source $03:A75D (picture effect $07, venetian blinds closing from the bottom): the table for
+ * s = 223 down to -128. Lines 0..s-1 show their own rows; below, every line is black except
+ * line s + 1 + k(k + 1)/2, which shows row s + 1 + k (k = 1, 2...): the rows fall apart
+ * downwards. While the line is negative the source's ADC takes the carry of the CMP before it.
+ */
+static void portShutterTable(s16 *rows, s16 s)
+{
+    u16 y = 0;
+    if (s >= 0) do rows[y++] = 0; while (y < (u16)s);
+    for (; y < 224; y++) rows[y] = 225 - y;          // row 225: the black rows under the picture
+    u16 carry = 1, k = 0, line = (u16)s, row = (u16)s;
+    for (;;)
+    {
+        k++;
+        line += k + carry;
+        row++;
+        if (!(row & 0x8000) && line < 224) rows[line] = (s16)(row - line) + 1;
+        carry = line >= 0xE0;
+        if (!((u16)(line - 0xE0) & 0x8000)) break;
+    }
+}
+#endif
+// Picture effects that remap the picture's lines by a per-line vertical scroll of plane B, one
+// table per frame from first down to last by step, then a black screen (the source's HDMA on
+// BG1VOFS/BG2VOFS; people are burned into the picture and move with it, the text stays).
+static void portLineEffect(void (*table)(s16 *, s16), s16 step, s16 last)
 {
 #ifdef PORT_BLADES
     bladesStop();                             // the blades stage their tiles in portStretchOffsets
+#endif
+#ifdef PORT_WAVES
+    waveStop();                               // and so does the wave
 #endif
     static const u16 blackScreen[64] = {[15]=RGB24_TO_VDPCOLOR(0xFFFFFF)};
     if (gFadeActive) bgFadeRun();
@@ -2597,8 +2674,8 @@ static void portStretch(void)
     /* Measured source setup / HDMA presentation latency. */
     for (u16 frame = 0; frame < 5; frame++) doVBlankFrame();
     u16 buffer = 0;
-    for (s16 boundary = 223; boundary >= -63; boundary -= 2) {
-        portStretchTable(portStretchOffsets[buffer], boundary);
+    for (s16 boundary = 223; boundary >= last; boundary -= step) {
+        table(portStretchOffsets[buffer], boundary);
         doVBlankFrame();
         portStretchRows = portStretchOffsets[buffer];
         VDP_setVerticalScroll(BG_B, portStretchRows[0]);
@@ -2617,6 +2694,7 @@ static void portStretch(void)
     doVBlankFrame();
     port_stretch_active = 0;
 }
+static void portStretch(void) { portLineEffect(portStretchTable, 2, -63); }
 static void portFlash(void)
 {
     static u16 original[64], palette[64];
@@ -2765,7 +2843,11 @@ static bool bladesCanTurn(void)
 {
     u16 bytes;
     gBladeRam = (BladeRam *)CRD_scratch(&bytes);
-    return gBladeRam && bytes >= sizeof(BladeRam) && !gSnowActive && !CRD_isActive();
+    return gBladeRam && bytes >= sizeof(BladeRam) && !gSnowActive && !CRD_isActive()
+#ifdef PORT_WAVES
+        && !gWaveOn
+#endif
+        ;
 }
 
 static u16 bladeSlotTile(u8 slot)
@@ -3003,6 +3085,69 @@ static u16 waitedFrames(u32 at, bool turning)
     return (turning || BLADES_TURNING()) && n > 1 && n < 8 ? (u16)n : 1;
 }
 
+#ifdef PORT_WAVES
+// Picture effect $2A ($03:913D): each line of the picture is shifted sideways by a sine wave whose
+// amplitude grows from 2 to 23 pixels (one more every 16 frames) and which moves up a third of a
+// line per frame, until $103A 0. The source scrolls BG1 and BG2 (the people) per line by HDMA and
+// blacks the uncovered strip with a window; the MD scrolls plane B per line (the people are burned
+// into it), and the strip shows the other edge of the picture. The text (plane A) stays.
+// The RAM is short: the tables use the stretch's line table (the stretch, the blinds and the blades
+// stop the wave or wait for it).
+static u16 gWaveFrame, gWaveAmp;
+#define gWaveLines (portStretchOffsets[0])  // plane B's scroll per line, sent in the next VBlank
+#define gWaveTab ((s8 *)portStretchOffsets[1])
+static void waveScrollMode(bool lines)
+{
+    memset(gWaveLines, 0, sizeof(portStretchOffsets[0]));   // also what a transfer still queued sends
+    if (lines)
+    {
+        VDP_setHorizontalScrollLine(BG_A, 0, gWaveLines, 224, CPU);
+        VDP_setHorizontalScrollLine(BG_B, 0, gWaveLines, 224, CPU);
+        VDP_setScrollingMode(HSCROLL_LINE, VSCROLL_PLANE);
+        return;
+    }
+#ifdef TFB_SPRITE
+    VDP_setScrollingMode(HSCROLL_TILE, VSCROLL_PLANE);
+    VDP_setHorizontalScrollTile(BG_A, 0, gZeroHScroll, SNOW_HS_ROWS, CPU);
+    VDP_setHorizontalScrollTile(BG_B, 0, gZeroHScroll, SNOW_HS_ROWS, CPU);
+#else
+    VDP_setScrollingMode(HSCROLL_PLANE, VSCROLL_PLANE);
+    VDP_setHorizontalScroll(BG_A, 0);
+    VDP_setHorizontalScroll(BG_B, 0);
+#endif
+}
+static void waveStart(void)
+{
+    if (gWaveOn) return;
+#ifdef PORT_BLADES
+    bladesStop();                             // they stage their tiles in the same table
+#endif
+    waveScrollMode(TRUE);
+    gWaveOn = TRUE; gWaveFrame = 0; gWaveAmp = 0;
+}
+static void waveStop(void)
+{
+    if (!gWaveOn) return;
+    gWaveOn = FALSE;
+    waveScrollMode(FALSE);
+}
+static void waveTick(void)
+{
+    if (!gWaveOn) return;
+    u16 amp = 2 + (gWaveFrame >> 4);
+    if (amp > 23) amp = 23;
+    if (amp != gWaveAmp)
+    {
+        gWaveAmp = amp;
+        for (u16 i = 0; i < 128; i++) gWaveTab[i] = (s8)(((s32)port_wave_sine[i] * amp) >> 16);   // floor
+    }
+    u16 at = gWaveFrame;
+    for (u16 y = 0; y < 224; y++, at += 3) gWaveLines[y] = -gWaveTab[at & 127];   // MD: + moves right
+    VDP_setHorizontalScrollLine(BG_B, 0, gWaveLines, 224, DMA_QUEUE);
+    gWaveFrame++;
+}
+#endif
+
 // 背景/BGM 系の命令を 1 つ実行する。インタプリタ本体と、本文「表示しきり」時の ONTYPED 発火の
 // 両方から呼ぶ（TEXT/WAIT/LABEL/RESTART/ONTYPED は pc/表示状態に関わるので本体側で処理）。
 // arg 最上位ビット(0x8000)＝非同期（フェードを開始だけして戻る。tick は呼び側のループが進める）。
@@ -3047,6 +3192,9 @@ static void execAsyncOp(u16 op, u16 arg)
 #ifdef PORT_BLADES
             gBladeOpenNext = 0;
             bladesStop();
+#endif
+#ifdef PORT_MORPHS
+            gMorphNext = 0;
 #endif
 #ifdef NVL_PORT_SAVE
             gPortLuma = FALSE;
@@ -3099,6 +3247,9 @@ static void execAsyncOp(u16 op, u16 arg)
         case NVL_OP_PORT_CURY: NVL_setNextTextY(arg); break;
         case NVL_OP_PORT_FLASH: portFlash(); break;
         case NVL_OP_PORT_STRETCH: portStretch(); break;
+#ifdef NVL_OP_PORT_SHUTTER
+        case NVL_OP_PORT_SHUTTER: portLineEffect(portShutterTable, 1, -128); break;
+#endif
         case NVL_OP_PORT_LUMA: portApplyLuma(); break;
 #ifdef NVL_OP_PORT_SIL_COLOR
         case NVL_OP_PORT_SIL_COLOR: portSetSilColor(arg); break;
@@ -3115,6 +3266,12 @@ static void execAsyncOp(u16 op, u16 arg)
             if (arg & PORT_BLADE_OPEN) gBladeOpenNext = arg;
             else bladesClose(arg);
             break;
+#endif
+#ifdef PORT_MORPHS
+        case NVL_OP_PORT_MORPH: gMorphNext = (u8)arg; break;
+#endif
+#ifdef PORT_WAVES
+        case NVL_OP_PORT_WAVE: if (arg) waveStart(); else waveStop(); break;
 #endif
 #ifdef NVL_OP_PORT_RED
         case NVL_OP_PORT_RED: portRedScreen(arg); break;
@@ -3773,6 +3930,9 @@ static void portRestoreScene(u16 page)
     gBladeOpenNext = 0;
     gBladeMode = BLADE_NONE;
 #endif
+#ifdef PORT_MORPHS
+    gMorphNext = (u8)resume->morph;
+#endif
     setBackgroundInstant(resume->bg);
     bgLoaded = TRUE;
     gScreenBlack = FALSE;
@@ -3781,6 +3941,9 @@ static void portRestoreScene(u16 page)
     if (resume->palette_mode) portApplyLuma(); else gPortLuma = FALSE;
     if (resume->text_y != 0xFFFF) NVL_setNextTextY(resume->text_y);
     if (resume->snow) snowStart(resume->snow);
+#ifdef PORT_WAVES
+    if (resume->wave) waveStart(); else waveStop();
+#endif
     curBgmId = 0xFFFF;
 #ifdef PORT_BGM_CASES
     port_bgm_fade_active = 0;
@@ -4053,6 +4216,9 @@ int main(bool hardReset)
                 case NVL_OP_PORT_CURY: case NVL_OP_PORT_FLASH: case NVL_OP_PORT_LUMA: case NVL_OP_PORT_BLANK: case NVL_OP_PORT_STRETCH:
                 case NVL_OP_PORT_BG_LATENCY: case NVL_OP_PORT_INPUT_DELAY: case NVL_OP_PORT_SIL_BLIND:
 #endif
+#ifdef NVL_OP_PORT_SHUTTER
+                case NVL_OP_PORT_SHUTTER:
+#endif
 #ifdef NVL_OP_PORT_RED
                 case NVL_OP_PORT_RED:
 #endif
@@ -4064,6 +4230,12 @@ int main(bool hardReset)
 #endif
 #ifdef PORT_BLADES
                 case NVL_OP_PORT_BLADES:
+#endif
+#ifdef PORT_MORPHS
+                case NVL_OP_PORT_MORPH:
+#endif
+#ifdef PORT_WAVES
+                case NVL_OP_PORT_WAVE:
 #endif
                 case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
                 case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:

@@ -73,6 +73,27 @@ def curtain_backgrounds(route):
     return shown
 
 
+def snow_backgrounds(route):
+    """Backgrounds shown while snow falls (picture effects $08 and $09 until $00): the snow's colors
+    take PAL0 1-7 (main.c setSnowReservedColors), so these pictures must leave PAL0 alone."""
+    shown = set()
+    for events in route_paths(route):
+        current, snowing = None, False
+        for item in events:
+            e = item['event']; t = e.get('token', 0)
+            if t in (0x1027, 0x1029):
+                current = e['arguments'][1]['value']
+                if snowing: shown.add(current)
+            elif t in (0x1028, 0x102A): current = None          # faded to black before the next load
+            elif t == 0x103A:
+                effect = e['arguments'][0]['value']
+                if effect in (8, 9):
+                    snowing = True
+                    if current is not None: shown.add(current)
+                elif effect == 0: snowing = False
+    return shown
+
+
 # Picture effect $0B (and $37) subtracts a round vignette from the picture until $103A 0
 # (decoder/tools/picture_effect_0b.py). It starts and ends on a black screen before the
 # transition that shows the picture, so the MD applies it while it loads the one conversion
@@ -328,6 +349,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
     tuning = json.loads((ROOT / 'data/config/background-tuning.json').read_text())
     needs_silhouette = silhouette_backgrounds(route)
     curtains = curtain_backgrounds(route)
+    snowy = snow_backgrounds(route)
     lenses = sorted(vignette_backgrounds(route))
     lens_pictures = {raw_id for raw_id, _ in lenses}
     if len(curtains) > 1: raise ValueError(f'Picture effect $30 shown on several backgrounds: {sorted(curtains)}')
@@ -370,6 +392,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
             primary = next(v for v in resources[raw_id]['variants'] if v['role'] == 'primary')
             source = decode / primary['output'][0]
             settings = conversion_settings(tuning, raw_id, raw_id in needs_silhouette)
+            if raw_id in snowy: settings['palette'] = 'off'
             source_kind = 'rom'
         name = settings.get('name')
         if source_kind == 'rom' and background_art is not None and name:
