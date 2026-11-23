@@ -52,6 +52,19 @@ NO_TINT = 0xFFFF    # PORT_SIL_COLOR: the default inks; else the BGR15 color tha
 VIGNETTE_EFFECTS = {11: 0, 55: 1}
 # $1E closes the picture with two blades, $14 opens the next one with them (scripts/blades.py).
 BLADES_CLOSE, BLADES_OPEN = 30, 20
+# $103F n: the pictures loaded after it fade in to step n of 31 of their colors, from black (the
+# source's morph $01:D1A5). 30 is the usual step, from the start of the story: the MD shows it as
+# its full colors and darkens only below it (PORT_MORPH, the step).
+MORPH_FULL = 30
+# $2A: the picture waves sideways line by line until $103A 0 (PORT_WAVE 1 / 0).
+WAVE = 42
+
+
+def morph_lut(step):
+    """MD component level (0-7) -> its level at the morph step: the displayed value (BlastEM's
+    DAC levels) times step/31, to the nearest level."""
+    levels = (0, 49, 87, 119, 146, 174, 206, 255)
+    return [min(range(8), key=lambda d: abs(levels[d] - levels[c] * step / 31)) for c in range(8)]
 
 
 # A blind (speed 80) on the source, measured on the route's 44 blinds (MesenCE, 2026-11-22):
@@ -120,6 +133,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     lens_numbers = {(e['sfc_id'], e['variant']): n + 1 for n, e in enumerate(backgrounds.get('lenses', []))}
     vignette = vignette_ended = None
     blades_open = False                 # $14: the next background opens with the blades
+    morph = MORPH_FULL                  # $103F: the step the next backgrounds fade in to
     fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
     fade_luma_max = {e['md_id']: e.get('source_fade_luma_max', fade_max[e['md_id']]) for e in backgrounds['resources']}
     # Load latency of individual commands that differ from the per-background value.
@@ -158,7 +172,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # the picture change with them (PORT_SIL_COLOR); the picture has one conversion.
     next_tint, sil_tints = None, {}
     pages, deferred, program, pcs = [], [], [], []
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0)
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0)
     # The hidden $1024 blocks hold the chapter titles that the source shows on
     # the bookmarks; pages after the n-th title belong to chapter n.
     chapters = []
@@ -309,7 +323,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     text_delay = 0
     title = False   # the hidden block collects a new chapter title
     def compile_event(index, item):
-        nonlocal blades_open, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, text_delay, title
+        nonlocal blades_open, morph, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, text_delay, title
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -480,6 +494,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if scene['lens']: emit('PORT_LENS', scene['lens'])
             if blades_open:
                 emit('PORT_BLADES', blades.OPEN | blades.OPEN_DELAY); blades_open = False
+            scene['morph'] = morph if morph < MORPH_FULL else 0
+            if scene['morph']: emit('PORT_MORPH', scene['morph'])
             sil_tints = {raw: color for raw, color in sil_tints.items() if raw in pending_sil}
             if not pending_sil: set_sil_color(NO_TINT)
             scene['silhouettes'] = []; active_controls.clear()
@@ -500,11 +516,16 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             frames = event['arguments'][0]['value'] * (10 if token == 0x1000 else 1)
             if frames > 65535: raise ValueError('Delay exceeds u16 frames')
             emit('WAIT', frames)
+        elif token == 0x103F:
+            morph = event['arguments'][0]['value'] & 31
         elif token == 0x101A:
             flush(); scene['text_y'] = event['arguments'][0]['value'] & 0xF8
             emit('PORT_CURY', scene['text_y'])
         elif token == 0x103A and event['arguments'][0]['value'] == 6:
             flush(); emit('PORT_STRETCH'); black = True
+        elif token == 0x103A and event['arguments'][0]['value'] == 7:
+            # Venetian blinds closing from the bottom ($03:A6E4): the screen ends black.
+            flush(); emit('PORT_SHUTTER'); black = True
         elif token == 0x103A and event['arguments'][0]['value'] == 17:
             flush(); emit('PORT_FLASH')
         elif token == 0x103A and event['arguments'][0]['value'] == 1:
@@ -515,10 +536,17 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             phase = SNOW_WIND_PHASES.get((cursor['bank'], cursor['address']), 0)
             scene['snow'] = effect | (phase << 8)
             emit('SNOWSTART', scene['snow'])
-        elif token == 0x103A and effect == 0 and scene['snow']:
+        elif token == 0x103A and effect == WAVE:
+            # The picture waves sideways ($03:913D) until $103A 0; the text goes on.
+            flush(); emit('PORT_WAVE', 1); scene['wave'] = 1
+        elif token == 0x103A and effect == 0 and (scene['snow'] or scene['wave']):
             flush()
-            scene['snow'] = 0
-            emit('SNOWSTOP')
+            if scene['wave']:
+                scene['wave'] = 0
+                emit('PORT_WAVE', 0)
+            if scene['snow']:
+                scene['snow'] = 0
+                emit('SNOWSTOP')
         elif token == 0x103A and (effect in VIGNETTE_EFFECTS or vignette_ended):
             pass
         elif token == 0x103B and event['arguments'][0]['value'] == 4:
@@ -666,14 +694,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         if chars is not None:
             text += chars; runs.append(chars)
             sources.append(dict(cursor=event['source_ready_cursor'], control=token))
-    STATE = ('blades_open', 'current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound',
+    STATE = ('blades_open', 'morph', 'current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound',
              'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
              'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
              'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'text_delay', 'title',
              'next_tint', 'sil_tints')
 
     def snapshot():
-        return deepcopy(dict(blades_open=blades_open, current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
+        return deepcopy(dict(blades_open=blades_open, morph=morph, current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
                              fade_runs=fade_runs, active_ambience=active_ambience, active_sound=active_sound,
                              pending_sil=pending_sil, black=black, active_controls=active_controls,
                              overlay_fade_max=overlay_fade_max, picture_effect=picture_effect, palette_full=palette_full,
@@ -684,12 +712,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                              next_tint=next_tint, sil_tints=sil_tints))
 
     def restore(state):
-        nonlocal blades_open, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
+        nonlocal blades_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
             skip_echo, text_delay, title, next_tint, sil_tints
         state = deepcopy(state)
-        (blades_open, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
+        (blades_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
          skip_echo, text_delay, title, next_tint, sil_tints) = (state[name] for name in STATE)
