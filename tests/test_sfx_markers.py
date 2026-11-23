@@ -70,7 +70,7 @@ static u16 curBgmId=0xFFFF, port_bgm_fade_active;
 static unsigned songPlays,lastSong,musicStops,pcmPlays;
 static void playBgm(u16 song) { songPlays++;lastSong=song;curBgmId=song; }
 void XGM2_stop(void) { musicStops++; }
-static u32 vtimer,pcmEnd; static bool blocked, serviceDuringWait;
+static u32 vtimer,pcmEnd,pcmCommandAt; static bool blocked, serviceDuringWait;
 static unsigned doubled,lastChannel,pcmStops,lastStopChannel; static bool lastLoop;
 static const void *lastData;
 static unsigned long lastSize;
@@ -78,8 +78,16 @@ void NVL_doubleNextCursorWait(void) { doubled++; }
 void NVL_setAdvanceBlocked(bool b) { blocked=b; }
 void bgFadeTick(void) {} void snowTick(bool x) {}
 static void portServiceSfx(void);
-void doVBlankFrame(void) { assert(blocked);vtimer++;if(serviceDuringWait)portServiceSfx(); }
-bool XGM2_isPlayingPCM(unsigned mask) { return vtimer<pcmEnd; }
+void doVBlankFrame(void) {
+ assert(blocked);
+ vtimer++;
+ if (!pcmCommandAt || vtimer >= pcmCommandAt) {
+  zram[0x100]=0;
+  zram[0x160]=pcmCommandAt && vtimer == pcmCommandAt;
+  zram[0x102]=!zram[0x160] && vtimer<pcmEnd ? 1<<lastChannel : 0;
+ }
+ if (serviceDuringWait) portServiceSfx();
+}
 bool XGM2_playPCMEx(const void *p,unsigned long size,unsigned c,unsigned pr,bool h,bool l) {
  pcmPlays++;lastChannel=c;lastLoop=l;lastData=p;lastSize=size;zram[0x100]|=1<<c;return true;
 }
@@ -217,6 +225,12 @@ int main(void) {
  assert(lastData==pcm+512 && lastSize==512 && lastChannel==SOUND_PCM_CH2);
  assert(portSfxPlaying[2]==0xffff && lastStopChannel==SOUND_PCM_CH1);
  before=pcmPlays;vtimer+=80;portServiceSfx();assert(pcmPlays==before);
+
+ // The previous channel stops while the replacement play is still pending.
+ // Both the queued command and the gap before STATUS publishes count as busy.
+ vtimer=9000;pcmCommandAt=9002;pcmEnd=9056;
+ portPlaySfx(7);portStopSfx(7);portPlaySfx(2);portWaitSfx(2);
+ assert(vtimer==9056 && portSfxPlaying[1]==0xffff && !blocked);
  return 0;
 }
 '''
