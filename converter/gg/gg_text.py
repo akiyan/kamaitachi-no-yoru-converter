@@ -296,6 +296,9 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
                     emit(SOUND, command[1])
                 elif command and command[0] == 'sound_stop':
                     emit(SOUND_STOP, command[1])
+                elif command and command[0] == 'sound_switch':
+                    emit(SOUND_STOP, command[1])
+                    emit(SOUND, command[2])
                 elif command and command[0] == 'sound_wait':
                     emit(SOUND_WAIT, command[1], command[2] >> 8, command[2] & 0xFF)
                 elif command and command[0] == 'pause':

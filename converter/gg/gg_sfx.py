@@ -65,7 +65,12 @@ NOISE_RATES = [PSG_CLOCK / 512, PSG_CLOCK / 1024, PSG_CLOCK / 2048]    # noise s
 SWELL_FRAMES, SWELL_CYCLES, SWELL_WEIGHTS = 575, (2, 3), (.6, .4)
 SWELL_STEPS = 1.5
 SWELL_SPREAD = 3
-SWELL_PITCH = 2 ** (1 / 24)             # the noise's period moves in quarter tones (finer costs bytes, unheard)
+SWELL_PITCH = 2 ** (1 / 24)
+# A looping effect that a control ($1047) switches to an ending of its own (the map's controls with loop
+# false and the cycles the Mega Drive renders them after, as 144's 9: the engine goes round to the back
+# and stops): the ending is traced from the control and plays in the loop's place, and a wait ($1046)
+# on the sound lasts to its end (at least the map's marker_min_frames).
+SWITCH = 'switch'               # in a trace's key: (logical, SWITCH, control, delay cycles, deferred cycles)             # the noise's period moves in quarter tones (finer costs bytes, unheard)
 # S-DSP noise clock (FLG bits 0-4): samples per step (sdsp.RATES).
 DSP_NOISE_STEP = (0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128, 96, 80,
                   64, 48, 40, 32, 24, 20, 16, 12, 10, 8, 6, 5, 4, 3, 2, 1)
@@ -153,9 +158,11 @@ def sample_traits(data, loop):
                 flatness=flatness, partials=[(f, a / strongest) for f, a in partials])
 
 
-def trace(tools, rom, logicals, frames):
+def trace(tools, rom, logicals, frames, switch=None):
     """Per Game Gear frame from the start commands of `logicals` (one sound, or the sounds the source
-    starts together): {'frames': [{'voices': [8 x dict or None], ...}], 'samples': {key: decoded sample}}."""
+    starts together): {'frames': [{'voices': [8 x dict or None], ...}], 'samples': {key: decoded sample}}.
+    switch: (control, delay_cycles, deferred_cycles): from the moment the control ($1047) goes to the
+    one sound that many SPC cycles after its start, as the Mega Drive's render_control."""
     if str(tools) not in sys.path:
         sys.path.insert(0, str(tools))
     from spc_host import Host
@@ -179,8 +186,15 @@ def trace(tools, rom, logicals, frames):
             keyed[0] |= value
         write(address, value)
     dsp.write = watched
-    for logical in logicals:
-        host.play(*render_route_sfx.sound_descriptor(rom, logical))
+    if switch is None:
+        for logical in logicals:
+            host.play(*render_route_sfx.sound_descriptor(rom, logical))
+    else:
+        control, delay, deferred = switch
+        sequence, initial = render_route_sfx.sound_descriptor(rom, logicals[0])
+        host.play(sequence, initial, deferred)
+        host.spc.run(max(0, host.started + delay - host.spc.cycles))
+        host.control(sequence, control)
     out, samples, peak = [], {}, []
     for f in range(frames):
         count = round((f + 1) * FRAME) - round(f * FRAME)
@@ -412,7 +426,10 @@ def channels_of(stream):
 
 def _trace_job(arguments):
     tools, rom_path, key, frames = arguments
-    return key, trace(Path(tools), Path(rom_path).read_bytes(), key, frames)
+    rom = Path(rom_path).read_bytes()
+    if SWITCH in key:                   # (logical, SWITCH, control, delay cycles, deferred cycles)
+        return key, trace(Path(tools), rom, key[:1], frames, key[2:])
+    return key, trace(Path(tools), rom, key, frames)
 
 
 def name(key):
@@ -510,7 +527,13 @@ def build(source, output, tokens, jobs=None, others=()):
         keys += [key for key in route_effects(more) if key not in keys]
     lengths = {key: voices[name(key)]['loop_frames'][1] for key in keys
                if 'loop_frames' in voices.get(name(key), {})}
-    found = traces(source, keys, jobs, lengths)
+    switching = [(key, (key[0], SWITCH, int(control), rule['render_delay_cycles'],
+                        rule.get('render_deferred_cycles', 0)), rule)
+                 for key in keys if len(key) == 1 and sounds[key[0]]['loop']
+                 and not voices.get(name(key), {}).get('omit')
+                 for control, rule in sorted(sounds[key[0]].get('controls', {}).items())
+                 if rule.get('loop') is False and not rule.get('stop') and 'render_delay_cycles' in rule]
+    found = traces(source, keys + [switch for _, switch, _ in switching], jobs, lengths)
     # (Over the first MAX_SECONDS of each, as before the songs' longer traces.)
     head = round(MAX_SECONDS * gg_music.FPS)
     reference = float(np.percentile([amplitude(f, v) for key in played for f in found[key][:head] for v in f['voices']
@@ -567,6 +590,24 @@ def build(source, output, tokens, jobs=None, others=()):
                                          if rule.get('stop')}),
                            markers=entries[0].get('marker_frames') if len(key) == 1 else None,
                            marker_min_frames=entries[0].get('marker_min_frames') if len(key) == 1 else None))
+    for key, switch, rule in switching:
+        # The ending a control switches the loop to: from the switch (the Mega Drive's trim of its render).
+        base = next(row for row in report if row['logicals'] == list(key))
+        settings = voices.get(name(key), {})
+        level = reference * 10 ** (settings.get('gain_db', 0) / 20)
+        frames = found[switch][round(rule.get('trim_start_samples', 0) / DSP_RATE * gg_music.FPS):]
+        start = first_sound(frames)
+        last = max((k for k, f in enumerate(frames) if any(amplitude(f, v) >= FLOOR for v in f['voices'])),
+                   default=start)
+        changes = psg(frames[start:last + 1], level, settings.get('tones', 1), settings.get('partials', 0),
+                      settings.get('clicks', False), settings.get('same_pitch', False))
+        silence = {r: 15 for r in (1, 3, 5, 7) if channels_of(changes) >> (r >> 1) & 1}
+        streams.append(stream_items(changes, None, silence))
+        base.setdefault('switches', {})[str(switch[2])] = len(report)
+        report.append(dict(logical=key[0], logicals=list(key), switch=switch[2], frames=len(changes), loop=None,
+                           swell=False, start_frame=start, channels=channels_of(changes),
+                           tones=settings.get('tones', 1), stops=[], markers=None,
+                           marker_min_frames=rule.get('marker_min_frames')))
     data, starts = pack(streams)
     for row, (bank, offset, loop_bank, loop_offset) in zip(report, starts):
         row.update(bank=bank, offset=offset, loop_bank=loop_bank, loop_offset=loop_offset)
@@ -630,13 +671,17 @@ def pack(streams):
 def commands(tokens, report):
     """One entry per 'audio' token (route_text): ('sound', effect), ('sound_stop', effect),
     ('sound_wait', effect, frames), ('pause', frames) or None (songs and what the effects leave alone:
-    the volume controls and the switches of 149 are not reproduced). Looping effects the source starts
+    the volume controls and the switches of 149 are not reproduced). A control that switches a loop to its
+    ending (SWITCH) gives ('sound_switch', loop, ending), and a wait on the sound then lasts to the ending's
+    end. Looping effects the source starts
     together are one effect (plays()); a stop of any of them stops it, as does a control ($1047) that
     the map says ends it. A wait ($1046) on a one-shot
     lasts to its end, or to its next marker for the effects whose driver signals markers (the clock's
     chimes); a wait on a looping effect is left out. An omitted effect (data/audio/gg-sfx.json) is not
     played; a wait for it is a silent pause of its length."""
-    index = {tuple(s.get('logicals', [s['logical']])): k for k, s in enumerate(report['sounds'])}
+    index = {tuple(s.get('logicals', [s['logical']])): k for k, s in enumerate(report['sounds'])
+             if s.get('switch') is None}
+    ended = {}                  # logical: the ending its loop was switched to
     omitted = {int(k): v for k, v in report.get('omitted', {}).items() if '+' not in k}
     starts = plays(tokens)
     looping = None              # the looping effect playing: (index, its logical IDs)
@@ -658,6 +703,15 @@ def commands(tokens, report):
                 waits[logical] = 0
                 if report['sounds'][k]['loop'] is not None:
                     looping = (k, set(key))
+        elif (looping and code == 0x1047 and logical in looping[1]
+              and str(args[0]) in report['sounds'][looping[0]].get('switches', {})):
+            ended[logical] = report['sounds'][looping[0]]['switches'][str(args[0])]
+            command = ('sound_switch', looping[0], ended[logical])
+            looping = None
+        elif code == 0x1046 and logical in ended:
+            k = ended.pop(logical)
+            sound = report['sounds'][k]
+            command = ('sound_wait', k, min(65535, max(sound['frames'], sound['marker_min_frames'] or 0)))
         elif looping and logical in looping[1] and (
                 code in (0x1042, 0x1044)
                 or code == 0x1047 and args[0] in report['sounds'][looping[0]].get('stops', ())):

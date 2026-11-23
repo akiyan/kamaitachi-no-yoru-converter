@@ -219,6 +219,16 @@ class StreamTest(unittest.TestCase):
                 tokens = [('audio', 0x1041, [9]), ('audio', 0x1041, [5]), ('audio', 0x1042, [9])]
                 self.assertEqual(gg_sfx.plays(tokens), {1: (5,)})
 
+    def test_a_control_switches_a_loop_to_its_ending(self):
+        report = dict(sounds=[dict(logical=144, logicals=[144], loop=0, frames=410, start_frame=1, stops=[],
+                                   markers=None, marker_min_frames=None, switches={'9': 1}),
+                              dict(logical=144, logicals=[144], switch=9, loop=None, frames=52, start_frame=2,
+                                   stops=[], markers=None, marker_min_frames=61)])
+        tokens = [('audio', 0x1041, [144]), ('audio', 0x1046, [144]), ('audio', 0x1047, [9, 144]),
+                  ('audio', 0x1046, [144]), ('audio', 0x1046, [144])]
+        self.assertEqual(gg_sfx.commands(tokens, report),
+                         [('sound', 0), None, ('sound_switch', 0, 1), ('sound_wait', 1, 61), None])
+
     def test_omitted_effect(self):
         report = dict(sounds=[], omitted={'146': dict(frames=284)})
         tokens = [('audio', 0x1041, [146]), ('audio', 0x1046, [146]), ('audio', 0x1042, [146])]
