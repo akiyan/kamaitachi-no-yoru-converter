@@ -87,6 +87,16 @@ class MusicTest(unittest.TestCase):
                          [('play', 16, 0), ('fade', 0, gg_music.fade_frames(20, 115), 1), ('play', 3, 0),
                           ('play', 16, 0)])
 
+    def test_an_effect_played_as_a_song(self):
+        # Effect 9 is BGM 62's piece (gg-sfx.json `music`): the build gives it 62's song and tempo.
+        report = dict(bgm={'62': 10, '9': 10}, tempo={'62': 60, '9': 60}, controls={})
+        tokens = [('audio', 0x1040, [9]), ('audio', 0x1041, [9]), ('audio', 0x1042, [9]),
+                  ('audio', 0x1041, [62]), ('audio', 0x1041, [9]),               # the same song: no restart
+                  ('audio', 0x1044, [10, 9]), ('audio', 0x1041, [9]), ('audio', 0x1044, [10, 9])]
+        self.assertEqual(gg_music.commands(tokens, report), [
+            None, ('play', 10, 0), ('fade', 0, 0, 1), ('play', 10, 0), None, ('fade', 0, gg_music.fade_frames(10, 60), 1),
+            ('play', 10, 0), ('fade', 0, gg_music.fade_frames(10, 60), 1)])
+
     def test_program_music_ops(self):
         font = gg_text.Font({1: (8, [0] * 16), gg_text.CURSOR_ARROW: (6, [0] * 16), gg_text.CURSOR_PAGE: (9, [0] * 16)},
                             {1, gg_text.CURSOR_ARROW, gg_text.CURSOR_PAGE})

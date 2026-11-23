@@ -423,8 +423,11 @@ def plays(tokens):
     """{index of a start token ($1041 / $1043) of an effect: the key it starts}. Looping effects the
     source starts together (only sound commands between them) make one key, given at the first start
     and None at the others: one effect with the voices of both, as the runtime plays one looping
-    effect at a time."""
+    effect at a time. An effect that data/audio/gg-sfx.json gives a `music` plays as that song (gg_music)
+    and is no effect here."""
     config = {s['logical_id']: s for s in json.loads(SOUNDS.read_text())['sounds']}
+    voices = json.loads(VOICES.read_text())['sounds'] if VOICES.exists() else {}
+    songs = {int(k) for k, v in voices.items() if 'music' in v}
     out, group, run, group_run = {}, [], 0, -1
     for k, token in enumerate(tokens):
         if token[0] != 'audio':
@@ -434,7 +437,8 @@ def plays(tokens):
         if token[1] in (0x1042, 0x1044) and logical in group:
             group = []                  # stopped: what starts next does not join it
             continue
-        if token[1] not in (0x1041, 0x1043) or logical not in config or config[logical].get('silent'):
+        if token[1] not in (0x1041, 0x1043) or logical not in config or config[logical].get('silent') \
+                or logical in songs:
             continue                    # (silent: the ROM's sequence outputs nothing)
         if not config[logical]['loop']:
             out[k] = [logical]

@@ -204,6 +204,15 @@ class StreamTest(unittest.TestCase):
         sound = report['sounds'][0]
         self.assertEqual((sound['loop'], sound['frames'], sound['swell']), (10, 30, False))
 
+    def test_an_effect_played_as_a_song_is_no_effect(self):
+        with tempfile.TemporaryDirectory() as folder:
+            table, voices = Path(folder) / 'sounds.json', Path(folder) / 'voices.json'
+            table.write_text(json.dumps(dict(sounds=[dict(logical_id=9, loop=True), dict(logical_id=5, loop=False)])))
+            voices.write_text(json.dumps(dict(sounds={'9': dict(music=62)})))
+            with mock.patch.object(gg_sfx, 'SOUNDS', table), mock.patch.object(gg_sfx, 'VOICES', voices):
+                tokens = [('audio', 0x1041, [9]), ('audio', 0x1041, [5]), ('audio', 0x1042, [9])]
+                self.assertEqual(gg_sfx.plays(tokens), {1: (5,)})
+
     def test_omitted_effect(self):
         report = dict(sounds=[], omitted={'146': dict(frames=284)})
         tokens = [('audio', 0x1041, [146]), ('audio', 0x1046, [146]), ('audio', 0x1042, [146])]
