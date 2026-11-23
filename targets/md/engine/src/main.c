@@ -931,7 +931,9 @@ static void __attribute__((optimize("O2"))) lensLoad(u16 i, const u32 *src, bool
 static void loadBackgroundTilesHidden(u16 i)
 {
     bool yield = CRD_isActive();
-    bool blank = TFB_isBlank() && !gSnowActive && !yield;
+    // Not while the text's clear is still being sent: the old text would show again when the
+    // display comes back (after the blades close, the clear and the next picture come together).
+    bool blank = TFB_isBlank() && !TFB_isClearing() && !gSnowActive && !yield;
     if (blank) VDP_setEnable(FALSE);   // 表示オフ＝VRAM 全帯域。以後の DMA/CPU 書き込みが最速
     setBackgroundPaletteBlack();   // 黒で戻す（FADEIN は黒から溶明、CUT/SILHOUETTE はこの後実色へ）
 #ifdef PORT_MORPHS
