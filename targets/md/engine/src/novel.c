@@ -615,7 +615,10 @@ void NVL_showPageContinue(const char *page)
 void NVL_showSourceSegment(const char *page, bool clear)
 {
     nvlPage = page;
-    if (clear) startPage(TRUE); else continuePage();
+    if (clear) {
+        startPage(TRUE);
+        nvlSpeed = NVL_SPEED;
+    } else continuePage();
     nvlSourceSegment = TRUE;
 }
 

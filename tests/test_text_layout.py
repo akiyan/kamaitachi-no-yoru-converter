@@ -167,17 +167,22 @@ int main(void) {
   count=0;
   NVL_showSourceSegment("\\x81\\x41\\x0e\\x81\\x41\\x0f",true); drain();
   assert(count==10 && xs[0]==13 && xs[1]==26 && xs[2]==39 && xs[3]==52 && xs[4]==65 && ys[9]==ys[0]);
-  // The source's display delay ($15EF): after each glyph it yields that many frames more
-  // ($00:A373), until changed, across pages.
+  // The source's $15EF delay sets the glyph cadence until changed or the page is cleared.
   int at[4];
   count=0;
   NVL_showSourceSegment("\\x12\\x03\\x81\\x41\\x81\\x41",true);
   for(int f=1;f<=12 && count<2;f++){ int before=count; NVL_update(); if(count>before) at[before]=f; }
   assert(at[0]==1 && at[1]==4);
   count=0;
-  NVL_showSourceSegment("\\x81\\x41\\x12\\x01\\x81\\x41\\x81\\x41",true);
+  NVL_showSourceSegment("\\x81\\x41\\x12\\x01\\x81\\x41\\x81\\x41",false);
   for(int f=1;f<=12 && count<3;f++){ int before=count; NVL_update(); if(count>before) at[before]=f; }
   assert(at[0]==3 && at[1]==6 && at[2]==7);
+  count=0;
+  NVL_showSourceSegment("\\x12\\x03\\x81\\x41",false); drain();
+  count=0;
+  NVL_showSourceSegment("\\x81\\x41\\x81\\x41",true);
+  for(int f=1;f<=3 && count<2;f++){ int before=count; NVL_update(); if(count>before) at[before]=f; }
+  assert(at[0]==1 && at[1]==2);
   // A wait that ends by input records the frame; the fades are timed from it.
   NVL_setAuto(false); vtimer=1234; enterWait(); NVL_onInput(BUTTON_A);
   assert(NVL_inputAt()==1234);
