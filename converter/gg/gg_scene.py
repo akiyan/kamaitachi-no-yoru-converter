@@ -13,7 +13,8 @@ that they share their palettes. Slots 13-15 of both palettes belong to the text
 A state's record holds its CRAM, the 5-bit levels its fades start from and its
 360 cells (tile index | palette << 15) and the first bank of their tile pool; the states of a
 background share a pool, and pools are as large as the 15-bit index allows,
-tile 0 blank. commands() gives every 'bg', 'bg_out' and 'figure' token
+tile 0 blank, tile 1 the text's shadow color (black whatever the picture's colors:
+blades()). commands() gives every 'bg', 'bg_out' and 'figure' token
 (route_text) what the runtime needs: the states it shows (and the frames each
 animation frame stays), the largest 5-bit component of the source palette (the
 range of the source's fades, as the Mega Drive's source_fade_max) and the frames
@@ -116,6 +117,30 @@ END_GLYPH_STEPS = ((.2, 18), (.55, 18), (1, 30))        # the part of its dots, 
 TINT = 0x20000                                          # in a state's figures: (TINT | figure, bgr15)
 # $0C closes a round iris on the picture; the text stays. Here the picture fades out.
 EFFECT_IRIS = 0x0C
+# $1E closes the picture with two blades and $14 makes the next background open with them; the text
+# stays (blades()).
+EFFECT_BLADES_CLOSE, EFFECT_BLADES_OPEN = 0x1E, 0x14
+BLADE_FRAMES = 85                       # a half turn, as the source (MesenCE frames, 2026-11-23)
+BLADE_RAY = 45                          # degrees: where they start, from the middle up and right
+BLADE_LEADS = (6, 30)                   # frames from the command to the blades' start: $1E's (close),
+                                        # the background's after $14 (open; not before its colors)
+SHADOW = video.ring_tiles(np.full((8, 8), SLOT_SHADOW))[0, 0].tobytes()
+SHADOW_CELL = 1                         # the cell of SHADOW in every pool (palette 0)
+
+
+def blades():
+    """The source's two blades as the cells they pass: cell | frame << 9 for every cell, in order. Two
+    opposite blades turn counterclockwise from BLADE_RAY at a steady speed for a half turn (measured on
+    the source's screen: each of its pixels within a frame or so); a cell goes when they pass its middle,
+    taken back to the source's 256x224 screen."""
+    out = []
+    for cell in range(CELLS):
+        row, column = divmod(cell, video.WIDTH // 8)
+        x = (column * 8 + 4) * 256 / video.WIDTH - 128
+        y = (row * 8 + 4) * 224 / video.HEIGHT - 112
+        turn = (np.degrees(np.arctan2(-y, x)) - BLADE_RAY) % 180
+        out.append((min(int(turn / 180 * BLADE_FRAMES), BLADE_FRAMES - 1), cell))
+    return [cell | frame << 9 for frame, cell in sorted(out)]
 
 
 def scenes(tokens, animations, blocks, states=None):
@@ -419,7 +444,7 @@ def pack(fitted, backgrounds=None):
     background's states only, gg_text SHOW). A pool takes backgrounds while the 15-bit index holds
     their tiles; the next starts a bank, which the records of its pictures name (POOL)."""
     backgrounds = [0] * len(fitted) if backgrounds is None else backgrounds
-    pools, where = [{video.BLANK: 0}], {}
+    pools, where = [{video.BLANK: 0, SHADOW: SHADOW_CELL}], {}
     for background in dict.fromkeys(backgrounds):
         members = [k for k, b in enumerate(backgrounds) if b == background]
         tiles = {}
@@ -429,7 +454,7 @@ def pack(fitted, backgrounds=None):
                         for column in range(video.WIDTH // 8)]
         new = dict.fromkeys(t for k in members for t in tiles[k])
         if len(pools[-1]) + sum(1 for t in new if t not in pools[-1]) > POOL_TILES:
-            pools.append({video.BLANK: 0})
+            pools.append({video.BLANK: 0, SHADOW: SHADOW_CELL})
             if len(pools[-1]) + sum(1 for t in new if t not in pools[-1]) > POOL_TILES:
                 raise ValueError(f'The picture tiles of background {background} exceed the 15-bit cell index')
         pool = pools[-1]
@@ -508,7 +533,9 @@ def defines(report):
     # Name table entries of the window: 32 a row from $3800, the window at row 3, column 6.
     names = '{' + ','.join(str(0x3800 + ((3 + cell // columns) * 32 + 6 + cell % columns) * 2) for cell in range(CELLS)) + '}'
     return dict(SCENE_RECORD=report['record'], SCENE_POOL=POOL, SCENE_PER_BANK=report['per_bank'], SCENE_CELL_ROWS=rows,
-                SCENE_NT_ADDRESSES=names,
+                SCENE_NT_ADDRESSES=names, SCENE_SHADOW_CELL=SHADOW_CELL,
+                SCENE_BLADES='{' + ','.join(map(str, blades())) + '}', SCENE_BLADE_CLOSE_LEAD=BLADE_LEADS[0],
+                SCENE_BLADE_OPEN_LEAD=BLADE_LEADS[1],
                 SCENE_FADE_OUT_DELAY=timing['fade_out_frames'],
                 SCENE_NEAREST='{' + ','.join(str(int(v)) for v in video.NEAREST) + '}', SCENE_TEXT_CRAM='{' + text + '}',
                 SCENE_TEXT_LEVELS='{' + ','.join(str(v) for s in (SLOT_SELECTED, SLOT_SHADOW, SLOT_TEXT)

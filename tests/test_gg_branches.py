@@ -218,7 +218,7 @@ class SceneTests(unittest.TestCase):
             records, tiles, count = gg_scene.pack(pictures, [7, 8, 7, 9])
         pools = [records[k * gg_scene.RECORD + gg_scene.POOL] for k in range(4)]
         self.assertEqual(pools, [0, 1, 0, 1])           # a background's states share a pool
-        self.assertEqual(count, 4 + 4)                  # each pool has the blank tile
+        self.assertEqual(count, 5 + 5)                  # each pool has the blank and the shadow's tiles
         for k, picture in enumerate(pictures):
             record = records[k * gg_scene.RECORD:]
             cell = int.from_bytes(record[162:164], 'little') & 0x7FFF

@@ -26,7 +26,8 @@
  * line counter nears VBlank. A page clear over black points the window's name
  * table at the blank tile 0 instead.
  * The background colors fade like the source's (CRAM computed every frame); the
- * text's colors (slots 13-15 of both palettes) never fade.
+ * text's colors (slots 13-15 of both palettes) never fade. The blades ($1E, $14)
+ * turn cells to the pool's tile of the shadow's black, or back to the picture.
  * The culprit's name entry (OP_CULPRIT) runs in profile.c from bank 1, mapped into slot 1 for it.
  */
 #include "layout.h"
@@ -61,7 +62,7 @@ __sfr __at 0x7E vcount_port;
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
        OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT, OP_HELD,
-       OP_BRANCH, OP_DELAY, OP_LINE };
+       OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -135,6 +136,12 @@ static const unsigned char text_levels[9] = SCENE_TEXT_LEVELS;  /* 5-bit levels 
 
 /* The curtains ($30): the 9 states of their cels from curtain_first (left blank/first/second x right). */
 static const unsigned char curtain_script[2 * SCENE_CURTAIN_STEPS] = SCENE_CURTAIN_SCRIPT;
+extern const unsigned int blade_order[CELLS];   /* blades.c, in bank 1: cell | frame << 9 (gg_scene.blades) */
+unsigned int blade_pos = CELLS;                 /* the next of blade_order (CELLS: the blades stand still) */
+signed char blade_clock;                        /* frames since they began (both also for verification) */
+static unsigned char blade_open, blade_next;    /* to the picture; the next picture opens (BLADES 1) */
+static unsigned char blade_bank;                /* the opening picture's record: its bank and cells */
+static const unsigned int *blade_cells;
 static unsigned int curtain_first = 0xFFFF;
 static unsigned char curtain_step, curtain_wait, curtain_left, curtain_right;
 
@@ -415,6 +422,42 @@ static void credits_frame(void)
 
 /* Frames and input ------------------------------------------------------------------ */
 
+/* The cells the blades pass this frame: to the shadow's tile (close) or the picture's (open), written
+ * at once (as stale cells they would be scattered over the screen, which refresh() searches bit by bit);
+ * at most 8 a frame (up to 3,000 cycles each), the rest the next. */
+static void blades_frame(void)
+{
+    unsigned int cell;
+    unsigned char count = 8;
+    if (blade_pos == CELLS) return;
+    if (black) {
+        /* An opening picture's colors have not come yet: its time runs, its cells wait. */
+        if (blade_clock < 0) blade_clock++;
+        return;
+    }
+    while (blade_clock >= 0 && count--) {
+        *(volatile unsigned char *)0xFFFE = 1;
+        cell = blade_order[blade_pos];
+        if ((unsigned char)(cell >> 9) > (unsigned char)blade_clock) break;
+        cell &= 511;
+        if (blade_open) {
+            *(volatile unsigned char *)0xFFFE = blade_bank;
+            pic_cells[cell] = blade_cells[cell];
+        } else {
+            pic_cells[cell] = SCENE_SHADOW_CELL;
+        }
+        if (!IS_SET(stale, cell)) {
+            if (IS_SET(inked, cell)) {
+                refresh_cell(cell);
+            } else {
+                write_picture_cell(cell);
+            }
+        }
+        if (++blade_pos == CELLS) return;
+    }
+    blade_clock++;
+}
+
 static void frame(void);
 
 static unsigned char bulk;                      /* glyphs drawn now are marked afterwards (mark_area) */
@@ -474,6 +517,7 @@ static void frame(void)
     unsigned char now, cursor = cursor_on;     /* the cursor's cells are queued below */
     curtains_frame();
     credits_frame();
+    blades_frame();
     queue_dirty();
     fade_frame();
     refresh(0);
@@ -607,7 +651,7 @@ static void clear_screen(void)
 /* Background commands ---------------------------------------------------------------------- */
 static void finish_fade(void)
 {
-    while (fade_active) frame();
+    while (fade_active || blade_pos != CELLS) frame();
 }
 
 /* Load a picture (its colors black) and fade it in after `load` frames, as the source. */
@@ -615,7 +659,7 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
 {
     const unsigned char *record;
     unsigned int issued, elapsed;
-    unsigned char k, any = 0;
+    unsigned char k, any = 0, opening = blade_next;
     finish_fade();
     issued = vblank_count;
     black = 1;
@@ -628,6 +672,16 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
     memcpy(pic_levels, record + 64, sizeof(pic_levels));
     memcpy(pic_cells, record + 160, sizeof(pic_cells));
     tiles_bank = TILES_BANK + record[SCENE_POOL];
+    if (blade_next) {
+        /* The blades open it from SCENE_BLADE_OPEN_LEAD frames on (once its colors came): every cell
+         * black until they pass it (blades_frame). */
+        unsigned int cell;
+        blade_bank = SCENE_BANK + index / SCENE_PER_BANK;
+        blade_cells = (const unsigned int *)(record + 160);
+        for (cell = 0; cell < CELLS; cell++) pic_cells[cell] = SCENE_SHADOW_CELL;
+        blade_next = 0;
+        blade_open = 1;
+    }
     memset(stale, 0xFF, sizeof(stale));
     text_stale = CELLS;
     stale_next = 0;
@@ -646,8 +700,12 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
         __asm__("ei");
     }
     elapsed = vblank_count - issued;
+    if (opening) {
+        blade_pos = 0;
+        blade_clock = elapsed >= SCENE_BLADE_OPEN_LEAD ? 0 : (signed char)elapsed - SCENE_BLADE_OPEN_LEAD;
+    }
     start_fade(1, speed, arg & 0x7F, elapsed >= load ? 0 : load - elapsed);
-    if (arg & 0x80) finish_fade();
+    if (arg & 0x80) while (fade_active) frame();        /* not the blades: they go on with the text */
 }
 
 /* Figures changed: another state of the same background (same colors). The cells that differ are
@@ -740,6 +798,24 @@ static void darken(unsigned char frames)
     }
     black = 1;
     text_dark = 1;
+    fade_colors(0);
+}
+
+/* $1E (0): two blades close the picture as the source's, cells to black as they pass (the text stays);
+ * $14 (1): the next picture opens with them (picture()). */
+static void blades(unsigned char open)
+{
+    if (open) {
+        blade_next = 1;
+        return;
+    }
+    finish_fade();
+    if (black) return;
+    blade_open = 0;
+    blade_pos = 0;
+    blade_clock = -SCENE_BLADE_CLOSE_LEAD;
+    while (blade_pos != CELLS || text_stale) frame();
+    black = 1;
     fade_colors(0);
 }
 
@@ -873,7 +949,8 @@ static unsigned char peek(void)
 static unsigned char skip_size(unsigned char op, const unsigned char *args)
 {
     if (op == OP_CULPRIT) return 4 + args[2];
-    if (op == OP_SYNC || op == OP_DELAY || op == OP_DARKEN || op == OP_SNOW || op == OP_SOUND || op == OP_SOUND_STOP) return 2;
+    if (op == OP_SYNC || op == OP_DELAY || op == OP_DARKEN || op == OP_SNOW || op == OP_SOUND || op == OP_SOUND_STOP
+        || op == OP_BLADES) return 2;
     if (op == OP_PICTURE) return 6;
     if (op == OP_FADE_OUT || op == OP_CURTAINS) return 3;
     if (op == OP_SHOW || op == OP_MUSIC || op == OP_SOUND_WAIT) return 4;
@@ -1416,6 +1493,9 @@ void text_run(void)
             break;
         case OP_DARKEN:
             darken(next_byte());
+            break;
+        case OP_BLADES:
+            blades(next_byte());
             break;
         case OP_CURTAINS: {
             unsigned int first = next_byte() << 8;

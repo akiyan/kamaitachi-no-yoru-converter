@@ -255,6 +255,9 @@ class LayoutTests(unittest.TestCase):
         tokens = [('effect', 0x08), ('effect', 0x30), ('wait',)]
         data = gg_text.program(tokens, self.font, [dict(steps=[]), dict(steps=[(300, 0)])])
         self.assertEqual(list(data[:6]), [gg_text.SNOW, 0x08, gg_text.CURTAINS, 1, 300 - 256, gg_text.WAIT])
+        # The blades: $1E closes now, $14 opens the next picture.
+        data = gg_text.program([('effect', 0x1E), ('effect', 0x14), ('wait',)], self.font)
+        self.assertEqual(list(data[:5]), [gg_text.BLADES, 0, gg_text.BLADES, 1, gg_text.WAIT])
 
 
 if __name__ == '__main__':

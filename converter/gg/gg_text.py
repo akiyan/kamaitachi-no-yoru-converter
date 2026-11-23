@@ -59,7 +59,7 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
     STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT, HELD, \
-    BRANCH, DELAY, LINE = range(31)
+    BRANCH, DELAY, LINE, BLADES = range(32)
 SELECTED_BITS = 3               # of a CHOICE's second byte; the alternatives with a branch above them
 LINE_PAUSE = 100                # frames before a LINE's page clears by itself (text.c)
 SOUND_HOLD = 0x1046             # the source's wait for a sound effect's end or next marker
@@ -74,11 +74,11 @@ CURSOR_X, LABEL_X, OPTION_X = 0, 8, 20
 ELLIPSIS = 0x6EA                # … ends an alternative cut to one line
 # Picture effects ($103A) the runtime shows: the camera flash ($11), the luma transform ($01) and the
 # effects that end black, as a fade of the whole screen over the frames the source's effect runs
-# (decoder docs/scenario_presentation_runtime_v000.md): the four-blade iris ($1E), the fast and slow
-# brightness fades ($22, $45), the vertical stretch ($06, which the Game Gear cannot scroll per line)
-# and the shutter of lines from the bottom ($07). $0C's iris, $1D's red noise, $0E's blood and $4B's
-# end glyph: gg_scene.
-EFFECT_DARKEN = {0x1E: 89, 0x22: 46, 0x45: 121, 0x06: 151, 0x07: 240}
+# (decoder docs/scenario_presentation_runtime_v000.md): the fast and slow brightness fades ($22, $45),
+# the vertical stretch ($06, which the Game Gear cannot scroll per line) and the shutter of lines from
+# the bottom ($07). The blades ($1E closes, $14 opens the next picture), $0C's iris, $1D's red noise,
+# $0E's blood and $4B's end glyph: gg_scene.
+EFFECT_DARKEN = {0x22: 46, 0x45: 121, 0x06: 151, 0x07: 240}
 EFFECT_FLASH, EFFECT_GRAY = 0x11, 0x01
 # The curtains ($30: the runtime steps through the 9 states of their cels from the first), the snow
 # ($08 at the pension, $09 in the forest) and the end of both ($00; after the curtains the source
@@ -152,7 +152,8 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
     FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
-    CURTAINS first state (2 bytes); SNOW kind; STILL. A choice is CHOICE count, selected; for every
+    CURTAINS first state (2 bytes); SNOW kind; STILL; BLADES 0 (close) or 1 (the next PICTURE opens).
+    A choice is CHOICE count, selected; for every
     alternative OPTION and its label's glyph index (2 bytes), then its glyphs, names and line feeds;
     then CHOOSE. music: one command per 'audio' token, gg_music.commands() or gg_sfx.commands() (MUSIC
     song, fade-in frames (2 bytes); MUSIC_FADE level, frames (2 bytes), stop; SOUND effect; SOUND_STOP
@@ -250,6 +251,8 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
                     emit(GRAY)
                 elif token[1] in EFFECT_DARKEN:
                     emit(DARKEN, EFFECT_DARKEN[token[1]])
+                elif token[1] in (gg_scene.EFFECT_BLADES_CLOSE, gg_scene.EFFECT_BLADES_OPEN):
+                    emit(BLADES, int(token[1] == gg_scene.EFFECT_BLADES_OPEN))
                 elif token[1] in (gg_scene.EFFECT_RED_NOISE, gg_scene.EFFECT_BLOOD) and command and command['steps']:
                     (state, stay), rest = command['steps'][0], command['steps'][1:]
                     emit(PICTURE, state >> 8, state & 0xFF, command['load'], 122, command['maximum'] | 0x80)
