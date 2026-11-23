@@ -114,6 +114,7 @@ def convert_gg(source, output, report, demo=False, download_cache=None):
                    'profile': ((output / 'assets/profile/profile.bin').read_bytes(), {}),
                    'scene': ((output / 'assets/scene/scene.bin').read_bytes(), {}),
                    'tiles': ((output / 'assets/scene/tiles.bin').read_bytes(), {}),
+                   'stretch': ((output / 'assets/scene/stretch.bin').read_bytes(), {}),
                    'music': ((output / 'assets/music/music.bin').read_bytes(), {}),
                    'sfx': ((output / 'assets/sfx/sfx.bin').read_bytes(), {}),
                    'credits': ((output / 'assets/credits/credits.bin').read_bytes(), {}),

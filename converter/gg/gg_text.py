@@ -59,7 +59,7 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
     STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT, HELD, \
-    BRANCH, DELAY, LINE, BLADES, JUMP, TOP = range(34)
+    BRANCH, DELAY, LINE, BLADES, JUMP, TOP, STRETCH = range(35)
 SELECTED_BITS = 3               # of a CHOICE's second byte; the alternatives with a branch above them
 LINE_PAUSE = 100                # frames before a LINE's page clears by itself (text.c)
 SOUND_HOLD = 0x1046             # the source's wait for a sound effect's end or next marker
@@ -75,8 +75,8 @@ ELLIPSIS = 0x6EA                # … ends an alternative cut to one line
 # Picture effects ($103A) the runtime shows: the camera flash ($11), the luma transform ($01) and the
 # effects that end black, as a fade of the whole screen over the frames the source's effect runs
 # (decoder docs/scenario_presentation_runtime_v000.md): the fast and slow brightness fades ($22, $45),
-# the vertical stretch ($06, which the Game Gear cannot scroll per line) and the shutter of lines from
-# the bottom ($07). The blades ($1E closes, $14 opens the next picture), $0C's iris, $1D's red noise,
+# the shutter of lines from the bottom ($07) and the vertical stretch ($06) when no picture is shown
+# (with one: STRETCH, gg_scene.EFFECT_STRETCH). The blades ($1E closes, $14 opens the next picture), $0C's iris, $1D's red noise,
 # $0E's blood and $4B's end glyph: gg_scene.
 EFFECT_DARKEN = {0x22: 46, 0x45: 121, 0x06: 151, 0x07: 240}
 EFFECT_FLASH, EFFECT_GRAY = 0x11, 0x01
@@ -170,8 +170,10 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
     bytes): the runtime goes on there when the cursor took that alternative. A way that rejoins the route
     (route_text.Way.merge) ends its own tokens with JUMP bank from TEXT_BANK, address (2 bytes): the
     route's code from the token it rejoins at. TOP line: the page starts at that line (a 'top' token as
-    with_tops() gives it)."""
+    with_tops() gives it). STRETCH n: $06 stretches the picture shown, the n-th of
+    gg_scene.stretch_states() (its lines from STRETCH_BANK + n), then the screen is black."""
     out = bytearray()
+    stretches = gg_scene.stretch_states([scene] + [s for _, s, _ in branches])
     leaving = {}                        # (way, its choice's token): [(alternative, way leaving there)]
     for number, (way, _, _) in enumerate(branches, 1):
         if way.option >> 8 - SELECTED_BITS:
@@ -262,6 +264,8 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
                     emit(FLASH)
                 elif token[1] == EFFECT_GRAY:
                     emit(GRAY)
+                elif token[1] == gg_scene.EFFECT_STRETCH and command and 'stretch' in command:
+                    emit(STRETCH, stretches.index(command['stretch']))
                 elif token[1] in EFFECT_DARKEN:
                     emit(DARKEN, EFFECT_DARKEN[token[1]])
                 elif token[1] in (gg_scene.EFFECT_BLADES_CLOSE, gg_scene.EFFECT_BLADES_OPEN):

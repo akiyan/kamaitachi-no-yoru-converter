@@ -121,6 +121,82 @@ class SceneTests(unittest.TestCase):
         self.assertLess(at[0 * columns + 17], 10)
         self.assertGreater(at[2 * columns + 19], gg_scene.BLADE_FRAMES - 10)
 
+    def test_stretch(self):
+        def portStretchTable(boundary):         # the Mega Drive's (targets/md main.c): row offsets
+            rows, y, run, offset = [0] * 224, 0, 1, 0
+            if boundary < 0:
+                run = -boundary
+                blank = min(0 if run == 1 else run * (run + 1) // 2, 224)
+                while y < blank:
+                    rows[y] = 224 - y
+                    y += 1
+                offset = -blank
+            else:
+                while y < boundary:
+                    rows[y] = 0
+                    y += 1
+            while y < 224:
+                n = 0
+                while n < run and y < 224:
+                    rows[y] = offset
+                    offset -= 1
+                    y += 1
+                    n += 1
+                offset += 1
+                run += 1
+            return [y + rows[y] for y in range(224)]
+
+        def runtime(boundary):                  # stretch.c's table()
+            if boundary >= 0:
+                first, row, run = boundary, boundary, 1
+            else:
+                run, row = -boundary, 0
+                first = min(0 if run == 1 else run * (run + 1) // 2, 224)
+            start, out = first, []
+            for y in range(video.HEIGHT):
+                s = gg_scene.SOURCE_OF[y]
+                if s < first:
+                    out.append(gg_scene.DISPLAY_OF[s] if boundary >= 0 else gg_scene.STRETCH_BLACK)
+                    continue
+                while s >= start + run:
+                    start, row, run = start + run, row + 1, run + 1
+                out.append(gg_scene.DISPLAY_OF[row])
+            return out
+
+        boundaries = gg_scene.stretch_boundaries()
+        self.assertEqual((len(boundaries), boundaries[0], boundaries[-1]), (144, 223, -63))
+        for boundary in boundaries:
+            self.assertEqual(gg_scene.stretch_rows(boundary), portStretchTable(boundary), boundary)
+            self.assertEqual(gg_scene.stretch_lines(boundary), runtime(boundary), boundary)
+        self.assertEqual(gg_scene.stretch_lines(223), list(range(video.HEIGHT)))   # nothing moves yet
+        self.assertEqual(set(gg_scene.stretch_lines(-63)), {gg_scene.STRETCH_BLACK})
+        rows = gg_scene.stretch_rows(100)
+        self.assertEqual(rows[99:106], [99, 100, 101, 101, 102, 102, 102])
+        # The lines' bytes are the tiles' rows.
+        slots = np.random.default_rng(1).integers(0, 16, (video.HEIGHT, video.WIDTH))
+        data = np.frombuffer(gg_scene.stretch_data(slots), np.uint8).reshape(video.HEIGHT, 20, 4)
+        tiles = video.ring_tiles(slots).reshape(18, 20, 8, 4)
+        self.assertTrue((data.reshape(18, 8, 20, 4).transpose(0, 2, 1, 3) == tiles).all())
+
+    def test_stretch_program_and_palette(self):
+        import gg_picture
+        import gg_text
+        data = gg_text.program([('effect', 6)], None, [dict(steps=[], stretch=79)])
+        self.assertEqual(list(data), [gg_text.STRETCH, 0, gg_text.END])
+        self.assertEqual(list(gg_text.program([('effect', 6)], None, [dict(steps=[])])),
+                         [gg_text.DARKEN, 151, gg_text.END])         # no picture: as before
+        self.assertEqual(gg_scene.stretch_states([[dict(stretch=4), dict(stretch=2)], [dict(stretch=4)]]), [4, 2])
+        rng = np.random.default_rng(2)
+        image = np.zeros((video.HEIGHT, video.WIDTH, 3))
+        image[:, :80] = rng.integers(0, 256, (video.HEIGHT, 80, 1)) * [1, 0, 0]   # reds left, blues right
+        image[:, 80:] = rng.integers(0, 256, (video.HEIGHT, 80, 1)) * [0, 0, 1]
+        words, [(slots, palette)] = gg_picture.fit([image], reserved={13: (0, 0, 0)}, single=True)
+        self.assertEqual(words[0], words[1])
+        self.assertFalse(palette.any())
+        way = route_text.Way([('bg', 5, 122, True, '$06:0000'), ('effect', 1), ('glyph', 1),
+                              ('bg', 6, 122, True, '$06:0010'), ('glyph', 1), ('effect', 1)])
+        self.assertEqual(gg_scene.grayed([way]), {5})
+
     def test_lowered_picture(self):
         from PIL import Image
         source = np.zeros((224, 256, 3), dtype=np.uint8)
