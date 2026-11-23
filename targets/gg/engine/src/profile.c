@@ -1183,7 +1183,7 @@ void profile_culprit(unsigned char list, unsigned char branch, const unsigned ch
     until(ended + PROFILE_CULPRIT_RESUME);
 }
 
-void profile_run(void)
+void profile_run(unsigned int bookmarks)
 {
     unsigned int next, chosen, start, text_frame;
     unsigned char selected = 0, item, k, on;
@@ -1194,13 +1194,13 @@ void profile_run(void)
     /* Bookmarks: loaded with the display off, shown on the source's frame. */
     display(0);
     load(BOOKMARK_0);
-    until(PROFILE_BOOKMARKS);
+    until(bookmarks);
     cram(PROFILE_CRAM_BOOKMARKS);
     display(1);
     tick();
     for (;;) {
 #if TEXT_AUTO
-        if (power_on_frame() + 1 >= PROFILE_BOOKMARKS + PROFILE_AUTO_FRAMES) {
+        if (power_on_frame() + 1 >= bookmarks + PROFILE_AUTO_FRAMES) {
             chosen = power_on_frame() + 1;
             break;
         }

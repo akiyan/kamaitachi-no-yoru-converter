@@ -400,6 +400,8 @@ def frames(source, rom, first):
     palette1 = [[('lettering' if c >= 100 else 'snow'), int(c - 100 if c >= 100 else c)] for c in kept]
     report = dict(copyright=dict(copyright_report, indices=used, scale=COPYRIGHT_SCALE),
                   title=dict(first=title_frame, black=title_frame + len(states) - 1,
+                             ready=title_frame + states.index(states[FADE_OUT_AT - 1]),
+                             fade=title_frame + FADE_OUT_AT,
                              lettered_cells=int(title['lettered'].sum()), palette1=palette1,
                              palette1_merges={f'{"lettering" if k >= 100 else "snow"} {k % 100}':
                                               f'{"lettering" if v >= 100 else "snow"} {v % 100}'
@@ -451,6 +453,7 @@ def build(source, output):
     commands, costs = video.Encoder().encode(logo['frames'] + later)
     check(commands, gg_logo.expected(rom, logo['mark_merges']), later)
     stream, offsets = video.serialize(commands)
+    report['title']['fade_offset'] = offsets[report['title']['fade'] - logo['first_frame']]
     output.mkdir(parents=True, exist_ok=True)
     (output / 'boot.stream').write_bytes(stream)
     uploads = [sum(len(c[1]) // 32 for c in cmds if not isinstance(c[0], str) and c[0] >> 14 == 1

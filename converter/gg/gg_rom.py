@@ -23,7 +23,7 @@ ENGINE = ROOT / 'targets/gg/engine'
 BANK = 0x4000
 HEADER = 0x7FF0
 CODE_LIMIT = 0x4000             # slot 1 maps the font banks
-BANKED_SOURCES = ('profile.c', 'culprit.c', 'blades.c', 'stretch.c')  # code and constants in bank 1 (slot 1); overlay.s puts its code there too
+BANKED_SOURCES = ('boot.c', 'profile.c', 'culprit.c', 'blades.c', 'stretch.c')  # code and constants in bank 1 (slot 1); overlay.s puts its code there too
 SHARED_SOURCES = ROOT / 'targets/md/engine/src'  # culprit.c and culprit.h, shared with the Mega Drive runtime
 BANKED_LIMIT = HEADER
 FIRST_DATA_BANK = 2
@@ -101,6 +101,15 @@ def text_defines(text, demo):
             'TEXT_ELLIPSIS': text['ellipsis']}
 
 
+def boot_defines(boot):
+    """The boot stream's timeline and the address of its title fade."""
+    title = boot['title']
+    bank, offset = divmod(title['fade_offset'], BANK)
+    return dict(BOOT_FRAMES=boot['frames'], BOOT_FIRST_FRAME=boot['first_frame'],
+                BOOT_TITLE_READY=title['ready'], BOOT_TITLE_FADE_FRAME=title['fade'],
+                BOOT_TITLE_FADE_BANK=bank, BOOT_TITLE_FADE_ADDRESS=0x8000 + offset)
+
+
 def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
     """streams: {name: (bytes, {define: value})}, each from a new bank with NAME_BANK defined;
     defines: further layout.h values. Returns the build report."""
@@ -123,7 +132,7 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
         target = work / source.replace('.s', '.rel')
         subprocess.run([asm, '-plosgff', '-o', str(target), str(ENGINE / 'src' / source)], check=True)
         objects.append(target)
-    for source in ('main.c', 'text.c', 'profile.c', 'sound.c', 'culprit.c', 'blades.c', 'stretch.c'):
+    for source in ('main.c', 'boot.c', 'text.c', 'profile.c', 'sound.c', 'culprit.c', 'blades.c', 'stretch.c'):
         target = work / source.replace('.c', '.rel')
         banked = ['--codeseg', 'BANK1', '--constseg', 'BANK1'] if source in BANKED_SOURCES else []
         path = SHARED_SOURCES / source if source == 'culprit.c' else ENGINE / 'src' / source
@@ -176,8 +185,7 @@ if __name__ == '__main__':
     text = json.loads((args.assets / 'text/text.json').read_text())
     profile = json.loads((args.assets / 'profile/profile.json').read_text())
     scene = json.loads((args.assets / 'scene/scene.json').read_text())
-    streams = {'boot': ((args.assets / 'boot/boot.stream').read_bytes(),
-                        {'BOOT_FRAMES': boot['frames'], 'BOOT_FIRST_FRAME': boot['first_frame']}),
+    streams = {'boot': ((args.assets / 'boot/boot.stream').read_bytes(), boot_defines(boot)),
                'font': ((args.assets / 'text/font.bin').read_bytes(), {}),
                'text': ((args.assets / 'text/text.bin').read_bytes(), {}),
                'profile': ((args.assets / 'profile/profile.bin').read_bytes(), {}),

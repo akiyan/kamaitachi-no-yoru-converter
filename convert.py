@@ -107,8 +107,7 @@ def convert_gg(source, output, report, demo=False, download_cache=None):
                                    text['codes'])
         scene = gg_scene.build(source, output / 'assets/scene', (source / 'original.smc').read_bytes(),
                                low=text['lowered'])
-        streams = {'boot': ((output / 'assets/boot/boot.stream').read_bytes(),
-                            {'BOOT_FRAMES': boot['frames'], 'BOOT_FIRST_FRAME': boot['first_frame']}),
+        streams = {'boot': ((output / 'assets/boot/boot.stream').read_bytes(), gg_rom.boot_defines(boot)),
                    'font': ((output / 'assets/text/font.bin').read_bytes(), {}),
                    'text': ((output / 'assets/text/text.bin').read_bytes(), {}),
                    'profile': ((output / 'assets/profile/profile.bin').read_bytes(), {}),
