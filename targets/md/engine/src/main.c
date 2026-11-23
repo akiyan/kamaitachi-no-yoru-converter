@@ -259,6 +259,10 @@ static void waveTick(void);
 static void waveStop(void);
 static bool gWaveOn;
 #endif
+#ifdef PORT_NOISES
+static void noiseTick(void);
+static bool gNoiseOn;
+#endif
 static bool gBgOwnTiles;             // the loaded picture has a VRAM tile per cell (else shared patterns)
 
 static void doVBlankFrame(void)
@@ -282,6 +286,9 @@ static void doVBlankFrame(void)
 #endif
 #ifdef PORT_WAVES
     waveTick();
+#endif
+#ifdef PORT_NOISES
+    noiseTick();
 #endif
     if (gShadowOn != gShadowWant) { VDP_setHilightShadow(gShadowWant); gShadowOn = gShadowWant; }
 #ifdef PORT_SFX_COUNT
@@ -925,6 +932,9 @@ static void loadBackgroundTilesHidden(u16 i)
 #endif
 #ifdef NVL_OP_PORT_RED
     gRedScreen = FALSE;
+#endif
+#ifdef PORT_NOISES
+    gNoiseOn = FALSE;                 // the next picture takes the noise's tiles
 #endif
     // 旧タイルマップを空タイル(0)へクリア（旧 PAL0 セルが新タイルの index15＝予約白を拾う一瞬を防ぐ）。
     // 32x32 plane 全体を戻す（Exodus の巻き戻り行対策）。
@@ -2920,6 +2930,7 @@ static void bladeApply(u16 cell, u32 *tile)
         if ((gBladeRam->burned[cell >> 3] >> (cell & 7)) & 1 || lensChanges(cell))
         {
             vu32 *ctrl = (vu32 *)VDP_CTRL_PORT, *data = (vu32 *)VDP_DATA_PORT;
+            VDP_setAutoInc(2);                // a fill before leaves a step of 1
             *ctrl = VDP_READ_VRAM_ADDR((u32)(entry & 0x07FF) * 32);
             for (u16 r = 0; r < 8; r++) original[r] = *data;
         }
@@ -3148,6 +3159,172 @@ static void waveTick(void)
 }
 #endif
 
+#ifdef PORT_NOISES
+// Picture effect $1D ($03:98DA, scripts/noise_tables.py): eight walkers draw trails of a turning
+// colour into a 128x128 bitmap that a tilemap mirrors four ways; a 14-colour ramp turns through
+// the palette every 8 frames. The bitmap stays in VRAM (the picture's tiles) and each pixel is
+// written there; the people are black: whole cells show tile 0, edge cells a private copy of
+// their bitmap tile without the people's pixels. Palette line 1 holds the colours, in gRedPal so
+// that the fades darken them (FADE_PAL), as for the red screen of $0E.
+_Static_assert(256 + PORT_NOISE_EDGES <= BACK_MAXTILES, "The red noise's tiles exceed the picture's");
+static u16 gNoiseScene;                       // the scene's offset in the table (words)
+static u32 gNoiseF0;                          // vtimer when the brightness starts to rise
+static u8 gNoiseColor, gNoiseWX[8], gNoiseWY[8], gNoiseWD[8];
+static u8 gNoiseLevel, gNoisePhase;           // brightness (0-15) and ramp phase last sent
+static const s8 noiseDX[8] = {1, 1, 0, -1, -1, -1, 0, 1}, noiseDY[8] = {0, 1, 1, 1, 0, -1, -1, -1};
+#define NOISE_TILE(t) (TILE_USER_INDEX + (t))
+#define NOISE_PRIVATE(slot) (TILE_USER_INDEX + 256 + (slot))
+
+static void noisePixel(u16 tile, u16 x, u16 y, u16 color)
+{
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT;
+    vu16 *data = (vu16 *)VDP_DATA_PORT;
+    u32 at = (u32)tile * 32 + y * 4 + ((x >> 1) & 2);
+    u16 shift = (3 - (x & 3)) * 4;
+    *ctrl = VDP_READ_VRAM_ADDR(at);
+    u16 word = *data;
+    *ctrl = VDP_WRITE_VRAM_ADDR(at);
+    *data = (word & ~(0xF << shift)) | (color << shift);
+}
+
+// One pixel of the bitmap, and of the private copies of its tile where no person covers it (the
+// table's page is selected).
+static void noisePlot(u16 x, u16 y, u16 color)
+{
+    x &= 127; y &= 127;
+    u16 tile = (y >> 3) * 16 + (x >> 3), px = x & 7, py = y & 7;
+    noisePixel(NOISE_TILE(tile), px, py, color);
+    const u16 *t = (const u16 *)BANK_NOISE_DATA + gNoiseScene;
+    u16 full = t[0];
+    const u16 *edges = t + 2 + full;
+    const u16 *index = edges + 5 * t[1 + full];
+    for (u16 i = index[tile], end = index[tile + 1]; i < end; i++)
+    {
+        u16 slot = t[i];
+        const u8 *mask = (const u8 *)(edges + 5 * slot + 1);
+        if (!(mask[py] & (0x80 >> px))) noisePixel(NOISE_PRIVATE(slot), px, py, color);
+    }
+}
+
+static void noiseStep(void)
+{
+    for (u16 w = 0; w < 8; w++)
+    {
+        u16 d = gNoiseWD[w] & 7;
+        gNoiseWX[w] += noiseDX[d]; gNoiseWY[w] += noiseDY[d];
+        u16 r = random();
+        if (!(r & 0x8000)) gNoiseWD[w] += (r & 0x4000) ? 1 : -1;
+        noisePlot(gNoiseWX[w], gNoiseWY[w], gNoiseColor);
+        noisePlot(gNoiseWY[w], gNoiseWX[w], gNoiseColor);
+    }
+    if (++gNoiseColor > 15) gNoiseColor = 2;
+}
+
+// The colours at the brightness and phase into palette line 1 (and gRedPal, at full brightness,
+// for the fades).
+static void noiseColors(u16 level, u16 phase)
+{
+    static u16 shown[16];                     // sent in the next VBlank
+    for (u16 k = 1; k < 16; k++)
+    {
+        u16 at = k == 1 ? 0 : 1 + (phase + k - 2) % PORT_NOISE_RAMP;
+        gRedPal[1][k] = port_noise_colors[15][at];
+        shown[k] = port_noise_colors[level][at];
+    }
+    PAL_setColors(17, &shown[1], 15, DMA_QUEUE);
+}
+
+static void noiseTick(void)
+{
+    if (!gNoiseOn) return;
+    u8 page = gBankPage;
+    bankSelect(BANK_NOISE);
+    noiseStep();
+    bankSelect(page);
+    s32 f = (s32)(vtimer - gNoiseF0);
+    u16 level = f <= 0 ? 0 : f >= 43 ? 15 : 1 + (f - 1) / 3;
+    u16 phase = f < 5 ? 0 : (1 + (f - 5) / 8) % PORT_NOISE_RAMP;
+    if ((level != gNoiseLevel || phase != gNoisePhase) && !gFadeActive && !gScreenBlack)
+        { noiseColors(level, phase); gNoiseLevel = level; gNoisePhase = phase; }
+}
+
+// $1D: the scene's texture, its people, then the fade-in from PORT_NOISE_DELAY frames after the
+// input (at once when resuming); the text waits for the fade-in.
+static void noiseStart(u16 scene, bool resume)
+{
+    if (gFadeActive) bgFadeRun();
+    shadowAbort();
+    memset(gRedPal, 0, sizeof(gRedPal));
+    PAL_setColors(1, &gRedPal[0][1], 12, DMA_QUEUE);
+    PAL_setColors(16, gRedPal[1], 48, DMA_QUEUE);
+    doVBlankFrame();
+    gRedScreen = TRUE;                        // the fades take the colours from gRedPal
+    bgLoaded = FALSE;
+    VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);
+    VDP_fillTileData(0x11, NOISE_TILE(0), 256, TRUE);        // the ground, colour 1
+    u8 page = gBankPage;
+    bankSelect(BANK_NOISE);
+    const u16 *table = (const u16 *)BANK_NOISE_DATA;
+    gNoiseScene = table[scene];
+    const u16 *base = table + 1 + table[0], *t = table + gNoiseScene;
+    u16 full = t[0], edgeN = t[1 + full];
+    const u16 *edges = t + 2 + full;
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT, *data = (vu32 *)VDP_DATA_PORT;
+    VDP_setAutoInc(2);                        // a transfer before may have left another step
+    for (u16 slot = 0; slot < edgeN; slot++)
+    {
+        const u8 *mask = (const u8 *)(edges + 5 * slot + 1);
+        *ctrl = VDP_WRITE_VRAM_ADDR((u32)NOISE_PRIVATE(slot) * 32);
+        for (u16 r = 0; r < 8; r++)
+        {
+            u32 keep = 0;
+            for (u16 p = 0; p < 8; p++) if (!(mask[r] & (0x80 >> p))) keep |= 0xFUL << (28 - 4 * p);
+            *data = 0x11111111UL & keep;
+        }
+    }
+    static u16 row[BACK_W];
+    for (u16 y = 0; y < BACK_H; y++)
+    {
+        for (u16 x = 0; x < BACK_W; x++) row[x] = base[y * BACK_W + x] + TILE_USER_INDEX;
+        for (u16 i = 0; i < full; i++)
+            if (t[1 + i] >> 5 == y) row[t[1 + i] & 31] = 0;
+        for (u16 slot = 0; slot < edgeN; slot++)
+        {
+            u16 cell = edges[5 * slot];
+            if (cell >> 5 == y) row[cell & 31] = (row[cell & 31] & 0xF800) | NOISE_PRIVATE(slot);
+        }
+        VDP_setTileMapDataRectEx(BG_B, row, 0, BG_MARGIN_X, BG_MARGIN_Y + y, BACK_W, 1, BACK_W, CPU);
+    }
+    for (u16 w = 0; w < 8; w++) { gNoiseWX[w] = gNoiseWY[w] = 7; gNoiseWD[w] = 1; }
+    gNoiseColor = 2;
+    // The source runs 512 steps before anything shows: here 32 a frame while the screen is black.
+    u32 f0 = resume ? vtimer + 16 : NVL_inputAt() + PORT_NOISE_DELAY;
+    for (u16 steps = 0; steps < 512 || (s32)(f0 - vtimer) > 0; )
+    {
+        for (u16 n = 0; n < 32 && steps < 512; n++, steps++) noiseStep();
+        bankSelect(page);
+        updateSfxAdvanceBlock(); doVBlankFrame();
+        bankSelect(BANK_NOISE);
+    }
+    bankSelect(page);
+    gNoiseF0 = resume ? vtimer - 43 : vtimer;
+    gNoiseLevel = gNoisePhase = 0xFF;
+    gScreenBlack = FALSE;
+    gNoiseOn = TRUE;
+    while ((s32)(vtimer - gNoiseF0) < 44) { updateSfxAdvanceBlock(); doVBlankFrame(); }
+}
+
+static void noiseStop(void)
+{
+    if (!gNoiseOn) return;
+    gNoiseOn = FALSE;
+    VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);     // tile 0 shows the black backdrop
+    memset(gRedPal, 0, sizeof(gRedPal));
+    PAL_setColors(16, gRedPal[1], 16, DMA_QUEUE);
+    gScreenBlack = TRUE;
+}
+#endif
+
 // 背景/BGM 系の命令を 1 つ実行する。インタプリタ本体と、本文「表示しきり」時の ONTYPED 発火の
 // 両方から呼ぶ（TEXT/WAIT/LABEL/RESTART/ONTYPED は pc/表示状態に関わるので本体側で処理）。
 // arg 最上位ビット(0x8000)＝非同期（フェードを開始だけして戻る。tick は呼び側のループが進める）。
@@ -3272,6 +3449,10 @@ static void execAsyncOp(u16 op, u16 arg)
 #endif
 #ifdef PORT_WAVES
         case NVL_OP_PORT_WAVE: if (arg) waveStart(); else waveStop(); break;
+#endif
+#ifdef PORT_NOISES
+        case NVL_OP_PORT_NOISE: if (arg) noiseStart(arg, FALSE); else noiseStop(); break;
+        case NVL_OP_PORT_NOISE_SIL: break;           // the people are in the scene's table
 #endif
 #ifdef NVL_OP_PORT_RED
         case NVL_OP_PORT_RED: portRedScreen(arg); break;
@@ -3944,6 +4125,10 @@ static void portRestoreScene(u16 page)
 #ifdef PORT_WAVES
     if (resume->wave) waveStart(); else waveStop();
 #endif
+#ifdef PORT_NOISES
+    gNoiseOn = FALSE;
+    if (resume->noise) noiseStart(resume->noise, TRUE);
+#endif
     curBgmId = 0xFFFF;
 #ifdef PORT_BGM_CASES
     port_bgm_fade_active = 0;
@@ -4236,6 +4421,9 @@ int main(bool hardReset)
 #endif
 #ifdef PORT_WAVES
                 case NVL_OP_PORT_WAVE:
+#endif
+#ifdef PORT_NOISES
+                case NVL_OP_PORT_NOISE: case NVL_OP_PORT_NOISE_SIL:
 #endif
                 case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
                 case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:

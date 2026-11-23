@@ -12,6 +12,8 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 from extract_route import picture_ids, route_paths  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import red_noise  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import background_lens  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -513,7 +515,9 @@ def build(route_path, decode, output, background_art=None, extra=()):
         tuning=tuning, route=route['route'], tiles_bytes=len(blob), resources=entries, lenses=lens_list, palettes=pals,
         command_load_frames=transition_timing.get('commands', {}),
         from_input_frames=transition_timing.get('from_input', {}),
-        effect_fade_frames=transition_timing.get('effect_fade_frames', {})), indent=2)+'\n')
+        effect_fade_frames=transition_timing.get('effect_fade_frames', {}),
+        red_noise=red_noise.extract(rom) if any(red_noise.used(events) for events in route_paths(route)) else None),
+        indent=2)+'\n')
 
 
 if __name__ == '__main__':
