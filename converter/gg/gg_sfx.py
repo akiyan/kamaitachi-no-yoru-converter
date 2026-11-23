@@ -18,7 +18,9 @@ frame of all effects. Echo, pitch modulation and the envelopes' shapes within a
 frame are not reproduced.
 
 The streams use gg_music's format; a looping effect goes back to its loop
-start (the Mega Drive's loop windows, data/audio/early-solution-sfx.json). A
+start (the Mega Drive's loop windows, data/audio/early-solution-sfx.json; for the
+songs the source starts as effects, the turn measured on its driver, `loop_frames`
+in data/audio/gg-sfx.json, traced as long as that). A
 steady noise (the winds: noise only, never silent, its level within a few steps)
 keeps its start from the trace and then loops as a slow swell around its level
 (swell()), which joins without a jump; a window of the trace joined with one.
@@ -454,8 +456,9 @@ def route_effects(tokens):
     return found
 
 
-def traces(source, keys, jobs=None):
-    """The traces of `keys`, cached in source/out/audio/gg-sfx-traces.json."""
+def traces(source, keys, jobs=None, lengths=None):
+    """The traces of `keys`, cached in source/out/audio/gg-sfx-traces.json: MAX_SECONDS, or for a key in
+    `lengths` that many frames when longer."""
     tools = source / 'tools'
     digest = hashlib.sha256(f'{TRACE_VERSION}:{MAX_SECONDS}:{FLOOR}'.encode()
                             + render_route_sfx.renderer_digest(tools).encode()).hexdigest()
@@ -463,9 +466,9 @@ def traces(source, keys, jobs=None):
     cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
     if cache.get('digest') != digest:
         cache = dict(digest=digest, traces={})
-    frames = round(MAX_SECONDS * gg_music.FPS)
-    pending = [(str(tools), str(source / 'original.smc'), key, frames) for key in keys
-               if name(key) not in cache['traces']]
+    frames = {key: max(round(MAX_SECONDS * gg_music.FPS), (lengths or {}).get(key, 0)) for key in keys}
+    pending = [(str(tools), str(source / 'original.smc'), key, frames[key]) for key in keys
+               if len(cache['traces'].get(name(key), {}).get('frames', ())) < frames[key]]
     if pending:
         print(f'Trace {len(pending)} source sound effects for the Game Gear', flush=True)
         with ProcessPoolExecutor(jobs or os.cpu_count()) as executor:
@@ -473,7 +476,7 @@ def traces(source, keys, jobs=None):
                 cache['traces'][name(key)] = result
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         cache_path.write_text(json.dumps(cache) + '\n')
-    return {key: with_traits(cache['traces'][name(key)]) for key in keys}
+    return {key: with_traits(cache['traces'][name(key)])[:frames[key]] for key in keys}
 
 
 def loop_window(sound):
@@ -500,8 +503,12 @@ def build(source, output, tokens, jobs=None, others=()):
             played.append(key)
     for more in others:
         keys += [key for key in route_effects(more) if key not in keys]
-    found = traces(source, keys, jobs)
-    reference = float(np.percentile([amplitude(f, v) for key in played for f in found[key] for v in f['voices']
+    lengths = {key: voices[name(key)]['loop_frames'][1] for key in keys
+               if 'loop_frames' in voices.get(name(key), {})}
+    found = traces(source, keys, jobs, lengths)
+    # (Over the first MAX_SECONDS of each, as before the songs' longer traces.)
+    head = round(MAX_SECONDS * gg_music.FPS)
+    reference = float(np.percentile([amplitude(f, v) for key in played for f in found[key][:head] for v in f['voices']
                                      if amplitude(f, v) >= FLOOR], 99.5))
     streams, report, omitted = [], [], {}
     for key in keys:
@@ -517,7 +524,11 @@ def build(source, output, tokens, jobs=None, others=()):
         to_frame = lambda sample: trimmed + round(sample / OUTPUT_RATE * gg_music.FPS)  # noqa: E731
         entries = [sounds[logical] for logical in key]
         loop = None
-        if len(key) > 1:
+        if 'loop_frames' in settings:
+            # A song the source starts as an effect: one turn as measured on the driver.
+            loop = tuple(settings['loop_frames'])
+            body = frames[start:loop[1]]
+        elif len(key) > 1:
             # Sounds started together: from the last of their loop starts to the trace's end (the
             # driver keeps each looping), so every one of them sounds in the loop.
             loop = (max(to_frame(loop_window(e)[0]) for e in entries), len(frames))
@@ -534,7 +545,7 @@ def build(source, output, tokens, jobs=None, others=()):
         changes = psg(body, level, *options)
         loop_frame = None if loop is None else max(0, loop[0] - start)
         swelled = None
-        if loop is not None and settings.get('swell', True):
+        if loop is not None and settings.get('swell', True) and 'loop_frames' not in settings:
             # A steady noise: its start as traced, then the swell (the whole trace tells its level).
             whole = psg(frames[start:], level, *options)
             rows = states(whole)

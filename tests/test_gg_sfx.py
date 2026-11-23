@@ -189,6 +189,21 @@ class StreamTest(unittest.TestCase):
         rising = [{7: v} for v in (15, 12, 9, 7, 6)] + [{7: 5}] * 100
         self.assertEqual(gg_sfx.steady_start(rising), 4)
 
+    def test_a_song_loops_over_its_measured_turn(self):
+        # A song the source starts as an effect: traced as long as its turn (loop_frames) and looped over it.
+        song = [frame(voice(3000 + 100 * (k % 5), f0=200 + 50 * (k % 5))) for k in range(40)]
+        tokens = [('audio', 0x1041, [5])]
+        with tempfile.TemporaryDirectory() as folder:
+            table, voices = Path(folder) / 'sounds.json', Path(folder) / 'voices.json'
+            table.write_text(json.dumps(dict(sounds=[dict(logical_id=5, loop=True)])))
+            voices.write_text(json.dumps(dict(sounds={'5': dict(loop_frames=[10, 30])})))
+            with mock.patch.object(gg_sfx, 'SOUNDS', table), mock.patch.object(gg_sfx, 'VOICES', voices), \
+                    mock.patch.object(gg_sfx, 'traces', return_value={(5,): song}) as traced:
+                report = gg_sfx.build(Path(folder), Path(folder) / 'out', tokens)
+        self.assertEqual(traced.call_args.args[3], {(5,): 30})
+        sound = report['sounds'][0]
+        self.assertEqual((sound['loop'], sound['frames'], sound['swell']), (10, 30, False))
+
     def test_omitted_effect(self):
         report = dict(sounds=[], omitted={'146': dict(frames=284)})
         tokens = [('audio', 0x1041, [146]), ('audio', 0x1046, [146]), ('audio', 0x1042, [146])]
