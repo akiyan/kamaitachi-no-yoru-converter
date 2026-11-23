@@ -69,6 +69,9 @@ static u8 gFrame8 = 0;
 
 static inline u16 fadeColorFromBlack(u16 c, u16 step, u16 frames);
 
+#ifdef PORT_SFX_COUNT
+static void portRestartLayer(void);
+#endif
 #ifdef PORT_BGM_CASES
 // Source scalar is 0..128. Durations describe a full-scale ramp; interrupted
 // ramps retain their current scalar and the same rate, not a fresh full duration.
@@ -116,7 +119,12 @@ static void portBgmFadeTick(void)
     if (level != portBgmLevel) portBgmSetLevel(level);
     if (elapsed == port_bgm_fade_frames) {
         port_bgm_fade_active = 0;
-        if (portBgmStopAtEnd) XGM2_stop();
+        if (portBgmStopAtEnd) {
+            XGM2_stop();
+#ifdef PORT_SFX_COUNT
+            portRestartLayer();               // the stop also silences the music's PCM channel
+#endif
+        }
     }
 }
 #endif
@@ -2347,6 +2355,18 @@ static void portPlaySfxNow(u16 id, bool resume)
     else port_sfx_failed++;
 }
 
+// A layered ambience plays on the music's PCM channel (slot 2): stopping the music silences it,
+// so it starts again from its loop (the clock of the lounge, whose layer starts while the BGM
+// before it still fades out).
+static void portRestartLayer(void)
+{
+    u16 id = portSfxPlaying[2];
+    if (id == 0xFFFF) return;
+    const PortSfx *effect = &PORT_SFX[id];
+    XGM2_playPCMEx(effect->data + effect->loop_offset, effect->size - effect->loop_offset, portSfxChannel[2], 15,
+                   effect->half, effect->loop);
+}
+
 static void portPlaySfx(u16 id)
 {
     u16 index = id & 0x7FFF;
@@ -3492,7 +3512,11 @@ static void execAsyncOp(u16 op, u16 arg)
 #ifdef PORT_BGM_CASES
             port_bgm_fade_active = 0;
 #endif
-            XGM2_stop(); curBgmId = 0xFFFF; break;
+            XGM2_stop(); curBgmId = 0xFFFF;
+#ifdef PORT_SFX_COUNT
+            portRestartLayer();
+#endif
+            break;
         case NVL_OP_BGMFADE:      XGM2_fadeOutAndStop(fadeFrames(arg)); curBgmId = 0xFFFF; break;
         case NVL_OP_SILHOUETTE:   burnSilhouette(arg); break;
         case NVL_OP_UNSILHOUETTE: unburnSilhouette(arg); break;
