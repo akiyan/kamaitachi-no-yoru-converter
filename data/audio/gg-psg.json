@@ -19,6 +19,8 @@
     "18": {"tone0": "1:decay=soft:vib", "tone1": "3:decay=pluck", "tone2": "8:decay=pluck:oct=+1", "noise": "drums"},
     "20": {"tone0": "1:decay=soft", "tone1": "2:decay=soft", "tone2": "5:decay=sustain"},
     "23": {"tone0": "1:decay=soft:vib", "tone1": "2:decay=soft", "tone2": "4:decay=sustain"},
+    "24": {"tone0": "1:decay=soft:vib", "tone1": "5:decay=pluck"},
+    "25": {"tone0": "3:decay=pluck", "tone1": "1:decay=sustain:oct=+2", "noise": "drums"},
     "29": {"tone0": "1+2:decay=soft:vib", "tone1": "4:decay=pluck", "tone2": "6:decay=sustain:oct=+1"},
     "42": {"tone0": "1+4+7:decay=soft", "tone1": "2+5+8:decay=soft", "tone2": "3+6+9:decay=soft", "noise": "drums"},
     "101": {"tone0": "1:decay=pluck", "tone1": "2:decay=sustain"}
