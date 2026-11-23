@@ -17,12 +17,11 @@ NAME_MARKERS = {0x101B: "\x0e", 0x101C: "\x0f"}
 # before it is skipped ($00:A197/$A272); novel.c NVL_PAGEWAIT.
 PAGE_WAIT = "\x10"
 NAME_CHECKS = {0x20: 0, 0x21: 1, 0x22: 2}   # $103B services that check an entered name, list
-GLYPH_DELAY = "\x12"   # then 1 + the source's $15EF: frames per glyph
-# Text effects that set the display delay $15EF ($00:AEC6-$AEF3): the source yields a frame
-# that many times after each glyph ($00:A373). Effect 14 ($00:AED0) gives 2 while $03D9 is set and
-# else 1: $03D9 marks the title's attract demo, whose input plays itself ($00:810E, $00:8653), and
-# is clear in a game, so a game always gets 1.
-TEXT_DELAYS = {13: 0, 14: 1, 15: 2, 16: 3, 17: 4}
+GLYPH_DELAY = "\x12"   # then the number of frames per glyph
+# The source yields $15EF times after a glyph ($00:A373). At zero it can draw within
+# the same frame; our renderer draws at most one glyph each frame. Effect 14 ($00:AED0)
+# yields 2 only in the source's title attract demo ($03D9), so use 1 in gameplay.
+GLYPH_FRAMES = {13: 1, 14: 1, 15: 2, 16: 3, 17: 4}
 # A line wait right before a text choice: the source has the pen at x=16 there
 # (its choice labels start at x=16, $00:A5D5); novel.c NVL_CHOICEWAIT.
 CHOICE_WAIT = "\x11"
@@ -330,10 +329,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return wait
 
     skip_echo = False
-    text_delay = 0
+    glyph_frames = 1
     title = False   # the hidden block collects a new chapter title
     def compile_event(index, item):
-        nonlocal blades_open, morph, noise_scenes, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, text_delay, title
+        nonlocal blades_open, morph, noise_scenes, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -373,7 +372,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                             if token not in (0x105E, 0x105F): option_suppress = False
                             rr.append(value)
                         elif token == 0x100E: rr.append('\x01')
-                        elif token in (0x1002, 0x1003): option_suppress = True
+                        elif token == 0x1002: option_suppress = True
                         elif token in (0x101B, 0x101C): rr.append(NAME_MARKERS[token])
                     choice_runs.append(rr)
                 page_key, shown = place_page(event['source_ready_cursor'], dict(
@@ -392,6 +391,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             elif options:
                 deferred.append(dict(node=item['node'], token=event['token'], name='NAME_ENTRY_DISPATCH', cursor=event['source_ready_cursor']))
             fresh = True; screen_runs.clear(); emit('CLEAR')
+            glyph_frames = 1  # the source restores its normal speed when a choice ends ($00:A4CB)
             # The options with a branch jump to its code after the route (patched below).
             cursor = event['source_ready_cursor']
             here = (item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer']))
@@ -436,6 +436,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             unwaited = skip_clear_wait = False
             flush(); hidden = title = False; fresh = True; screen_runs.clear()
             emit('CLEAR')
+            glyph_frames = 1  # the source restores its normal speed after the page clear ($00:ACE1)
             return
         if hidden:
             if token in punctuation and title: chapters[scene['chapter'] - 1].append(punctuation[token])
@@ -480,14 +481,15 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x100E:
             chars = None if skip_line_feed else '\x01'
             skip_line_feed = False
-        elif token in (0x1002, 0x1003) or event.get('argument_descriptor', {}).get('effect_id') in (14, 15, 16, 17):
-            # $1002/$1003 share effect 13 ($00:AEC6).
-            effect = event.get('argument_descriptor', {}).get('effect_id', 13)
-            if token in (0x1002, 0x1003): suppress = True
-            if effect not in TEXT_DELAYS: raise ValueError(f'Unknown display delay effect {effect}')
-            if TEXT_DELAYS[effect] != text_delay:
-                text_delay = TEXT_DELAYS[effect]
-                chars = GLYPH_DELAY + chr(1 + text_delay)
+        elif token == 0x1002:
+            # The source's prepass drops this token from the text buffer ($00:99FD).
+            # It suppresses the next punctuation's automatic wait and newline.
+            suppress = True
+        elif token == 0x1003 or event.get('argument_descriptor', {}).get('effect_id') in (14, 15, 16, 17):
+            # $1003 stays in the buffer and resets the display delay ($00:AEC6).
+            # Keep the command as the page's source anchor even when the speed is unchanged.
+            glyph_frames = GLYPH_FRAMES[event.get('argument_descriptor', {}).get('effect_id', 13)]
+            chars = GLYPH_DELAY + chr(glyph_frames)
         elif token in (0x1027, 0x1029):
             flush()
             latency = command_load.get(event['source_ready_cursor'].get('lorom'))
@@ -727,7 +729,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     STATE = ('blades_open', 'morph', 'current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound',
              'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
              'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
-             'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'text_delay', 'title',
+             'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'glyph_frames', 'title',
              'next_tint', 'sil_tints')
 
     def snapshot():
@@ -738,19 +740,19 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                              silhouette_slots=silhouette_slots, scene=scene, text=text, runs=runs, sources=sources,
                              screen_runs=screen_runs, hidden=hidden, fresh=fresh, quote=quote, suppress=suppress,
                              skip_line_feed=skip_line_feed, unwaited=unwaited, skip_clear_wait=skip_clear_wait,
-                             skip_echo=skip_echo, text_delay=text_delay, title=title,
+                             skip_echo=skip_echo, glyph_frames=glyph_frames, title=title,
                              next_tint=next_tint, sil_tints=sil_tints))
 
     def restore(state):
         nonlocal blades_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
-            skip_echo, text_delay, title, next_tint, sil_tints
+            skip_echo, glyph_frames, title, next_tint, sil_tints
         state = deepcopy(state)
         (blades_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
-         skip_echo, text_delay, title, next_tint, sil_tints) = (state[name] for name in STATE)
+         skip_echo, glyph_frames, title, next_tint, sil_tints) = (state[name] for name in STATE)
 
     def same(a, b):
         # The route's code after the merge must fit both ways. The run counts of the fade timing
