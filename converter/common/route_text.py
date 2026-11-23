@@ -236,21 +236,24 @@ def tokens(route, punctuation):
 class Way(NamedTuple):
     """One way through the route: its tokens from power-on. Its own begin at tokens[start]; before
     them it is ways()[parent], whose choice tokens[start - 1] it answers with alternative `option`
-    (route.json's branches[branch])."""
+    (route.json's branches[branch]). A way that rejoins the route ends its own at tokens[merge]: from
+    there its tokens are the route's (ways()[0]) from tokens[rejoin] on."""
     tokens: list
     parent: Optional[int] = None
     start: int = 0
     option: Optional[int] = None
     branch: Optional[int] = None
+    merge: Optional[int] = None
+    rejoin: Optional[int] = None
 
 
 def ways(route, punctuation):
-    """[Way]: the route, then every branch with an ending of its own whose parent is one of them.
-    The branches that rejoin the route are left to the Mega Drive's compiler."""
+    """[Way]: the route, then every branch whose parent is one of them: those with an ending of their
+    own, and those that rejoin the route (route.json's `merge`: the route's event they go on from)."""
     out, numbers = [Way(tokens(route, punctuation))], {None: 0}
     for number, branch in enumerate(route.get('branches', [])):
         parent = branch.get('parent')
-        if branch.get('merge') or parent not in numbers:
+        if parent not in numbers:
             continue
         before = branch_prefix(route, branch)
         head = tokens(dict(events=before), punctuation)
@@ -260,7 +263,16 @@ def ways(route, punctuation):
                 or whole[:len(head)] != head or up.tokens[:len(head)] != head):
             raise ValueError(f'A branch does not start at a text choice of its way: {branch["choice"]}')
         option = [o['option_index'] for o in before[-1]['event']['options']].index(branch['option'])
-        out.append(Way(whole, numbers[parent], len(head), option, number))
+        merge = rejoin = None
+        if branch.get('merge'):
+            # Its own tokens, then the route's from the merge: the tokens of both runs must agree there.
+            rest = route['events'][branch['merge']['index']:]
+            merge, rejoin = len(whole), len(tokens(dict(events=route['events'][:branch['merge']['index']]), punctuation))
+            joined = tokens(dict(events=before + branch['events'] + rest), punctuation)
+            if joined[:merge] != whole or joined[merge:] != out[0].tokens[rejoin:]:
+                raise ValueError(f'A branch does not rejoin the route at a token: {branch["merge"]}')
+            whole = joined
+        out.append(Way(whole, numbers[parent], len(head), option, number, merge, rejoin))
         numbers[number] = len(out) - 1
     return out
 

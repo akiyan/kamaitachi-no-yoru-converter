@@ -1,4 +1,5 @@
-"""Ways through the route on the Game Gear: branches with an ending of their own. Synthetic data only."""
+"""Ways through the route on the Game Gear: branches with an ending of their own and branches that rejoin the
+route. Synthetic data only."""
 from pathlib import Path
 import sys
 import unittest
@@ -44,19 +45,24 @@ def font():
 
 
 class WayTests(unittest.TestCase):
-    def test_endings_are_ways_and_rejoining_branches_are_not(self):
-        route = dict(events=[text(1), choice(0, 3), text(2)], branches=[
-            branch(1, 1, [text(3)], merge=dict(index=2)),
+    def test_endings_and_rejoining_branches_are_ways(self):
+        route = dict(events=[text(1), choice(0, 3), text(2), text(7)], branches=[
+            branch(1, 1, [text(3)], merge=dict(index=3)),   # rejoins the route at text(7), after text(2)
             branch(1, 2, [text(4), choice(0), text(5)]),
             branch(1, 1, [text(6)], parent=1)])             # the second choice's other alternative
         ways = route_text.ways(route, PUNCT)
-        self.assertEqual(len(ways), 3)
+        self.assertEqual(len(ways), 4)
         self.assertEqual(ways[0].tokens, route_text.tokens(route, PUNCT))
-        self.assertEqual((ways[1].parent, ways[1].start, ways[1].option, ways[1].branch), (0, 2, 2, 1))
-        self.assertEqual(ways[1].tokens[:2], ways[0].tokens[:2])
-        self.assertEqual([t[0] for t in ways[1].tokens[2:]], ['glyph', 'choice', 'glyph'])
-        self.assertEqual((ways[2].parent, ways[2].start, ways[2].option, ways[2].branch), (1, 4, 1, 2))
-        self.assertEqual(ways[2].tokens[4:], [('glyph', 6)])
+        rejoins = ways[1]
+        self.assertEqual((rejoins.parent, rejoins.start, rejoins.option, rejoins.branch), (0, 2, 1, 0))
+        self.assertEqual((rejoins.merge, rejoins.rejoin), (3, 3))
+        self.assertEqual(rejoins.tokens, ways[0].tokens[:2] + [('glyph', 3), ('glyph', 7)])
+        self.assertEqual((ways[2].parent, ways[2].start, ways[2].option, ways[2].branch), (0, 2, 2, 1))
+        self.assertEqual(ways[2].tokens[:2], ways[0].tokens[:2])
+        self.assertEqual([t[0] for t in ways[2].tokens[2:]], ['glyph', 'choice', 'glyph'])
+        self.assertIsNone(ways[2].merge)
+        self.assertEqual((ways[3].parent, ways[3].start, ways[3].option, ways[3].branch), (2, 4, 1, 2))
+        self.assertEqual(ways[3].tokens[4:], [('glyph', 6)])
 
     def test_route_without_branches_is_one_way(self):
         self.assertEqual(route_text.ways(dict(events=[text(1)]), PUNCT), [route_text.Way([('glyph', 1)])])
@@ -94,6 +100,9 @@ def run(program, options):
         elif op == gg_text.BRANCH:
             option, bank, high, low = program[at + 1:at + 5]
             at = bank * gg_text.BANK + (high << 8 | low) - 0x8000 if option == taken else at + 5
+        elif op == gg_text.JUMP:
+            bank, high, low = program[at + 1:at + 4]
+            at = bank * gg_text.BANK + (high << 8 | low) - 0x8000
         elif op == gg_text.DELAY:
             out.append(('delay', program[at + 1]))
             at += 2
@@ -120,6 +129,17 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(run(data, [2, 0]), [g(1), ('choice', 3, 2), ('delay', 3), g(3), ('choice', 2, 0), g(8)])
         with self.assertRaises(AssertionError):
             run(data, [1])                      # an alternative without a branch
+
+    def test_a_way_that_rejoins_the_route_jumps_back(self):
+        route = self.route + [('glyph', 4), ('glyph', 6)]
+        back = route_text.Way(route[:2] + [('glyph', 3), ('glyph', 6)], 0, 2, 1, merge=3, rejoin=4)
+        long = [('glyph', 9)] * (gg_text.BANK // 2 + 100)  # the route's rest past a bank
+        data = gg_text.program(route + long, self.font,
+                               branches=[(back._replace(tokens=back.tokens + long), [], [])])
+        g = self.glyph
+        self.assertEqual(run(data, [0])[:5], [g(1), ('choice', 3, 0), g(2), g(4), g(6)])
+        self.assertEqual(run(data, [1])[:4], [g(1), ('choice', 3, 1), g(3), g(6)])
+        self.assertEqual(len(run(data, [1])), 4 + len(long))
 
     def test_choice_names_the_alternatives_that_leave(self):
         data = gg_text.program(self.route, self.font, branches=[(self.one, [], [])])
