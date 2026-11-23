@@ -15,5 +15,7 @@ void CRD_tick(void);
 bool CRD_isActive(void);
 /* Tiles needed by CRD_start (0 when the build has no staff roll). */
 u16 CRD_tileCount(void);
+/* The roll's tile buffer, idle while it does not run, for other effects to borrow (NULL, 0 without a roll). */
+void *CRD_scratch(u16 *bytes);
 
 #endif

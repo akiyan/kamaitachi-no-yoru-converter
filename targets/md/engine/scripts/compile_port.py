@@ -16,7 +16,7 @@ NODES = ("n_05_fe6c_0054", "n_05_ff2c_03f4")
 OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
            WAIT=7, TEXT=8, RESTART=9, SILHOUETTE=10, UNSILHOUETTE=11, LABEL=12,
            CLEAR=13, ONTYPED=14, SNOWSTART=15, SNOWSTOP=16, SFX=17, GOTO=18,
-           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, DEMOWAIT=22, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47)
+           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, DEMOWAIT=22, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48)
 PUNCT = dict(zip(range(0x1058, 0x1062), "。」』、！？！？「『"))
 NAME_MAX = 6  # source name entry box
 
@@ -533,6 +533,12 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     from rom_banks import build as build_banks
     banked = {}
     profile_text = profile_header(font, profile, chapters, chapter_numbers(pages, len(chapters)), banked)
+    if OPS['PORT_BLADES'] in program[::2]:
+        # Picture effects $1E/$14 (scripts/blades.py): the covered pixels per frame, read by the CPU.
+        import blades
+        blades.check_unflipped((Path(backgrounds).parent / 'back_maps.bin').read_bytes())
+        lines += blades.header_lines()
+        banked['BLADES'] = blades.table()
     build_banks(backgrounds, silhouettes, program, OPS,
                 [(page['scene']['bg'], page['scene']['silhouettes']) for page, _ in resumes],
                 header.parent, header.parent.parent / 'out', banked)

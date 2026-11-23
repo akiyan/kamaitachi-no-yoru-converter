@@ -1,6 +1,11 @@
 """Lower a resolved route to text/background commands; retain unsupported effects explicitly."""
 from copy import deepcopy
 import hashlib
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import blades  # noqa: E402
 
 
 # Starting wind phases measured during the two outdoor blizzard scenes.
@@ -45,6 +50,8 @@ NO_TINT = 0xFFFF    # PORT_SIL_COLOR: the default inks; else the BGR15 color tha
 # Picture effects that subtract the flashback vignette, and their overlay variant
 # (converter/md/build_route_backgrounds.py VIGNETTE_EFFECTS).
 VIGNETTE_EFFECTS = {11: 0, 55: 1}
+# $1E closes the picture with two blades, $14 opens the next one with them (scripts/blades.py).
+BLADES_CLOSE, BLADES_OPEN = 30, 20
 
 
 # A blind (speed 80) on the source, measured on the route's 44 blinds (MesenCE, 2026-11-22):
@@ -112,6 +119,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # The flashback lens of a picture: its number in the lens data (converter/md/background_lens.py).
     lens_numbers = {(e['sfc_id'], e['variant']): n + 1 for n, e in enumerate(backgrounds.get('lenses', []))}
     vignette = vignette_ended = None
+    blades_open = False                 # $14: the next background opens with the blades
     fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
     fade_luma_max = {e['md_id']: e.get('source_fade_luma_max', fade_max[e['md_id']]) for e in backgrounds['resources']}
     # Load latency of individual commands that differ from the per-background value.
@@ -301,7 +309,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     text_delay = 0
     title = False   # the hidden block collects a new chapter title
     def compile_event(index, item):
-        nonlocal next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, text_delay, title
+        nonlocal blades_open, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, text_delay, title
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -470,6 +478,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             emit('BG', scene['bg'])
             # BG takes the lens off; people that follow are drawn on the darkened picture.
             if scene['lens']: emit('PORT_LENS', scene['lens'])
+            if blades_open:
+                emit('PORT_BLADES', blades.OPEN | blades.OPEN_DELAY); blades_open = False
             sil_tints = {raw: color for raw, color in sil_tints.items() if raw in pending_sil}
             if not pending_sil: set_sil_color(NO_TINT)
             scene['silhouettes'] = []; active_controls.clear()
@@ -526,7 +536,13 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # Picture effect $0E: red runs down the black screen and fills it, and the text waits.
             # The argument: frames from the input to the first red, measured on the source.
             flush(); emit('PORT_RED', RED_DELAY)
-        elif token == 0x103A and event['arguments'][0]['value'] in (22, 34, 69, 30):
+        elif token == 0x103A and effect == BLADES_CLOSE:
+            # The text waits until the blades have closed the picture; they start after the
+            # command, and no earlier after the input than on the source (from_input).
+            flush(); input_delay(event); emit('PORT_BLADES', blades.CLOSE_DELAY)
+        elif token == 0x103A and effect == BLADES_OPEN:
+            blades_open = True
+        elif token == 0x103A and event['arguments'][0]['value'] in (22, 34, 69):
             # Brightness fades of the picture-effect driver; their measured length when known
             # (0x2000 | frames), else the fast or slow MD fade.
             value = event['arguments'][0]['value']
@@ -650,14 +666,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         if chars is not None:
             text += chars; runs.append(chars)
             sources.append(dict(cursor=event['source_ready_cursor'], control=token))
-    STATE = ('current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound',
+    STATE = ('blades_open', 'current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound',
              'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
              'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
              'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'text_delay', 'title',
              'next_tint', 'sil_tints')
 
     def snapshot():
-        return deepcopy(dict(current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
+        return deepcopy(dict(blades_open=blades_open, current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
                              fade_runs=fade_runs, active_ambience=active_ambience, active_sound=active_sound,
                              pending_sil=pending_sil, black=black, active_controls=active_controls,
                              overlay_fade_max=overlay_fade_max, picture_effect=picture_effect, palette_full=palette_full,
@@ -668,12 +684,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                              next_tint=next_tint, sil_tints=sil_tints))
 
     def restore(state):
-        nonlocal current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
+        nonlocal blades_open, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
             skip_echo, text_delay, title, next_tint, sil_tints
         state = deepcopy(state)
-        (current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
+        (blades_open, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
          skip_echo, text_delay, title, next_tint, sil_tints) = (state[name] for name in STATE)

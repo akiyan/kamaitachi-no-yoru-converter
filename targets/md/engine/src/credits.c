@@ -34,6 +34,12 @@ static const u16 crdNibbles[16] = {
 
 u16 CRD_tileCount(void) { return CRD_SLOT_TILES * CRD_SLOTS; }
 
+void *CRD_scratch(u16 *bytes)
+{
+    *bytes = sizeof(crdTiles);
+    return crdTiles;
+}
+
 bool CRD_isActive(void) { return port_credits != 0; }
 
 static void crdSendRow(u16 row)
@@ -108,6 +114,7 @@ void CRD_tick(void)
 #else
 
 u16 CRD_tileCount(void) { return 0; }
+void *CRD_scratch(u16 *bytes) { *bytes = 0; return NULL; }
 bool CRD_isActive(void) { return FALSE; }
 void CRD_start(VDPPlane plane, u16 tileBase, u16 palette) { (void)plane; (void)tileBase; (void)palette; }
 void CRD_tick(void) {}

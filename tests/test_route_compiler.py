@@ -14,7 +14,7 @@ class RouteCompiler(unittest.TestCase):
             events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
 
         for address, effect in [(0x834C, 8), (0x8446, 0), (0xC080, 9),
-                                (0xC2B8, 0), (0xC6DA, 9), (0xC87E, 0), (0xD000, 20)]:
+                                (0xC2B8, 0), (0xC6DA, 9), (0xC87E, 0), (0xD000, 42)]:
             add('control', address, token=0x103A, arguments=[dict(value=effect)])
             add('text', address + 1, text='x', glyph_codes=[1])
             add('control', address + 2, token=0x1025)
