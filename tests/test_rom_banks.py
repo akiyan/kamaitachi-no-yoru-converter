@@ -27,6 +27,13 @@ def offsets(*counts):
 
 
 class MapperPageTests(unittest.TestCase):
+    def test_people_swapped_around_short_waits_are_burned_in_rom(self):
+        ops = dict(OPS, WAIT=7)
+        program = [ops['SILHOUETTE'], 1 | 0x4000, ops['SILHOUETTE'], 2 | 0x8000, ops['WAIT'], 10,
+                   ops['UNSILHOUETTE'], 1, ops['WAIT'], 18, ops['SILHOUETTE'], 3,
+                   ops['WAIT'], 90, ops['SILHOUETTE'], 4]
+        self.assertEqual(rom_banks.swapped_masks(program, ops), {1, 2, 3})
+
     def test_masks_follow_the_latest_background_and_resumes(self):
         program = [OPS['BG'], 2, OPS['SILHOUETTE'], 0x8000 | 4, OPS['TEXT'], 0,
                    OPS['BG'], 0, OPS['UNSILHOUETTE'], 1, OPS['SILHOUETTE'], 0x4000 | 3]

@@ -3519,6 +3519,51 @@ static void collapseRun(void)
 }
 #endif
 
+#if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
+// Picture effect $4B (scripts/end_glyph_tables.py): 「終」 lets more of itself through every 2 frames,
+// the same pixel of every tile at a time, as the source's 8x8 pattern grows ($03:84FA). The glyph is
+// one 32x32 sprite on the snow's window tiles (no snow then); the next picture takes it away.
+static bool gEndGlyph;
+static void endGlyphHide(void)
+{
+    if (!gEndGlyph) return;
+    VDP_setSpriteFull(0, 0, 240, SPRITE_SIZE(1, 1), 0, 0);
+    VDP_updateSprites(1, DMA_QUEUE);
+    gEndGlyph = FALSE;
+}
+static void endGlyphRun(void)
+{
+#ifdef BACK_PACKED_TILES
+    u32 (*tiles)[8] = gBurnRun;                       // the people's burn buffer, idle here
+#else
+    u32 tiles[16][8];
+#endif
+    u8 mask[8] = {0};
+    VDP_fillTileData(0, PORT_SNOW_WINDOW_TILE, 16, TRUE);
+    VDP_setSpriteFull(0, PORT_END_GLYPH_X, PORT_END_GLYPH_Y, SPRITE_SIZE(4, 4),
+                      TILE_ATTR_FULL(PAL_TEXT, TRUE, FALSE, FALSE, PORT_SNOW_WINDOW_TILE), 0);
+    VDP_updateSprites(1, DMA_QUEUE);
+    gEndGlyph = TRUE;
+    for (u16 n = 0; n < 64; n++)
+    {
+        u8 at = port_end_glyph_order[n];
+        mask[at >> 3] |= (u8)(0x80 >> (at & 7));
+        for (u16 f = 0; f < PORT_END_GLYPH_STEP; f++) { updateSfxAdvanceBlock(); doVBlankFrame(); }
+        u32 rows[8];
+        for (u16 r = 0; r < 8; r++)
+        {
+            u32 m = 0;
+            for (u16 p = 0; p < 8; p++) if (mask[r] & (0x80 >> p)) m |= 0xFUL << (28 - 4 * p);
+            rows[r] = m;
+        }
+        for (u16 i = 0; i < 16; i++)
+            for (u16 r = 0; r < 8; r++) tiles[i][r] = port_end_glyph_tiles[i * 8 + r] & rows[r];
+        VDP_loadTileData(tiles[0], PORT_SNOW_WINDOW_TILE, 16, DMA_QUEUE);
+    }
+    for (u16 f = 0; f < PORT_END_GLYPH_END; f++) { updateSfxAdvanceBlock(); doVBlankFrame(); }
+}
+#endif
+
 // 背景/BGM 系の命令を 1 つ実行する。インタプリタ本体と、本文「表示しきり」時の ONTYPED 発火の
 // 両方から呼ぶ（TEXT/WAIT/LABEL/RESTART/ONTYPED は pc/表示状態に関わるので本体側で処理）。
 // arg 最上位ビット(0x8000)＝非同期（フェードを開始だけして戻る。tick は呼び側のループが進める）。
@@ -3551,6 +3596,9 @@ static void execAsyncOp(u16 op, u16 arg)
         case NVL_OP_BG:
 #if SIL_COUNT > 0
             silBlindFinish();
+#endif
+#if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
+            endGlyphHide();
 #endif
             // 直前に FADEOUT（非同期含む）が進行中なら、暗転しきってから背景を切り替える。
             // 例: 本文:FADEOUT SLOW の直後に BG が来る場面（DINING 前）で、フェード途中の
@@ -3643,6 +3691,9 @@ static void execAsyncOp(u16 op, u16 arg)
 #endif
 #ifdef PORT_WAVES
         case NVL_OP_PORT_WAVE: if (arg) waveStart(); else waveStop(); break;
+#endif
+#if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
+        case NVL_OP_PORT_END_GLYPH: endGlyphRun(); break;
 #endif
 #if defined(PORT_COLLAPSES) && defined(PORT_SOURCE_GLYPHS)
         case NVL_OP_PORT_COLLAPSE: if (arg) collapseShow(arg); else collapseRun(); break;
@@ -4630,6 +4681,9 @@ int main(bool hardReset)
 #endif
 #if defined(PORT_COLLAPSES) && defined(PORT_SOURCE_GLYPHS)
                 case NVL_OP_PORT_COLLAPSE: case NVL_OP_PORT_COLLAPSE_SIL:
+#endif
+#if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
+                case NVL_OP_PORT_END_GLYPH:
 #endif
                 case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
                 case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:

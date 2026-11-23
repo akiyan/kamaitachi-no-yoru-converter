@@ -63,6 +63,20 @@ def drawn_masks(program, ops, scenes=()):
     return result
 
 
+def swapped_masks(program, ops, frames=30):
+    """Masks the script shows right before or after a short wait (people swapped by the scenario,
+    like the stabbing's poses): drawing them must be as quick as an animation's steps."""
+    result, people, wait = set(), (ops['SILHOUETTE'], ops['UNSILHOUETTE']), ops.get('WAIT')
+    for pc in range(0, len(program) - 1, 2):
+        if program[pc] != ops['SILHOUETTE']: continue
+        for step in (2, -2):
+            at = pc + step
+            while 0 <= at < len(program) - 1 and program[at] in people: at += step
+            if 0 <= at < len(program) - 1 and program[at] == wait and program[at + 1] <= frames:
+                result.add(program[pc + 1] & SIL_ID_MASK)
+    return result
+
+
 def groups(backgrounds, drawn):
     """Backgrounds that share a mask must share a page: join them, keep the first-ID order."""
     owner = {}
@@ -264,7 +278,9 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
     drawn = drawn_masks(program, ops, scenes)
     # The steps of a silhouette animation are drawn every few frames; burning a large step
     # takes the MD several frames, so the steps drawn on one picture keep it burned in ROM.
+    # So do people the script swaps around short waits.
     steps = {s['md_id'] for r in silhouettes.get('resources', []) if len(r.get('steps', [])) > 1 for s in r['steps']}
+    steps |= swapped_masks(program, ops)
     pictures = {}
     for picture, used in drawn.items():
         for m in used: pictures.setdefault(m, set()).add(picture)

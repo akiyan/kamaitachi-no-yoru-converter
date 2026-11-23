@@ -14,7 +14,7 @@ class RouteCompiler(unittest.TestCase):
             events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
 
         for address, effect in [(0x834C, 8), (0x8446, 0), (0xC080, 9),
-                                (0xC2B8, 0), (0xC6DA, 9), (0xC87E, 0), (0xD000, 75)]:
+                                (0xC2B8, 0), (0xC6DA, 9), (0xC87E, 0), (0xD000, 36)]:
             add('control', address, token=0x103A, arguments=[dict(value=effect)])
             add('text', address + 1, text='x', glyph_codes=[1])
             add('control', address + 2, token=0x1025)
@@ -468,6 +468,27 @@ class RouteCompiler(unittest.TestCase):
         sil=dict(resources=[dict(sfc_id=n,allocation_slots=slots,steps=[dict(md_id=n,duration=2)]) for n,slots in [(57,3),(249,3),(248,4)]])
         pages,_,_,_, _chapters=extract(dict(names={},events=events),dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
         self.assertEqual([p['scene']['silhouettes'] for p in pages],[[57],[57],[248]])
+
+    def test_scripted_swaps_draw_each_group_once_after_the_source_load_time(self):
+        events=[]
+        def cmd(token,*args):
+            events.append(dict(event=dict(op='control',token=token,arguments=[dict(value=v) for v in args])))
+        def text():
+            events.append(dict(event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+        cmd(0x1033,1);cmd(0x1033,5);text()
+        # The stabbing's step: free the pose and its stock, load the next two, wait 10 frames ($1001).
+        cmd(0x1036,1);cmd(0x1030,127,5);cmd(0x1033,2);cmd(0x102F,127,6);cmd(0x1001,10);text()
+        sil=dict(resources=[dict(sfc_id=n+512,allocation_slots=slots,steps=[dict(md_id=n,duration=2)]) for n,slots in [(1,3),(5,1),(2,3),(6,1)]])
+        _,deferred,program,_,_=extract(dict(names={},events=events),dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+        ops=compile_port.OPS
+        pairs=[(op,arg) for op,arg in zip(program[::2],program[1::2]) if op in (ops['SILHOUETTE'],ops['UNSILHOUETTE'],ops['WAIT'])]
+        # One pass for the first pair; the frees together; the load time of four blocks less the MD's passes;
+        # the new pair in one pass; the scenario's wait.
+        self.assertEqual(pairs,[(ops['SILHOUETTE'],1|0x4000),(ops['SILHOUETTE'],5|0x8000),
+                                (ops['UNSILHOUETTE'],1),(ops['UNSILHOUETTE'],5),
+                                (ops['WAIT'],round(1.5+7.6*4)-13),
+                                (ops['SILHOUETTE'],2|0x4000),(ops['SILHOUETTE'],6|0x8000),(ops['WAIT'],10)])
+        self.assertEqual(deferred,[])
 
     def test_speed_80_changes_are_blinds_timed_by_their_kind(self):
         events=[]

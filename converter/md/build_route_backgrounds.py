@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 from extract_route import picture_ids, route_paths  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import red_noise  # noqa: E402
+import end_glyph  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import background_lens  # noqa: E402
 
@@ -516,7 +517,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
         command_load_frames=transition_timing.get('commands', {}),
         from_input_frames=transition_timing.get('from_input', {}),
         effect_fade_frames=transition_timing.get('effect_fade_frames', {}),
-        red_noise=red_noise.extract(rom) if any(red_noise.used(events) for events in route_paths(route)) else None),
+        red_noise=red_noise.extract(rom) if any(red_noise.used(events) for events in route_paths(route)) else None,
+        end_glyph=end_glyph.extract(rom) if any(end_glyph.used(events) for events in route_paths(route)) else None),
         indent=2)+'\n')
 
 
