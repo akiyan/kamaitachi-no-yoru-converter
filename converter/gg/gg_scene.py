@@ -124,6 +124,87 @@ BLADE_FRAMES = 85                       # a half turn, as the source (MesenCE fr
 BLADE_RAY = 45                          # degrees: where they start, from the middle up and right
 BLADE_LEADS = (6, 30)                   # frames from the command to the blades' start: $1E's (close),
                                         # the background's after $14 (open; not before its colors)
+# $06 stretches the picture down (the source's per-line scroll, $03:A5E2 and $03:A667; the Mega Drive's
+# docs/runtime.md): a boundary from 223 down to -63 by 2 a frame, the lines above it as they are, below it
+# the source rows from the boundary on, the first once, the next twice... (stretch_rows()). The Game Gear
+# cannot scroll per line: its runtime writes the window's tile rows again from the picture's lines
+# (stretch_data(), every display line from the picture line stretch_lines() gives) while the tables
+# go by, as often as it can (text.c / stretch.c). The picture it stretches is fitted to one palette, so
+# that any of its lines shows right in any cell. Then the screen is black.
+EFFECT_STRETCH = 0x06
+STRETCH_FIRST, STRETCH_STEP, STRETCH_LAST = 223, 2, -63
+STRETCH_LEAD = 5                        # frames before the first table shows (the source's 6th frame)
+STRETCH_END = 150                       # frames before the screen is black (151 with its frame)
+STRETCH_BLACK = 255                     # a black display line in stretch_lines()
+SOURCE_LINES = 224
+# The picture lines of a display line and back: display line y shows source line SOURCE_OF[y]; source
+# line r is picture line DISPLAY_OF[r] (the two give every display line itself while nothing moves).
+SOURCE_OF = [-(-y * SOURCE_LINES // video.HEIGHT) for y in range(video.HEIGHT)]
+DISPLAY_OF = [r * video.HEIGHT // SOURCE_LINES for r in range(SOURCE_LINES)] + [STRETCH_BLACK]
+EFFECT_GRAY = 0x01
+
+
+def stretch_rows(boundary):
+    """The source row every source line shows for one boundary (SOURCE_LINES: black), as the Mega Drive's
+    portStretchTable: above the boundary itself, below it runs of 1, 2, 3... lines of the rows from it. A
+    negative boundary -n: the first n(n + 1)/2 lines black (none for -1: the source's ADC carries), then
+    runs of n, n + 1... lines of rows 0, 1..."""
+    if boundary >= 0:
+        start, row, run = boundary, boundary, 1
+        rows = list(range(boundary))
+    else:
+        run = -boundary
+        start = 0 if run == 1 else min(run * (run + 1) // 2, SOURCE_LINES)
+        row, rows = 0, [SOURCE_LINES] * start
+    while len(rows) < SOURCE_LINES:
+        rows += [row] * run
+        row, run = row + 1, run + 1
+    return rows[:SOURCE_LINES]
+
+
+def stretch_lines(boundary):
+    """The picture line every display line shows for one boundary (STRETCH_BLACK: black)."""
+    rows = stretch_rows(boundary)
+    return [DISPLAY_OF[rows[SOURCE_OF[y]]] for y in range(video.HEIGHT)]
+
+
+def stretch_boundaries():
+    return list(range(STRETCH_FIRST, STRETCH_LAST - 1, -STRETCH_STEP))
+
+
+def stretch_data(slots):
+    """A picture's tile rows line by line (slots (144, 160) of one palette): for every line its 20 cells'
+    4 planes (80 bytes a line)."""
+    rows, columns = video.HEIGHT, video.WIDTH // 8
+    bits = np.asarray(slots, dtype=np.uint8).reshape(rows, columns, 8)
+    weights = np.array([128, 64, 32, 16, 8, 4, 2, 1], dtype=np.uint8)
+    planes = [((bits >> plane & 1) * weights).sum(-1, dtype=np.uint16).astype(np.uint8) for plane in range(4)]
+    return np.stack(planes, axis=-1).tobytes()
+
+
+def stretch_states(commands):
+    """The states $06 stretches, in order, from the commands of every way (plan())."""
+    return list(dict.fromkeys(c['stretch'] for way in commands for c in way if 'stretch' in c))
+
+
+def grayed(ways):
+    """The backgrounds that $01 turns gray at every load, before any text."""
+    every = {}
+    for way in ways:
+        for k, token in enumerate(way.tokens):
+            if token[0] == 'bg':
+                gray = any(later == ('effect', EFFECT_GRAY) for later in _until_text(way.tokens, k + 1))
+                every[token[1]] = every.get(token[1], True) and gray
+    return {background for background, gray in every.items() if gray}
+
+
+def _until_text(tokens, start):
+    for token in tokens[start:]:
+        if token[0] in ('glyph', 'name', 'wait', 'para', 'choice', 'bg'):
+            return
+        yield token
+
+
 SHADOW = video.ring_tiles(np.full((8, 8), SLOT_SHADOW))[0, 0].tobytes()
 SHADOW_CELL = 1                         # the cell of SHADOW in every pool (palette 0)
 
@@ -267,7 +348,7 @@ def plan(tokens, source, rom, states=None):
     animations = {f: [(a['frame_id'], a['duration_frames']) for a in sets[f]['animation']] for f in figures}
     states, steps, snowy = scenes(tokens, animations, {f: allocation_blocks(rom, f) for f in figures}, states)
     steps = iter(steps)
-    out, current = [], None
+    out, current, shown = [], None, None
     for token in tokens:
         if token[0] == 'bg':
             current = token[1]
@@ -287,7 +368,11 @@ def plan(tokens, source, rom, states=None):
                 command.update(maximum=largest(current, rom, found), load=0)
             elif token[0] == 'effect' and token[1] == EFFECT_IRIS and current is not None:
                 command.update(maximum=max(largest(current, rom, found) - 1, 0))
+            elif token[0] == 'effect' and token[1] == EFFECT_STRETCH and shown is not None:
+                command.update(stretch=shown)
             out.append(command)
+        if out and out[-1].get('steps') and token[0] in ('bg', 'figure', 'effect'):
+            shown = out[-1]['steps'][-1][0]
     return states, out, snowy
 
 
@@ -413,18 +498,18 @@ SLOT_SNOW = 12                  # palette slot of the falling snow (sprites use 
 SNOW_COLOR = (24, 24, 26)       # 5-bit
 
 
-def fit(images, maximum, reference=0, snow=False, more=()):
+def fit(images, maximum, reference=0, snow=False, more=(), single=False):
     """The states of one background, reduced (144, 160, 3): (CRAM words (32), fade levels (32, 3),
     [(slots (144, 160), cell palettes (18, 20))]). Cells a state shows as images[reference] does keep
     its tiles, so that they are shared. snow: keep SLOT_SNOW for the snow's color. more: states after
     the images that only use their palettes (those of the other ways, so that they leave the route's
-    pictures as they are)."""
+    pictures as they are). single: one palette (a picture $06 stretches)."""
     reserved = text_cram()
     if snow:
         reserved[SLOT_SNOW] = tuple(int(v) for v in video.quantize(np.array(SNOW_COLOR)))
-    words, fitted = picture.fit(images, reserved=reserved, smoothness=2.0)
+    words, fitted = picture.fit(images, reserved=reserved, smoothness=2.0, single=single)
     if len(more):
-        fitted = fitted + picture.fit(more, reserved=reserved, smoothness=2.0, words=words)[1]
+        fitted = fitted + picture.fit(more, reserved=reserved, smoothness=2.0, words=words, single=single)[1]
         images = [*images, *more]
     cram = words[0] + words[1]
     levels = np.array([[gg_profile.FIVE_BIT[w >> shift & 15] for shift in (0, 4, 8)] for w in cram])
@@ -502,8 +587,10 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
     ways = route_text.load_ways(source, ROOT) if tokens is None else [route_text.Way(tokens)]
     found = resources(source)
     sets = figure_sets(source)
-    states, _, snowy = plans(ways, source, rom)
+    states, shown, snowy = plans(ways, source, rom)
     route_states = len(plan(ways[0].tokens, source, rom)[0])
+    stretched = stretch_states(shown)
+    single, gray = {states[k][0] for k in stretched}, grayed(ways)
     fitted = [None] * len(states)
     with ProcessPoolExecutor(jobs or os.cpu_count()) as executor:
         waiting = []
@@ -516,8 +603,12 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
             images = [picture.shrink(render(source, found, sets, states[k], rom)) if background not in (low or {})
                       else lowered(render(source, found, sets, states[k], rom), low[background]['y'],
                                    low[background]['rows']) for k in members]
+            if background in single and background in gray:
+                # Shown gray at once: its one palette from the gray picture (the runtime's luma).
+                images = [np.repeat((i @ [77, 150, 29] / 256)[..., None], 3, axis=-1) for i in images]
             waiting.append((members, executor.submit(fit, images[:own], largest(background, rom, found),
-                                                     reference, background in snowy, images[own:])))
+                                                     reference, background in snowy, images[own:],
+                                                     background in single)))
         for members, future in waiting:
             cram, levels, shown = future.result()
             for k, (slots, palette) in zip(members, shown):
@@ -526,6 +617,8 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
     output.mkdir(parents=True, exist_ok=True)
     (output / 'scene.bin').write_bytes(records)
     (output / 'tiles.bin').write_bytes(tiles)
+    # Every stretched picture's lines from a bank of its own.
+    (output / 'stretch.bin').write_bytes(b''.join(stretch_data(fitted[k][2]).ljust(0x4000, b'\0') for k in stretched))
     np.savez_compressed(output / 'pictures.npz', **{f'slots_{k}': f[2] for k, f in enumerate(fitted)},
                         **{f'palette_{k}': f[3] for k, f in enumerate(fitted)},
                         **{f'cram_{k}': np.array(f[0]) for k, f in enumerate(fitted)})
@@ -533,7 +626,7 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
     report = dict(format='kamaitachi-gg-scene', version=3, curtain_script=[list(p) for p in script],
                   states=[[b, [list(f) for f in figs], list(cels) if cels else None] for b, figs, cels in states],
                   snowy=sorted(snowy), backgrounds=len({b for b, _, _ in states}), tiles=count, tile_bytes=len(tiles),
-                  scene_bytes=len(records), record=RECORD, per_bank=PER_BANK)
+                  scene_bytes=len(records), record=RECORD, per_bank=PER_BANK, stretched=stretched)
     (output / 'scene.json').write_text(json.dumps(report, indent=2) + '\n')
     return report
 
@@ -548,7 +641,12 @@ def defines(report):
     rows = '{' + ','.join(str(cell // columns) for cell in range(CELLS)) + '}'
     # Name table entries of the window: 32 a row from $3800, the window at row 3, column 6.
     names = '{' + ','.join(str(0x3800 + ((3 + cell // columns) * 32 + 6 + cell % columns) * 2) for cell in range(CELLS)) + '}'
-    return dict(SCENE_RECORD=report['record'], SCENE_POOL=POOL, SCENE_PER_BANK=report['per_bank'], SCENE_CELL_ROWS=rows,
+    stretch = dict(SCENE_STRETCH_SOURCE='{' + ','.join(map(str, SOURCE_OF)) + '}',
+                   SCENE_STRETCH_DISPLAY='{' + ','.join(map(str, DISPLAY_OF)) + '}',
+                   SCENE_STRETCH_FIRST=STRETCH_FIRST, SCENE_STRETCH_STEP=STRETCH_STEP,
+                   SCENE_STRETCH_TABLES=len(stretch_boundaries()), SCENE_STRETCH_LEAD=STRETCH_LEAD,
+                   SCENE_STRETCH_END=STRETCH_END)
+    return dict(**stretch, SCENE_RECORD=report['record'], SCENE_POOL=POOL, SCENE_PER_BANK=report['per_bank'], SCENE_CELL_ROWS=rows,
                 SCENE_NT_ADDRESSES=names, SCENE_SHADOW_CELL=SHADOW_CELL,
                 SCENE_BLADES='{' + ','.join(map(str, blades())) + '}', SCENE_BLADE_CLOSE_LEAD=BLADE_LEADS[0],
                 SCENE_BLADE_OPEN_LEAD=BLADE_LEADS[1],

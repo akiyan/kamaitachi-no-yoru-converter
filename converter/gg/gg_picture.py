@@ -73,11 +73,12 @@ def _smooth(errors, count, columns, weight):
     return choice
 
 
-def fit(pictures, reserved=None, slots=16, rounds=12, seed=1, smoothness=0.5, words=None):
+def fit(pictures, reserved=None, slots=16, rounds=12, seed=1, smoothness=0.5, words=None, single=False):
     """Two palettes for the pictures ((144, 160, 3) 8-bit RGB arrays).
 
     reserved: {slot: 4-bit RGB} kept in both palettes. words: palettes as fit() returns them, kept as they
-    are (the pictures only choose from them). Returns (palettes as two lists of 16 CRAM words,
+    are (the pictures only choose from them). single: one palette for every cell (both the same), so that
+    any cell's pixels show right in any other cell. Returns (palettes as two lists of 16 CRAM words,
     and per picture the slot of every pixel (144, 160) and the palette of every cell (18, 20))."""
     reserved = reserved or {}
     free = [s for s in range(slots) if s not in reserved]
@@ -85,13 +86,17 @@ def fit(pictures, reserved=None, slots=16, rounds=12, seed=1, smoothness=0.5, wo
     rows, columns = HEIGHT // 8, WIDTH // 8
     count = rows * columns
     blocks = np.concatenate([cells(p) for p in pictures])                  # (n, 64, 3)
+    if words is None and single:
+        palette = _kmeans(blocks.reshape(-1, 3), len(free), rng, iterations=24)
+        palettes = [palette, palette]
     if words is None:
         means = blocks.mean(1)
         # Start: the cells split in two by their mean colors (2-means), each palette from its cells' pixels.
-        centers = _kmeans(means.copy(), 2, rng, iterations=20)
-        choice = ((means[:, None] - centers[None]) ** 2).sum(-1).argmin(1)
-        palettes = [_kmeans(blocks[choice == p].reshape(-1, 3), len(free), rng) for p in range(2)]
-        for _ in range(rounds):
+        if not single:
+            centers = _kmeans(means.copy(), 2, rng, iterations=20)
+            choice = ((means[:, None] - centers[None]) ** 2).sum(-1).argmin(1)
+            palettes = [_kmeans(blocks[choice == p].reshape(-1, 3), len(free), rng) for p in range(2)]
+        for _ in range(0 if single else rounds):
             shown = [video.gg_8bit(snap(p)).astype(np.float64) for p in palettes]
             errors = np.stack([((blocks[:, :, None] - s[None, None]) ** 2).sum(-1).min(-1).sum(-1) for s in shown])
             choice = _smooth(errors, count, columns, smoothness * np.median(errors.min(0)))
@@ -111,7 +116,8 @@ def fit(pictures, reserved=None, slots=16, rounds=12, seed=1, smoothness=0.5, wo
     shown = [video.gg_8bit(levels[p]).astype(np.float64) for p in range(2)]
     results, offset = [], 0
     errors = np.stack([((blocks[:, :, None] - s[None, None]) ** 2).sum(-1).min(-1).sum(-1) for s in shown])
-    final = _smooth(errors, count, columns, smoothness * np.median(errors.min(0)))
+    final = (np.zeros(errors.shape[1], dtype=np.int64) if single
+             else _smooth(errors, count, columns, smoothness * np.median(errors.min(0))))
     for picture in pictures:
         block = blocks[offset:offset + count]
         palette = final[offset:offset + count]
