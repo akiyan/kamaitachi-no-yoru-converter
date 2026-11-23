@@ -36,6 +36,7 @@ import prepare_music  # noqa: E402
 
 MAPPING = ROOT / 'data/audio/early-solution-music.json'
 VOICES = ROOT / 'data/audio/gg-psg.json'
+EFFECTS = ROOT / 'data/audio/gg-sfx.json'      # its `music`: an effect the Game Gear plays as a route song
 GENPSG = ROOT / 'vendor/midi2vgm/scripts/genpsg.py'
 FPS = 3579545 / 59736           # Game Gear frames a second (228 cycles x 262 lines)
 VGM_RATE = 44100
@@ -161,7 +162,8 @@ def commands(tokens, report):
     """One entry per 'audio' token (route_text): ('play', song, fade-in frames), ('fade', level,
     frames, stop) or None for what the songs leave alone (sound effects; a stop or a volume control
     of a song that is not playing). Like the Mega Drive: starting the song that plays already
-    changes nothing, and the volume controls are the ROM's (build_route_sfx.volume_controls).
+    changes nothing (also when an effect the Game Gear plays as a song starts it), and the volume controls
+    are the ROM's (build_route_sfx.volume_controls).
     $1048 [control, logical] starts the song again, from where its control starts it when the
     table has that selection."""
     music = {int(k): v for k, v in report['bgm'].items()}
@@ -179,7 +181,7 @@ def commands(tokens, report):
             command = ('play', selections.get((logical, args[0]), music[logical]), 0)
             active = logical
         elif code in (0x1041, 0x1043) and logical in music:
-            if logical != active:
+            if active is None or music[logical] != music[active]:
                 command = ('play', music[logical], fade_frames(args[0], tempo[logical]) if code == 0x1043 else 0)
             active = logical
         elif code in (0x1042, 0x1044) and logical in music and logical == active:
@@ -234,12 +236,19 @@ def build(output, rom, cache=None, genpsg=GENPSG):
     for row, (bank, offset) in zip(report, starts):
         row.update(bank=bank, offset=offset)
     (output / 'music.bin').write_bytes(data)
+    # Effects that are a route song (the same piece in the source's music table): played, stopped and faded
+    # as that song, with its tempo.
+    effects = {k: v['music'] for k, v in json.loads(EFFECTS.read_text())['sounds'].items() if 'music' in v}
+    bgm = {k: order.index(str(v)) for k, v in table['bgm'].items()}
+    tempo = dict(table['tempo'])
+    for effect, logical in effects.items():
+        bgm[effect], tempo[effect] = bgm[str(logical)], table['tempo'][str(logical)]
     result = dict(format='kamaitachi-gg-music', version=1, songs=report, bytes=len(data),
                   genpsg_revision=prepare_music.converter_revision(genpsg),
                   expected_revision=table['converter']['revision'],
-                  bgm={k: order.index(str(v)) for k, v in table['bgm'].items()},
+                  bgm=bgm, effects=effects,
                   screens={k: order.index(str(v)) for k, v in table['screens'].items()}, selections=selected,
-                  tempo=table['tempo'], controls=build_route_sfx.volume_controls(rom))
+                  tempo=tempo, controls=build_route_sfx.volume_controls(rom))
     (output / 'music.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
     if result['genpsg_revision'] != result['expected_revision']:
         print(f'warning: midi2vgm {result["genpsg_revision"]} differs from the tested {result["expected_revision"]}',
