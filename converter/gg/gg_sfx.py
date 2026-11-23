@@ -18,7 +18,10 @@ frame of all effects. Echo, pitch modulation and the envelopes' shapes within a
 frame are not reproduced.
 
 The streams use gg_music's format; a looping effect goes back to its loop
-start (the Mega Drive's loop windows, data/audio/early-solution-sfx.json).
+start (the Mega Drive's loop windows, data/audio/early-solution-sfx.json). A
+steady noise (the winds: noise only, never silent, its level within a few steps)
+keeps its start from the trace and then loops as a slow swell around its level
+(swell()), which joins without a jump; a window of the trace joined with one.
 """
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
@@ -51,6 +54,15 @@ PARTIAL_MAX = 4000                      # Hz: highest partial played on a square
 CLICK_RISE = 1.4                        # a voice this much louder than the frame before is struck again
 CLICK_FLOOR = 0.25                      # of the effect's loudest voice: quieter rises make no click
 NOISE_RATES = [PSG_CLOCK / 512, PSG_CLOCK / 1024, PSG_CLOCK / 2048]    # noise shift rates 0-2
+# A steady noise's loop (2026-11-23, the user's request: the winds broke off where their windows looped):
+# the level rises and falls slowly around its mean, by SWELL_STEPS either way, in two waves of
+# SWELL_CYCLES turns in SWELL_FRAMES (4.8 and 3.2 s), the noise a little higher as it swells (over the
+# trace's spread of its period). Steady: noise only, never silent, the attenuation's 10th to 90th
+# percentile within SWELL_SPREAD steps (after the start, as the trace plays on for 12 seconds).
+SWELL_FRAMES, SWELL_CYCLES, SWELL_WEIGHTS = 575, (2, 3), (.6, .4)
+SWELL_STEPS = 1.5
+SWELL_SPREAD = 3
+SWELL_PITCH = 2 ** (1 / 24)             # the noise's period moves in quarter tones (finer costs bytes, unheard)
 # S-DSP noise clock (FLG bits 0-4): samples per step (sdsp.RATES).
 DSP_NOISE_STEP = (0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128, 96, 80,
                   64, 48, 40, 32, 24, 20, 16, 12, 10, 8, 6, 5, 4, 3, 2, 1)
@@ -333,6 +345,59 @@ def psg(frames, reference, tones=1, partials=0, clicks=False, same_pitch=False):
     return out
 
 
+def states(changes, state=None):
+    """The registers' values at every frame of psg()'s changes."""
+    state, out = dict(state or {}), []
+    for changed in changes:
+        state.update(changed)
+        out.append(dict(state))
+    return out
+
+
+def steady_start(rows):
+    """The first frame of a noise's level within a step of its median after the first second (its start
+    rises to it)."""
+    later = [r.get(7, 15) for r in rows[round(gg_music.FPS):]]
+    if not later:
+        return 0
+    middle = float(np.median(later))
+    return next((k for k, r in enumerate(rows) if r.get(7, 15) <= middle + 1), 0)
+
+
+def swell(rows, before):
+    """A loop of SWELL_FRAMES changes for a steady noise (rows: its registers a frame from its loop
+    start, states()), or None when it is not one. Its first frame writes what differs from `before` (the
+    registers the start leaves) or from its last frame, so that each turn joins the next."""
+    if not rows or any(set(r) - {4, 5, 6, 7} for r in rows) or any(r.get(5, 15) != 15 for r in rows):
+        return None
+    if len({r.get(6) for r in rows}) != 1:
+        return None
+    levels = np.array([r.get(7, 15) for r in rows])
+    low, high = np.percentile(levels, [10, 90])
+    if levels.max() >= 15 or high - low > SWELL_SPREAD:
+        return None
+    t = np.arange(SWELL_FRAMES) / SWELL_FRAMES
+    wave = sum(w * np.sin(2 * np.pi * c * t) for c, w in zip(SWELL_CYCLES, SWELL_WEIGHTS))
+    wave /= np.abs(wave).max()
+    level = np.clip(np.round(levels.mean() - SWELL_STEPS * wave), 0, 14).astype(int)
+    periods = [r[4] for r in rows if 4 in r]
+    if periods:
+        low, middle, high = np.percentile(periods, [10, 50, 90])
+        moved = (middle - wave * (high - low) / 2) / middle
+        quarters = np.round(np.log(moved) / np.log(SWELL_PITCH))
+        period = np.clip(np.round(middle * SWELL_PITCH ** quarters), 1, 1023).astype(int)
+    out = []
+    for k in range(SWELL_FRAMES):
+        row = {r: v for r, v in rows[0].items() if r in (5, 6)}
+        row[7] = int(level[k])
+        if periods:
+            row[4] = int(period[k])
+        out.append(row)
+    changes = [{r: v for r, v in out[0].items() if before.get(r) != v or out[-1].get(r) != v}]
+    changes += [{r: v for r, v in row.items() if prior.get(r) != v} for prior, row in zip(out, out[1:])]
+    return changes
+
+
 def channels_of(stream):
     """The channel mask a stream writes (bit n: channel n)."""
     mask = 0
@@ -463,12 +528,24 @@ def build(source, output, tokens, jobs=None, others=()):
             body = frames[start:loop[1]]
         else:
             body = frames[start:last + 1]
-        changes = psg(body, reference * 10 ** (settings.get('gain_db', 0) / 20), settings.get('tones', 1),
-                      settings.get('partials', 0), settings.get('clicks', False), settings.get('same_pitch', False))
+        level = reference * 10 ** (settings.get('gain_db', 0) / 20)
+        options = (settings.get('tones', 1), settings.get('partials', 0), settings.get('clicks', False),
+                   settings.get('same_pitch', False))
+        changes = psg(body, level, *options)
         loop_frame = None if loop is None else max(0, loop[0] - start)
+        swelled = None
+        if loop is not None and settings.get('swell', True):
+            # A steady noise: its start as traced, then the swell (the whole trace tells its level).
+            whole = psg(frames[start:], level, *options)
+            rows = states(whole)
+            begin = loop_frame or steady_start(rows)
+            swelled = swell(rows[begin:], rows[begin - 1] if begin else {})
+            if swelled is not None:
+                changes, loop_frame = whole[:begin] + swelled, begin
         silence = {r: 15 for r in (1, 3, 5, 7) if channels_of(changes) >> (r >> 1) & 1}
         streams.append(stream_items(changes, loop_frame, silence))
         report.append(dict(logical=key[0], logicals=list(key), frames=len(changes), loop=loop_frame,
+                           swell=swelled is not None,
                            start_frame=start, channels=channels_of(changes), tones=settings.get('tones', 1),
                            stops=sorted({int(c) for e in entries for c, rule in e.get('controls', {}).items()
                                          if rule.get('stop')}),

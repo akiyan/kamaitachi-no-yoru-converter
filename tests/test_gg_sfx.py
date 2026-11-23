@@ -161,6 +161,34 @@ class StreamTest(unittest.TestCase):
         self.assertEqual(both['reference'], alone['reference'])
         self.assertGreater(built({}, tokens)['reference'], alone['reference'])     # without the mark it sets it
 
+    def test_swell(self):
+        # A steady noise (its level within a few steps, never silent): a seamless slow swell around its mean.
+        rng = np.random.default_rng(3)
+        rows = [{4: int(60 + rng.integers(-3, 4)), 5: 15, 6: 7, 7: int(5 + rng.integers(-1, 2))} for _ in range(400)]
+        before = {4: 61, 5: 15, 6: 7, 7: 9}
+        changes = gg_sfx.swell(rows, before)
+        self.assertEqual(len(changes), gg_sfx.SWELL_FRAMES)
+        self.assertNotIn(6, changes[0])                         # the noise is not restarted at the join
+        played = gg_sfx.states(changes, before)
+        again = gg_sfx.states(changes, played[-1])
+        self.assertEqual(again, played[:1] + again[1:])         # each turn joins the next
+        self.assertEqual(again[0], played[0])
+        levels = [r[7] for r in played]
+        self.assertEqual(max(levels) - min(levels), 3)          # about 5 +- SWELL_STEPS, rounded
+        self.assertTrue(3 <= min(levels) and max(levels) <= 7)
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(levels, levels[1:] + levels[:1])), 1)
+        louder = [r[4] for r in played if r[7] == min(levels)]
+        softer = [r[4] for r in played if r[7] == max(levels)]
+        self.assertLess(max(louder), min(softer))               # higher as it swells
+        self.assertLess(sum(len(c) for c in changes), 120)      # a few bytes a turn
+        # Not steady: silent at times, a tone, or the level spread too far.
+        self.assertIsNone(gg_sfx.swell(rows[:-1] + [{**rows[0], 7: 15}], before))
+        self.assertIsNone(gg_sfx.swell([{**r, 5: 3} for r in rows], before))
+        self.assertIsNone(gg_sfx.swell([{**r, 7: 2 + 8 * (k % 2)} for k, r in enumerate(rows)], before))
+        # Its start: the first frame within a step of the level after the first second.
+        rising = [{7: v} for v in (15, 12, 9, 7, 6)] + [{7: 5}] * 100
+        self.assertEqual(gg_sfx.steady_start(rising), 4)
+
     def test_omitted_effect(self):
         report = dict(sounds=[], omitted={'146': dict(frames=284)})
         tokens = [('audio', 0x1041, [146]), ('audio', 0x1046, [146]), ('audio', 0x1042, [146])]
