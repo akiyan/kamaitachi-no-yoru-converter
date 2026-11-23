@@ -37,22 +37,12 @@ def allocation_slots(rom, control_id):
     return slots
 
 
-# The source draws the figures translucent; the MD burns every other pixel of them (a
-# checkerboard over the screen, (x + y) even) and keeps the picture in between.
-CHECKER = np.indices((256, 256)).sum(0) % 2 == 0
-
-
-def solid(color):
-    """Blood: what its colour subtracts leaves red (it takes less red than green and blue). The MD
-    burns blood whole, and people (the default colour) on every other pixel, as a shadow."""
-    red, green, blue = color & 31, color >> 5 & 31, color >> 10 & 31
-    return red < green and red < blue
-
-
-def cells(alpha, whole=False):
-    """Cells with burned pixels: [cell, 8 rows of 8 bits, bit 7 = left pixel]."""
+def cells(alpha):
+    """Cells with burned pixels: [cell, 8 rows of 8 bits, bit 7 = left pixel]. Every pixel of the
+    figure is burned: the source subtracts the figure's colour from the picture under it (exactly,
+    2026-11-23), which the MD maps to the nearest colour of the picture's palette (main.c)."""
     if alpha.shape != (256, 256): raise ValueError('Expected original 256x256 OAM image')
-    burn = (alpha != 0) & (True if whole else CHECKER)
+    burn = alpha != 0
     result = []
     for y in range(28):
         for x in range(32):
@@ -84,7 +74,7 @@ def build(route_path, decode, output):
             if frame.get('render_path') != 'direct_oam_selected_bitplane':
                 raise ValueError('Stale silhouette masks: regenerate with the OAM bitplane selection fix')
             path = decode / frame['output']
-            mask = cells(np.asarray(Image.open(path).convert('RGBA'))[:,:,3], solid(source['silhouette_color_bgr15']))
+            mask = cells(np.asarray(Image.open(path).convert('RGBA'))[:,:,3])
             digest = hashlib.sha256(json.dumps(mask).encode()).hexdigest()
             if digest not in hashes:
                 hashes[digest] = len(masks); masks.append(mask)
@@ -107,9 +97,9 @@ def build(route_path, decode, output):
     (output/'silhouette_img.h').write_text(header)
     (output/'silhouette_img.c').write_text('\n'.join(lines)+'\n')
     (output/'silhouette_masks.bin').write_bytes(blob)
-    result = dict(format='kamaitachi-md-silhouettes', version=4, resources=resources,
+    result = dict(format='kamaitachi-md-silhouettes', version=5, resources=resources,
                   masks=count, mask_bytes=len(blob), mask_cells=[len(m) for m in masks],
-                  limitations=['224-line viewport clips lower 32 OAM lines', 'MD blue palette approximates SFC color subtraction'])
+                  limitations=['224-line viewport clips lower 32 OAM lines', 'MD maps SFC color subtraction to the nearest palette color'])
     (output/'silhouettes.json').write_text(json.dumps(result, indent=2)+'\n')
     print(f'{len(ids)} controls, {count} unique masks, {result["mask_bytes"]} bytes')
 

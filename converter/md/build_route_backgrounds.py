@@ -8,6 +8,7 @@ from pathlib import Path
 import struct
 import sys
 from PIL import Image
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 from extract_route import picture_ids, route_paths  # noqa: E402
@@ -31,6 +32,131 @@ def silhouette_backgrounds(route):
     for events in route_paths(route):
         required |= _silhouette_backgrounds(events)
     return required
+
+
+SIL_COLOR_BASE = 1255     # BGR15 that the source's people subtract (rom_banks.SIL_COLOR_BASE)
+
+
+def figures_on(route, decode):
+    """{picture: (colours other than the people's, the area the figures cover)} from the figures loaded
+    onto each picture on any way: the inks are chosen from the colours under them (people_inks), and a
+    figure of another colour (the stock that leaves green) gets one (figure_ink)."""
+    path = decode / 'out/silhouettes/silhouette_manifest_oam_v000.json'
+    if not path.exists(): return {}
+    sets = {s['control_input']: s for s in json.loads(path.read_text())['sets']}
+    loaded = {}
+    for events in route_paths(route):
+        current = 1
+        for item in events:
+            e = item['event']; t = e.get('token', 0)
+            if t in (0x1027, 0x1029):
+                current = e['arguments'][1]['value']
+            elif 0x102B <= t <= 0x1036:
+                args = [a['value'] for a in e['arguments']]
+                raw, load = ((args[0] + (t - 0x1031) % 3 * 256, t <= 0x1033) if t >= 0x1031
+                             else (args[1] + (t - 0x102B) // 2 * 256, t % 2 == 1))
+                if load and raw in sets: loaded.setdefault(current, set()).add(raw)
+    found = {}
+    for picture, raws in loaded.items():
+        colors, area = set(), np.zeros((224, 256), bool)
+        for raw in raws:
+            color = sets[raw]['silhouette_color_bgr15']
+            if color != SIL_COLOR_BASE: colors.add(color); continue
+            for frame in sets[raw]['frames']:
+                try: alpha = np.asarray(Image.open(decode / frame['output']).convert('RGBA'))[:224, :, 3]
+                except OSError: continue
+                area |= alpha != 0
+        found[picture] = (colors, area)
+    return found
+
+
+def morph_steps(route):
+    """{picture: the $103F steps it is shown at}: the step lasts until the next $103F; 0 for the
+    full colours (30 and 31; main.c gMorph)."""
+    steps = {}
+    for events in route_paths(route):
+        step = 0
+        for item in events:
+            e = item['event']; t = e.get('token', 0)
+            if t == 0x103F:
+                value = e['arguments'][0]['value'] & 31
+                step = value if value < MORPH_FULL else 0
+            elif t in (0x1027, 0x1029): steps.setdefault(e['arguments'][1]['value'], set()).add(step)
+    return steps
+
+
+DAC = (0, 49, 87, 119, 146, 174, 206, 255)    # BlastEM's levels of the MD's 3-bit components
+MORPH_FULL = 30                               # port_route.MORPH_FULL
+INKS = 3                                      # reserved at the end of each line (PAL0: before the text's 13)
+BURN_TABLES = 4                               # tables a picture keeps: (colour, morph step) pairs
+
+
+def burn_tables(samples, palette, darken, levels, keys):
+    """{(colour, step): 4 lines of 16 indices}: each palette index -> the index that most of its source
+    pixels become. The source shows the picture at the $103F step (colours times step/31) and subtracts
+    the figure's colour; through the picture's own brightness (darken, DAC levels) like its conversion,
+    each pixel takes the nearest candidate as shown at that step (the reserved inks and 0, the black
+    backdrop). samples[g][i]: the source colours of the pixels of line g
+    and index i (those under the figures where it is used there), None for an unused index, which takes
+    its MD colour. A mean over the pixels went wrong (the hallway door's index also holds brighter wood),
+    and so did leaving out the step (the stab's hallway is at 23): 真理 came out dark red where the
+    source is black."""
+    tables = {}
+    for color, step in keys:
+        sub = np.array([(color >> 5 * c & 31) * 255 // 31 for c in range(3)], dtype=float)
+        scale = (step or 31) / 31
+        shown = [DAC[d] for d in morph_levels(step)]
+        lines = []
+        for g, row in enumerate(palette):
+            md = np.array([[0, 0, 0] if j == 0 else [DAC[row[j] >> 1 + 4 * c & 7] for c in range(3)] for j in range(16)], dtype=float)
+            # Black and the reserved inks only: they are the same in every line, so a person whose
+            # cells use different lines stays smooth (with the lines' own colours it broke into blocks).
+            choices = [0] + list(range(13 - INKS, 13) if g == 0 else range(16 - INKS, 16))
+            candidates = np.array([[0, 0, 0] if j == 0 else [shown[row[j] >> 1 + 4 * c & 7] for c in range(3)]
+                                   for j in choices], dtype=float)
+            line = []
+            for i in range(16):
+                source = samples[g][i] if samples[g][i] is not None else (md[i] / max(darken, 1e-6))[None]
+                target = np.clip(np.clip(source * scale - sub, 0, None) * darken, 0, 255)
+                if levels == 'dac': target = gen.dac_compensate(target.reshape(1, -1, 3).astype(np.uint8)).reshape(-1, 3).astype(float)
+                nearest = ((target[:, None] - candidates[None]) ** 2).sum(2).argmin(1)
+                line.append(choices[int(np.bincount(nearest, minlength=len(candidates)).argmax())])
+            lines.append(line)
+        tables[(color, step)] = lines
+    return tables
+
+
+def morph_levels(step):
+    """MD level -> its level shown at the $103F step (port_route.morph_lut; 0: the full colours)."""
+    if not step: return list(range(8))
+    return [min(range(8), key=lambda d: abs(DAC[d] - DAC[c] * step / 31)) for c in range(8)]
+
+
+def people_inks(source, darken, count, fallback, area=None):
+    """Inks for the people on a picture: the centres of `count` clusters of the picture's colours under
+    the people (area; the whole picture without one) less the people's colour (through its brightness),
+    leaving out the near black that index 0 gives.
+    The fallback inks (genback.SIL_PAL3, purple greys) when the picture cannot be read."""
+    try: pixels = np.asarray(Image.open(source).convert('RGB').resize((256, 224), Image.LANCZOS), dtype=float).reshape(-1, 3)
+    except OSError: return list(fallback[:count])
+    sub = np.array([(SIL_COLOR_BASE >> 5 * c & 31) * 255 // 31 for c in range(3)], dtype=float)
+    if area is not None and area.any(): pixels = pixels[area.reshape(-1)]
+    result = np.clip(np.clip(pixels - sub, 0, None) * darken, 0, 255)
+    result = result[result.max(1) >= 24]
+    if len(result) < count: return list(fallback[:count])
+    order = np.argsort(result.sum(1))
+    centres = np.array([result[order[(2 * k + 1) * len(order) // (2 * count)]] for k in range(count)])
+    for _ in range(12):
+        nearest = ((result[:, None] - centres[None]) ** 2).sum(2).argmin(1)
+        centres = np.array([result[nearest == k].mean(0) if (nearest == k).any() else centres[k] for k in range(count)])
+    return [tuple(int(round(v)) for v in c) for c in sorted(centres.tolist(), key=sum)]
+
+
+def figure_ink(source, color):
+    """The median of the picture's colours less the figure's colour (8-bit RGB): the ink it burns to."""
+    pixels = np.asarray(Image.open(source).convert('RGB')).reshape(-1, 3).astype(int)
+    sub = np.array([(color >> 5 * c & 31) * 255 // 31 for c in range(3)])
+    return tuple(int(v) for v in np.median(np.clip(pixels - sub, 0, None), axis=0))
 
 
 def _silhouette_backgrounds(events):
@@ -351,6 +477,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
     transition_timing = json.loads((ROOT / 'data/config/background-transition-timing.json').read_text())
     tuning = json.loads((ROOT / 'data/config/background-tuning.json').read_text())
     needs_silhouette = silhouette_backgrounds(route)
+    figures = figures_on(route, decode)
+    steps = morph_steps(route)
     curtains = curtain_backgrounds(route)
     snowy = snow_backgrounds(route)
     lenses = sorted(vignette_backgrounds(route))
@@ -380,6 +508,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
     previews = output / 'previews'
     previews.mkdir(exist_ok=True)
     blob, maps, pals, offsets, entries, counts, nsils = bytearray(), [], [], [], [], [], []
+    burns = []
     names = []
     lens_sources = {}
     for raw_id in list(ids) + [(name, Path(path)) for name, path in extra]:
@@ -413,7 +542,14 @@ def build(route_path, decode, output, background_art=None, extra=()):
             source, variants, sides, effect_data = curtain_sources(decode, rom, source, output / f'effect-{raw_id:03d}')
         source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
         cache = output / f'cache-{label}.json'
-        sil_colors = gen.SIL_PAL3 if settings['silhouette_colors'] else None
+        sil_colors = None
+        if settings['silhouette_colors']:
+            # The people's results on this picture take the inks; a figure of another colour on it
+            # (the stock) takes the last one.
+            other, area = figures.get(raw_id, (set(), None))
+            other = sorted(other)
+            sil_colors = people_inks(source, settings['darken'], 3 - bool(other), gen.SIL_PAL3, area)
+            if other: sil_colors.append(figure_ink(source, other[0]))
         params = dict(version=2, converter_sha256=hashlib.sha256((ENGINE / 'scripts/genback.py').read_bytes()).hexdigest(), source_sha256=source_sha, settings=settings, silhouette_rgb=sil_colors)
         if variants:
             params['variants'] = [hashlib.sha256(path.read_bytes()).hexdigest() for path, _ in variants]
@@ -462,8 +598,15 @@ def build(route_path, decode, output, background_art=None, extra=()):
         blob.extend(tiles)
         maps.append(tilemap)
         pals.append(palette)
-        # Preview exactly the produced MD tile indices and 3-bit/channel palette.
+        # Preview exactly the produced MD tile indices and 3-bit/channel palette; for pictures with
+        # people, the mean source colour of each palette index (burn_tables).
         pixels = []
+        original = None
+        if settings['silhouette_colors']:
+            try: original = np.asarray(Image.open(source).convert('RGB').resize((256, 224), Image.LANCZOS), dtype=float)
+            except OSError: pass                 # (a test's stand-in) the MD colours stand for the source's
+        under = figures.get(raw_id, (set(), None))[1]      # pixels the figures cover: their colours count
+        where = np.zeros((224, 256), dtype=np.int16)        # line * 16 + index of each pixel
         for y in range(224):
             for x in range(256):
                 cell = tilemap[(y//8)*32+x//8]
@@ -471,6 +614,20 @@ def build(route_path, decode, output, background_art=None, extra=()):
                 color = (tiles[pos] >> (0 if x%2 else 4)) & 15
                 word = palette[(cell>>13)&3][color]
                 pixels.append(tuple(((word>>shift)&7)*255//7 for shift in (1,5,9)))
+                where[y, x] = ((cell>>13)&3) * 16 + color
+        burn = None
+        if settings['silhouette_colors']:
+            samples = [[None] * 16 for _ in range(4)]
+            if original is not None:
+                for k in range(64):
+                    mine = where == k
+                    if under is not None and (mine & under).any(): mine &= under
+                    if mine.any(): samples[k // 16][k % 16] = original[mine]
+            figure = sorted(figures.get(raw_id, (set(), None))[0])[:1]
+            keys = [(color, step) for step in sorted(steps.get(raw_id, {0})) for color in [SIL_COLOR_BASE] + figure]
+            if len(keys) > BURN_TABLES: raise ValueError(f'Picture {raw_id} needs {len(keys)} burn tables')
+            burn = burn_tables(samples, palette, settings['darken'], settings.get('levels', 'linear'), keys)
+        burns.append(burn)
         preview = Image.new('RGB', (256,224));preview.putdata(pixels)
         preview.save(previews / f'background-{label}.png')
         # Silhouette ink, the curtain animation and the lens change cells, so each cell gets its own VRAM tile.
@@ -502,18 +659,34 @@ def build(route_path, decode, output, background_art=None, extra=()):
         '#define BACK_PACKED_TILES 1\n'
         'extern const u16 back_pal[BACK_IMAGES][4][16];\n'
         'extern const u16 back_numtiles[BACK_IMAGES], back_nsil[BACK_IMAGES];\n'
+        f'#define BACK_BURN_TABLES {BURN_TABLES}\n'
+        '// Burning people: the table of palette indices of each figure colour at each $103F step\n'
+        '// (build_route_backgrounds.burn_tables; colour 0xFFFF: none).\n'
+        'extern const u16 back_burn_color[BACK_IMAGES][BACK_BURN_TABLES];\n'
+        'extern const u8 back_burn_step[BACK_IMAGES][BACK_BURN_TABLES];\n'
+        'extern const u8 back_burn[BACK_IMAGES][BACK_BURN_TABLES][4][16];\n'
         'extern const char *const back_name[BACK_IMAGES];\n' + '\n'.join(lens_header) + '\n#endif\n')
     def numbers(values): return '{'+','.join(str(v) for v in values)+'}'
     lines = ['#include "back_img.h"', f'const u16 back_numtiles[BACK_IMAGES] = {numbers(counts)};',
              f'const u16 back_nsil[BACK_IMAGES] = {numbers(nsils)};',
              'const char *const back_name[BACK_IMAGES] = {'+','.join(f'"{n}"' for n in names)+'};',
              'const u16 back_pal[BACK_IMAGES][4][16] = {'+','.join('{'+','.join(numbers(r) for r in p)+'}' for p in pals)+'};']
+    if len(burns) != len(pals): raise ValueError('A burn table for each picture')
+    def burn_keys(burn):
+        keys = list(burn or {})[:BURN_TABLES]
+        return keys + [(0xFFFF, 0)] * (BURN_TABLES - len(keys))
+    lines += ['const u16 back_burn_color[BACK_IMAGES][BACK_BURN_TABLES] = {' + ','.join(numbers(c for c, _ in burn_keys(b)) for b in burns) + '};',
+              'const u8 back_burn_step[BACK_IMAGES][BACK_BURN_TABLES] = {' + ','.join(numbers(s for _, s in burn_keys(b)) for b in burns) + '};',
+              'const u8 back_burn[BACK_IMAGES][BACK_BURN_TABLES][4][16] = {' + ','.join(
+                  '{' + ','.join('{' + ','.join(numbers(row) for row in (b[k] if b and k in b else [[0] * 16] * 4)) + '}'
+                                 for k in burn_keys(b)) + '}' for b in burns) + '};']
     (output / 'back_img.c').write_text('\n'.join(lines + lens_body)+'\n')
     effect_h, effect_c = curtain_files(curtain_md_id, *(curtain_data or ({}, None, None)))
     (output / 'effect_img.h').write_text(effect_h)
     (output / 'effect_img.c').write_text(effect_c)
     (output / 'manifest.json').write_text(json.dumps(dict(format='kamaitachi-md-backgrounds', version=4,
         tuning=tuning, route=route['route'], tiles_bytes=len(blob), resources=entries, lenses=lens_list, palettes=pals,
+        burn_tables=[{f'{c}/{s}': rows for (c, s), rows in b.items()} if b else None for b in burns],
         command_load_frames=transition_timing.get('commands', {}),
         from_input_frames=transition_timing.get('from_input', {}),
         effect_fade_frames=transition_timing.get('effect_fade_frames', {}),

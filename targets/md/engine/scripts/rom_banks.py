@@ -106,19 +106,43 @@ def groups(backgrounds, drawn):
     return result
 
 
-def burn_tiles(tile_data, tile_map, palette, nsil, mask):
-    """The tiles of the mask's cells with the silhouette burned in, as main.c applySilSetInPage
-    draws one silhouette: each picture byte (two pixels) maps through the palette's table to
-    the reserved colors of its luminance bucket, for the pixels the mask sets."""
-    levels = 2 * nsil - 1
+DAC = (0, 49, 87, 119, 146, 174, 206, 255)    # BlastEM's levels of the MD's 3-bit components
+SIL_COLOR_BASE = 1255                         # BGR15 (7, 7, 1) that the source's people subtract
+
+
+def burn_nibbles(row, g, color):
+    """Each palette index of line g -> the index whose colour is nearest the picture colour less the
+    figure's subtracted colour (main.c burnNibbles): one of the reserved inks (PAL0 10-12, else 13-15)
+    or 0, the black backdrop, by the squared distance of the components (equal weights: with more
+    weight on red, dark purple results went to dark red)."""
+    sub = [(color >> 5 * c & 31) * 255 // 31 for c in range(3)]
+    def rgb(index): return (0, 0, 0) if index == 0 else tuple(DAC[row[index] >> 1 + 4 * c & 7] for c in range(3))
+    choices = [0] + list(range(10, 13) if g == 0 else range(13, 16))
+    candidates = [rgb(j) for j in choices]
+    out = []
+    for i in range(16):
+        want = [max(0, v - s) for v, s in zip(rgb(i), sub)]
+        errors = [(r - want[0]) ** 2 + (gg - want[1]) ** 2 + (b - want[2]) ** 2 for r, gg, b in candidates]
+        out.append(choices[errors.index(min(errors))])
+    return out
+
+
+def burned_step(made, color):
+    """The $103F step of the picture's table for the colour that the ROM's burned tiles use: the
+    first (the full colours if the picture is shown so). None without one."""
+    steps = sorted(int(key.split('/')[1]) for key in (made or {}) if int(key.split('/')[0]) == color)
+    return steps[0] if steps else None
+
+
+def burn_tiles(tile_data, tile_map, palette, nsil, mask, color=SIL_COLOR_BASE, made=None):
+    """The tiles of the mask's cells with the figure burned in, as main.c applySilSetInPage draws one
+    figure: each picture byte (two pixels) maps through the palette line's table for the pixels the
+    mask sets. made: the picture's tables (build_route_backgrounds.burn_tables, {'colour/step': 4
+    lines}; burned_step's), else burn_nibbles from the MD colours."""
+    step = burned_step(made, color)
     tables = []
     for g, row in enumerate(palette):
-        base = (13 - nsil) if g == 0 else (16 - nsil)
-        nibble = []
-        for color in row:
-            lum = ((color >> 1) & 7) * 77 + ((color >> 5) & 7) * 151 + ((color >> 9) & 7) * 28
-            bucket = min(lum * levels // 1793, levels - 1)
-            nibble.append(base + (bucket >> 1))
+        nibble = made[f'{color}/{step}'][g] if step is not None else burn_nibbles(row, g, color)
         tables.append(bytes(nibble[v >> 4] << 4 | nibble[v & 15] for v in range(256)))
     out = bytearray()
     for i in range(0, len(mask), CELL_BYTES):
@@ -224,7 +248,7 @@ def lens_blocks(lenses, data):
     return attached, places
 
 
-def sources(header, back, sil, burned_on=None, tables=None, lenses=()):
+def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=None, steps=None):
     """C tables for the window addresses; sil entries are None for masks never drawn.
     burned_on: {mask: picture} of masks stored with their burned tiles.
     lenses: (picture, offset after its map) of each lens (lens_blocks)."""
@@ -241,6 +265,11 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=()):
          'extern const SilCell *const sil_cells[SIL_COUNT];',
          '// The picture whose burned tiles follow the mask (long aligned), BANK_NONE if none.',
          'extern const u8 sil_burned_on[SIL_COUNT];',
+         '// The BGR15 colour each figure subtracts (main.c burnNibbles).',
+         f'#define SIL_COLOR_BASE {SIL_COLOR_BASE}',
+         'extern const u16 sil_color[SIL_COUNT];',
+         '// The $103F step of the burned tiles\' table (main.c gMorph; 0 the full colours).',
+         'extern const u8 sil_burned_step[SIL_COUNT];',
          '#endif']
     if lenses:
         h.append(f'extern const u8 *const back_lens_data[{len(lenses)}];')
@@ -257,7 +286,9 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=()):
     if sil:
         c += ['const u8 sil_bank[SIL_COUNT] = {' + ','.join(str(e[0]) if e else str(NO_BANK) for e in sil) + '};',
               'const SilCell *const sil_cells[SIL_COUNT] = {' + ','.join(f'(const SilCell *)0x{e[1]:06X}UL' if e else '0' for e in sil) + '};',
-              'const u8 sil_burned_on[SIL_COUNT] = {' + ','.join(str(burned_on.get(i, NO_BANK)) for i in range(len(sil))) + '};']
+              'const u8 sil_burned_on[SIL_COUNT] = {' + ','.join(str(burned_on.get(i, NO_BANK)) for i in range(len(sil))) + '};',
+              'const u16 sil_color[SIL_COUNT] = {' + ','.join(str((colors or {}).get(i, SIL_COLOR_BASE)) for i in range(len(sil))) + '};',
+              'const u8 sil_burned_step[SIL_COUNT] = {' + ','.join(str((steps or {}).get(i, 0)) for i in range(len(sil))) + '};']
     return '\n'.join(h) + '\n', '\n'.join(c) + '\n'
 
 
@@ -271,8 +302,8 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
     if [e['md_id'] for e in entries] != list(range(len(entries))):
         raise ValueError('Background IDs are not contiguous')
     silhouettes = json.loads(silhouettes_path.read_text())
-    if silhouettes.get('version', 0) < 4:
-        raise ValueError('Stale silhouette assets: rebuild them for the checkerboard masks')
+    if silhouettes.get('version', 0) < 5:
+        raise ValueError('Stale silhouette assets: rebuild them for the whole masks')
     tiles, maps = (assets / 'back_tiles.bin').read_bytes(), (assets / 'back_maps.bin').read_bytes()
     masks = (assets / 'silhouette_masks.bin').read_bytes()
     drawn = drawn_masks(program, ops, scenes)
@@ -286,7 +317,10 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
         for m in used: pictures.setdefault(m, set()).add(picture)
     offsets = [0]
     for cells in silhouettes['mask_cells']: offsets.append(offsets[-1] + cells * CELL_BYTES)
-    burned_on, burned = {}, {}
+    colors = {}
+    for r in silhouettes.get('resources', []):
+        for s in r['steps']: colors.setdefault(s['md_id'], r.get('color_bgr15', SIL_COLOR_BASE))
+    burned_on, burned, burned_steps = {}, {}, {}
     for m in sorted(steps):
         if len(pictures.get(m, ())) != 1 or 'palettes' not in manifest:
             continue
@@ -295,16 +329,19 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
         if not nsil:
             continue
         start = entries[picture]['tile_offset'] * TILE_BYTES
+        made = (manifest.get('burn_tables') or [None] * len(entries))[picture]
+        burned_steps[m] = burned_step(made, colors.get(m, SIL_COLOR_BASE)) or 0
         burned[m] = burn_tiles(tiles[start:start + entries[picture]['tiles'] * TILE_BYTES],
                                maps[picture * MAP_BYTES:(picture + 1) * MAP_BYTES],
-                               manifest['palettes'][picture], nsil, masks[offsets[m]:offsets[m + 1]])
+                               manifest['palettes'][picture], nsil, masks[offsets[m]:offsets[m + 1]],
+                               colors.get(m, SIL_COLOR_BASE), made)
         burned_on[m] = picture
     listed = manifest.get('lenses', [])
     attached, lenses = lens_blocks(listed, (assets / 'back_lens.bin').read_bytes() if listed else b'')
     pages, back, sil = pack([e['tiles'] for e in entries], [e['tile_offset'] for e in entries],
                             tiles, maps, silhouettes['mask_cells'], masks, drawn, burned, attached)
     placed = place_tables(pages, tables or {})
-    header, source = sources('bank_img.h', back, sil, burned_on, placed, lenses)
+    header, source = sources('bank_img.h', back, sil, burned_on, placed, lenses, colors, burned_steps)
     (src / 'bank_img.h').write_text(header)
     (src / 'bank_img.c').write_text(source)
     (out / 'banks.bin').write_bytes(b''.join(bytes(p) + b'\xff' * (PAGE_BYTES - len(p)) for p in pages))

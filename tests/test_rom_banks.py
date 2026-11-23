@@ -125,14 +125,20 @@ class MapperPageTests(unittest.TestCase):
         mask = (1).to_bytes(2, 'big') + bytes([0xC0, 0x80, 0x40, 0, 0, 0, 0, 0])
         burned = rom_banks.burn_tiles(tile, tile_map, palette, 3, mask)
         self.assertEqual(len(burned), 32)
+        # Grey i less (7, 7, 1), to black or an ink (13-15: greys 5-7 here): grey 2 (87) gives
+        # (30, 30, 79), black; grey 7 gives (198, 198, 247), grey 6 (ink 14).
+        nibble = rom_banks.burn_nibbles(palette[1], 1, rom_banks.SIL_COLOR_BASE)
+        self.assertEqual((nibble[0], nibble[2], nibble[7]), (0, 0, 14))
+        def burn(v): return nibble[v >> 4] << 4 | nibble[v & 15]
         # Row 0: both pixels of byte 0; row 1: the left pixel of byte 4; row 2: the right of byte 8.
-        reserved = {13, 14, 15}                               # PAL1-3: the last three colors
-        self.assertTrue({burned[0] >> 4, burned[0] & 15} <= reserved)
+        self.assertEqual(burned[0], burn(tile[0]))
         self.assertEqual(burned[1:4], tile[1:4])
-        self.assertIn(burned[4] >> 4, reserved); self.assertEqual(burned[4] & 15, tile[4] & 15)
-        self.assertIn(burned[8] & 15, reserved); self.assertEqual(burned[8] >> 4, tile[8] >> 4)
+        self.assertEqual(burned[4], burn(tile[4]) & 0xF0 | tile[4] & 15)
+        self.assertEqual(burned[8], tile[8] & 0xF0 | burn(tile[8]) & 15)
         self.assertEqual(burned[12:], tile[12:])
         self.assertEqual(burned[5:8] + burned[9:12], tile[5:8] + tile[9:12])
+        # The stock's colour (31, 0, 31) keeps only green: grey 7 -> (0, 255, 0), nearer black than a grey ink.
+        self.assertEqual(rom_banks.burn_nibbles(palette[1], 1, 31775)[7], 0)
         pages, back, sil = rom_banks.pack([1], [0], tile, bytes(tile_map), [1], mask, {0: {0}}, {0: burned})
         page = pages[0]
         start = sil[0][1] - rom_banks.WINDOW
@@ -149,7 +155,7 @@ class MapperPageTests(unittest.TestCase):
                 dict(md_id=1, tiles=2, tile_offset=3), dict(md_id=0, tiles=3, tile_offset=0)])))
             (assets / 'back_tiles.bin').write_bytes(tiles(3, 2))
             (assets / 'back_maps.bin').write_bytes(bytes(2 * MAP_BYTES))
-            (assets / 'silhouettes.json').write_text(json.dumps(dict(version=4, mask_cells=[1, 1])))
+            (assets / 'silhouettes.json').write_text(json.dumps(dict(version=5, mask_cells=[1, 1])))
             (assets / 'silhouette_masks.bin').write_bytes(bytes(2 * CELL_BYTES))
             report = rom_banks.build(assets / 'manifest.json', assets / 'silhouettes.json',
                                      [OPS['BG'], 1, OPS['SILHOUETTE'], 1], OPS, [], src, out)

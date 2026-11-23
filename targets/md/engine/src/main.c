@@ -1798,11 +1798,10 @@ static void resetRuntimeState(void)
 
 
 
-// シルエット焼き込み（CPU 合成・単色シルエット）。_S 背景（各パレットに nsil 色を予約・タイル
-// 重複除去なし）の各セルの背景タイルを ROM(back_tiles) から読み、マスクが立つ画素を予約色で上書きして
-// VRAM の同じタイルへ転送する。新規タイルを確保しないので VRAM 増分はゼロ。焼き込み色は「合成先の
-// 背景画素の輝度」で予約色（暗→明）から選ぶ（PAL0 は index13..15 を本文用に固定するため
-// index(13-nsil)..12、PAL1..3 は末尾 nsil 個）。
+// シルエット焼き込み（CPU 合成）。_S 背景（各パレットに nsil 色を予約・タイル重複除去なし）の各セルの
+// 背景タイルを ROM(back_tiles) から読み、マスクが立つ画素を書き換えて VRAM の同じタイルへ転送する。
+// 新規タイルを確保しないので VRAM 増分はゼロ。書き換える色は、背景の色から人物の色を引いた色に
+// いちばん近い、同じパレット行の色（予約色と、0番の黒も含む。burnNibbles）。
 #if SIL_COUNT > 0
 // アクティブ集合を want[] へ差し替えて 1 パス合成焼き込み。
 //   走査集合 = 旧 gActive ∪ want（重複排除）。各セルをラスタ順に 1 回だけ転送する:
@@ -1812,25 +1811,81 @@ static void resetRuntimeState(void)
 // 合成の本体。ページの確認は外側（applySilSet）で行い、本体のループは変えない。
 // 背景タイルは 4 byte 境界に置く（rom_banks.py）。境界がずれるとタイルの複写が
 // 1 byte ずつになり、1 セルが約 1 割遅くなって場面の時間がずれる。
-// Each background colour burns to the reserved colour of its luminance bucket. A byte
-// holds two pixels, so the table maps a whole byte of the picture to its burned byte;
-// a row is then one masked 32-bit write instead of eight pixel steps.
+// The source subtracts the figure's colour from the picture under it (BGR15, 5 bits a component;
+// exactly, MesenCE 2026-11-23). The MD burns each picture colour to the colour of its palette line
+// nearest to that result: the line's own colours, its reserved inks, or index 0 (the black
+// backdrop). The converter makes the tables from the source colours (burnTableOf); a tint's table
+// is made here from the MD colours (burnNibbles). A byte holds two pixels, so the
+// table for the screen's main colour maps a whole byte of the picture to its burned byte; a figure of
+// another colour (a stock that leaves green) uses a table of nibbles made on the stack.
 static u8 burnByte[BG_PAL_COUNT][256];
-static void makeBurnTable(u16 nsil)
+static const u8 kDac[8] = {0, 49, 87, 119, 146, 174, 206, 255};
+static void burnNibbles(u8 *out, const u16 *row, u16 g, u16 color)
 {
-    u16 nlev = (u16)(2 * nsil - 1);
+    s16 sub[3];
+    for (u16 c = 0; c < 3; c++) sub[c] = (s16)(((color >> (5 * c)) & 31) * 255 / 31);
+    u16 first = (g ? 16 : 13) - INK_COUNT;          // black and the inks only (PAL0 13-15 are the text's)
+    for (u16 i = 0; i < 16; i++)
+    {
+        u16 from = i ? row[i] : 0;
+        s16 want[3];
+        for (u16 c = 0; c < 3; c++)
+        {
+            s16 v = (s16)kDac[(from >> (1 + 4 * c)) & 7] - sub[c];
+            want[c] = v < 0 ? 0 : v;
+        }
+        u32 best = 0xFFFFFFFF; u8 at = 0;
+        for (u16 j = 0; j < first + INK_COUNT; j = j ? j + 1 : first)
+        {
+            u16 to = j ? row[j] : 0;
+            s32 dr = (s32)kDac[(to >> 1) & 7] - want[0], dg = (s32)kDac[(to >> 5) & 7] - want[1],
+                db = (s32)kDac[(to >> 9) & 7] - want[2];
+            u32 e = (u32)(dr * dr + dg * dg + db * db);
+            if (e < best) { best = e; at = (u8)j; }
+        }
+        out[i] = at;
+    }
+}
+// The colour the people of the screen subtract: a tint ($103C-$103E) for all, else each figure's own.
+static u16 silScreenColor(void)
+{
+#ifdef NVL_OP_PORT_SIL_COLOR
+    if (gSilColor != SIL_COLOR_DEFAULT) return gSilColor;
+#endif
+    return SIL_COLOR_BASE;
+}
+static u16 silColorOf(u16 sil)
+{
+#ifdef NVL_OP_PORT_SIL_COLOR
+    if (gSilColor != SIL_COLOR_DEFAULT) return gSilColor;
+#endif
+    return sil_color[sil];
+}
+// The picture's table for the colour, made from the source colours by the converter
+// (build_route_backgrounds.burn_tables); NULL for a colour it has none for (a tint).
+static u8 burnStep(void)
+{
+#ifdef PORT_MORPHS
+    return gMorph;
+#else
+    return 0;
+#endif
+}
+static const u8 (*burnTableOf(u16 color))[16]
+{
+    for (u16 k = 0; k < BACK_BURN_TABLES; k++)
+        if (back_burn_color[curBg][k] == color && back_burn_step[curBg][k] == burnStep()) return back_burn[curBg][k];
+    return NULL;
+}
+static void makeBurnTable(u16 color)
+{
+    const u16 (*palette)[16] = bgPaletteInked(curBg);
+    const u8 (*made)[16] = burnTableOf(color);
     for (u16 g = 0; g < BG_PAL_COUNT; g++)
     {
-        u8 base = (u8)((g == 0) ? (13 - nsil) : (16 - nsil));
         u8 nib[16];
-        for (u16 i = 0; i < 16; i++)
-        {
-            u16 c = back_pal[curBg][g][i];
-            u16 lum = ((c >> 1) & 7) * 77 + ((c >> 5) & 7) * 151 + ((c >> 9) & 7) * 28;
-            u16 b = (lum * nlev) / 1793;
-            if (b >= nlev) b = nlev - 1;
-            nib[i] = (u8)(base + (b >> 1));
-        }
+        if (made) memcpy(nib, made[g], 16);
+        else burnNibbles(nib, palette[g], g, color);
         u8 *row = burnByte[g];
         for (u16 hi = 0; hi < 16; hi++)
         {
@@ -1839,6 +1894,16 @@ static void makeBurnTable(u16 nsil)
         }
     }
 }
+// The other colour's table (16 nibbles a palette line), for figures not of the screen's colour.
+static void makeNibbleTable(u8 (*nib)[16], u16 color)
+{
+    const u16 (*palette)[16] = bgPaletteInked(curBg);
+    const u8 (*made)[16] = burnTableOf(color);
+    for (u16 g = 0; g < BG_PAL_COUNT; g++)
+        if (made) memcpy(nib[g], made[g], 16);
+        else burnNibbles(nib[g], palette[g], g, color);
+}
+static inline u8 burnNibbleByte(const u8 *nib, u8 v) { return (u8)(nib[v >> 4] << 4 | nib[v & 15]); }
 
 // The source draws or clears a person at speed 80 like a blind ($00:B0BC; MesenCE): eight
 // phases a few frames apart, phase k changing the lines with y % 8 == k. Tiles are 8 lines
@@ -2016,7 +2081,11 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
     if (nsil == 0)
         return;                                   // _S 背景でなければ何もしない
     if (wantN > SIL_MAX_ACTIVE) wantN = SIL_MAX_ACTIVE;
-    makeBurnTable(nsil);
+    u16 mainColor = silScreenColor(), other = mainColor;
+    for (u16 j = 0; j < wantN; j++) if (silColorOf(want[j]) != mainColor) { other = silColorOf(want[j]); break; }
+    makeBurnTable(mainColor);
+    u8 otherNib[BG_PAL_COUNT][16];                 // a second colour's table (the stock), on the stack
+    if (other != mainColor) makeNibbleTable(otherNib, other);
     // 走査集合（旧 ∪ want）と、各要素が want に含まれるか（=マスクを焼くか）を作る。
     u16 scan[SIL_MAX_ACTIVE * 2];
     bool inWant[SIL_MAX_ACTIVE * 2];
@@ -2047,11 +2116,13 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
             }
         if (cell == 0xFFFF) break;
 
-        // The wanted masks of this cell: one bit per pixel and row, the checkerboard
-        // already applied by the converter. Old masks only send the picture's tile again.
-        u8 bits[8] = {0};
+        // The wanted masks of this cell: one bit per pixel and row; those of the second colour
+        // go on top. Old masks only send the picture's tile again.
+        u8 bits[8] = {0}, bits2[8] = {0};
+        bool second = FALSE;
         u16 wantHere = 0;
         const u32 *preTile = NULL;  // this cell burned in ROM (rom_banks.py), for one silhouette
+        u16 sil_last = 0;
         for (u16 i = 0; i < sN; i++)
         {
             const SilCell *sc = &sil_cells[scan[i]][ptr[i]];
@@ -2059,10 +2130,18 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
                 continue;
             if (inWant[i])
             {
-                for (u16 r = 0; r < 8; r++) bits[r] |= sc->rows[r];
+                if (other != mainColor && silColorOf(scan[i]) == other)
+                {
+                    for (u16 r = 0; r < 8; r++) bits2[r] |= sc->rows[r];
+                    second = TRUE;
+                }
+                else for (u16 r = 0; r < 8; r++) bits[r] |= sc->rows[r];
                 wantHere++;
                 if (sil_burned_on[scan[i]] == curBg)
+                {
                     preTile = (const u32 *)(((u32)(sil_cells[scan[i]] + sil_ncells[scan[i]]) + 3) & ~3UL) + (u32)ptr[i] * 8;
+                    sil_last = scan[i];
+                }
             }
             ptr[i]++;
         }
@@ -2084,6 +2163,10 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
         u32 t32[8];
 #endif
         bool lensed = lens && lens[cell];
+#ifdef NVL_OP_PORT_SIL_COLOR
+        if (gSilColor != SIL_COLOR_DEFAULT) preTile = NULL;   // burned in ROM with the figure's own colour
+#endif
+        if (preTile && wantHere == 1 && sil_burned_step[sil_last] != burnStep()) preTile = NULL;   // and its step
         if (wantHere == 1 && preTile && !lensed)   // burned in ROM without a lens
         {
             for (u16 r = 0; r < 8; r++) t32[r] = preTile[r];
@@ -2102,17 +2185,29 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
         for (u16 r = 0; r < 8; r++) t32[r] = src[r];
         // A byte holds two pixels (left in the high nibble): replace the burned ones.
         u8 *t = (u8 *)t32;
+        const u8 *nib = otherNib[word >> 13];
         for (u16 r = 0; r < 8; r++, t += 4)
         {
-            u8 b = bits[r];
-            if (!b) continue;
-            for (u16 k = 0; k < 4; k++, b <<= 2)
+            u8 b = bits[r], b2 = second ? bits2[r] : 0;
+            if (!(b | b2)) continue;
+            for (u16 k = 0; k < 4; k++, b <<= 2, b2 <<= 2)
             {
+                u8 v = t[k];
                 u8 pair = b & 0xC0;
-                if (!pair) continue;
-                u8 v = t[k], burned = lut[v];
-                t[k] = pair == 0xC0 ? burned : pair == 0x80 ? (u8)((burned & 0xF0) | (v & 0x0F))
-                                                            : (u8)((v & 0xF0) | (burned & 0x0F));
+                if (pair)
+                {
+                    u8 burned = lut[v];
+                    t[k] = pair == 0xC0 ? burned : pair == 0x80 ? (u8)((burned & 0xF0) | (v & 0x0F))
+                                                                : (u8)((v & 0xF0) | (burned & 0x0F));
+                }
+                pair = b2 & 0xC0;
+                if (pair)
+                {
+                    u8 burned = burnNibbleByte(nib, v);
+                    u8 w = t[k];
+                    t[k] = pair == 0xC0 ? burned : pair == 0x80 ? (u8)((burned & 0xF0) | (w & 0x0F))
+                                                                : (u8)((w & 0xF0) | (burned & 0x0F));
+                }
             }
         }
         }
@@ -2154,7 +2249,7 @@ static void applySilSet(const u16 *want, u16 wantN)
     gSilBlindNext = 0;
     if (blind && !gScreenBlack && !gBgPreloaded)
     {
-        makeBurnTable(back_nsil[curBg]);
+        makeBurnTable(silScreenColor());          // (a figure of another colour takes this one in a blind)
         gBlindOldN = gActiveN;
         for (u16 i = 0; i < gActiveN; i++) gBlindOld[i] = gActiveSil[i];
         gBlindWantN = keptN;
