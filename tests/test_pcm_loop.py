@@ -64,6 +64,19 @@ class LoopTests(unittest.TestCase):
         self.assertLess(abs(blended[0] - blended[-1]), 0.25 * abs(stock[0] - stock[-1]))
         self.assertLess(abs(blended[-1] - blended[0]), np.percentile(np.abs(np.diff(blended)), 95))
 
+    def test_equal_power_crossfade_keeps_the_level_of_noise(self):
+        # Uncorrelated noise: weights summing to one dip by 3 dB in the middle of the splice.
+        source = np.random.default_rng(1).standard_normal(40000) * 0.1
+        rate = NTSC_FULL_RATE / 2
+        n = 4000
+        def middle(**options):
+            result, _ = prepare_loop(source, rate, 10000, 30000, True, crossfade_frames=n,
+                                     preserve_intro=True, **options)
+            cycle = result[-20000:]
+            return np.sqrt(np.mean(cycle[-n // 2 - 500:-n // 2 + 500] ** 2)) / np.sqrt(np.mean(cycle[:n] ** 2))
+        self.assertLess(middle(), 0.8)
+        self.assertGreater(middle(equal_power=True), 0.9)
+
     def test_intro_is_stored_once_before_aligned_loop_address(self):
         intro = np.full(512, 0.75)
         cycle = 0.2 * np.sin(np.arange(2560) * (2 * np.pi / 128))
