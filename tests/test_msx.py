@@ -11,7 +11,10 @@ import font_source  # noqa: E402
 import msx_picture  # noqa: E402
 import msx_music  # noqa: E402
 import msx_rom  # noqa: E402
+import msx_save  # noqa: E402
 import msx_scene  # noqa: E402
+import route_text  # noqa: E402
+import zlib  # noqa: E402
 import msx_text  # noqa: E402
 
 
@@ -236,6 +239,52 @@ class MusicTest(unittest.TestCase):
         self.assertEqual(code, bytes([msx_text.MUSIC, 4, 1, 44, msx_text.MUSIC_FADE, 0, 0, 90, 1, msx_text.END]))
 
 
+def event(bank, address, bits=0):
+    return {'event': {'source_ready_cursor': {'bank': bank, 'address': address, 'bit_buffer': bits}}}
+
+
+class SaveTest(unittest.TestCase):
+    TOKENS = [('clear',), ('clear',), ('bg', 7, 122, True), ('audio', 0x1041, [0, 3]), ('glyph', 1), ('para',),
+              ('clear',), ('glyph', 2), ('para',), ('bg_out', 122, True), ('audio', 0x1044, [16, 3]),
+              ('clear',), ('glyph', 1), ('clear',)]
+    ORIGINS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 4, 13]
+    EVENTS = [event(5, 0x100 + k) for k in range(14)]
+
+    def test_pages_keys_and_states(self):
+        pages = msx_save.pages(self.TOKENS, self.ORIGINS, self.EVENTS, {7: 2}, [('play', 9, 0), ('fade', 0, 30, 1)])
+        # the first clear has another clear before any text; the last page repeats the first key
+        self.assertEqual(pages, [(1, (1, 5, 0x104, 0), None, None), (6, (1, 5, 0x107, 0), 2, 9)])
+
+    def test_table(self):
+        data = msx_save.table([(1, (1, 5, 0x104, 2), None, 9)], [(0, 0x8123)])
+        self.assertEqual(len(data), msx_save.RECORD)
+        self.assertEqual(data[:16], bytes([0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 1, 4, 0, 0, 0, 2]))
+        self.assertEqual(data[16:21], bytes([0, 0x23, 0x81, msx_save.NONE, 9]))
+
+    def test_crc_table_is_zlibs(self):
+        table = msx_save.crc_table()
+        crc = 0xFFFFFFFF
+        for b in b'KMSV-test':
+            crc = table[(crc ^ b) & 0xFF] ^ (crc >> 8)
+        self.assertEqual(crc ^ 0xFFFFFFFF, zlib.crc32(b'KMSV-test'))
+
+    def test_program_marks_pages(self):
+        tokens = [('clear',), ('glyph', 1), ('para',), ('clear',)]
+        font = msx_text.Font(TextTest.GLYPHS, {1, msx_text.CURSOR_ARROW, msx_text.CURSOR_PAGE})
+        positions = []
+        code = msx_text.program(tokens, font, pages={0: 0}, positions=positions)
+        self.assertEqual(code[:4], bytes([msx_text.CLEAR, msx_text.PAGE, 0, 0]))
+        self.assertEqual(positions, [(0, 0x8001)])
+
+    def test_route_text_origins(self):
+        route = {'events': [{'event': {'op': 'text', 'glyph_codes': [5, 6]}},
+                            {'event': {'op': 'control', 'token': route_text.PAGE_CLEAR}}]}
+        origins = []
+        tokens = route_text.tokens(route, {}, origins)
+        self.assertEqual(tokens, [('glyph', 5), ('glyph', 6), ('wait',), ('clear',)])
+        self.assertEqual(origins, [0, 0, 1, 1])
+
+
 class FontSourceTest(unittest.TestCase):
     def test_bdf(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -280,13 +329,16 @@ class RomTest(unittest.TestCase):
             defines['FIVE_TO_THREE'] = msx_scene.five_to_three()
             streams['music'] = msx_music.pack([[bytes([0x0E, 0x20, msx_music.WAIT | 1])]])[0]
             defines.update(msx_music.defines(dict(songs=[dict(bank=0, offset=0)])))
+            streams['pages'] = msx_save.table([(0, (1, 5, 0x100, 0), None, None)], [(0, 0x8000)])
+            defines.update(PAGE_COUNT=1, PAGE_RECORD=msx_save.RECORD,
+                           CRC32_TABLE='{' + ','.join(f'{c:#x}UL' for c in msx_save.crc_table()) + '}')
             report = msx_rom.build(Path(folder) / 'build', streams, defines)
             rom = (Path(folder) / 'build' / msx_rom.ROM_NAME).read_bytes()
         self.assertEqual(rom[:2], b'AB')
         self.assertEqual(len(rom), report['rom_bytes'])
         self.assertLess(report['code_bytes'], msx_rom.CODE_LIMIT - msx_rom.CODE_START)
         self.assertEqual(set(report['symbols']), {'_frames', '_ready', '_text_waits', '_text_done', '_fm_kind',
-                                                  '_fm_slot'})
+                                                  '_fm_slot', '_save_count', '_text_resumed'})
 
 
 if __name__ == '__main__':

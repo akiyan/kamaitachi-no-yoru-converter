@@ -47,6 +47,7 @@ import msx_picture  # noqa: E402
 import msx_scene  # noqa: E402
 import msx_text  # noqa: E402
 import msx_rom  # noqa: E402
+import msx_save  # noqa: E402
 
 TARGETS = ('md', 'gg', 'msx')
 
@@ -146,18 +147,26 @@ def convert_msx(source, output, report, demo=False, download_cache=None):
     """The MSX2 ROM: the fixed route's text in the source's layout on SCREEN5 over its pictures
     with their fades, and the mapped songs on MSX-MUSIC and the PSG (docs/msx.md)."""
     try:
-        ways = route_text.load_ways(source, ROOT)
+        route = json.loads((source / 'route/route.json').read_text())
+        origins = []
+        tokens = route_text.tokens(route, route_text.punctuation_glyphs(ROOT), origins)
         glyphs = font_source.bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf')
         names = route_text.default_names((source / 'original.smc').read_bytes())
-        records, pictures, scene = msx_scene.build(source, output / 'assets/scene', ways[0].tokens)
+        records, pictures, scene = msx_scene.build(source, output / 'assets/scene', tokens)
         music = msx_music.build(output / 'assets/music', (source / 'original.smc').read_bytes(), cache=download_cache)
-        streams, defines, text = msx_text.build(output / 'assets/text', ways[0].tokens, glyphs, names, demo,
-                                                records, msx_music.commands(ways[0].tokens, music))
+        commands = msx_music.commands(tokens, music)
+        pages = msx_save.pages(tokens, origins, route['events'], records, commands)
+        streams, defines, text = msx_text.build(output / 'assets/text', tokens, glyphs, names, demo,
+                                                records, commands, pages)
         streams['pictures'] = pictures
+        streams['pages'] = msx_save.table(pages, text['page_positions'])
+        defines.update(PAGE_COUNT=len(pages), PAGE_RECORD=msx_save.RECORD,
+                       CRC32_TABLE='{' + ','.join(f'{c:#x}UL' for c in msx_save.crc_table()) + '}')
         streams['music'] = (output / 'assets/music/music.bin').read_bytes()
         defines.update(msx_music.defines(music))
         report['music'] = dict(bytes=music['bytes'], songs=len(music['songs']), genopll=music['genopll_revision'])
-        report['text'] = {k: v for k, v in text.items() if k != 'codes'}
+        report['text'] = {k: v for k, v in text.items() if k not in ('codes', 'page_positions')}
+        report['pages'] = len(pages)
         report['scene'] = scene
         defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
         defines['FIVE_TO_THREE'] = msx_scene.five_to_three()

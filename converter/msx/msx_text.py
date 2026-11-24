@@ -31,6 +31,7 @@ crosses a bank, NEXT_BANK moves to the next):
   FADE_OUT speed | FADE_SYNC         fade the picture out ($1028 / $102A)
   MUSIC song, frames (2 bytes)       start a song (msx_music), its volume rising over that many frames
   MUSIC_FADE level, frames (2), stop  the song's volume to level (0-128) over frames; stop at the end
+  PAGE n (2 bytes)                   page n starts (msx_save): save its key into bookmark 1
   END
 Sound effects, figures and effects are left out at this stage. A fade's speed is the source's
 argument (0-127); a sync fade holds the text until it ends.
@@ -64,7 +65,7 @@ OPTION_GAP = 30                     # frames between alternatives (the source's)
 BLINK = 15
 
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
- MUSIC_FADE) = range(16)
+ MUSIC_FADE, PAGE) = range(17)
 FADE_SYNC = 0x80                    # PICTURE / FADE_OUT: wait until the fade ends
 GLYPH = 0x80
 WAIT_LINE, WAIT_PAGE, WAIT_CHOICE = 1, 2, 4
@@ -168,10 +169,13 @@ def wait_flags(tokens, index):
             | (WAIT_CHOICE if following == 'choice' else 0))
 
 
-def program(tokens, font, pictures=None, music=None):
+def program(tokens, font, pictures=None, music=None, pages=None, positions=None):
     """pictures: {picture: msx_scene record}; music: msx_music.commands() (one per 'audio' token);
-    without them the pictures or the songs are left out."""
+    without them the pictures or the songs are left out. pages: {clear token index: page number}
+    (msx_save.pages): a PAGE follows that CLEAR, and positions (a list) gets each PAGE's (bank from
+    the program's first, window address)."""
     out = bytearray()
+    pages = pages or {}
     music = iter(music) if music is not None else None
 
     def emit(*values):
@@ -196,6 +200,11 @@ def program(tokens, font, pictures=None, music=None):
             emit(WAIT, wait_flags(tokens, index))
         elif kind == 'clear':
             emit(CLEAR)
+            if index in pages:
+                emit(PAGE, pages[index] & 0xFF, pages[index] >> 8)
+                at = len(out) - 3
+                if positions is not None:
+                    positions.append((at // BANK, 0x8000 + at % BANK))
         elif kind == 'top':
             emit(TOP, token[1])
         elif kind == 'sync':
@@ -383,16 +392,19 @@ class Layout:
         return self.shots
 
 
-def build(output, tokens, glyphs, names, demo=False, pictures=None, music=None):
+def build(output, tokens, glyphs, names, demo=False, pictures=None, music=None, pages=None):
     """Write font.bin and text.bin into output; returns (streams, defines, report).
-    pictures: {picture: msx_scene record} for PICTURE; music: msx_music.commands() for MUSIC."""
+    pictures: {picture: msx_scene record} for PICTURE; music: msx_music.commands() for MUSIC;
+    pages: msx_save.pages() for PAGE (the report's 'page_positions')."""
     output.mkdir(parents=True, exist_ok=False)
     font = Font(glyphs, used_codes(tokens, names))
     layout = Layout(font, names)
     layout.run(tokens)
     if layout.clipped:
         raise ValueError(f'{layout.clipped} glyphs fall below the screen')
-    data, text = font.data(), program(tokens, font, pictures, music)
+    positions = []
+    marks = {page[0]: n for n, page in enumerate(pages or [])}
+    data, text = font.data(), program(tokens, font, pictures, music, marks, positions)
     masks = masks_data(font)
     (output / 'font.bin').write_bytes(data)
     (output / 'masks.bin').write_bytes(masks)
@@ -400,12 +412,14 @@ def build(output, tokens, glyphs, names, demo=False, pictures=None, music=None):
     names_c = ','.join('{' + ','.join(str(font.index[c]) for c in n) + (',' if n else '') + '0xFFFF}' for n in names)
     report = dict(glyphs=len(font.codes), font_bytes=len(data), text_bytes=len(text),
                   waits=sum(1 for t in tokens if t[0] in ('para', 'wait')) + sum(1 for t in tokens if t[0] == 'choice'),
-                  codes=font.codes)
+                  codes=font.codes, page_positions=positions)
     (output / 'text.json').write_text(json.dumps(report, indent=2) + '\n')
     defines = dict(TEXT_AUTO=int(demo), TEXT_AUTO_FRAMES=AUTO_FRAMES, TEXT_CHOICE_FRAMES=CHOICE_FRAMES,
                    TEXT_OPTION_GAP=OPTION_GAP, TEXT_BLINK=BLINK,
                    TEXT_CURSOR_ARROW=font.index[CURSOR_ARROW], TEXT_CURSOR_PAGE=font.index[CURSOR_PAGE],
                    TEXT_NAMES='{' + names_c + '}', TEXT_NAME_MAX=max(len(n) for n in names) + 1,
+                   TEXT_NAME_CODES='{' + ','.join('{' + ','.join(str(c) for c in (list(n) + [0xFFFF] * 6)[:6]) + '}'
+                                                  for n in names) + '}',
                    GLYPHS_PER_BANK=GLYPHS_PER_BANK, CROP_TOP=CROP_TOP, MASK_PARITY=MASK_PARITY,
                    MASK_RECORD=MASK_RECORD, MASKS_PER_BANK=MASKS_PER_BANK)
     return {'font': data, 'text': text, 'masks': masks}, defines, report

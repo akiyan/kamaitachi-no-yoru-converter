@@ -132,9 +132,27 @@ def culprit(events):
     raise ValueError('The name entry is not followed by its branch')
 
 
-def tokens(route, punctuation):
-    """The route's text tokens in order (see the module docstring)."""
-    out, quote, suppress, hidden, echo, delay = [], 0, False, False, False, 0
+class _Traced(list):
+    """A token list that keeps, in `origins`, the index of the route event each token came from."""
+    def __init__(self):
+        super().__init__()
+        self.origins, self.at = [], None
+
+    def append(self, item):
+        super().append(item)
+        self.origins.append(self.at)
+
+    def __iadd__(self, items):
+        items = list(items)
+        super().__iadd__(items)
+        self.origins += [self.at] * len(items)
+        return self
+
+
+def tokens(route, punctuation, origins=None):
+    """The route's text tokens in order (see the module docstring). origins: a list that gets, per
+    token, the index in route['events'] of the event it came from."""
+    out, quote, suppress, hidden, echo, delay = _Traced(), 0, False, False, False, 0
     tint, skip_line_feed = 0, False
     events = route['events']
 
@@ -149,6 +167,7 @@ def tokens(route, punctuation):
         return ('wait',)
     for index, item in enumerate(route['events']):
         event = item['event']
+        out.at = index
         if echo or event.get('token') == ECHO:
             echo = event.get('token') != ECHO_END
             continue
@@ -236,7 +255,9 @@ def tokens(route, punctuation):
                 out.append(('figure', args[0] + (token - 0x1031) % 3 * 256, token <= 0x1033))
             else:
                 out.append(('figure', args[1] + (token - 0x102B) // 2 * 256, token % 2 == 1))
-    return out
+    if origins is not None:
+        origins[:] = out.origins
+    return list(out)
 
 
 class Way(NamedTuple):
