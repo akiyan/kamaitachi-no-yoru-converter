@@ -41,6 +41,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'converter/common')]
+import loudness  # noqa: E402
 import render_route_sfx  # noqa: E402
 import gg_music  # noqa: E402
 
@@ -54,7 +55,7 @@ PSG_CLOCK = 3579545
 PCM_RATE = round(PSG_CLOCK / 447)        # the sample loop in pcm.s (before any VBlank IRQ)
 PCM_MASK = 0x80                         # effect table tag, not a channel mask
 MAX_SECONDS = 12.0
-TRACE_VERSION = 1                       # change when trace() records something else
+TRACE_VERSION = 2                       # change when trace() records something else
 FLOOR = 24.0                            # voice level (mean |output|) below which a voice is silent
 MAX_LAG = 800                           # longest period of a tone at 32 kHz (40 Hz)
 PEAK_MERGE = 100                        # Hz: spectral peaks closer than this are one partial
@@ -168,7 +169,8 @@ def sample_traits(data, loop):
 
 def trace(tools, rom, logicals, frames, switch=None):
     """Per Game Gear frame from the start commands of `logicals` (one sound, or the sounds the source
-    starts together): {'frames': [{'voices': [8 x dict or None], ...}], 'samples': {key: decoded sample}}.
+    starts together): {'frames': [{'voices': [8 x dict or None], ..., 'power': its K-weighted power}],
+    'samples': {key: decoded sample}}.
     switch: (control, delay_cycles, deferred_cycles): from the moment the control ($1047) goes to the
     one sound that many SPC cycles after its start, as the Mega Drive's render_control."""
     if str(tools) not in sys.path:
@@ -203,12 +205,13 @@ def trace(tools, rom, logicals, frames, switch=None):
         host.play(sequence, initial, deferred)
         host.spc.run(max(0, host.started + delay - host.spc.cycles))
         host.control(sequence, control)
-    out, samples, peak = [], {}, []
+    out, samples, peak, audio = [], {}, [], []
     for f in range(frames):
         count = round((f + 1) * FRAME) - round(f * FRAME)
         level[:] = [0] * 8
         keyed[0] = 0
         stereo = host.render(count)
+        audio += stereo
         peak.append(max((abs(v) for v in stereo), default=0))
         regs = dsp.regs
         voices = []
@@ -230,6 +233,12 @@ def trace(tools, rom, logicals, frames, switch=None):
         out.append(dict(voices=voices, noise_clock=regs[0x6C] & 0x1F,
                         master=(abs(sdsp.s8(regs[0x0C])) + abs(sdsp.s8(regs[0x1C]))) / 256,
                         echo=(abs(sdsp.s8(regs[0x2C])) + abs(sdsp.s8(regs[0x3C]))) / 256, peak=peak[-1]))
+    # Each frame's K-weighted power (BS.1770, the two channels summed, full scale 1): its loudness.
+    weighted = loudness.k_weighted(np.asarray(audio, dtype=np.float64).reshape(-1, 2) / 32768, DSP_RATE)
+    power = (weighted * weighted).sum(axis=1)
+    bounds = [round(f * FRAME) for f in range(frames + 1)]
+    for f, frame in enumerate(out):
+        frame['power'] = float(power[bounds[f]:bounds[f + 1]].mean()) if bounds[f + 1] > bounds[f] else 0.0
     return dict(frames=out, samples=samples)
 
 
@@ -491,7 +500,8 @@ def traces(source, keys, jobs=None, lengths=None):
     `lengths` that many frames when longer."""
     tools = source / 'tools'
     digest = hashlib.sha256(f'{TRACE_VERSION}:{MAX_SECONDS}:{FLOOR}'.encode()
-                            + render_route_sfx.renderer_digest(tools).encode()).hexdigest()
+                            + render_route_sfx.renderer_digest(tools).encode()
+                            + Path(loudness.__file__).read_bytes()).hexdigest()
     cache_path = source / 'out/audio/gg-sfx-traces.json'
     cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
     if cache.get('digest') != digest:
@@ -507,6 +517,13 @@ def traces(source, keys, jobs=None, lengths=None):
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         cache_path.write_text(json.dumps(cache) + '\n')
     return {key: with_traits(cache['traces'][name(key)])[:frames[key]] for key in keys}
+
+
+def trace_samples(source, keys):
+    """The decoded samples (data, loop index or None) of the traces of `keys` (traces() first), by the
+    key that the trace's voices name."""
+    cache = json.loads((source / 'out/audio/gg-sfx-traces.json').read_text())['traces']
+    return {sample: (data, loop) for key in keys for sample, (data, loop) in cache[name(key)]['samples'].items()}
 
 
 def loop_window(sound):
@@ -649,7 +666,7 @@ def build(source, output, tokens, jobs=None, others=()):
         silence = {r: 15 for r in (1, 3, 5, 7) if channels_of(changes) >> (r >> 1) & 1}
         streams.append(stream_items(changes, loop_frame, silence))
         report.append(dict(logical=key[0], logicals=list(key), frames=len(changes), loop=loop_frame,
-                           swell=swelled is not None,
+                           swell=swelled is not None, trace=list(key), trace_start=start,
                            start_frame=start, channels=channels_of(changes), tones=settings.get('tones', 1),
                            **dict(menu=entries[0]['menu']) if len(key) == 1 and entries[0].get('menu') else {},
                            stops=sorted({int(c) for e in entries for c, rule in e.get('controls', {}).items()
@@ -661,7 +678,8 @@ def build(source, output, tokens, jobs=None, others=()):
         base = next(row for row in report if row['logicals'] == list(key))
         settings = voices.get(name(key), {})
         level = reference * 10 ** (settings.get('gain_db', 0) / 20)
-        frames = found[switch][round(rule.get('trim_start_samples', 0) / DSP_RATE * gg_music.FPS):]
+        trim = round(rule.get('trim_start_samples', 0) / DSP_RATE * gg_music.FPS)
+        frames = found[switch][trim:]
         start = first_sound(frames)
         last = max((k for k, f in enumerate(frames) if any(amplitude(f, v) >= FLOOR for v in f['voices'])),
                    default=start)
@@ -671,7 +689,8 @@ def build(source, output, tokens, jobs=None, others=()):
         streams.append(stream_items(changes, None, silence))
         base.setdefault('switches', {})[str(switch[2])] = len(report)
         report.append(dict(logical=key[0], logicals=list(key), switch=switch[2], frames=len(changes), loop=None,
-                           swell=False, start_frame=start, channels=channels_of(changes),
+                           swell=False, trace=list(switch), trace_start=trim + start, start_frame=start,
+                           channels=channels_of(changes),
                            tones=settings.get('tones', 1), stops=[], markers=None,
                            marker_min_frames=rule.get('marker_min_frames')))
     data, starts = pack(streams)

@@ -5,6 +5,8 @@ import sys
 import tempfile
 import unittest
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/msx')]
 import font_source  # noqa: E402
@@ -14,6 +16,8 @@ import msx_rom  # noqa: E402
 import msx_save  # noqa: E402
 import msx_scene  # noqa: E402
 import msx_sfx  # noqa: E402
+import ay_model  # noqa: E402
+import loudness  # noqa: E402
 import route_text  # noqa: E402
 import zlib  # noqa: E402
 import msx_text  # noqa: E402
@@ -286,25 +290,70 @@ class SaveTest(unittest.TestCase):
         self.assertEqual(origins, [0, 0, 1, 1])
 
 
-class SfxTest(unittest.TestCase):
-    def test_gg_frames_read_the_sn_stream(self):
-        # square 2: period 0x123, attenuation 3; noise: white rate 1, attenuation 5; wait 2; loop end
-        data = bytes([0x80 | 4 << 4 | 0x3, 0x12, 0x80 | 5 << 4 | 3, 0x80 | 6 << 4 | 0b101, 0x80 | 7 << 4 | 5,
-                      2, 0x80 | 5 << 4 | 15, 1, 0x00])
-        frames, loop = msx_sfx.gg_frames(data, 0, loop=6)
-        self.assertEqual(frames, [{4: 0x123, 5: 3, 6: 0b101, 7: 5}, {}, {5: 15}])
-        self.assertEqual(loop, 2)
+def sfx_voice(level, pitch=0x1000, f0=None, noise=False, keyed=False):
+    traits = None if noise else dict(noise=False, f0=f0, brightness=2000.0, flatness=0.0, partials=[])
+    return dict(level=level, srcn=0, pitch=pitch, noise=noise, volume=1.0, echo=False, keyed=keyed, traits=traits,
+                sample=None)
 
-    def test_ay_frames_put_the_noise_beside_the_square(self):
-        frames = [{4: 0x123, 5: 3, 6: 0b101, 7: 5}, {5: 15, 7: 15}]
-        changes, mask = msx_sfx.ay_frames(frames)
-        self.assertEqual(mask, 0b110)                       # square on C, noise on B
-        first = changes[0]
-        self.assertEqual((first[4], first[5]), (0x23, 0x01))
-        self.assertEqual(first[6], 31)                      # rate 1
-        self.assertEqual(first[7], 0x3F & ~(1 << 2 | 1 << (3 + 1)))
-        self.assertEqual((first[10], first[9]), (13, 12))   # 15 - round(3 x 2/3), 15 - round(5 x 2/3)
-        self.assertEqual(changes[1], {7: 0x3F, 9: 0, 10: 0})
+
+def sfx_frame(*voices, noise_clock=16):
+    return dict(voices=list(voices) + [None] * (8 - len(voices)), noise_clock=noise_clock, master=1.0, echo=0.0,
+                peak=1000, power=1e-3)
+
+
+class SfxTest(unittest.TestCase):
+    def test_ay_model_levels(self):
+        square = ay_model.render([{0: 254, 7: 0x3E, 8: 15}] * 30)[4410:]
+        self.assertAlmostEqual(10 * np.log10((square ** 2).mean()), -17.9, delta=0.2)
+        lower = ay_model.render([{0: 254, 7: 0x3E, 8: 13}] * 30)[4410:]
+        self.assertAlmostEqual(10 * np.log10((square ** 2).mean() / (lower ** 2).mean()), 6.0, delta=0.2)
+        self.assertEqual(ay_model.tone_period(440.0), 254)
+
+    def test_loudness_of_a_sine(self):
+        # BS.1770: a 1 kHz sine at 0 dBFS in one channel is -3.01 LUFS; in two (or dual mono) 0.
+        rate = 48000
+        sine = 0.1 * np.sin(2 * np.pi * 1000 * np.arange(rate * 2) / rate)
+        power = loudness.frame_power(sine, rate, 60)
+        self.assertAlmostEqual(loudness.integrated(power, 60), -20.0, delta=0.1)
+        self.assertAlmostEqual(loudness.momentary_max(power, 60), -20.0, delta=0.1)
+        left = loudness.frame_power(np.stack([sine, 0 * sine], axis=1), rate, 60)
+        self.assertAlmostEqual(loudness.integrated(left, 60), -23.01, delta=0.1)
+
+    def test_best_finds_the_ays_own_noise(self):
+        keys, table = msx_sfx.candidates()['noise']
+        found = msx_sfx.best(table[keys.index(20)])
+        self.assertLessEqual(abs(found['noise'][1] - 20), 1)
+        self.assertLess(found['noise'][0], 0.5)
+
+    def test_noise_follows_its_envelope(self):
+        # a steady noise voice whose frame levels jump by +-2 dB: one volume step all along
+        levels = [3000 * 10 ** ((2 if k % 2 else -2) / 20) for k in range(30)]
+        frames = [sfx_frame(sfx_voice(a, noise=True, keyed=k == 0)) for k, a in enumerate(levels)]
+        plan, mask, family, _ = msx_sfx.design(frames, msx_sfx.Spectra({}), (1, 0, False, False), family='noise')
+        states = plan.states(-4)
+        self.assertEqual(family, 'noise')
+        self.assertEqual(mask, 0b100)                       # the noise on C
+        volumes = {s[10] for s in states[3:-3]}
+        self.assertEqual(len(volumes), 1)
+        self.assertEqual(states[5][7], 0x3F & ~(8 << 2))    # C's noise on, its tone off
+        self.assertIn(6, states[5])
+
+    def test_tone_on_a_square_and_offset(self):
+        frames = [sfx_frame(sfx_voice(4000, f0=440.0, keyed=True)), sfx_frame(sfx_voice(2000, f0=440.0))]
+        plan, mask, family, _ = msx_sfx.design(frames, msx_sfx.Spectra({}), (1, 0, False, False))
+        self.assertIsNone(family)
+        self.assertEqual(mask, 0b100)
+        loud, soft = plan.states(0), plan.states(-3)
+        self.assertEqual((loud[0][4] | loud[0][5] << 8, loud[0][10], loud[1][10]), (254, 15, 13))
+        self.assertEqual((soft[0][10], soft[1][10]), (12, 10))
+        self.assertEqual(loud[0][7], 0x3F & ~(1 << 2))
+
+    def test_swell_moves_a_step_around_the_mean(self):
+        states = [{6: 20, 7: 0x37, 8: 8}] * 40
+        looped = msx_sfx.swell(states)
+        self.assertEqual(len(looped), msx_sfx.gg_sfx.SWELL_FRAMES)
+        self.assertEqual({s[8] for s in looped}, {7, 8, 9})
+        self.assertTrue(all(s[7] == 0x37 for s in looped))
 
     def test_items_end_or_loop(self):
         one_shot = msx_sfx.items([{8: 15}, {}, {8: 0}], None)
