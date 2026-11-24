@@ -35,8 +35,8 @@ The culprit's name entry in the story (docs/profile.md) is the same screen with 
 table only: band 1 is empty, the label at the top left is the source's "culprit", the
 name starts empty, and the cursor does not leave the table to the left or the top. "End"
 goes on only with a name the source's check takes to the fixed route's branch; another
-is cleared for another try (as the Mega Drive version). AUTO types the route's name
-(culprit_keys).
+is cleared for another try (as the Mega Drive version). culprit_keys gives the buttons that type
+the route's name (for the scripts that play a build).
 
 entry_screen() and check_screen() are the same layout in Python, for the checks.
 """
@@ -490,7 +490,7 @@ class Entry:
 def culprit_keys(data, check, list_index, branch):
     """Buttons (Entry.press) that type the first name of the people the check takes to `branch` that the
     hiragana table can type and that the check takes there, then end it (pause); [] when there is none.
-    The cursor moves down or up to the name's glyph's row, then left or right (as the Mega Drive's AUTO)."""
+    The cursor moves down or up to the name's glyph's row, then left or right."""
     cells = {code: (r, c) for r, row in enumerate(data['hiragana']) for c, code in enumerate(row) if code}
     for person, names in enumerate(check['people']):
         if check['results'][list_index][person + 1] != branch:

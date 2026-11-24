@@ -52,9 +52,6 @@ FRAMES = dict(bookmarks_after_black=51, cut=4, fade_in=44, text=74, clear=2, fad
 # fade-out's rises by fade_delta(100) a frame from 0 at Q+21 (fitted to the source's CGRAM).
 FADE_IN_ACC, FADE_IN_SELECTOR = 19120, 122
 FADE_OUT_ZERO, FADE_OUT_SELECTOR = 21, 100
-AUTO_FRAMES = 120               # AUTO (--demo): each screen answers after this many frames, like the MD build
-CULPRIT_AUTO_FIRST, CULPRIT_AUTO_GAP = 60, 16   # AUTO types the culprit's name from 60 frames after the entry
-                                                # shows, a button every 16 frames (the MD build's)
 # The culprit's check tables in font indices (entry_data): the separator, and the codes the font lacks.
 CULPRIT_SEPARATOR, CULPRIT_UNTYPED = 0x7FFD, 0x7FFE
 BLINK_FRAMES = 16               # the cursor blinks every 16 frames
@@ -445,8 +442,7 @@ def build(source, output, rom, font_codes):
     entry = data['entry']
     report = dict(format='kamaitachi-gg-profile', version=2, screens=SCREENS, tiles=len(data['pool']),
                   palettes=len(data['cram']), cram_index=data['cram_index'], bytes=len(blob), frames=FRAMES,
-                  auto_frames=AUTO_FRAMES, blink_frames=BLINK_FRAMES, places=places,
-                  culprit_auto=dict(first=CULPRIT_AUTO_FIRST, gap=CULPRIT_AUTO_GAP),
+                  blink_frames=BLINK_FRAMES, places=places,
                   entry=dict(offsets=entry['offsets'], kanji_rows=entry['kanji_rows'], strip_tiles=entry['strip_tiles'],
                              culprit_results=entry['culprit_results'],
                              strip_widths=entry['strip_widths'],
@@ -466,7 +462,7 @@ def defines(report, boot_last_frame):
     """layout.h values for profile.c."""
     frames, index, places, entry = report['frames'], report['cram_index'], report['places'], report['entry']
     rows = '{' + ','.join(str(cell // (video.WIDTH // 8)) for cell in range(360)) + '}'
-    out = dict(PROFILE_CELL_ROWS=rows, PROFILE_AUTO_FRAMES=report['auto_frames'],
+    out = dict(PROFILE_CELL_ROWS=rows,
                PROFILE_BLINK_FRAMES=report['blink_frames'],
                PROFILE_BOOKMARKS=boot_last_frame + frames['bookmarks_after_black'], PROFILE_CUT=frames['cut'],
                PROFILE_FADE_IN=frames['fade_in'], PROFILE_FADE_IN_STEPS=index['check'] - index['fade_in'],
@@ -482,8 +478,7 @@ def defines(report, boot_last_frame):
                PROFILE_POOL_BANK=places['pool_bank'], PROFILE_DATA_BANK=places['entry'][0],
                PROFILE_DATA=places['entry'][1], PROFILE_CULPRIT=frames['culprit'],
                PROFILE_CULPRIT_CURSORS=frames['culprit_cursors'], PROFILE_CULPRIT_BLACK=frames['culprit_black'],
-               PROFILE_CULPRIT_RESUME=frames['culprit_resume'], CULPRIT_AUTO_FIRST=report['culprit_auto']['first'],
-               CULPRIT_AUTO_GAP=report['culprit_auto']['gap'], CULPRIT_SEPARATOR=CULPRIT_SEPARATOR,
+               PROFILE_CULPRIT_RESUME=frames['culprit_resume'], CULPRIT_SEPARATOR=CULPRIT_SEPARATOR,
                CULPRIT_RESULTS=entry['culprit_results'])
     for name, offset in entry['offsets'].items():
         out[f'PROFILE_DATA_{name.upper()}'] = offset
@@ -511,16 +506,18 @@ def defines(report, boot_last_frame):
     return out
 
 
-def auto_timeline(boot_last_frame, cram_index):
-    """What an AUTO build shows on every frame from the title's black frame to the story:
-    {frame: (screen index, CRAM index) or 'black'}. Frames while the runtime still uploads a screen
-    change are left to the check (profile_pending)."""
+def timeline(boot_last_frame, cram_index, choose_after, start_after):
+    """What a build shows on every frame from the title's black frame to the story when a bookmark is
+    chosen choose_after frames after the bookmarks show and the name check's "start" pressed start_after
+    frames after its text (power-on frames the buttons went down): {frame: (screen index, CRAM index) or
+    'black'}. Frames while the runtime still uploads a screen change are left to the check
+    (profile_pending)."""
     f = FRAMES
     steps = cram_index['check'] - cram_index['fade_in']
     bookmarks = boot_last_frame + f['bookmarks_after_black']
-    chosen = bookmarks + AUTO_FRAMES
+    chosen = bookmarks + choose_after
     text = chosen + f['text']
-    start = text + AUTO_FRAMES
+    start = text + start_after
     story = start + f['story']
     out = {}
     for frame in range(boot_last_frame + 1, story):

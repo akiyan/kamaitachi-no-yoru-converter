@@ -948,13 +948,8 @@ static void open_entry(unsigned char who, unsigned int shown)
 }
 
 /* The culprit's check (culprit.c on the tables in font indices, gg_profile.culprit_tables) and what the
- * route takes; AUTO types the route's name with these buttons (gg_names.culprit_keys). */
+ * route takes. */
 static unsigned char culprit_list, culprit_route;
-#if TEXT_AUTO
-static const unsigned char *auto_keys;
-static unsigned char auto_left;
-static unsigned int auto_due;
-#endif
 
 static unsigned char culprit_takes(void)
 {
@@ -982,24 +977,11 @@ static unsigned int edit_name(unsigned char who, unsigned int shown)
 {
     unsigned char k, n;
     open_entry(who, shown);
-#if TEXT_AUTO
-    auto_due = shown + CULPRIT_AUTO_FIRST;
-#endif
     for (;;) {
         unsigned char e, old_row, old_column, end;
         tick();
         e = profile_pressed;
         if (culprit && bare_place != place && change_next == change_count) bare_tiles();
-#if TEXT_AUTO
-        if (culprit) {
-            e = 0;
-            if (auto_left && (int)(power_on_frame() - auto_due) >= 0) {
-                e = *auto_keys++;
-                auto_left--;
-                auto_due += CULPRIT_AUTO_GAP;
-            }
-        }
-#endif
         if (!e) continue;
         end = e & START;
         if (end && !culprit) break;
@@ -1127,8 +1109,8 @@ static unsigned int rename(unsigned int chosen)
 /* The story's culprit entry (text.c, engine service $04 of the source) on frame `start`: shown at
  * start + PROFILE_CULPRIT; "end" at E with the route's name takes the cursors away at E +
  * PROFILE_CULPRIT_CURSORS and the screen to black at E + PROFILE_CULPRIT_BLACK; returns on frame E +
- * PROFILE_CULPRIT_RESUME, when the source goes on with the story. keys: the buttons AUTO types. */
-void profile_culprit(unsigned char list, unsigned char branch, const unsigned char *keys, unsigned char count)
+ * PROFILE_CULPRIT_RESUME, when the source goes on with the story. */
+void profile_culprit(unsigned char list, unsigned char branch)
 {
     unsigned int start = power_on_frame() + 1, ended;
     unsigned char r, k;
@@ -1137,13 +1119,6 @@ void profile_culprit(unsigned char list, unsigned char branch, const unsigned ch
     uc_data_bank = PROFILE_BANK + PROFILE_DATA_BANK;
     culprit_list = list;
     culprit_route = branch;
-#if TEXT_AUTO
-    auto_keys = keys;
-    auto_left = count;
-#else
-    (void)keys;
-    (void)count;
-#endif
     cram(PROFILE_CRAM_BLACK);                   /* the source's screen is black: the entry is drawn unseen */
     display(0);
     blank = 1;
@@ -1201,12 +1176,6 @@ void profile_run(unsigned int bookmarks)
     display(1);
     tick();
     for (;;) {
-#if TEXT_AUTO
-        if (power_on_frame() + 1 >= bookmarks + PROFILE_AUTO_FRAMES) {
-            chosen = power_on_frame() + 1;
-            break;
-        }
-#else
         /* Button 1, button 2 or Start. Like the source, the frame the button went down counts. */
         if (profile_pressed & (ONE | TWO | START)) {
             chosen = power_on_frame();
@@ -1214,7 +1183,6 @@ void profile_run(unsigned int bookmarks)
         }
         if ((profile_pressed & UP) && selected) show(BOOKMARK_0 + --selected);
         else if ((profile_pressed & DOWN) && selected < 2) show(BOOKMARK_0 + ++selected);
-#endif
         tick();
     }
 
@@ -1246,12 +1214,6 @@ void profile_run(unsigned int bookmarks)
                 show(check_first + (item ? 2 : 0) + (on ? 0 : 1));
             }
             tick();
-#if TEXT_AUTO
-            if (power_on_frame() + 1 >= text_frame + PROFILE_AUTO_FRAMES) {
-                start = power_on_frame() + 1;
-                break;
-            }
-#else
             if (profile_pressed & (ONE | TWO | START)) {
                 start = power_on_frame();
                 break;
@@ -1262,7 +1224,6 @@ void profile_run(unsigned int bookmarks)
                 next = power_on_frame() + 2 + PROFILE_BLINK_FRAMES;
                 show(check_first + (item ? 2 : 0));
             }
-#endif
         }
         text_input_at = vblank_count;           /* the text's fades are timed from this press (text.c) */
         if (!item) break;
