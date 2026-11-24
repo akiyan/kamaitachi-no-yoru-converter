@@ -41,7 +41,7 @@ class DescriptorTests(unittest.TestCase):
     def test_same_sequence_different_controls_are_not_deduplicated(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);route,music=self.fixture(root)
-            build(route,music,root,root/'converted')
+            build(route,music,root,root/'converted',menu={})
             entries=json.loads((root/'converted/audio.json').read_text())['sfx']
             self.assertEqual([x['initial_control_id'] for x in entries],[2,4])
             self.assertEqual(len({x['file'] for x in entries}),2)
@@ -51,7 +51,7 @@ class DescriptorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);route,music=self.fixture(root,wrong=True)
             with self.assertRaisesRegex(ValueError,'initial control was not rendered'):
-                build(route,music,root,root/'converted')
+                build(route,music,root,root/'converted',menu={})
 
     def test_sustained_recording_uses_its_explicit_loop_window(self):
         with tempfile.TemporaryDirectory() as d:
@@ -63,10 +63,20 @@ class DescriptorTests(unittest.TestCase):
             record['playback_class'] = 'sustained'
             record['rendered_wav']['loop_window'] = {'start_frame': 10, 'end_frame': 250}
             catalog.write_text(json.dumps(data))
-            build(route, music, root, root/'converted')
+            build(route, music, root, root/'converted', menu={})
             pcm = json.loads((root/'converted/audio.json').read_text())['sfx'][0]
             self.assertTrue(pcm['loop'])
             self.assertEqual(pcm['loop_window']['end_frame'], 250)
             self.assertEqual(pcm['bytes'] % 256, 0)
+
+    def test_menu_sounds_are_built_without_the_route_and_named(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            route, music = self.fixture(root)
+            route.write_text(json.dumps(dict(events=[dict(event=dict(token=0x1041, arguments=[dict(value=1)]))])))
+            build(route, music, root, root/'converted', menu={2: 'bookmark_switch'})
+            audio = json.loads((root/'converted/audio.json').read_text())
+            self.assertEqual([x['logical_id'] for x in audio['sfx']], [1, 2])
+            self.assertEqual(audio['menu_sfx'], {'bookmark_switch': 1})
 
 if __name__=='__main__':unittest.main()

@@ -157,6 +157,20 @@
       "loop_evidence": "Provisional: the ROM driver sustains it; the first 3.5 s repeat."
     },
     {
+      "logical_id": 71,
+      "sequence_id": 71,
+      "loop": false,
+      "menu": "bookmark_decide",
+      "menu_evidence": "MesenCE 2.2.1 unmodified ROM, 2026-11-24: the bookmark screen's A (frame 1859) sends $0047 (sequence $47, control 0)."
+    },
+    {
+      "logical_id": 72,
+      "sequence_id": 71,
+      "loop": false,
+      "menu": "bookmark_switch",
+      "menu_evidence": "MesenCE 2.2.1 unmodified ROM, 2026-11-24: each up/down that moves the bookmark (frames 1699, 1739, 1819) sends $0147 (sequence $47, control 1); one that does not move sends nothing."
+    },
+    {
       "logical_id": 73,
       "sequence_id": 72,
       "loop": false,

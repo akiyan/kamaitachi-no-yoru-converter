@@ -316,9 +316,12 @@ static u16 chooseBookmark(u16 book, enum SaveStatus status[SAVE_BOOKS], SaveReco
         while (book == previous) {
             host->frame();
             u16 edge = pressed();
+            /* A move plays the switch at once, as the source; one past the end plays nothing. */
+            u16 before = book;
             if ((edge & BUTTON_UP) && book > 0) book--;
             else if ((edge & BUTTON_DOWN) && book + 1 < SAVE_BOOKS) book++;
             else if (edge & (BUTTON_A | BUTTON_C | BUTTON_START)) {
+                if (host->sound) host->sound(PRF_SOUND_DECIDE);
                 waitRelease();
                 TFB_clear();
                 hideCard();
@@ -330,6 +333,7 @@ static u16 chooseBookmark(u16 book, enum SaveStatus status[SAVE_BOOKS], SaveReco
                 VDP_setVerticalScroll(BG_B, 0);
                 return book;
             }
+            if (book != before && host->sound) host->sound(PRF_SOUND_SWITCH);
         }
     }
 }

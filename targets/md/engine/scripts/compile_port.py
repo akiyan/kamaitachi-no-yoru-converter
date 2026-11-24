@@ -483,6 +483,8 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             f'BIN {symbol} "port_pcm/{name}" 256 256 0 NONE FALSE\n' for name,symbol in resources.items()))
         schedules = [sfx_segments(effect) for effect in effects]
         lines += ['#include "sfx.h"', f'#define PORT_SFX_COUNT {len(effects)}',
+                  *(f'#define PORT_SFX_{name.upper()} {index}'
+                    for name, index in sorted(audio_config.get('menu_sfx', {}).items())),
                   'typedef struct { unsigned long start, offset, size; } PortSfxSegment;',
                   'typedef struct { const unsigned char *data; unsigned long size, loop_offset; unsigned short half, loop, ambience, transition, marker_min_frames, marker_count, switch_delay, switch_period, switch_count, switch_first; const unsigned short *markers, *switch_points; unsigned short release_parent, release_count, release_bytes; const unsigned long *release_phases; unsigned long timeline_size; unsigned short segment_count; const PortSfxSegment *segments; } PortSfx;']
         for i,effect in enumerate(effects):

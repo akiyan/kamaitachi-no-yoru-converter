@@ -186,7 +186,9 @@ def pack_loops(entries, pcm):
         entry.update(packed_files[name])
 
 
-def build(route_path,music_path,decode,output):
+def build(route_path,music_path,decode,output,menu=None):
+    """menu: {logical ID: name} of the sounds the screens before the story play (the bookmark's
+    switch and decision); None takes those marked "menu" in data/audio/early-solution-sfx.json."""
     route=json.loads(route_path.read_text());music=json.loads(music_path.read_text())
     catalog=json.loads((decode/'docs/scenario/disasm/audio_catalog_v000.json').read_text())
     aliases={int(a['logical_id'][1:],16):r for r in catalog['records'] for a in r['logical_sound_aliases']}
@@ -201,6 +203,8 @@ def build(route_path,music_path,decode,output):
             if not hidden and token in (0x1041,0x1043):
                 raw=e['arguments'][-1]['value']
                 if str(raw) not in music['bgm'] and not timing.get(raw,{}).get('silent'):ids.add(raw)
+    if menu is None: menu={raw:s['menu'] for raw,s in timing.items() if s.get('menu')}
+    ids|=set(menu)
     output.mkdir(parents=True,exist_ok=True);pcm=output/'pcm';pcm.mkdir(exist_ok=True)
     rom=(decode/'original.smc').read_bytes()
     converted={};entries=[]
@@ -254,6 +258,8 @@ def build(route_path,music_path,decode,output):
     append_fade_releases(entries, timing, pcm)
     pack_loops(entries, pcm)
     music['sfx']=entries
+    # The menus' sounds by name, for the runtime (compile_port.py: PORT_SFX_<NAME>).
+    music['menu_sfx']={menu[e['logical_id']]:e['md_id'] for e in entries if e['logical_id'] in menu}
     music['pcm_levels']=json.loads((ROOT/'data/audio/pcm-levels.json').read_text())
     music['volume_controls']=volume_controls(rom)
     music['sfx_limitations']=['Sustained renders without loop points may use a fixed-length excerpt',

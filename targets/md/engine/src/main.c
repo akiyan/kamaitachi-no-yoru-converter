@@ -4856,6 +4856,17 @@ static void portProfileMusic(u16 fadeFrames)
 #endif
 }
 
+// The bookmark screen's sounds (profile.h PRF_SOUND_*): the source's logical sounds $48 (a move)
+// and $47 (the choice), rendered with the route's (data/audio/early-solution-sfx.json "menu").
+static void portProfileSound(u16 sound)
+{
+#if defined(PORT_SFX_BOOKMARK_SWITCH) && defined(PORT_SFX_BOOKMARK_DECIDE)
+    portPlaySfxNow(sound == PRF_SOUND_SWITCH ? PORT_SFX_BOOKMARK_SWITCH : PORT_SFX_BOOKMARK_DECIDE, FALSE);
+#else
+    (void)sound;
+#endif
+}
+
 #ifdef NVL_OP_PORT_CULPRIT
 // Engine service $04 opens the culprit's name entry over the black screen. The source shows
 // it 41 frames after the service (MesenCE: service at frame 103,307, the entry at 103,348).
@@ -4863,7 +4874,7 @@ static void portProfileMusic(u16 fadeFrames)
 static void portCulpritFrame(void) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
 static void portCulprit(u16 arg)
 {
-    static const PrfHost host = {portCulpritFrame, NULL, NULL, NULL, NULL, NULL};
+    static const PrfHost host = {portCulpritFrame, NULL, NULL, NULL, NULL, NULL, NULL};
     if (gFadeActive) bgFadeRun();
     shadowAbort();
     // The entry's colors take PAL0 1-3, which the pictures use too: the picture goes, and
@@ -4881,7 +4892,7 @@ static void portCulprit(u16 arg)
 static u16 portBoot(void)
 {
     static const PrfHost host = {portProfileFrame, portProfileFadeIn, portProfileFadeOut, findBgIndex, portResumable,
-                                 portProfileMusic};
+                                 portProfileMusic, portProfileSound};
     PrfResult chosen;
 #ifdef PORT_PLAY_TITLE
     // The bookmark and name screens come after the title.

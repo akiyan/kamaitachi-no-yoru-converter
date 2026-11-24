@@ -14,7 +14,12 @@ typedef struct {
     u16 (*background)(const char *name);  /* index of a converted picture */
     bool (*resumable)(const SaveRecord *record);  /* the saved page exists in this ROM */
     void (*music)(u16 fadeFrames);        /* 0: start the name screen music; else fade it out */
+    void (*sound)(u16 sound);             /* a PRF_SOUND_* effect, or NULL */
 } PrfHost;
+
+/* The source's sounds on these screens: only the bookmark's (logical sounds $48 and $47). The
+ * other menus and the story's choices play none. */
+enum { PRF_SOUND_SWITCH, PRF_SOUND_DECIDE };
 
 typedef struct {
     u16 book;              /* selected bookmark */
