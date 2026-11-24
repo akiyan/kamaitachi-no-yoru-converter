@@ -129,6 +129,11 @@ void vdp_wait(void)
         ;
 }
 
+unsigned char vdp_command_busy(void)
+{
+    return status2() & 0x01;
+}
+
 static void command_regs(unsigned char first)
 {
     VDP_CTRL = first;

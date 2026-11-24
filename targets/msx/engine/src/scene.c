@@ -1,8 +1,15 @@
 /* MSX runtime: the pictures behind the text and their fades (docs/msx.md, stage M4 in progress).
  *
+ * Pages: 0 and 3 take turns to be shown (shown_page); page 1 holds the picture alone, page 2 the text
+ * alone (0 elsewhere). The page not shown, the back page, is kept as page 1 (back_step copies the rows
+ * that differ, CLEAN_ROWS at a time when the VDP is free), so that a change of the whole screen is made
+ * there and shown at once from a frame's start (flip): a page clear shows it as it is, a new picture is
+ * written into it (then copied to page 1), a change of the figures over text is made in it over a copy of
+ * the shown page's text rows. The text's glyphs go into the shown page only.
+ *
  * A picture (converter/msx/msx_scene.py: bitmap, 13 levels of 5 bits, their largest) goes
- * to VRAM page 1 with its palette entries black, then to page 0, and the text layer
- * (page 2) is laid over it again with LMMM and TIMP. Its entries 0-12 then fade like the
+ * to the back page with its palette entries black, the text layer (page 2) is laid over its text rows
+ * with LMMM and TIMP, and it shows. Its entries 0-12 then fade like the
  * source's ($01:D2D8 / $D2EC, as gg_boot.fade_color): every frame the loss grows or
  * shrinks by floor(32768 / (1 + 6 x (127 - speed))) in 1/1024 levels, each 5-bit level
  * loses its whole levels (red one more from 2/8 of a level, green from 5/8) and the
@@ -34,6 +41,8 @@
 #define MASK_INDEX 3U                /* bytes of a change's entry in the index */
 #define BLIND_STEP_FRAMES 3
 #define TEXT_PAGE_Y 512
+#define PICTURE_Y 256
+#define CLEAN_ROWS 16                /* back page rows a step of its copy (about half a frame of the VDP) */
 
 static const unsigned char five_to_three[32] = FIVE_TO_THREE;
 static const unsigned char start_palette[16 * 3] = PALETTE;   /* the text's entries 13-15 */
@@ -62,7 +71,7 @@ static unsigned char fade_active, fade_in;
 static unsigned int fade_delta, fade_max, fade_step, fade_count;
 
 /* figure.s */
-extern unsigned char fig_map[16], fig_page0, fig_bank, fig_picture, fig_phase, fig_budget;
+extern unsigned char fig_map[16], fig_shown, fig_clean, fig_bank, fig_picture, fig_phase, fig_budget, fig_top, fig_end;
 extern unsigned int fig_left;
 void fig_continue(void);
 extern const unsigned char *fig_at;
@@ -71,11 +80,66 @@ void fig_apply(void);
 
 static unsigned char shown_record = 0xFF;
 
-/* Make change `change` of the figures (figures.bin) over the loaded picture: page 1, and page 0 when
-   `shows` (with page 2's text over them). */
-static void figures_apply(unsigned int change, unsigned char shows)
+unsigned char shown_page;
+extern volatile unsigned char flip_to;      /* main.c: the frame interrupt shows that page */
+static unsigned char dirty_from, dirty_to;  /* the back page's rows to copy from page 1 again */
+static unsigned char closed;                /* the blades closed the shown page (black) */
+
+#define BACK_Y ((unsigned int)(shown_page ^ 3) << 8)
+
+static void back_dirty(unsigned char from, unsigned char to)
+{
+    if (from >= to)
+        return;
+    if (dirty_from >= dirty_to) {
+        dirty_from = from;
+        dirty_to = to;
+        return;
+    }
+    if (from < dirty_from)
+        dirty_from = from;
+    if (to > dirty_to)
+        dirty_to = to;
+}
+
+/* A step of the back page's copy, when the VDP is free (scene_frame). */
+static void back_step(void)
+{
+    unsigned char n;
+    if (dirty_from >= dirty_to || vdp_command_busy())
+        return;
+    n = dirty_to - dirty_from;
+    if (n > CLEAN_ROWS)
+        n = CLEAN_ROWS;
+    vdp_hmmm(0, PICTURE_Y + dirty_from, 0, BACK_Y + dirty_from, 256, n);
+    dirty_from += n;
+}
+
+/* The back page as page 1, now. */
+static void back_clean(void)
+{
+    if (dirty_from < dirty_to)
+        vdp_hmmm(0, PICTURE_Y + dirty_from, 0, BACK_Y + dirty_from, 256, dirty_to - dirty_from);
+    dirty_from = dirty_to = 0;
+    vdp_wait();
+}
+
+/* The back page shows from the next frame's start. */
+static void flip(void)
+{
+    shown_page ^= 3;
+    flip_to = 0x80 | shown_page;
+    while (flip_to)
+        __asm__("halt");
+}
+
+/* Make change `change` of the figures (figures.bin) over the loaded picture, into the pages fig_clean and
+   fig_shown name; fig_top and fig_end from it. */
+static void figures_apply(unsigned int change)
 {
     const unsigned char *p;
+    fig_top = 0xFF;
+    fig_end = 0;
     if (change == SCENE_NO_MASK || shown_record == 0xFF)
         return;
     data_bank(FIGURES_BANK);
@@ -83,28 +147,66 @@ static void figures_apply(unsigned int change, unsigned char shows)
     fig_bank = FIGURES_BANK + p[0];
     fig_at = (const unsigned char *)(p[1] | (p[2] << 8));
     fig_picture = PICTURES_BANK + 2 * shown_record;
-    fig_page0 = shows;
     fig_apply();
 }
 
 void scene_show(unsigned int change)
 {
+    unsigned char rows = text_bottom;
     fig_phase = 0xFF;
-    figures_apply(change, 1);
+    fig_clean = 1;
+    if (closed || blades_opening) {
+        /* the blades show: in place (page 1 and the shown page) */
+        fig_shown = shown_page;
+        figures_apply(change);
+        back_dirty(fig_top, fig_end);
+        return;
+    }
+    back_clean();
+    if (rows) {
+        vdp_hmmm(0, SHOWN_Y, 0, BACK_Y, 256, rows);         /* the text rows as they show */
+        vdp_wait();
+    }
+    fig_shown = shown_page ^ 3;
+    figures_apply(change);
+    if (fig_end)
+        flip();
+    /* the page behind: the text rows copied (or shown), the change's rows */
+    back_dirty(fig_end && !rows ? fig_top : 0, fig_end > rows ? fig_end : rows);
 }
 
-
+/* The source's blind, in the shown page: its 8 steps add to it. */
 void scene_show_blind(unsigned int change, unsigned char delay)
 {
     unsigned int at = frame_now() + delay;
-    unsigned char step;
+    unsigned char step, top = 0xFF, end = 0;
     for (step = 0; step < 8; step++, at += BLIND_STEP_FRAMES) {
         while ((int)(frame_now() - at) < 0)
             text_frame();
         fig_phase = step;
-        figures_apply(change, 1);
+        fig_clean = 1;
+        fig_shown = shown_page;
+        figures_apply(change);
+        if (fig_top < top)
+            top = fig_top;
+        if (fig_end > end)
+            end = fig_end;
     }
     fig_phase = 0xFF;
+    back_dirty(top, end);
+}
+
+void scene_clear(unsigned char rows)
+{
+    if (closed || blades_opening) {
+        rows = VDP_LINES;           /* the page left behind is the blades' */
+        closed = 0;
+    }
+    if (!rows)
+        return;                     /* the shown page is the picture alone */
+    back_clean();
+    flip();
+    back_dirty(0, rows);
 }
 
 static unsigned char lower(unsigned char level, unsigned char loss)
@@ -155,6 +257,7 @@ static void blades_frame(void);
 void scene_frame(void)
 {
     unsigned int done;
+    back_step();
     curtain_frame();
     blades_frame();
     credits_frame();
@@ -179,8 +282,9 @@ static void wait_fade(void)
 
 void scene_picture(unsigned char record, unsigned char speed, unsigned int change)
 {
-    unsigned char bank = PICTURES_BANK + 2 * record;
+    unsigned char bank = PICTURES_BANK + 2 * record, rows = text_bottom;
     const unsigned char *rest = (const unsigned char *)(DATA_WINDOW + PICTURE_BYTES - BANK_BYTES);
+    unsigned long back;
     unsigned char k;
     wait_fade();
     if (dark) {
@@ -188,10 +292,13 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
         vdp_palette(start_palette, 16);     /* the text's colours back */
     }
     picture_palette(BLACK_LOSS);
+    vdp_wait();                             /* the back page's copy stops: the picture goes there */
+    dirty_from = dirty_to = 0;
+    back = (unsigned long)(shown_page ^ 3) << 15;
     data_bank(bank);
-    vdp_write(VDP_PAGE_BYTES, (const unsigned char *)DATA_WINDOW, BANK_BYTES);
+    vdp_fast_write(back, (const unsigned char *)DATA_WINDOW, BANK_BYTES);
     data_bank(bank + 1);
-    vdp_write(VDP_PAGE_BYTES + BANK_BYTES, (const unsigned char *)DATA_WINDOW, PICTURE_BYTES - BANK_BYTES);
+    vdp_fast_write(back + BANK_BYTES, (const unsigned char *)DATA_WINDOW, PICTURE_BYTES - BANK_BYTES);
     for (k = 0; k < LEVELS * 3; k++)
         levels[k] = rest[k];
     maximum = rest[LEVELS * 3];
@@ -201,18 +308,29 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
     fig_tables();
     shown_record = record;
     fig_phase = 0xFF;
-    figures_apply(change, 0);
+    fig_clean = shown_page ^ 3;
+    fig_shown = 0xFF;
+    figures_apply(change);
+    vdp_hmmm(0, BACK_Y, 0, PICTURE_Y, 256, VDP_LINES);          /* the picture alone into page 1 */
     if (blades_pending) {
-        /* $14: page 0 black with the text, the blades open the picture (blades_frame) */
+        /* $14: the shown page black with the text, the blades open the picture (blades_frame) */
         blades_pending = 0;
-        vdp_hmmv(0, 0, 256, VDP_LINES, 0xEE);
+        closed = 0;
+        vdp_hmmv(0, SHOWN_Y, 256, VDP_LINES, 0xEE);
+        if (rows)
+            vdp_lmmm_op(0, TEXT_PAGE_Y, 0, SHOWN_Y, 256, rows, VDP_TIMP);
         blades_opening = 1;
         blades_next = 0;
         blades_start = frame_now() + BLADE_OPEN_LEAD;
-    } else
-        vdp_hmmm(0, 256, 0, 0, 256, VDP_LINES);                 /* page 1 -> page 0 */
-    vdp_lmmm_op(0, 512, 0, 0, 256, VDP_LINES, VDP_TIMP);        /* the text (page 2) over it */
-    vdp_wait();
+        vdp_wait();
+    } else {
+        if (rows) {
+            vdp_lmmm_op(0, TEXT_PAGE_Y, 0, BACK_Y, 256, rows, VDP_TIMP);   /* the text (page 2) over it */
+            vdp_wait();
+        }
+        flip();                                 /* page 1's copy goes on meanwhile */
+        back_dirty(0, VDP_LINES);
+    }
     start_fade(1, speed & 0x7F);
     if (speed & 0x80)
         wait_fade();
@@ -401,9 +519,12 @@ static void curtain_frame(void)
         curtain_at += curtain_script[2 * curtain_step] + 1;
     }
     before = data_bank_now;             /* the text's program is in the window */
-    fig_page0 = 1;
+    fig_clean = 1;
+    fig_shown = shown_page;             /* in place: the curtains move */
     fig_phase = 0xFF;
     fig_budget = CURTAIN_ROWS;
+    fig_top = 0xFF;
+    fig_end = 0;
     if (fig_left)
         fig_continue();
     else
@@ -423,6 +544,7 @@ static void curtain_frame(void)
                 break;
             }
     fig_budget = 0;
+    back_dirty(fig_top, fig_end);
     data_bank(before);
 }
 
@@ -432,8 +554,13 @@ void scene_curtains_stop(unsigned int after)
 {
     curtains = 0;
     fig_budget = 0;
+    fig_clean = 1;
+    fig_shown = shown_page;
+    fig_top = 0xFF;
+    fig_end = 0;
     if (fig_left)
         fig_continue();                 /* the change being made, to its end */
+    back_dirty(fig_top, fig_end);
     while ((unsigned int)(frame_now() - text_input_at) < after)
         text_frame();
     picture_palette(BLACK_LOSS);
@@ -522,19 +649,19 @@ void scene_stretch(void)
             if (want[y] != stretch_shown[y]) {
                 unsigned char row = want[y];
                 stretch_shown[y] = row;
+                unsigned long line = ((unsigned long)shown_page << 15) + (unsigned int)y * 128U;
                 if (row == STRETCH_BLACK)
-                    vdp_fast_write((unsigned long)y * 128, black, 128);
+                    vdp_fast_write(line, black, 128);
                 else {
                     unsigned int at = (unsigned int)row * 128U;
                     data_bank(PICTURES_BANK + 2 * shown_record + (at >= BANK_BYTES));
-                    vdp_fast_write((unsigned long)y * 128,
-                                   (const unsigned char *)(DATA_WINDOW + (at & (BANK_BYTES - 1))), 128);
+                    vdp_fast_write(line, (const unsigned char *)(DATA_WINDOW + (at & (BANK_BYTES - 1))), 128);
                 }
             }
         text_frame();
     }
     picture_palette(BLACK_LOSS);
-    vdp_hmmm(0, 256, 0, 0, 256, VDP_LINES);             /* page 1 -> page 0 behind the black */
+    vdp_hmmm(0, PICTURE_Y, 0, SHOWN_Y, 256, VDP_LINES);  /* page 1 into the shown page behind the black */
     vdp_wait();
 }
 
@@ -559,10 +686,10 @@ static void blade_cells(unsigned char frame, unsigned char open)
         y = (cell >> 5) * 8;
         rows = y + 8 > VDP_LINES ? VDP_LINES - y : 8;
         if (open)
-            vdp_hmmm(x, 256 + y, x, y, 8, rows);
+            vdp_hmmm(x, PICTURE_Y + y, x, SHOWN_Y + y, 8, rows);
         else
-            vdp_hmmv(x, y, 8, rows, 0xEE);
-        vdp_lmmm_op(x, TEXT_PAGE_Y + y, x, y, 8, rows, VDP_TIMP);
+            vdp_hmmv(x, SHOWN_Y + y, 8, rows, 0xEE);
+        vdp_lmmm_op(x, TEXT_PAGE_Y + y, x, SHOWN_Y + y, 8, rows, VDP_TIMP);
     }
     vdp_wait();
     data_bank(before);
@@ -583,6 +710,7 @@ void scene_blades_close(unsigned int after)
             break;
         text_frame();
     }
+    closed = 1;
 }
 
 void scene_blades_open(void)

@@ -6,6 +6,8 @@ extern volatile unsigned int text_waits;
 extern volatile unsigned char text_done;
 /* The frame of the press that ended the last wait or choice. */
 extern unsigned int text_input_at;
+/* The rows above it may have text (page 2 and the shown page); 0 after a clear. */
+extern unsigned char text_bottom;
 
 void text_run(void);
 /* Wait for the next frame and step the picture's fade (scene.c). */

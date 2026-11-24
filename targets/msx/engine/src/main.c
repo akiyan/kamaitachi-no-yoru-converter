@@ -1,6 +1,6 @@
 /* MSX2 runtime (docs/msx.md): SCREEN5 with the text's palette entries, then the
-   route's text (text.c) over its pictures (scene.c). Page 0 is shown, page 1 holds the
-   picture, page 2 the text; all start black. */
+   route's text (text.c) over its pictures (scene.c). Pages 0 and 3 take turns to be shown (the other
+   is made ready behind it), page 1 holds the picture, page 2 the text; all start black. */
 #include <string.h>
 #include "layout.h"
 #include "bank.h"
@@ -18,6 +18,9 @@ volatile unsigned char ready;       /* 1 once the screen is set up (read by the 
 static const unsigned char palette[16 * 3] = PALETTE;
 
 volatile unsigned char data_bank_now;
+volatile unsigned char flip_to;     /* 0x80 | a page: the frame interrupt shows it (scene.c) */
+
+__sfr __at 0x99 VDP_CTRL;
 
 void data_bank(unsigned char bank)
 {
@@ -27,6 +30,11 @@ void data_bank(unsigned char bank)
 
 void vblank(void)
 {
+    if (flip_to) {                  /* R#2 at the start of the blanking: no line shows half of each page */
+        VDP_CTRL = 0x1F | (flip_to << 5);
+        VDP_CTRL = 0x80 | 2;
+        flip_to = 0;
+    }
     frames++;
     music_frame();
     snow_vblank();
@@ -56,7 +64,8 @@ void main(void)
 #endif
 #if FRONT || PROFILE
     vdp_show_page(0);
-    vdp_hmmv(0, 0, 256, 768, 0);    /* pages 0, 1 and 2 for the story */
+    vdp_hmmv(0, 0, 256, 768, 0);    /* pages 0, 1 and 2 for the story, and page 3 */
+    vdp_hmmv(0, 768, 256, VDP_LINES, 0);
     vdp_wait();
 #endif
     vdp_palette(palette, 16);
