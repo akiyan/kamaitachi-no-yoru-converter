@@ -2,7 +2,8 @@
 ;;
 ;; fig_apply makes a change of the figures (figures.bin): for each row it lists, the picture's bytes of
 ;; the row's columns are copied from its record into _fig_buf, the change's bits (the mask after it)
-;; burn their pixels through the tables fig_tables made from the picture's burn map, and fig_write puts
+;; burn their pixels through the tables fig_tables made from the picture's burn map (a row of the lens
+;; brings its bytes instead: its first column | $80, or one byte to fill with: | $C0), and fig_write puts
 ;; them into page 1 (the picture behind the text) and, when the picture shows, into page 0 with the
 ;; text of page 2 over them (page 2 holds the text alone, 0 elsewhere).
 ;;
@@ -43,7 +44,8 @@ fig_bits:       .ds 32                  ; the row's bits: a byte per 8-pixel col
 fig_count:      .ds 1                   ; SCREEN5 bytes of the row's columns
 fig_x0:         .ds 1                   ; the first
 fig_y:          .ds 1
-rows_left:      .ds 1
+rows_left:      .ds 2
+explicit:       .ds 1
 text_row:       .ds 128
 
         .area   _CODE
@@ -129,11 +131,14 @@ _fig_apply:
         ld      a, (_fig_bank)
         call    set_bank
         ld      hl, (_fig_at)
-        ld      a, (hl)
+        ld      e, (hl)                 ; the entries: 2 bytes
         inc     hl
-        or      a
+        ld      d, (hl)
+        inc     hl
+        ld      a, d
+        or      e
         ret     z
-        ld      (rows_left), a
+        ld      (rows_left), de
 apply_row:
         ld      a, (hl)
         inc     hl
@@ -145,14 +150,27 @@ apply_row:
         xor     c
         and     #7
         jr      z, 1$
-        inc     hl                      ; another step's row: past it
+        ld      a, (hl)                 ; another step's row: past it (its bits, its bytes or its fill)
+        inc     hl
         ld      c, (hl)
         inc     hl
         ld      b, #0
-        add     hl, bc
-        jr      next_row
+        rlca
+        jr      nc, 2$
+        rlca
+        jr      nc, 3$
+        ld      c, #1                   ; a fill: one byte
+        jr      2$
+3$:     sla     c
+        rl      b
+        sla     c
+        rl      b
+2$:     add     hl, bc
+        jp      next_row
 1$:     ld      a, (hl)
         inc     hl
+        ld      (explicit), a           ; bit 7: the row's bytes follow, not bits (bit 6: one, a fill)
+        and     #0x3F
         add     a, a
         add     a, a
         ld      (fig_x0), a             ; 4 bytes a column
@@ -163,6 +181,39 @@ apply_row:
         add     a, a
         add     a, a
         ld      (fig_count), a
+        ld      a, (explicit)
+        rlca
+        jp      nc, bits_row
+        rlca
+        jr      nc, 4$
+        ld      a, (hl)                 ; a fill (a lens): one byte over the columns
+        inc     hl
+        ld      (_fig_at), hl
+        ld      hl, #_fig_buf
+        ld      (hl), a
+        ld      de, #_fig_buf + 1
+        ld      a, (fig_count)
+        dec     a
+        ld      c, a
+        ld      b, #0
+        jr      z, 5$
+        ldir
+5$:     call    fig_write
+        ld      a, (_fig_bank)
+        call    set_bank
+        ld      hl, (_fig_at)
+        jp      next_row
+4$:     ld      a, (fig_count)          ; the row's own bytes (a lens): into _fig_buf, written as they are
+        ld      c, a
+        ld      de, #_fig_buf
+        ldir
+        ld      (_fig_at), hl
+        call    fig_write
+        ld      a, (_fig_bank)
+        call    set_bank
+        ld      hl, (_fig_at)
+        jp      next_row
+bits_row:
         ld      de, #fig_bits
         ldir                            ; the row's bits
         ld      (_fig_at), hl
@@ -195,10 +246,14 @@ apply_row:
         call    set_bank
         ld      hl, (_fig_at)
 next_row:
-        ld      a, (rows_left)
-        dec     a
-        ld      (rows_left), a
-        jr      nz, apply_row
+        ex      de, hl
+        ld      hl, (rows_left)
+        dec     hl
+        ld      (rows_left), hl
+        ld      a, h
+        or      l
+        ex      de, hl
+        jp      nz, apply_row
         ret
 
 ;; The data window to bank A (as main.c's data_bank).

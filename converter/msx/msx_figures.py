@@ -20,11 +20,13 @@ of several colours or tinted figures are left to later stages, as are the lens a
 
 figures.bin: per change 3 bytes of index (its bank from the stream's first, its address in the
 window), then the changes, none across a bank. The program is linear, so every change of the figures it
-makes is known: a change holds only the rows where the masks before and after differ, as the row's
-count (1 byte) and per row: the row (an MSX row), its first 8-pixel column that differs, the columns
+makes is known: a change holds only the rows where the masks before and after differ, as the count of
+its entries (2 bytes) and per row: the row (an MSX row), its first 8-pixel column that differs, the columns
 to its last, and the after mask's bits of those columns (a byte a column, bit 7 the left pixel). The
 runtime takes the picture's own bytes of those columns and burns the after mask's pixels. The figures
-a picture loads with (and a resume finds) are a change from no figures.
+a picture loads with (and a resume finds) are a change from no figures. A state with the flashback lens
+($0B / $37) is a whole picture (the source's overlay subtracted, matched to the picture's entries and
+black): its changes carry the rows' bytes themselves (the first column | EXPLICIT), not bits to burn.
 """
 from pathlib import Path
 import sys
@@ -166,12 +168,79 @@ def columns(covered):
 EMPTY = np.zeros((msx_picture.HEIGHT, msx_picture.WIDTH // 8), dtype=np.uint8)
 
 
+EXPLICIT = 0x80                         # an entry's first column | EXPLICIT: its bytes follow, not bits
+FILL = 0x40                             # | EXPLICIT | FILL: one byte fills its columns
+
+
+def explicit_record(before, after):
+    """The change from picture indices `before` to `after` (212, 256): per row, each run of 8-pixel columns
+    that differ (runs a column apart joined) as an entry of the after picture's bytes, or of one byte that
+    fills it (None for no change)."""
+    differ = (before != after).reshape(msx_picture.HEIGHT, msx_picture.WIDTH // 8, 8).any(axis=2)
+    packed = (after[:, 0::2] << 4 | after[:, 1::2]).astype(np.uint8)          # (212, 128)
+    entries = bytearray()
+    count = 0
+    for y in np.where(differ.any(axis=1))[0]:
+        columns_ = np.where(differ[y])[0]
+        runs, start, last = [], columns_[0], columns_[0]
+        for c in columns_[1:]:
+            if c > last + 2:
+                runs.append((start, last + 1))
+                start = c
+            last = c
+        runs.append((start, last + 1))
+        for c0, c1 in runs:
+            # within a run, a stretch of 4+ columns of one byte becomes a fill
+            row = packed[y, 4 * c0:4 * c1]
+            k = 0
+            while k < c1 - c0:
+                block = row[4 * k:4 * k + 4]
+                same = k
+                while same < c1 - c0 and (row[4 * same:4 * same + 4] == block[0]).all() and (block == block[0]).all():
+                    same += 1
+                if same - k >= 4:
+                    entries += bytes([y, (c0 + k) | EXPLICIT | FILL, same - k, int(block[0])])
+                    k = same
+                else:
+                    end_ = k + 1
+                    while end_ < c1 - c0:
+                        nxt = row[4 * end_:4 * end_ + 4]
+                        ahead = end_
+                        while ahead < c1 - c0 and (row[4 * ahead:4 * ahead + 4] == nxt[0]).all() and (nxt == nxt[0]).all():
+                            ahead += 1
+                        if ahead - end_ >= 4:
+                            break
+                        end_ += 1
+                    entries += bytes([y, (c0 + k) | EXPLICIT, end_ - k]) + bytes(row[4 * k:4 * end_])
+                    k = end_
+                count += 1
+    if not count:
+        return None
+    return count.to_bytes(2, 'little') + bytes(entries)
+
+
+def lensed(source, found, sets, state, rom, indices, colors):
+    """A state with the flashback lens as the source draws it (gg_scene.render: the lens's gray overlay
+    subtracted from the picture, not from its figures), matched to the picture's entries and black (14)
+    where the overlay takes something; elsewhere the picture's own indices."""
+    crop = np.asarray(gg_scene.render(source, found, sets, state, rom).convert('RGB'))[
+        msx_picture.CROP_TOP:msx_picture.CROP_TOP + msx_picture.HEIGHT]
+    overlay = gg_scene.lens_overlay(source, rom, dict(state[1])[gg_scene.LENS])[
+        msx_picture.CROP_TOP:msx_picture.CROP_TOP + msx_picture.HEIGHT]
+    touched = (np.asarray(overlay) > 0).any(axis=2)
+    candidates = list(range(msx_picture.PICTURE_COLORS)) + [BLACK]
+    palette = np.array([eight_bit(c) for c in colors] + [eight_bit((0, 0, 0))])
+    out = indices.copy()
+    out[touched] = np.asarray(candidates, dtype=np.uint8)[nearest(crop[touched], palette)]
+    return out
+
+
 def change_record(before, after):
     """The change from mask `before` to mask `after` (columns()): its rows that differ (None for none)."""
     rows = np.where((before != after).any(axis=1))[0]
     if not len(rows):
         return None
-    out = bytearray([len(rows)])
+    out = bytearray(len(rows).to_bytes(2, 'little'))
     for y in rows:
         differ = np.where(before[y] != after[y])[0]
         c0, c1 = differ[0], differ[-1] + 1
@@ -223,12 +292,27 @@ def build(source, rom, tokens, pictures_used, blind=None):
                                         [gg_scene.render(source, found, sets, states[n], rom) for n in own],
                                         [covered[n] for n in own], picture in snowy)
     packed = {n: columns(covered[n]) for n in with_figures}
+    # the lens ($0B / $37): those states as whole pictures (their figures, if any, drawn as the source)
+    images = {n: lensed(source, found, sets, state, rom, *pictures[state[0]][:2])
+              for n, state in enumerate(states) if dict(state[1]).get(gg_scene.LENS) is not None
+              and state[0] in pictures}
     numbers, records = {}, []
+
+    def image(n, picture):
+        indices = pictures[picture][0]
+        if n in images:
+            return images[n]
+        return burned(indices, covered[n], pictures[picture][2]) if n in covered else indices
 
     def change(before, after):
         key = (before, after)
         if key not in numbers:
-            record = change_record(packed.get(before, EMPTY), packed.get(after, EMPTY))
+            if before in images or after in images:
+                picture = states[after][0]
+                record = explicit_record(image(before, picture) if before is not None else pictures[picture][0],
+                                         image(after, picture))
+            else:
+                record = change_record(packed.get(before, EMPTY), packed.get(after, EMPTY))
             numbers[key] = NONE if record is None else len(records)
             if record is not None:
                 records.append(record)
@@ -250,4 +334,4 @@ def build(source, rom, tokens, pictures_used, blind=None):
     report = dict(states=len(states), figure_states=len(with_figures), changes=len(records), bytes=len(data),
                   pictures_with_figures=sorted({states[n][0] for n in with_figures}))
     return dict(pictures=pictures, data=data, commands=out, full=full, states=states, covered=covered,
-                report=report)
+                images=images, report=report)
