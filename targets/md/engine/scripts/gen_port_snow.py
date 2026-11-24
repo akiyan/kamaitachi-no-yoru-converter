@@ -1,4 +1,7 @@
-"""Build the source port's procedural snowfall graphics."""
+"""Build the source port's procedural snowfall graphics: the fine grains of the snow patterns.
+
+The bigger flakes are the source's sprites, which the runtime moves by the source's motion lists and
+draws into each frame (main.c PORT_FLAKES, converter/md/snow_flakes.py)."""
 
 from argparse import ArgumentParser
 from itertools import accumulate
@@ -10,21 +13,9 @@ from struct import pack
 
 WIDTH, HEIGHT, SPRITE_SIZE, TILE_SIZE = 96, 64, 32, 8
 LIGHT_FRAMES, HEAVY_FRAMES = 64, 96
-HEAVY_FAR_PIXELS, HEAVY_NEAR_PIXELS = 132, 50
+HEAVY_FAR_PIXELS, HEAVY_NEAR_PIXELS = 132, 0
 HEAVY_RUNS = 12  # Three shades, two layers, two X parities.
 HEAVY_FRAME_BYTES = HEAVY_RUNS + 2 * (HEAVY_FAR_PIXELS + HEAVY_NEAR_PIXELS)
-
-# A few bright shapes among the dimmer 1px dots. Values index the snow palette.
-ACCENTS = (
-    ((0, 0, 3), (0, -1, 2), (-1, 0, 2), (1, 0, 2), (0, 1, 2)),
-    ((0, 0, 3), (-1, -1, 1), (1, 1, 2), (0, 1, 1)),
-    ((0, 0, 3), (0, -1, 2), (1, 0, 1), (-1, 1, 2)),
-)
-LARGE_ACCENT = tuple(
-    (x, y, (3, 2, 1)[abs(x) + abs(y)])
-    for y in range(-2, 3) for x in range(-2, 3) if abs(x) + abs(y) <= 2
-)
-
 
 def scatter(rng, count, choices):
     """Scatter without a cell grid, choosing between random candidates."""
@@ -69,15 +60,11 @@ def make_particles(heavy):
     rng = Random(67081 if heavy else 7409)
     frames = HEAVY_FRAMES if heavy else LIGHT_FRAMES
     finer = scatter(rng, HEAVY_FAR_PIXELS if heavy else 84, 2)
-    accents = scatter(rng, 10 if heavy else 7, 3)
     shades = (1, 1, 1, 2, 2, 3)
     particles = []
     for x, y in finer:
         pixels = ((0, 0, rng.choice(shades)),)
         particles.append((x, y, pixels, 0, drift(rng, frames, 0.45), drift(rng, frames, 0.45)))
-    for i, (x, y) in enumerate(accents):
-        pixels = LARGE_ACCENT if i == 0 else rng.choice(ACCENTS)
-        particles.append((x, y, pixels, i % 3 != 1, drift(rng, frames, 0.8), drift(rng, frames, 0.8)))
     return particles
 
 

@@ -1227,6 +1227,81 @@ static u16 portSnowNearX, portSnowNearY, portSnowFarX, portSnowFarY;
 static PortSnowWind portSnowNearWind, portSnowFarWind;
 static u32 portSnowTiles[PORT_SNOW_FRAME_TILES * 8];
 
+#ifdef PORT_FLAKES
+// The source's snow sprites (snow_flake_tables.py): PORT_FLAKES flakes per pattern, each of one of the
+// source's four shapes (by its choice table) and wandering by its motion lists around the pattern's
+// flow: the forest's near layer (its measured wind), the pension's fine grains (-1.5, +2 a frame, the
+// source's mean). Positions are in sixteenths of a pixel of the 96x64 pattern.
+typedef struct { s16 x, y; u16 step, end; u8 shape; } PortFlake;
+static PortFlake portFlakes[PORT_FLAKES];
+static u16 portFlakeRandom = 0x1D35;
+#define FLAKE_W (PORT_SNOW_WIDTH * 16)
+#define FLAKE_H (PORT_SNOW_HEIGHT * 16)
+
+static u16 flakeRandom(void)
+{
+    portFlakeRandom ^= portFlakeRandom << 7;
+    portFlakeRandom ^= portFlakeRandom >> 9;
+    portFlakeRandom ^= portFlakeRandom << 8;
+    return portFlakeRandom;
+}
+
+static void flakeNextList(PortFlake *f)
+{
+    u16 list = flakeRandom() & (PORT_FLAKE_LISTS - 1);
+    f->step = port_flake_forest_at[list];
+    f->end = port_flake_forest_at[list + 1];
+}
+
+static void portFlakesInit(void)
+{
+    for (u16 i = 0; i < PORT_FLAKES; i++)
+    {
+        PortFlake *f = &portFlakes[i];
+        f->x = flakeRandom() % FLAKE_W;
+        f->y = flakeRandom() % FLAKE_H;
+        f->shape = port_flake_choice[flakeRandom() & 31];
+        flakeNextList(f);
+        f->step += flakeRandom() % (f->end - f->step);     // not all at the start of a list
+    }
+}
+
+static s16 flakeWrap(s16 v, s16 size) { return v < 0 ? v + size : v >= size ? v - size : v; }
+
+// One frame of every flake: its list's next wander step (and the pension's flow).
+static void portFlakesAdvance(bool heavy)
+{
+    const s8 (*steps)[2] = heavy ? port_flake_forest : port_flake_pension;
+    for (u16 i = 0; i < PORT_FLAKES; i++)
+    {
+        PortFlake *f = &portFlakes[i];
+        if (f->step >= f->end) flakeNextList(f);
+        s16 dx = steps[f->step][0], dy = steps[f->step][1];
+        f->step++;
+        if (!heavy) { dx -= 24; dy += 32; }
+        f->x = flakeWrap(f->x + dx, FLAKE_W);
+        f->y = flakeWrap(f->y + dy, FLAKE_H);
+    }
+}
+
+// snow_a.s: every flake's pixels into the pattern's tiles in RAM (offX/offY: the layer's position, below
+// the pattern's size). Heavy ORs the shade (1, 3, 7), light keeps the brighter of the pattern's and the flake's.
+extern void portFlakesBlit(u8 *tiles, const PortFlake *flakes, u16 count, const u8 *shapes,
+                           const u16 *xtab, const u16 *ytab, u16 offX, u16 offY, u16 heavy);
+_Static_assert(sizeof(PortFlake) == 10 && __builtin_offsetof(PortFlake, y) == 2 &&
+               __builtin_offsetof(PortFlake, shape) == 8, "snow_a.s reads PortFlake by these offsets");
+_Static_assert(PORT_SNOW_WIDTH == 96 && PORT_SNOW_HEIGHT == 64, "snow_a.s wraps the centre at 96x64");
+_Static_assert(PORT_FLAKE_BLOCK == 16 && sizeof(port_flake_xtab) == 2 * (PORT_SNOW_WIDTH + 2 * PORT_FLAKE_MARGIN) &&
+               sizeof(port_flake_ytab) == 2 * (PORT_SNOW_HEIGHT + 2 * PORT_FLAKE_MARGIN),
+               "snow_a.s: 64-byte shape blocks and tables with a margin of 2");
+
+static void portFlakesDraw(bool heavy, u16 offX, u16 offY)
+{
+    portFlakesBlit((u8 *)portSnowTiles, portFlakes, PORT_FLAKES, heavy ? port_flake_forest_px : port_flake_pension_px,
+                   port_flake_xtab, port_flake_ytab, offX, offY, heavy);
+}
+#endif
+
 static PortSnowWind portSnowWindAt(u16 phase)
 {
     const PortSnowWind *current = portSnowWind;
@@ -1320,10 +1395,18 @@ static void portSnowLoadFrame(void)
             points = portSnowDrawLayer(points, columns + portSnowFarX, rows + portSnowFarY, portSnowFarX, shade);
             points = portSnowDrawLayer(points, columns + portSnowNearX, rows + portSnowNearY, portSnowNearX, shade);
         }
+#ifdef PORT_FLAKES
+        portFlakesDraw(TRUE, portSnowNearX, portSnowNearY);
+#endif
         // The next frame's composition runs after the previous VBlank queue has flushed.
         tiles = portSnowTiles;
     } else {
         tiles = (const u32 *)(port_snow_light + (u32)portSnowPattern * PORT_SNOW_FRAME_TILES * 32);
+#ifdef PORT_FLAKES
+        memcpy(portSnowTiles, tiles, sizeof(portSnowTiles));
+        portFlakesDraw(FALSE, 0, 0);
+        tiles = portSnowTiles;
+#endif
     }
     VDP_loadTileData(tiles, PORT_SNOW_WINDOW_TILE, PORT_SNOW_WINDOW_TILES, DMA_QUEUE);
     VDP_loadTileData(tiles + PORT_SNOW_WINDOW_TILES * 8, PORT_SNOW_TAIL_TILE, PORT_SNOW_TAIL_TILES, DMA_QUEUE);
@@ -1369,6 +1452,9 @@ static void snowStart(u16 mode)
     }
     portSnowFrame = vtimer;
     NVL_setFastForwardFrameBudget(2);
+#ifdef PORT_FLAKES
+    portFlakesInit();
+#endif
     portSnowLoadFrame();
     if (!gSnowPlaneValid) portSnowShowSprites();
     setSnowReservedColors();
@@ -1390,6 +1476,9 @@ static void portSnowTick(void)
     portSnowFrame = vtimer;
     if (++portSnowPattern == portSnowFrameCount) portSnowPattern = 0;
     if (portSnowIsHeavy()) portSnowAdvanceWind(elapsed);
+#ifdef PORT_FLAKES
+    for (u32 n = elapsed < 8 ? elapsed : 8; n; n--) portFlakesAdvance(portSnowIsHeavy());
+#endif
     portSnowLoadFrame();
     if (!gSnowPlaneValid) portSnowShowSprites();
 }

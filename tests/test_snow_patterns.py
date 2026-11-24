@@ -12,8 +12,9 @@ import gen_port_snow as snow
 class SnowPatterns(unittest.TestCase):
     def test_light_pattern_stays_identical(self):
         light = snow.make_light_animation()
+        # 2026-11-24: the bigger flakes left the patterns (the runtime draws the source's, PORT_FLAKES).
         self.assertEqual(hashlib.sha256(light).hexdigest(),
-                         '6465b22ae133d7c1b751ba1c94232bd0be0f30f6f38e949ea8d581c8361b0548')
+                         'c3d7bcb56187ac0e3c274d279b37969c3dd0cc16b50f5c170c197adcbb45fd74')
 
     def test_heavy_point_bounds_and_wander(self):
         heavy = snow.make_heavy_points()
@@ -61,4 +62,4 @@ class SnowPatterns(unittest.TestCase):
                     self.assertTrue(any(((x + dx) % snow.WIDTH, (y + dy) % snow.HEIGHT) in previous[group]
                                         for dx in (-1, 0, 1) for dy in (-1, 0, 1)))
         self.assertEqual(hashlib.sha256(first_image).hexdigest(),
-                         '280fb608babb159efb97c33facf1160bef7a28c315e5b423018cb9eb47c0ffc7')
+                         'fc532bad0f8c7efa3eaa231e64d801928148922189980bebdd9e537ac3e3b3b1')
