@@ -36,6 +36,7 @@ H_TIMI  = 0xFD9F
         .dw     0, 0, 0
 
         .area   _CODE
+        .area   _HOME                   ; SDCC's library code: with the rest of the code in bank 0
         .area   _INITIALIZER
         .area   _GSINIT
         .area   _GSFINAL

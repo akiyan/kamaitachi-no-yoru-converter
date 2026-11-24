@@ -1,6 +1,6 @@
 /* MSX turbo R runtime (docs/msx.md): SCREEN5 with the text's palette entries, then the
-   route's text (text.c). Pages 0 (shown) and 1 (behind the text) start black; the
-   pictures come at a later stage. */
+   route's text (text.c) over its pictures (scene.c). Page 0 is shown, page 1 holds the
+   picture, page 2 the text; all start black. */
 #include "layout.h"
 #include "text.h"
 #include "vdp.h"
@@ -19,7 +19,7 @@ void main(void)
 {
     vdp_screen5();
     vdp_palette(palette, 16);
-    vdp_hmmv(0, 0, 256, 512, 0);    /* pages 0 and 1 */
+    vdp_hmmv(0, 0, 256, 768, 0);    /* pages 0, 1 and 2 */
     vdp_wait();
     vdp_display(1);
     ready = 1;

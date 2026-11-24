@@ -10,6 +10,7 @@ sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/msx')]
 import font_source  # noqa: E402
 import msx_picture  # noqa: E402
 import msx_rom  # noqa: E402
+import msx_scene  # noqa: E402
 import msx_text  # noqa: E402
 
 
@@ -142,6 +143,33 @@ class TextTest(unittest.TestCase):
         self.assertEqual(shot[(msx_text.LABEL_X, y - 23)], 15)
 
 
+class SceneTest(unittest.TestCase):
+    def test_levels_round_trip_through_the_runtime_table(self):
+        table = msx_scene.five_to_three()
+        self.assertEqual(len(table), 32)
+        for level in range(8):
+            self.assertEqual(table[msx_scene.level5(level)], level)
+
+    def test_record_layout(self):
+        colors = [(7, 0, 0)] + [(0, 0, 0)] * 15
+        data = msx_scene.record(bytes([0x12]) * (128 * 212), colors)
+        self.assertEqual(len(data), msx_scene.RECORD)
+        at = msx_scene.LEVELS_AT
+        self.assertEqual(data[at:at + 3], bytes([31, 0, 0]))
+        self.assertEqual(data[at + 39], 31)
+
+    def test_pictures_in_order_of_first_use(self):
+        tokens = [('bg', 5, 122, True), ('bg', 2, 122, True), ('bg', 5, 122, True)]
+        self.assertEqual(msx_scene.pictures(tokens), [5, 2])
+
+    def test_program_picture_ops(self):
+        tokens = [('bg_out', 122, True, '$00:0000'), ('bg', 5, 111, False, '$00:0000')]
+        code = msx_text.program(tokens, msx_text.Font({}, set()), {5: 3})
+        self.assertEqual(code, bytes([msx_text.FADE_OUT, 122 | msx_text.FADE_SYNC, msx_text.PICTURE, 3, 111,
+                                      msx_text.END]))
+        self.assertEqual(msx_text.program(tokens, msx_text.Font({}, set())), bytes([msx_text.END]))
+
+
 class FontSourceTest(unittest.TestCase):
     def test_bdf(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -181,7 +209,9 @@ class RomTest(unittest.TestCase):
         tokens = [('glyph', 1), ('para',)]
         with tempfile.TemporaryDirectory() as folder:
             streams, defines, _ = msx_text.build(Path(folder) / 'text', tokens, TextTest.GLYPHS, TextTest.NAMES)
+            streams['pictures'] = msx_scene.record(bytes(128 * 212), [(0, 0, 0)] * 16)
             defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
+            defines['FIVE_TO_THREE'] = msx_scene.five_to_three()
             report = msx_rom.build(Path(folder) / 'build', streams, defines)
             rom = (Path(folder) / 'build' / msx_rom.ROM_NAME).read_bytes()
         self.assertEqual(rom[:2], b'AB')

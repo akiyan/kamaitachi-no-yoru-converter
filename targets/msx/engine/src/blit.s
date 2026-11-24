@@ -1,4 +1,4 @@
-;; Glyph drawing into SCREEN5 VRAM page 0 (text.c's draw_loaded; docs/msx.md).
+;; Glyph drawing into a SCREEN5 VRAM page (text.c's draw_loaded draws into page 2; docs/msx.md).
 ;;
 ;; void glyph_blit(void): for each of _blit_rows rows, reads _blit_n bytes of VRAM from
 ;; _blit_addr (+128 per row), puts the ink colour where the row's ink mask has a bit and
@@ -16,6 +16,7 @@
         .globl  _blit_odd
         .globl  _blit_ink
         .globl  _blit_masks
+        .globl  _blit_page
 
 VDP_DATA = 0x98
 VDP_CTRL = 0x99
@@ -29,6 +30,7 @@ _blit_n:        .ds 1
 _blit_odd:      .ds 1
 _blit_ink:      .ds 1
 _blit_masks:    .ds 4 * 16
+_blit_page:     .ds 1                   ; R#14 bits A16-A15 of the page (page 2: 4)
 ink_high:       .ds 1
 rows_left:      .ds 1
 pairs_left:     .ds 1
@@ -112,7 +114,7 @@ next_row:
         pop     ix
         ret
 
-;; Set the VRAM address _blit_addr (page 0, below $8000) to read or write.
+;; Set the VRAM address _blit_addr (within the page _blit_page selects) to read or write.
 ;; Called with interrupts off; keeps BC, DE, IX.
 read_address:
         ld      hl, (_blit_addr)
@@ -129,7 +131,11 @@ set_address:
         ld      a, h
         rlca
         rlca
-        and     #0x01                   ; A14 (A15 and A16 are 0 in page 0)
+        and     #0x01                   ; A14; A16 and A15 from _blit_page
+        push    hl
+        ld      hl, #_blit_page
+        or      (hl)
+        pop     hl
         out     (VDP_CTRL), a
         ld      a, #0x8E                ; R#14
         out     (VDP_CTRL), a

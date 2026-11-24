@@ -7,9 +7,10 @@
  * shows the source's lines from CROP_TOP down. msx_text.Layout is the same algorithm
  * in Python; keep the two in step.
  *
- * Glyphs go onto VRAM page 0 with LMMC and TIMP (ink 15 or 13, shadow 14, 0 left as
- * it is); page 1 holds what is behind the text, so a page clear is one HMMM and a
- * cursor goes away with an LMMM of its box. One glyph per frame (more after DELAY).
+ * Glyphs go into VRAM page 2 (the text alone, ink 15 or 13, shadow 14, 0 elsewhere) and
+ * from there over page 0 with LMMM and TIMP; page 1 holds the picture behind the text, so a
+ * page clear is one HMMM (and page 2 filled with 0), a cursor goes away with an LMMM of its
+ * box, and a new picture (scene.c) gets the text laid over it again from page 2. One glyph per frame (more after DELAY).
  * A button wait shows the source's cursor, on for 16 frames and then blinking every 15:
  * the page glyph after the last glyph (on the next line from the right edge) when the
  * page is cleared next, otherwise the arrow at the pen (at the label's column before a
@@ -18,6 +19,7 @@
  * made the page is cleared, as the source does.
  * text_waits counts the waits (and choices) once their screen is complete. */
 #include "layout.h"
+#include "scene.h"
 #include "text.h"
 #include "vdp.h"
 
@@ -43,7 +45,8 @@
 #define RECORD 32
 #define NO_GLYPH 0xFFFF
 
-enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE };
+enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT };
+#define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
 #define GLYPH 0x80
 #define WAIT_LINE 1
 #define WAIT_PAGE 2
@@ -53,7 +56,7 @@ extern volatile unsigned int frames;
 
 /* blit.s */
 extern unsigned int blit_addr;
-extern unsigned char blit_rows, blit_n, blit_odd, blit_ink;
+extern unsigned char blit_rows, blit_n, blit_odd, blit_ink, blit_page;
 extern unsigned char blit_masks[];
 void glyph_blit(void);
 
@@ -81,12 +84,15 @@ static void data_bank(unsigned char b)
     *(volatile unsigned char *)0x7000 = b;
 }
 
-static void frame(void)
+void text_frame(void)
 {
     unsigned int now = frames;
     while (frames == now)
         __asm__("halt");
+    scene_frame();
 }
+
+#define frame text_frame
 
 static void wait_frames(unsigned int n)
 {
@@ -157,7 +163,10 @@ static void draw_loaded(unsigned int x, unsigned int y, unsigned char colour)
     blit_n = n;
     blit_odd = x & 1;
     blit_ink = colour;
+    blit_page = 4;                  /* page 2 */
     glyph_blit();
+    vdp_lmmm_op(x, TEXT_PAGE_Y + y - CROP_TOP, x, y - CROP_TOP, x + CELL_W > 256 ? 256 - x : CELL_W, CELL_H,
+                VDP_TIMP);
 }
 
 /* Put back what is behind the loaded glyph drawn at (x, y): its width and the shadow's column only,
@@ -169,6 +178,7 @@ static void erase(unsigned int x, unsigned int y)
         return;
     if (x + nx > 256)
         nx = 256 - x;
+    vdp_lmmv(x, TEXT_PAGE_Y + y - CROP_TOP, nx, CELL_H, 0);
     vdp_lmmm(x, 256 + y - CROP_TOP, x, y - CROP_TOP, nx, CELL_H);
     vdp_wait();
 }
@@ -245,6 +255,7 @@ static void flush(unsigned char new_line_first)
 static void clear_page(void)
 {
     vdp_hmmm(0, 256, 0, 0, 256, VDP_LINES);
+    vdp_hmmv(0, TEXT_PAGE_Y, 256, VDP_LINES, 0);
     vdp_wait();
     home();
 }
@@ -447,6 +458,16 @@ void text_run(void)
             break;
         case CHOICE:
             choice();
+            break;
+        case PICTURE: {
+            unsigned char record = byte();
+            scene_picture(record, byte());
+            data_bank(bank);
+            break;
+        }
+        case FADE_OUT:
+            scene_fade_out(byte());
+            data_bank(bank);
             break;
         default:
             text_done = 2;          /* unknown op */

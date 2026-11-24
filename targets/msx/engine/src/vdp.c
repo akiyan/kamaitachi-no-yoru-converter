@@ -133,8 +133,8 @@ void vdp_hmmv(unsigned int dx, unsigned int dy, unsigned int nx, unsigned int ny
     __asm__("ei");
 }
 
-void vdp_lmmm(unsigned int sx, unsigned int sy, unsigned int dx, unsigned int dy,
-              unsigned int nx, unsigned int ny)
+void vdp_lmmm_op(unsigned int sx, unsigned int sy, unsigned int dx, unsigned int dy,
+                 unsigned int nx, unsigned int ny, unsigned char op)
 {
     vdp_wait();
     __asm__("di");
@@ -147,7 +147,28 @@ void vdp_lmmm(unsigned int sx, unsigned int sy, unsigned int dx, unsigned int dy
     VDP_INDIRECT = ny; VDP_INDIRECT = ny >> 8;
     VDP_INDIRECT = 0;
     VDP_INDIRECT = 0;
-    VDP_INDIRECT = 0x90;            /* LMMM, IMP */
+    VDP_INDIRECT = 0x90 | op;       /* LMMM */
+    __asm__("ei");
+}
+
+void vdp_lmmm(unsigned int sx, unsigned int sy, unsigned int dx, unsigned int dy,
+              unsigned int nx, unsigned int ny)
+{
+    vdp_lmmm_op(sx, sy, dx, dy, nx, ny, VDP_IMP);
+}
+
+void vdp_lmmv(unsigned int dx, unsigned int dy, unsigned int nx, unsigned int ny, unsigned char colour)
+{
+    vdp_wait();
+    __asm__("di");
+    command_regs(36);
+    VDP_INDIRECT = dx; VDP_INDIRECT = dx >> 8;
+    VDP_INDIRECT = dy; VDP_INDIRECT = dy >> 8;
+    VDP_INDIRECT = nx; VDP_INDIRECT = nx >> 8;
+    VDP_INDIRECT = ny; VDP_INDIRECT = ny >> 8;
+    VDP_INDIRECT = colour;
+    VDP_INDIRECT = 0;
+    VDP_INDIRECT = 0x80;            /* LMMV, IMP */
     __asm__("ei");
 }
 

@@ -6,6 +6,8 @@ extern volatile unsigned int text_waits;
 extern volatile unsigned char text_done;
 
 void text_run(void);
+/* Wait for the next frame and step the picture's fade (scene.c). */
+void text_frame(void);
 /* Space or joystick 1 button A held (BIOS GTTRIG; crt0.s). */
 unsigned char msx_trigger(void);
 

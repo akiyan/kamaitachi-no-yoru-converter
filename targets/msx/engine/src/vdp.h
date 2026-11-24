@@ -29,5 +29,12 @@ void vdp_hmmv(unsigned int dx, unsigned int dy, unsigned int nx, unsigned int ny
 /* Pixel copy of a rectangle (LMMM, logical operation IMP: any x). */
 void vdp_lmmm(unsigned int sx, unsigned int sy, unsigned int dx, unsigned int dy,
               unsigned int nx, unsigned int ny);
+#define VDP_IMP 0x00
+#define VDP_TIMP 0x08
+/* LMMM with a logical operation (VDP_TIMP: colour 0 of the source left out). */
+void vdp_lmmm_op(unsigned int sx, unsigned int sy, unsigned int dx, unsigned int dy,
+                 unsigned int nx, unsigned int ny, unsigned char op);
+/* Fill a rectangle with one colour, any x (LMMV, IMP). */
+void vdp_lmmv(unsigned int dx, unsigned int dy, unsigned int nx, unsigned int ny, unsigned char colour);
 
 #endif
