@@ -36,7 +36,9 @@ crosses a bank, NEXT_BANK moves to the next):
   PAGE n (2 bytes)                   page n starts (msx_save): save its key into bookmark 1
   SOUND k / SOUND_STOP k              start / stop effect k (msx_sfx)
   SOUND_SWITCH loop, ending           stop the looping effect and play its ending
-  WAIT_FRAMES n (2 bytes)             wait n frames (a wait for an effect, a pause)
+  WAIT_FRAMES n (2 bytes)             wait n frames (a pause, an animation's cel)
+  SOUND_WAIT k, n (2 bytes)           $1046: wait while effect k plays, until n frames from its start (its end
+                                     or its next marker; gg_sfx.commands)
   SHOW change (2 bytes)               change the figures over the picture (msx_figures; $1031-$1036)
   SHOW_BLIND change (2 bytes), frames as a blind: the first of 8 steps (rows y % 8 == step, 3 frames
                                      apart) that many frames later ($102B-$1030, $00:B0BC)
@@ -84,7 +86,7 @@ BLINK = 15
 
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
  MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
- SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS) = range(34)
+ SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT) = range(35)
 EFFECT_CURTAINS, EFFECT_STRETCH = 0x30, 0x06
 EFFECT_BLADES_CLOSE, EFFECT_BLADES_OPEN = 0x1E, 0x14
 BLADE_CLOSE_LEAD = 6                    # frames from $1E to the closing when the source has no measure
@@ -319,8 +321,11 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                 emit(SOUND_STOP, effect[1])
             elif effect and effect[0] == 'sound_switch':
                 emit(SOUND_SWITCH, effect[1], effect[2])
-            elif effect and effect[0] in ('sound_wait', 'pause'):
-                frames = min(effect[-1], 65535)
+            elif effect and effect[0] == 'sound_wait':
+                frames = min(effect[2], 65535)
+                emit(SOUND_WAIT, effect[1], frames >> 8, frames & 0xFF)
+            elif effect and effect[0] == 'pause':
+                frames = min(effect[1], 65535)
                 emit(WAIT_FRAMES, frames >> 8, frames & 0xFF)
         elif kind == 'credits' and pictures is not None:
             emit(CREDITS)

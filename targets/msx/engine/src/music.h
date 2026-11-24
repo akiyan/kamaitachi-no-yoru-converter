@@ -11,6 +11,9 @@ void music_fade(unsigned char level, unsigned int frames, unsigned char stop);
 /* Start effect k (msx_sfx) on its layer; stop it. Taken by the next frame interrupt. */
 void sound_play(unsigned char k);
 void sound_stop(unsigned char k);
+/* 1 while effect k plays and fewer than `frames` frames have passed since it started ($1046: its end or its
+   next marker; gg_sfx.commands). */
+unsigned char sound_playing(unsigned char k, unsigned int frames);
 /* Once a frame, from the frame interrupt. */
 void music_frame(void);
 
