@@ -665,6 +665,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # The MD shows the entry and goes on only with a name that leads to the
             # route's branch (list << 8 | branch).
             flush(); emit('PORT_CULPRIT', name_check(index))
+        elif token == 0x103B and event['arguments'][0]['value'] == 36:
+            # Engine service $24 ($00:9047) adds the ending to the bookmark's count (state service $18:
+            # SRAM $70:007A + 1) and saves it (state service $03), before the ending's last pictures.
+            flush(); emit('PORT_COUNT_ENDING')
         elif token == 0x103B and event['arguments'][0]['value'] == 1:
             # Engine service $01 starts the staff roll task ($01:D96D). It runs
             # beside the scenario, which goes on with the ending pictures.

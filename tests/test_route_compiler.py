@@ -179,6 +179,17 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual([d['token'] for d in deferred],[0x1048])      # a selector that no table maps
         self.assertEqual(sum(op==compile_port.OPS['BGMFADEOUT_FRAMES'] for op,_ in pairs),1)
 
+    def test_ending_count_comes_before_the_staff_roll(self):
+        events=[]
+        for i,args in enumerate([[36],[7],[1]]):
+            events.append(dict(node='fixture',event=dict(op='control',token=0x103B,
+                arguments=[dict(value=a) for a in args],source_ready_cursor=dict(bank=1,address=0x8000+i,bit_buffer=1))))
+        _,_,program,_,_chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+            compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        names={v:k for k,v in compile_port.OPS.items()}
+        ops=[names[op] for op in program[::2]]
+        self.assertLess(ops.index('PORT_COUNT_ENDING'),ops.index('PORT_CREDITS'))
+
     def test_song_marker_waits_for_the_song_time(self):
         events=[]
         for i,(token,args) in enumerate([(0x1041,[21]),(0x1046,[21]),(0x1046,[21]),(0x1046,[21])]):

@@ -5005,12 +5005,21 @@ static void portSavePage(u16 page)
     port_save_checkpoint();
 }
 
-// The bookmark counts completed endings ("N回"). The count is saved once the story
-// ends, before the staff roll.
-static void portFinishStory(void)
+// The bookmark counts completed endings ("N回"). The source counts and saves with engine
+// service $24 near the ending's end (PORT_COUNT_ENDING); an ending without it counts at its end.
+static bool portEndingCounted;
+static void portCountEnding(void)
 {
+    if (portEndingCounted) return;
+    portEndingCounted = TRUE;
     portClears++;
     portSavePage(port_resume_page);
+}
+
+// The story is over: at its END, or when the staff roll starts.
+static void portFinishStory(void)
+{
+    portCountEnding();
     port_finished = 1;
 }
 
@@ -5308,6 +5317,12 @@ int main(bool hardReset)
                     break;
 #ifdef NVL_OP_PORT_CULPRIT
                 case NVL_OP_PORT_CULPRIT: portCulprit(arg); break;
+#endif
+#ifdef NVL_OP_PORT_COUNT_ENDING
+                case NVL_OP_PORT_COUNT_ENDING:
+                    // Engine service $24: the ending counts on the bookmark from here on.
+                    portCountEnding();
+                    break;
 #endif
                 case NVL_OP_PORT_CREDITS:
                     // Engine service $01: the story is over; the staff roll runs beside the
