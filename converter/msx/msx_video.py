@@ -21,6 +21,7 @@ Stream (bytes; no operation crosses a 16 KiB bank):
   0x04 page                                       show the page
   0x05 address (3), count (2), data               LOAD: count bytes from VRAM address on
   0x06 song, frames (2)                           start a song (music_play)
+  0x07 level, frames (2), stop                    the song's volume to level (music_fade)
   0x80 | n                                        the next operations run n frames later (1-125)
   0xFE                                            continue at the start of the next bank
   0xFF                                            end of the stream
@@ -31,7 +32,7 @@ import numpy as np
 
 WIDTH, HEIGHT, PAGES, PAGE_ROWS = 256, 212, 4, 256
 BANK = 0x4000
-PALETTE, WRITE, COPY, DISPLAY, LOAD, MUSIC = 1, 2, 3, 4, 5, 6
+PALETTE, WRITE, COPY, DISPLAY, LOAD, MUSIC, MUSIC_FADE = 1, 2, 3, 4, 5, 6, 7
 WAIT, WAIT_MAX, NEXT_BANK, END = 0x80, 125, 0xFE, 0xFF
 LOAD_CHUNK = 320                    # a load's pieces: as many as the frame's time leaves
 # Fitted to openMSX runs (C-BIOS_MSX2, the frame interrupt's music running): bytes a frame the CPU
@@ -126,6 +127,15 @@ def classes(index_frames, color_frames, keep=16, merge=False):
     return out
 
 
+def music(song, frames=0):
+    """Start a song (msx_music's index), its volume rising over `frames`."""
+    return bytes([MUSIC, song]) + frames.to_bytes(2, 'little')
+
+
+def music_fade(level, frames, stop):
+    return bytes([MUSIC_FADE, level]) + frames.to_bytes(2, 'little') + bytes([1 if stop else 0])
+
+
 def lookup(mapping):
     table = np.zeros(512, dtype=np.uint8)
     for c, e in mapping.items():
@@ -206,18 +216,23 @@ class Encoder:
         palette_ops, write_ops, lossy = self._diff(np.asarray(picture), locked, block_rows)
         written = sum(len(op) for op in write_ops)
         loaded = 0
-        while self.queue and self.queue[0][0] <= n:
-            first, deadline, page, row, indices, op = self.queue[0]
+        while True:
+            due = [k for k, item in enumerate(self.queue) if item[0] <= n]
+            if not due:
+                break
+            k = min(due, key=lambda k: (self.queue[k][1], k))     # the earliest deadline first
+            first, deadline, page, row, indices, op = self.queue[k]
             if loaded and (written + loaded + len(op)) / CPU_BYTES_PER_FRAME > 1:
                 break
             if n >= deadline:
                 raise ValueError(f'A load for page {page} is not done before frame {deadline}')
-            self.queue.pop(0)
+            self.queue.pop(k)
             self.vram[page, row:row + len(indices)] = indices
             before.append(op)
             loaded += len(op)
-        if self.queue and self.queue[0][0] <= n and n + 1 >= self.queue[0][1]:
-            raise ValueError(f'A load for page {self.queue[0][2]} is not done before frame {self.queue[0][1]}')
+        late = [item for item in self.queue if item[0] <= n and n + 1 >= item[1]]
+        if late:
+            raise ValueError(f'A load for page {late[0][2]} is not done before frame {late[0][1]}')
         self.frames.append(palette_ops + list(extra) + before + write_ops)
         st = self.stats
         st.frames += 1
@@ -440,6 +455,8 @@ def replay(data, frames):
             pos += 6 + count
         elif b == MUSIC:
             pos += 4
+        elif b == MUSIC_FADE:
+            pos += 5
         else:
             raise ValueError(f'Unknown stream operation {b:#x} at {pos}')
     return out

@@ -10,6 +10,7 @@
  *   0x04 page                                    show the page
  *   0x05 address (3), count (2), data            bytes to VRAM from the address on
  *   0x06 song, frames (2)                        start a song
+ *   0x07 level, frames (2), stop                 the song's volume to level
  *   0x80 | n                                     the next group runs n frames later
  *   0xFE                                         the next bank; 0xFF the end
  */
@@ -111,6 +112,12 @@ void front_play(void)
         case 6: {
             unsigned char song = *pos++;
             music_play(song, word());
+            break;
+        }
+        case 7: {
+            unsigned char level = *pos++;
+            unsigned int n = word();
+            music_fade(level, n, *pos++);
             break;
         }
         default:

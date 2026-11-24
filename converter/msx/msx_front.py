@@ -10,31 +10,54 @@ the source's 5-bit levels (times the screen brightness, as Mesen shows it: c x b
   by brightening colours) on page 0; the second half on page 3. Its lettering and bands slide in
   by the source's HDMA (BG1's scroll a line); pages 1 and 2 hold those rows of BG1 unshifted (its
   512 columns side by side) and every frame copies each line's window with the VDP (HMMM).
+- Copyright (the power-on launcher's background $7D and its fades, as gg_boot reads them): page 0,
+  palette writes only.
+- Title (title_source: snow and blood under the lettering, palettes only): page 1 until the second
+  spray, page 2 with the lettering after (its 16 colour classes up to the closing fade; the fade is
+  palette writes only). The snow's grays 16-20 at 3 bits would all but merge
+  (and the lettering's outline, 16/17, with the snow's 18): the title maps 19 to 5 and 16-17 to 3.
+  Its song starts 6 frames after its first lit frame and fades out after its black, as the source.
+
+Stream frame f shows power-on frame f - PREROLL + 47 (boot_logo.FIRST_DISPLAY_FRAME).
 """
+import json
 from pathlib import Path
 import sys
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/msx')]
+sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/msx'), str(ROOT / 'converter/gg')]
 import boot_logo  # noqa: E402
 import msx_picture  # noqa: E402
+import title_source  # noqa: E402
 import msx_video as video  # noqa: E402
 from msx_video import classes  # noqa: E402
+import gg_boot  # noqa: E402
 
 TOP = msx_picture.CROP_TOP
 THREE = np.array([(v * 7 + 15) // 31 for v in range(32)])
+TITLE_THREE = THREE.copy()
+TITLE_THREE[[19, 17, 16]] = (5, 3, 3)
 PREROLL = 32                        # stream frames before the logo's first (power-on 47): its first load
 LOGO_SPLIT = 118                    # first logo frame of the second half (its BG1 map and colours)
 BG_WIDTH = 512
 FIRST_KEEP = 10                     # entries for the first half's largest colour classes (the rest: the mark's passing colours)
 SECOND_KEEP = 16                    # classes of the second half from its hold to the end (merged)
+TITLE_MUSIC_AT, TITLE_MUSIC_FADE = 6, 49    # as the source (gg_music): after the first lit frame; after the black
 
 
-def to_codes(rgb5, brightness=15):
+def to_codes(rgb5, brightness=15, table=THREE):
     """5-bit RGB (..., 3) at a brightness as 9-bit MSX codes."""
-    return video.codes(THREE[np.asarray(rgb5, dtype=np.int64) * brightness // 15])
+    return video.codes(table[np.asarray(rgb5, dtype=np.int64) * brightness // 15])
+
+
+def bgr(word):
+    return np.array([word & 31, word >> 5 & 31, word >> 10 & 31])
+
+
+def stream_frame(power_on):
+    return power_on - boot_logo.FIRST_DISPLAY_FRAME + PREROLL
 
 
 def logo_source(rom):
@@ -136,8 +159,9 @@ def entry_picture(indices, entry_of, colors):
 
 
 def build_logo(encoder, rom, start):
-    """Encode the logo from stream frame `start` (its first frame); returns the frames it takes.
-    Its first half shows on page 0 and its second on page 3; pages 1 and 2 hold the slid rows."""
+    """Queue the logo's pages for stream frame `start` (its first frame); returns the function that
+    encodes its frames (which returns how many). Its first half shows on page 0 and its second on
+    page 3; pages 1 and 2 hold the slid rows."""
     states, pictures, layers = logo_source(rom)
     indices = np.array([p[TOP:TOP + video.HEIGHT] for p in pictures])
     colors = np.array([to_codes(boot_logo.colors(s['cgram']), s['brightness']) for s in states])
@@ -161,6 +185,11 @@ def build_logo(encoder, rom, start):
         part = entry_picture(bg, {**{i: second.get(i) for i in np.unique(bg)}, **second}, full[reference])
         for first_row, last_row in runs([y - TOP for y in rows]):
             encoder.load(page, first_row, part[first_row:last_row + 1], start, start + LOGO_SPLIT)
+    return lambda: encode_logo(encoder, start, states, indices, targets, rows, second, full, reference, fade)
+
+
+def encode_logo(encoder, start, states, indices, targets, rows, second, full, reference, fade):
+    """Encode the logo's frames (after build_logo queued its pages)."""
     sliding_frames = [k for k, s in enumerate(states) if s['hofs'] and k >= LOGO_SPLIT]
     slide_entries = entry_picture(np.arange(256)[None, :], second, full[reference])[0]
     k = 0
@@ -180,14 +209,97 @@ def build_logo(encoder, rom, start):
     return len(states)
 
 
-def build(source, output):
-    """The front stream: write front.bin and front.json; returns (bytes, report). Replays the packed
-    stream (msx_video.replay) and checks every frame against the intended picture (the pixels the
-    encoder counted lossy may differ)."""
-    import json
+def phase(encoder, page, indices, colors, frames, keep=16, merge=False, flip=None, load_from=0):
+    """A stage on one page whose picture is fixed source indices (rows x WIDTH) and whose colours change:
+    colors[k] (codes by index) at stream frames frames[k]. Its classes get entries (classes()); the
+    picture is queued for `page` from load_from to show from `flip` (default frames[0]). Returns the
+    function that encodes its frames."""
+    entry_of = classes(np.asarray(indices)[None], colors, keep=keep, merge=merge)
+    picture = entry_picture(indices, entry_of, np.asarray(colors)[-1])
+    encoder.keyframe(page, picture, frames[0] if flip is None else flip, load_from)
+
+    def encode():
+        for k, n in enumerate(frames):
+            encoder.frame(n, np.asarray(colors[k])[indices])
+    return encode
+
+
+def copyright_colors(source, rom, first, last):
+    """The copyright's picture (source indices, MSX rows) and its colours (codes) per power-on frame."""
+    route = json.loads((source / 'route/route.json').read_text())
+    program = gg_boot.copyright_program(route['boot'])
+    tileset, tilemap = title_source.decoded(source, gg_boot.COPYRIGHT_GFX)
+    index = np.array(title_source.indices(tileset, tilemap, gg_boot.COPYRIGHT_ROW))[TOP:TOP + video.HEIGHT]
+    words = gg_boot.background_colors(source, rom, gg_boot.COPYRIGHT_GFX)
+    fades, report = gg_boot.copyright_frames(program, words, first, last)
+    colors = [np.array([to_codes(bgr(int(c))) for c in fades[f]]) for f in range(first, last + 1)]
+    return index, colors, report
+
+
+def title_colors(source, rom):
+    """The title's pictures before and after the lettering (indices: snow 0-15, lettering 16 + j), its
+    colours (codes, 32 by index) per frame from TITLE_FRAME, and the first frame with the lettering."""
+    snow_steps, logo_steps = title_source.source_steps(rom)
+    snow = np.array(title_source.indices(*title_source.decoded(source, title_source.SNOW_GFX),
+                                         title_source.SNOW_ROW))[TOP:TOP + video.HEIGHT]
+    logo = np.array(title_source.indices(*title_source.decoded(source, title_source.LOGO_GFX),
+                                         title_source.LOGO_ROW))[TOP:TOP + video.HEIGHT]
+    states = gg_boot.title_states(snow_steps, logo_steps)
+    colors = []
+    for snow_step, logo_step, brightness, _ in states:
+        table = np.zeros(32, dtype=np.int64)
+        table[:16] = [to_codes(bgr(c), brightness, TITLE_THREE) for c in snow_steps[snow_step]]
+        table[16:] = [to_codes(bgr(c), brightness, TITLE_THREE) for c in logo_steps[logo_step]]
+        colors.append(table)
+    shown = next(k for k, s in enumerate(states) if s[3])
+    return snow, np.where(logo > 0, 16 + logo, snow), colors, shown
+
+
+def build_title(encoder, source, rom, music, logo_end):
+    """Queue the copyright and the title after the logo (which ends before stream frame logo_end);
+    returns the function that encodes their frames and the report."""
+    first = logo_end - PREROLL + boot_logo.FIRST_DISPLAY_FRAME
+    index, colors, report = copyright_colors(source, rom, first, boot_logo.TITLE_FRAME - 1)
+    frames = [stream_frame(f) for f in range(first, boot_logo.TITLE_FRAME)]
+    # Page 0, free once the logo's second half shows.
+    copyright = phase(encoder, 0, index, colors, frames, load_from=stream_frame(boot_logo.FIRST_DISPLAY_FRAME + LOGO_SPLIT + 1))
+    before, after, title, shown = title_colors(source, rom)
+    title_frame = stream_frame(boot_logo.TITLE_FRAME)
+    title_frames = [title_frame + k for k in range(len(title))]
+    extra = {}
+    if music is not None:
+        song = music['bgm'][str(title_source.TITLE_MUSIC)]
+        extra[title_frame + TITLE_MUSIC_AT] = [video.music(song)]
+        extra[title_frames[-1] + 1] = [video.music_fade(0, TITLE_MUSIC_FADE, True)]
+    # Pages 1 and 2 (free once the logo's slide is over): the snow alone, then with the lettering.
+    slide_over = stream_frame(boot_logo.FIRST_DISPLAY_FRAME + 182)
+    entry_a = classes(before[None], title[:shown])
+    entry_b = classes(after[None], title[shown:gg_boot.FADE_OUT_AT])        # 16 until the closing fade
+    encoder.keyframe(1, entry_picture(before, entry_a, title[shown - 1]), title_frame, slide_over)
+    encoder.keyframe(2, entry_picture(after, entry_b, title[-200]), title_frame + shown, slide_over)
+
+    def encode():
+        copyright()
+        for k, n in enumerate(title_frames):
+            locked = range(video.HEIGHT) if k >= gg_boot.FADE_OUT_AT else ()    # the closing fade: palette only
+            encoder.frame(n, title[k][after if k >= shown else before], extra=extra.get(n, ()), locked=locked)
+        for n in sorted(extra):
+            if n >= len(encoder.frames):
+                encoder.frame(n, encoder.shown_picture(), extra=extra[n])
+    return encode, dict(copyright=report, title=dict(first=boot_logo.TITLE_FRAME, frames=len(title), lettering=shown))
+
+
+def build(source, output, music=None):
+    """The front stream: write front.bin and front.json; returns (bytes, report). music: msx_music's
+    report (the title's song), or None. Replays the packed stream (msx_video.replay) and checks
+    every frame against the intended picture (the pixels the encoder counted lossy may differ)."""
     rom = (source / 'original.smc').read_bytes()
     encoder = video.Encoder()
+    states = boot_logo.display(boot_logo.run(rom))
     logo = build_logo(encoder, rom, PREROLL)
+    title, later = build_title(encoder, source, rom, music, PREROLL + len(states))
+    logo_frames = logo()
+    title()
     data = video.pack(encoder.frames)
     shown = video.replay(data, len(encoder.frames))
     differ = [int((s != t).sum()) for s, t in zip(shown, encoder.targets)]
@@ -196,9 +308,10 @@ def build(source, output):
         raise ValueError(f'The front stream does not replay its pictures ({sum(differ)} pixels differ, '
                          f'{st.lossy_pixels} lossy)')
     report = dict(format='kamaitachi-msx-front', version=1, bytes=len(data), frames=len(encoder.frames),
-                  preroll=PREROLL, logo_frames=logo, write_bytes=st.write_bytes, copy_bytes=st.copy_bytes,
+                  preroll=PREROLL, logo_frames=logo_frames, write_bytes=st.write_bytes, copy_bytes=st.copy_bytes,
                   load_bytes=st.load_bytes, palette_writes=st.palette_writes, lossy_pixels=st.lossy_pixels,
-                  max_frame_write=st.max_frame_write, max_frame_copy=st.max_frame_copy)
+                  max_frame_write=st.max_frame_write, max_frame_copy=st.max_frame_copy,
+                  overruns=[k for k, f in enumerate(st.per_frame) if f['cost'] > 1.1], **later)
     output.mkdir(parents=True, exist_ok=True)
     (output / 'front.bin').write_bytes(data)
     (output / 'front.json').write_text(json.dumps(report, indent=2) + '\n')

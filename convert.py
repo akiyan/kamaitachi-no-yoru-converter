@@ -170,7 +170,7 @@ def convert_msx(source, output, report, demo=False, download_cache=None):
         defines.update(msx_music.defines(music))
         streams['sfx'] = (output / 'assets/sfx/sfx.bin').read_bytes()
         defines.update(msx_sfx.defines(sfx))
-        streams['front'], report['front'] = msx_front.build(source, output / 'assets/front')
+        streams['front'], report['front'] = msx_front.build(source, output / 'assets/front', music)
         defines['FRONT'] = 1
         report['sfx'] = dict(bytes=sfx['bytes'], sounds=len(sfx['sounds']),
                              skipped=[s['logical'] for s in sfx['sounds'] if s.get('pcm_skipped')])
