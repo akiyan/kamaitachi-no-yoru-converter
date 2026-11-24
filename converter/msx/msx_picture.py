@@ -47,18 +47,22 @@ def palette_bytes(colors):
     return [v for c in colors for v in c]
 
 
-def convert(image):
-    """A 256x224 PIL image as (packed bitmap, 16 palette entries). Placeholder fit (M0)."""
+def fit(image, count=PICTURE_COLORS):
+    """A 256x224 PIL image cropped to the MSX rows and fitted to `count` entries (median cut, no dither):
+    (indices (212, 256) uint8, the entries as 3-bit levels, padded with black to `count`)."""
+    import numpy as np
     from PIL import Image
     if image.size != (WIDTH, SOURCE_HEIGHT):
         raise ValueError(f'Expected a {WIDTH}x{SOURCE_HEIGHT} picture, got {image.size}')
     cropped = image.convert('RGB').crop((0, CROP_TOP, WIDTH, CROP_TOP + HEIGHT))
-    fitted = cropped.quantize(colors=PICTURE_COLORS, method=Image.Quantize.MEDIANCUT,
-                              dither=Image.Dither.NONE)
-    raw = fitted.getpalette()[:3 * PICTURE_COLORS]      # shorter when the picture has fewer colours
+    fitted = cropped.quantize(colors=count, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    raw = fitted.getpalette()[:3 * count]      # shorter when the picture has fewer colours
     colors = [tuple(level(v) for v in raw[k:k + 3]) for k in range(0, len(raw) - 2, 3)]
-    colors += [(0, 0, 0)] * (PICTURE_COLORS - len(colors))
-    colors += [TEXT_COLORS[k] for k in (13, TEXT_SHADOW, TEXT_INK)]
-    pixels = list(fitted.getdata())
-    rows = [pixels[y * WIDTH:(y + 1) * WIDTH] for y in range(HEIGHT)]
-    return pack(rows), colors
+    colors += [(0, 0, 0)] * (count - len(colors))
+    return np.asarray(fitted, dtype=np.uint8).reshape(HEIGHT, WIDTH), colors
+
+
+def convert(image):
+    """A 256x224 PIL image as (packed bitmap, 16 palette entries). Placeholder fit (M0)."""
+    indices, colors = fit(image)
+    return pack(indices.tolist()), colors + [TEXT_COLORS[k] for k in (13, TEXT_SHADOW, TEXT_INK)]

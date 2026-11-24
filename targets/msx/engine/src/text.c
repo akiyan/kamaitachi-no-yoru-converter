@@ -52,7 +52,7 @@
 #define NO_GLYPH 0xFFFF
 
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
-       MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES };
+       MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND };
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
 #define GLYPH 0x80
 #define WAIT_LINE 1
@@ -71,6 +71,7 @@ void band_recolor(void);
 void recolor_table(void);
 
 volatile unsigned int text_waits;   /* waits and choices with their screen complete */
+unsigned char text_bottom;          /* the rows above it may have text (page 2); 0 after a clear */
 volatile unsigned char text_done;
 volatile unsigned char text_resumed;    /* 1 when the text went on from a bookmark */
 
@@ -156,6 +157,8 @@ static void draw_glyph_box(unsigned int index, unsigned int x, unsigned int y, u
     blit_n = n;
     blit_ink = colour;
     blit_page = 4;                  /* page 2 */
+    if (y - CROP_TOP + CELL_H + 1 > text_bottom)
+        text_bottom = y - CROP_TOP + CELL_H + 1;
     glyph_blit();
     data_bank(bank);
     vdp_lmmm_op(x, TEXT_PAGE_Y + y - CROP_TOP, x, y - CROP_TOP, x + width > 256 ? 256 - x : width, CELL_H,
@@ -253,6 +256,7 @@ static void clear_page(void)
     vdp_hmmm(0, 256, 0, 0, 256, VDP_LINES);
     vdp_hmmv(0, TEXT_PAGE_Y, 256, VDP_LINES, 0);
     vdp_wait();
+    text_bottom = 0;
     home();
 }
 
@@ -477,7 +481,7 @@ static void resume(void)
     bank = TEXT_BANK + page[16];
     pc = (const unsigned char *)(page[17] | page[18] << 8);
     if (page[19] != 0xFF)
-        scene_picture(page[19], 0x80 | 127);
+        scene_picture(page[19], 0x80 | 127, page[21] | (page[22] << 8));
     if (page[20] != 0xFF)
         music_play(page[20], 0);
     text_resumed = 1;
@@ -533,8 +537,26 @@ void text_run(void)
             choice();
             break;
         case PICTURE: {
-            unsigned char record = byte();
-            scene_picture(record, byte());
+            unsigned char record = byte(), speed = byte();
+            unsigned int change = byte();
+            change |= byte() << 8;
+            scene_picture(record, speed, change);
+            data_bank(bank);
+            break;
+        }
+        case SHOW: {
+            unsigned int change = byte();
+            change |= byte() << 8;
+            scene_show(change);
+            data_bank(bank);
+            break;
+        }
+        case SHOW_BLIND: {
+            unsigned int change = byte();
+            unsigned char delay;
+            change |= byte() << 8;
+            delay = byte();
+            scene_show_blind(change, delay);
             data_bank(bank);
             break;
         }

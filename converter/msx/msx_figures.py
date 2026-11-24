@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""The figures (silhouettes) over the MSX pictures (docs/msx.md).
+
+The route's backgrounds and figures are replayed as the Game Gear's (gg_scene.plan: the source's
+graphics slots, a figure loaded while the screen is black showing with the next background, an
+animation stepping through its frames). A state is a background and the figures over it; the source
+draws a figure by subtracting its colour from each 5-bit component of the picture under it
+(gg_scene.render).
+
+The runtime burns the figures into the picture in place: a pixel a state's mask covers takes the
+entry the picture's burn map gives for its entry, and gets the picture's own pixel back when no mask
+covers it. So that the figures keep the source's violet, a picture with figures is fitted to
+FIGURE_PICTURE_COLORS entries and the rest of its 13 get the figures' inks: the median cut of the
+distinct colours of the source's pixels under all its states' masks (black is left out: the text's
+shadow entry, 14, is black and never fades, so figures use it). The burn map of an entry is the entry most of those pixels match
+where the bare picture has that entry, matched by luminance and three times the colour difference
+(as the Mega Drive's burn tables: purple figures turned grey by the plain distance).
+On the route every figure has the same colour ($04E7), so a mask is one bit a pixel; a state of figures
+of several colours or tinted figures are left to later stages, as are the lens and the curtains.
+
+figures.bin: per change 3 bytes of index (its bank from the stream's first, its address in the
+window), then the changes, none across a bank. The program is linear, so every change of the figures it
+makes is known: a change holds only the rows where the masks before and after differ, as the row's
+count (1 byte) and per row: the row (an MSX row), its first 8-pixel column that differs, the columns
+to its last, and the after mask's bits of those columns (a byte a column, bit 7 the left pixel). The
+runtime takes the picture's own bytes of those columns and burns the after mask's pixels. The figures
+a picture loads with (and a resume finds) are a change from no figures.
+"""
+from pathlib import Path
+import sys
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/gg')]
+import gg_scene  # noqa: E402
+import msx_picture  # noqa: E402
+
+BANK = 0x4000
+NONE = 0xFFFF
+BLIND_STEP_FRAMES = 3                   # the source's blinds: 8 steps, rows y % 8 == step, 3 frames apart
+INDEX_ENTRY = 3
+FIGURE_PICTURE_COLORS = 10
+INKS = msx_picture.PICTURE_COLORS - FIGURE_PICTURE_COLORS
+BLACK = msx_picture.TEXT_SHADOW
+CHROMA = 3
+
+
+def plan(tokens, source, rom):
+    """gg_scene.plan for the route: (states, per 'bg' / 'bg_out' / 'figure' / 'effect' token its command)."""
+    states, commands, _ = gg_scene.plan(tokens, source, rom)
+    return states, commands
+
+
+def blinds(tokens, origins, events, rom):
+    """{index of a 'figure' token: frames from the command to the blind's first step} of the figures the
+    source draws as blinds (the pair commands $102B-$1030, $00:B0BC; the Mega Drive's port_route.blind_arg):
+    2 to take one off, 1.5 + 7.6 a graphics block to show one (it loads first)."""
+    out = {}
+    for k, token in enumerate(tokens):
+        if token[0] != 'figure':
+            continue
+        if 0x102B <= events[origins[k]]['event'].get('token', 0) <= 0x1030:
+            out[k] = round(1.5 + 7.6 * gg_scene.allocation_blocks(rom, token[1])) if token[2] else 2
+    return out
+
+
+def figures_of(state):
+    """The (figure, frame) pairs of a state that are figures (not a tint, the lens or an effect's picture)."""
+    return [(f, frame) for f, frame in state[1] if f < gg_scene.TINT and f != gg_scene.LENS]
+
+
+def mask(source, sets, state):
+    """The pixels the state's figures cover, over the MSX rows (212, 256)."""
+    from PIL import Image
+    out = np.zeros((msx_picture.SOURCE_HEIGHT, msx_picture.WIDTH), dtype=bool)
+    colours = set()
+    marks = dict(state[1])
+    for figure, frame in figures_of(state):
+        entry = next(f for f in sets[figure]['frames'] if f['frame_id'] == frame)
+        out |= np.asarray(Image.open(source / entry['output']).convert('RGBA'))[:msx_picture.SOURCE_HEIGHT, :, 3] > 0
+        colours.add(marks.get(gg_scene.TINT | figure, sets[figure]['silhouette_color_bgr15']))
+    if len(colours) > 1:
+        raise ValueError(f'A state of figures of {len(colours)} colours: {state}')
+    return out[msx_picture.CROP_TOP:msx_picture.CROP_TOP + msx_picture.HEIGHT]
+
+
+def eight_bit(level3):
+    return (np.asarray(level3) * 255 + 3) // 7
+
+
+def weighted(rgb):
+    """RGB as luminance and CHROMA times its red and blue differences."""
+    rgb = np.asarray(rgb, dtype=float)
+    y = rgb @ np.array([0.299, 0.587, 0.114])
+    return np.stack([y, CHROMA * (rgb[..., 0] - y), CHROMA * (rgb[..., 2] - y)], -1)
+
+
+def nearest(rgb8, candidates):
+    """Per pixel of rgb8 (..., 3) the index in candidates (8-bit RGB) nearest by weighted()."""
+    a = weighted(rgb8.reshape(-1, 3))
+    b = weighted(candidates)
+    return ((a[:, None, :] - b[None, :, :]) ** 2).sum(-1).argmin(1).reshape(rgb8.shape[:-1])
+
+
+def inks(pixels, colors):
+    """Up to INKS 3-bit colours for the figures: the median cut of the distinct 3-bit colours of their
+    source pixels (8-bit RGB), without black and the picture's own colours. Distinct colours, so that a
+    figure over a light wall gets its violet where most figure pixels are dark (a sofa)."""
+    from PIL import Image
+    if not len(pixels):
+        return []
+    distinct = np.unique((pixels.reshape(-1, 3).astype(np.int64) * 7 + 127) // 255, axis=0)
+    cut = Image.fromarray(eight_bit(distinct).reshape(1, -1, 3).astype(np.uint8)).quantize(
+        colors=INKS + 1, method=Image.Quantize.MEDIANCUT)
+    raw = cut.getpalette()[:3 * (INKS + 1)]
+    out = []
+    for k in range(0, len(raw) - 2, 3):
+        colour = tuple(msx_picture.level(v) for v in raw[k:k + 3])
+        if max(colour) and colour not in out and colour not in colors:
+            out.append(colour)
+    return out[:INKS]
+
+
+def fit_picture(bare_image, burned_images, masks):
+    """A picture and its states with figures: (indices (212, 256), its 13 entries, burn map (16))."""
+    if not burned_images:
+        indices, colors = msx_picture.fit(bare_image)
+        return indices, colors, list(range(16))
+    indices, colors = msx_picture.fit(bare_image, FIGURE_PICTURE_COLORS)
+    crops = [np.asarray(image.convert('RGB'))[msx_picture.CROP_TOP:msx_picture.CROP_TOP + msx_picture.HEIGHT]
+             for image in burned_images]
+    under = np.concatenate([crop[covered] for crop, covered in zip(crops, masks)])
+    colors = colors + inks(under, colors)
+    colors += [(0, 0, 0)] * (msx_picture.PICTURE_COLORS - len(colors))
+    candidates = list(range(msx_picture.PICTURE_COLORS)) + [BLACK]
+    palette = [eight_bit(colors[c]) for c in range(msx_picture.PICTURE_COLORS)] + [eight_bit((0, 0, 0))]
+    votes = np.zeros((16, len(candidates)), dtype=np.int64)
+    for crop, covered in zip(crops, masks):
+        matched = nearest(crop[covered], np.array(palette))
+        np.add.at(votes, (indices[covered], matched), 1)
+    burn = list(range(16))
+    for entry in range(FIGURE_PICTURE_COLORS):
+        if votes[entry].any():
+            burn[entry] = candidates[int(votes[entry].argmax())]
+    return indices, colors, burn
+
+
+def columns(covered):
+    """A mask as a byte per 8-pixel column of each row (212, 32)."""
+    return np.packbits(covered, axis=1)
+
+
+EMPTY = np.zeros((msx_picture.HEIGHT, msx_picture.WIDTH // 8), dtype=np.uint8)
+
+
+def change_record(before, after):
+    """The change from mask `before` to mask `after` (columns()): its rows that differ (None for none)."""
+    rows = np.where((before != after).any(axis=1))[0]
+    if not len(rows):
+        return None
+    out = bytearray([len(rows)])
+    for y in rows:
+        differ = np.where(before[y] != after[y])[0]
+        c0, c1 = differ[0], differ[-1] + 1
+        out += bytes([y, c0, c1 - c0]) + after[y, c0:c1].tobytes()
+    return bytes(out)
+
+
+def burned(indices, covered, burn):
+    """The picture's indices with the mask's pixels burned (the runtime's result)."""
+    out = indices.copy()
+    out[covered] = np.asarray(burn, dtype=np.uint8)[indices[covered]]
+    return out
+
+
+def stream(records):
+    """figures.bin from the change records."""
+    first = len(records) * INDEX_ENTRY
+    if first > BANK:
+        raise ValueError('The index of the changes does not fit a bank')
+    index, body, at = bytearray(), bytearray(), first
+    for record in records:
+        if len(record) > BANK:
+            raise ValueError('A change does not fit a bank')
+        if at % BANK + len(record) > BANK:
+            body += bytes(BANK - at % BANK)
+            at += BANK - at % BANK
+        index += bytes([at // BANK]) + (0x8000 + at % BANK).to_bytes(2, 'little')
+        body += record
+        at += len(record)
+    return bytes(index + body)
+
+
+def build(source, rom, tokens, pictures_used, blind=None):
+    """The route's figures: dict(pictures={picture: (indices, 13 entries, burn map)}, data=figures.bin,
+    commands=per 'bg' / 'bg_out' / 'figure' / 'effect' token dict(steps=[(change or NONE, frames to stay,
+    frames to a blind's first step or None (blind: blinds()))],
+    state=the state of the picture in VRAM after it, None before the first) (a 'bg''s first step: the
+    change its picture loads with),
+    full={state: its change from no figures}, states, covered={state: its mask}, report)."""
+    states, commands = plan(tokens, source, rom)
+    found = gg_scene.resources(source)
+    sets = gg_scene.figure_sets(source)
+    with_figures = [n for n, state in enumerate(states) if figures_of(state)]
+    covered = {n: mask(source, sets, states[n]) for n in with_figures}
+    pictures = {}
+    for picture in pictures_used:
+        own = [n for n in with_figures if states[n][0] == picture]
+        pictures[picture] = fit_picture(gg_scene.source_image(source, found[picture]),
+                                        [gg_scene.render(source, found, sets, states[n], rom) for n in own],
+                                        [covered[n] for n in own])
+    packed = {n: columns(covered[n]) for n in with_figures}
+    numbers, records = {}, []
+
+    def change(before, after):
+        key = (before, after)
+        if key not in numbers:
+            record = change_record(packed.get(before, EMPTY), packed.get(after, EMPTY))
+            numbers[key] = NONE if record is None else len(records)
+            if record is not None:
+                records.append(record)
+        return numbers[key]
+    out, full, shown = [], {}, None
+    blind = blind or {}
+    indexed = [(n, t) for n, t in enumerate(tokens) if t[0] in ('bg', 'bg_out', 'figure', 'effect')]
+    for (index, token), command in zip(indexed, commands):
+        steps = []
+        for k, (state, frames) in enumerate(command.get('steps', [])):
+            if token[0] == 'bg' and k == 0:
+                shown = None                    # a new picture: no figures yet
+            # a blind shows (or takes off) the figure; the frames of its animation follow at once
+            steps.append((change(shown, state), frames, blind.get(index) if k == 0 else None))
+            full.setdefault(state, change(None, state))
+            shown = state
+        out.append(dict(steps=steps, state=shown))   # after a fade-out the figures stay with the picture
+    data = stream(records)
+    report = dict(states=len(states), figure_states=len(with_figures), changes=len(records), bytes=len(data),
+                  pictures_with_figures=sorted({states[n][0] for n in with_figures}))
+    return dict(pictures=pictures, data=data, commands=out, full=full, states=states, covered=covered,
+                report=report)
