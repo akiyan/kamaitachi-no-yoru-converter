@@ -58,6 +58,7 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 - `--demo`: 起動から自動で進めるAUTO版（デモ）を作る。ロゴ、タイトル、しおりと名前の画面を自動で進めて本編をスタッフロールまで流し、SRAMは読み書きしない
 - `--no-title` / `--title-art DIR`: タイトル演出を省く、または自作画像に差し替える
 - `--target gg`: ゲームギア用ROM（`build/rom.gg`）を作る。SDCC（`sdcc`、`sdasz80`）が必要で、SGDKは使わない。曲はmidi2vgmの `genpsg.py` でPSGにする
+- `--target msx`: MSX turbo R（FS-A1GT）用ROM（`build/rom.rom`、ASCII16）を作る。今は試験の画面だけ（[docs/msx.md](docs/msx.md)）
 
 生成物はROM由来の内容を含むため、`out/` など管理外の場所に置き、公開しないでください。
 
@@ -82,6 +83,7 @@ SHA-256の対応表を [data/audio/early-solution-music.json](data/audio/early-s
 | `converter/md/` | メガドライブ向けの素材変換とビルド |
 | `targets/md/engine/` | メガドライブ側のランタイム（SGDK） |
 | `converter/gg/`、`targets/gg/engine/` | ゲームギア向けの変換とランタイム（SDCC） |
+| `converter/msx/`、`targets/msx/engine/` | MSX turbo R向けの変換とランタイム（SDCC、R800）。作り始めの段階（[docs/msx.md](docs/msx.md)） |
 | `decoder/` | SFC ROMの解析ツールと解析文書。SPC700/S-DSPの再現もここにある |
 | `data/` | ルート定義、音楽対応表、効果音のループ位置などの手作業データ |
 | `docs/` | 変換の仕組みと形式の説明 |
