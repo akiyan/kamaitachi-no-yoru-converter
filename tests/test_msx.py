@@ -13,6 +13,7 @@ import msx_music  # noqa: E402
 import msx_rom  # noqa: E402
 import msx_save  # noqa: E402
 import msx_scene  # noqa: E402
+import msx_sfx  # noqa: E402
 import route_text  # noqa: E402
 import zlib  # noqa: E402
 import msx_text  # noqa: E402
@@ -285,6 +286,45 @@ class SaveTest(unittest.TestCase):
         self.assertEqual(origins, [0, 0, 1, 1])
 
 
+class SfxTest(unittest.TestCase):
+    def test_gg_frames_read_the_sn_stream(self):
+        # square 2: period 0x123, attenuation 3; noise: white rate 1, attenuation 5; wait 2; loop end
+        data = bytes([0x80 | 4 << 4 | 0x3, 0x12, 0x80 | 5 << 4 | 3, 0x80 | 6 << 4 | 0b101, 0x80 | 7 << 4 | 5,
+                      2, 0x80 | 5 << 4 | 15, 1, 0x00])
+        frames, loop = msx_sfx.gg_frames(data, 0, loop=6)
+        self.assertEqual(frames, [{4: 0x123, 5: 3, 6: 0b101, 7: 5}, {}, {5: 15}])
+        self.assertEqual(loop, 2)
+
+    def test_ay_frames_put_the_noise_beside_the_square(self):
+        frames = [{4: 0x123, 5: 3, 6: 0b101, 7: 5}, {5: 15, 7: 15}]
+        changes, mask = msx_sfx.ay_frames(frames)
+        self.assertEqual(mask, 0b110)                       # square on C, noise on B
+        first = changes[0]
+        self.assertEqual((first[4], first[5]), (0x23, 0x01))
+        self.assertEqual(first[6], 31)                      # rate 1
+        self.assertEqual(first[7], 0x3F & ~(1 << 2 | 1 << (3 + 1)))
+        self.assertEqual((first[10], first[9]), (13, 12))   # 15 - round(3 x 2/3), 15 - round(5 x 2/3)
+        self.assertEqual(changes[1], {7: 0x3F, 9: 0, 10: 0})
+
+    def test_items_end_or_loop(self):
+        one_shot = msx_sfx.items([{8: 15}, {}, {8: 0}], None)
+        self.assertEqual(one_shot[0], bytes([0x48, 15, msx_sfx.WAIT | 2]))
+        self.assertEqual(one_shot[-1][-1], msx_sfx.END)
+        looping = msx_sfx.items([{8: 15}, {8: 10}], 1)
+        self.assertIn(None, looping)
+        self.assertEqual(looping[-1][-1], msx_sfx.LOOP)
+        data, starts = msx_sfx.pack([one_shot, looping])
+        self.assertIsNone(starts[0][1])
+        self.assertIsNotNone(starts[1][1])
+
+    def test_program_sound_ops(self):
+        tokens = [('audio', 0x1040, [5]), ('audio', 0x1046, [5]), ('audio', 0x1042, [9]), ('audio', 0x1047, [3, 9])]
+        sounds = [('sound', 4), ('sound_wait', 4, 300), ('sound_stop', 2), ('sound_switch', 2, 7)]
+        code = msx_text.program(tokens, msx_text.Font({}, set()), sounds=sounds)
+        self.assertEqual(code, bytes([msx_text.SOUND, 4, msx_text.WAIT_FRAMES, 1, 44, msx_text.SOUND_STOP, 2,
+                                      msx_text.SOUND_SWITCH, 2, 7, msx_text.END]))
+
+
 class FontSourceTest(unittest.TestCase):
     def test_bdf(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -330,6 +370,9 @@ class RomTest(unittest.TestCase):
             streams['music'] = msx_music.pack([[bytes([0x0E, 0x20, msx_music.WAIT | 1])]])[0]
             defines.update(msx_music.defines(dict(songs=[dict(bank=0, offset=0)])))
             streams['pages'] = msx_save.table([(0, (1, 5, 0x100, 0), None, None)], [(0, 0x8000)])
+            streams['sfx'] = msx_sfx.pack([msx_sfx.items([{8: 15}], None)])[0]
+            defines.update(msx_sfx.defines(dict(sounds=[dict(msx_bank=0, msx_offset=0, msx_loop=None,
+                                                             msx_channels=4)])))
             defines.update(PAGE_COUNT=1, PAGE_RECORD=msx_save.RECORD,
                            CRC32_TABLE='{' + ','.join(f'{c:#x}UL' for c in msx_save.crc_table()) + '}')
             report = msx_rom.build(Path(folder) / 'build', streams, defines)

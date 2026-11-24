@@ -8,6 +8,9 @@ unsigned char music_init(void);
 void music_play(unsigned char song, unsigned int frames);
 /* Take the song's volume to `level` (0-128) over `frames`; stop it there when `stop`. */
 void music_fade(unsigned char level, unsigned int frames, unsigned char stop);
+/* Start effect k (msx_sfx) on its layer; stop it. Taken by the next frame interrupt. */
+void sound_play(unsigned char k);
+void sound_stop(unsigned char k);
 /* Once a frame, from the frame interrupt. */
 void music_frame(void);
 

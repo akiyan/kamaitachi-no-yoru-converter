@@ -49,7 +49,7 @@
 #define NO_GLYPH 0xFFFF
 
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
-       MUSIC_FADE, PAGE };
+       MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES };
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
 #define GLYPH 0x80
 #define WAIT_LINE 1
@@ -473,6 +473,24 @@ void text_run(void)
             scene_fade_out(byte());
             data_bank(bank);
             break;
+        case SOUND:
+            sound_play(byte());
+            break;
+        case SOUND_STOP:
+            sound_stop(byte());
+            break;
+        case SOUND_SWITCH: {
+            unsigned char loop = byte();
+            sound_stop(loop);
+            sound_play(byte());
+            break;
+        }
+        case WAIT_FRAMES: {
+            unsigned int n = byte() << 8;
+            n |= byte();
+            wait_frames(n);
+            break;
+        }
         case PAGE: {
             unsigned int n = byte();
             n |= byte() << 8;

@@ -32,8 +32,11 @@ crosses a bank, NEXT_BANK moves to the next):
   MUSIC song, frames (2 bytes)       start a song (msx_music), its volume rising over that many frames
   MUSIC_FADE level, frames (2), stop  the song's volume to level (0-128) over frames; stop at the end
   PAGE n (2 bytes)                   page n starts (msx_save): save its key into bookmark 1
+  SOUND k / SOUND_STOP k              start / stop effect k (msx_sfx)
+  SOUND_SWITCH loop, ending           stop the looping effect and play its ending
+  WAIT_FRAMES n (2 bytes)             wait n frames (a wait for an effect, a pause)
   END
-Sound effects, figures and effects are left out at this stage. A fade's speed is the source's
+Figures and picture effects are left out at this stage. A fade's speed is the source's
 argument (0-127); a sync fade holds the text until it ends.
 """
 import json
@@ -65,7 +68,7 @@ OPTION_GAP = 30                     # frames between alternatives (the source's)
 BLINK = 15
 
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
- MUSIC_FADE, PAGE) = range(17)
+ MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES) = range(21)
 FADE_SYNC = 0x80                    # PICTURE / FADE_OUT: wait until the fade ends
 GLYPH = 0x80
 WAIT_LINE, WAIT_PAGE, WAIT_CHOICE = 1, 2, 4
@@ -169,7 +172,7 @@ def wait_flags(tokens, index):
             | (WAIT_CHOICE if following == 'choice' else 0))
 
 
-def program(tokens, font, pictures=None, music=None, pages=None, positions=None):
+def program(tokens, font, pictures=None, music=None, pages=None, positions=None, sounds=None):
     """pictures: {picture: msx_scene record}; music: msx_music.commands() (one per 'audio' token);
     without them the pictures or the songs are left out. pages: {clear token index: page number}
     (msx_save.pages): a PAGE follows that CLEAR, and positions (a list) gets each PAGE's (bank from
@@ -177,6 +180,7 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None)
     out = bytearray()
     pages = pages or {}
     music = iter(music) if music is not None else None
+    sounds = iter(sounds) if sounds is not None else None
 
     def emit(*values):
         if len(out) % BANK + len(values) + 1 > BANK:
@@ -215,12 +219,22 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None)
             emit(PICTURE, pictures[token[1]], min(token[2], 127) | (FADE_SYNC if token[3] else 0))
         elif kind == 'bg_out' and pictures is not None:
             emit(FADE_OUT, min(token[1], 127) | (FADE_SYNC if token[2] else 0))
-        elif kind == 'audio' and music is not None:
-            command = next(music)
+        elif kind == 'audio':
+            command = next(music) if music is not None else None
             if command and command[0] == 'play':
                 emit(MUSIC, command[1], command[2] >> 8, command[2] & 0xFF)
             elif command and command[0] == 'fade':
                 emit(MUSIC_FADE, command[1], command[2] >> 8, command[2] & 0xFF, command[3])
+            effect = next(sounds) if sounds is not None else None
+            if effect and effect[0] == 'sound':
+                emit(SOUND, effect[1])
+            elif effect and effect[0] == 'sound_stop':
+                emit(SOUND_STOP, effect[1])
+            elif effect and effect[0] == 'sound_switch':
+                emit(SOUND_SWITCH, effect[1], effect[2])
+            elif effect and effect[0] in ('sound_wait', 'pause'):
+                frames = min(effect[-1], 65535)
+                emit(WAIT_FRAMES, frames >> 8, frames & 0xFF)
         elif kind == 'choice':
             emit(CHOICE, len(token[2]), token[1])
             for label, body in token[2]:
@@ -392,7 +406,7 @@ class Layout:
         return self.shots
 
 
-def build(output, tokens, glyphs, names, demo=False, pictures=None, music=None, pages=None):
+def build(output, tokens, glyphs, names, demo=False, pictures=None, music=None, pages=None, sounds=None):
     """Write font.bin and text.bin into output; returns (streams, defines, report).
     pictures: {picture: msx_scene record} for PICTURE; music: msx_music.commands() for MUSIC;
     pages: msx_save.pages() for PAGE (the report's 'page_positions')."""
@@ -404,7 +418,7 @@ def build(output, tokens, glyphs, names, demo=False, pictures=None, music=None, 
         raise ValueError(f'{layout.clipped} glyphs fall below the screen')
     positions = []
     marks = {page[0]: n for n, page in enumerate(pages or [])}
-    data, text = font.data(), program(tokens, font, pictures, music, marks, positions)
+    data, text = font.data(), program(tokens, font, pictures, music, marks, positions, sounds)
     masks = masks_data(font)
     (output / 'font.bin').write_bytes(data)
     (output / 'masks.bin').write_bytes(masks)
