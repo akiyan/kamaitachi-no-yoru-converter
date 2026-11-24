@@ -190,6 +190,8 @@ def build(route_path,music_path,decode,output,menu=None):
     """menu: {logical ID: name} of the sounds the screens before the story play (the bookmark's
     switch and decision); None takes those marked "menu" in data/audio/early-solution-sfx.json."""
     route=json.loads(route_path.read_text());music=json.loads(music_path.read_text())
+    # The Mega Drive plays the songs converted from the ROM (rom_songs) for these sounds too.
+    music['bgm']={**music['bgm'],**music.get('rom_bgm',{})}
     catalog=json.loads((decode/'docs/scenario/disasm/audio_catalog_v000.json').read_text())
     aliases={int(a['logical_id'][1:],16):r for r in catalog['records'] for a in r['logical_sound_aliases']}
     timing={e['logical_id']: e for e in json.loads((ROOT/'data/audio/early-solution-sfx.json').read_text())['sounds']}

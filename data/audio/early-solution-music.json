@@ -133,6 +133,20 @@
       "sample": 5,
       "pitch": 4115,
       "name": "shaker"
+    },
+    "80": {
+      "sample": 14,
+      "pitch": 687,
+      "adsr1": 248,
+      "adsr2": 136,
+      "name": "sound 12's tick, low (the source's open hi-hat sample)"
+    },
+    "81": {
+      "sample": 14,
+      "pitch": 1029,
+      "adsr1": 248,
+      "adsr2": 136,
+      "name": "sound 12's tick, high"
     }
   },
   "method": "ROM note intervals and original-WAV pitch-class time series compared with the fan-made MIDI",
@@ -330,7 +344,6 @@
     "9": 14,
     "10": 12,
     "11": 23,
-    "12": 23,
     "16": 24,
     "20": 18,
     "21": 28,
@@ -418,5 +431,51 @@
     "70": 55
   },
   "drums_notes": "GM drum notes used by the mapped MIDI files, rendered from one-shot samples in the SFC sample table with their own envelopes. Pitches are the values the SFC music keys these samples with: kick 3, snare 6, hi-hats 5/14 and tambourine 17 from the route BGM; tom sample 4 follows its semitone tuning (1355 = note 45); side stick and claves have no SFC counterpart in these songs and use the short percussion samples 35 (sequence 29) and 33 (sequences 24/25). The name screens' Introduction also uses scratch push/pull (29/30, claves sample 33 at its pitch and four semitones lower), sticks (31, sample 35 like the side stick) and shaker (82, closed hi-hat sample 5); the source plays a different song there, so these have no SFC counterpart either. せまりくる恐怖 (song 25, 2026-11-23) also uses bongos 60/61 (short percussion sample 35 at two pitches), agogos 67/68 (bell-like sample 48) and wood blocks 76/77 (sample 33): provisional choices by role, not compared with the source's percussion of sound 6 by ear yet.",
-  "screens_notes": "The source plays a song on the name check and name entry screens that none of the mapped fan-made MIDI files match (likely one of the site's unmade tracks). Introduction is used instead, as chosen by the user on 2026-11-21."
+  "screens_notes": "The source plays a song on the name check and name entry screens that none of the mapped fan-made MIDI files match (likely one of the site's unmade tracks). Introduction is used instead, as chosen by the user on 2026-11-21.",
+  "rom_songs": {
+    "212": {
+      "title": "12（ROMの曲から変換）",
+      "logical": 12,
+      "seconds": 47.932,
+      "parts": {
+        "16": {
+          "program": 89,
+          "reference": [
+            259,
+            38
+          ],
+          "chord": [
+            0,
+            4,
+            7,
+            19
+          ],
+          "name": "a held major chord gliding up two semitones each note, D to E at pitch 259 to 290 (partials 1148, 1453, 1719 and 3508 Hz at pitch 4096: root, third, fifth and the fifth two octaves up, the strongest)"
+        },
+        "18": {
+          "program": 52,
+          "reference": [
+            306,
+            64
+          ],
+          "name": "a breathy voice: E4 at pitch 306 (its output peaks at 330 Hz)"
+        },
+        "14": {
+          "drums": {
+            "687": 80,
+            "1029": 81
+          },
+          "name": "the tick, two voices a fifth apart (the open hi-hat sample)"
+        }
+      },
+      "flags": [
+        "--no-bass"
+      ],
+      "evidence": "2026-11-24: the ROM driver plays four voices: sample 16 at one pitch (1.26/3.41/3.41 s), sample 18 the melody (pitches 306, 343, 408, 514, 816: 0, 2, 5, 9, 17 semitones), sample 14 on a detuned pair alternating 1029/687 every 0.428 s. The melody repeats every 23.966 s, the tick 28 times in it; seconds are two turns."
+    }
+  },
+  "rom_bgm": {
+    "12": 212
+  },
+  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before."
 }

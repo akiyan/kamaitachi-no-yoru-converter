@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""A song the source starts as a sound effect, converted from the ROM's own sequence to MIDI.
+
+For the songs no fan-made MIDI matches (2026-11-24 the user's choice for sound 12), the build plays
+the ROM's sequence itself. The decoder's SPC700/S-DSP model runs the ROM's sound driver as for the
+sound effects (render_route_sfx), and trace() records what the driver does to the DSP: each voice's
+key-on with its sample and pitch, its key-off and its volume, at the DSP sample they happen.
+
+midi() turns the trace into a MIDI file that the BGM's converter (midi2vgm) plays like a fan-made
+one. The table (data/audio/early-solution-music.json "rom_songs") says, for each ROM sample the song
+uses (the sample table's ID, $10:8000), how it plays:
+
+- a melodic part: a GM program (midi2vgm picks the FM voice from it) and a reference, the MIDI note
+  that the sample sounds at a pitch register value. The pitch register is the playback rate, so a
+  note is the reference's plus 12 log2 of the pitches' ratio. `chord` lists the notes a sample
+  holding a chord sounds (semitones from the reference).
+- drums: GM drum notes by pitch; the table's `drums` renders each from the same ROM sample at
+  that pitch (prepare_music), so the hits keep the source's own sound.
+
+Velocities follow each note's output (the sample under its envelope, times the voice's loudest
+volume) against the song's loudest note, on GM's 40 log10 curve, plus a part's `gain` in dB. Voices that sound the same
+note together (a detuned pair) play it once. Notes are cut at `seconds`, the song's turn, where
+midi2vgm loops back to the start.
+"""
+import math
+from pathlib import Path
+import struct
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+DSP_RATE = 32040
+STEP = 32                    # DSP samples between the trace's stamps (1 ms)
+PPQ, TEMPO = 480, 500000     # 120 beats a minute: 960 ticks a second
+DRUM_CHANNEL = 9
+
+
+def s8(value):
+    return value - 256 if value & 0x80 else value
+
+
+def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools'):
+    """[(DSP sample, kind, voice, *values)]: ('on', sample ID, pitch, volume), ('off',), ('vol', volume),
+    ('pitch', pitch) when the driver moves a voice's pitch (logged at its high byte, which it writes after
+    the low one), and ('level', mean square) before each key-on and key-off: the voice's output (the
+    sample under its envelope, before the volume) since the voice's last key-on."""
+    if str(tools) not in sys.path:
+        sys.path.insert(0, str(tools))
+    from spc_host import Host, sample_lists
+    import render_route_sfx
+    sequence, control = render_route_sfx.sound_descriptor(rom, logical)
+    before, after = sample_lists(rom, sequence)
+    ids = before + after                       # the driver's sample numbers (SRCN) in load order
+    host = Host(rom)
+    host.boot()
+    dsp = host.dsp
+    events, now = [], [0]
+    write = dsp.write
+    power, count = [0.0] * 8, [0] * 8
+    original = dsp.sample
+
+    def sample():
+        original()
+        for i, v in enumerate(dsp.voices):
+            if v.output:
+                power[i] += v.output * v.output
+                count[i] += 1
+    dsp.sample = sample
+
+    def level(voice):
+        events.append((now[0], 'level', voice, power[voice] / count[voice] if count[voice] else 0.0))
+        power[voice], count[voice] = 0.0, 0
+
+    def volume(voice):
+        return (abs(s8(dsp.regs[voice << 4])) + abs(s8(dsp.regs[voice << 4 | 1]))) // 2
+
+    def watched(address, value):
+        write(address, value)
+        if address in (0x4C, 0x5C):
+            for voice in range(8):
+                if value >> voice & 1:
+                    base = voice << 4
+                    level(voice)
+                    if address == 0x4C:
+                        srcn = dsp.regs[base + 4]
+                        if srcn >= len(ids):
+                            raise ValueError(f'Sound {logical}: voice {voice} plays sample number {srcn} not loaded')
+                        pitch = dsp.regs[base + 2] | (dsp.regs[base + 3] & 0x3F) << 8
+                        events.append((now[0], 'on', voice, ids[srcn], pitch, volume(voice)))
+                    else:
+                        events.append((now[0], 'off', voice))
+        elif address < 0x80 and address & 0x0F in (0, 1):
+            events.append((now[0], 'vol', address >> 4, volume(address >> 4)))
+        elif address < 0x80 and address & 0x0F == 3:
+            base = address & 0x70
+            events.append((now[0], 'pitch', address >> 4, dsp.regs[base + 2] | (dsp.regs[base + 3] & 0x3F) << 8))
+    dsp.write = watched
+    host.play(sequence, control)
+    for _ in range(math.ceil(seconds * DSP_RATE / STEP)):
+        host.render(STEP)
+        now[0] += STEP
+    return events
+
+
+def notes(events, seconds):
+    """[(start, end, voice, sample ID, pitch, level, moves)] in DSP samples, cut at `seconds`; level: the
+    note's output in dB of full scale, its envelope's mean square times its loudest volume; moves: the
+    [(DSP sample, pitch)] the driver sets while the note sounds (a slide)."""
+    end_of_song = round(seconds * DSP_RATE)
+    playing, out, measured, moves = {}, [], {}, {}
+
+    def close(voice, at):
+        start, sample, pitch, loudest = playing.pop(voice)
+        if start < end_of_song:
+            out.append([start, min(at, end_of_song), voice, sample, pitch, loudest, moves.pop(voice, [])])
+    for at, kind, voice, *values in events:
+        if kind == 'level':
+            measured[voice] = values[0]
+        elif kind == 'on':
+            if voice in playing:
+                close(voice, at)
+            sample, pitch, volume = values
+            playing[voice] = [at, sample, pitch, volume]
+            moves[voice] = []
+        elif kind == 'off' and voice in playing:
+            close(voice, at)
+        elif kind == 'pitch' and voice in playing and at < end_of_song:
+            if values[0] != (moves[voice][-1][1] if moves[voice] else playing[voice][2]):
+                moves[voice].append((at, values[0]))
+        elif kind == 'vol' and voice in playing:
+            playing[voice][3] = max(playing[voice][3], values[0])
+        if kind in ('on', 'off') and out and out[-1][2] == voice and len(out[-1]) == 7:
+            # The level logged at this key event belongs to the note that just closed.
+            volume = out[-1][5]
+            power = measured.get(voice, 0.0)
+            out[-1].append(10 * math.log10(max(power, 1e-12) * (volume / 128) ** 2 / 32768 ** 2))
+    for voice in list(playing):
+        close(voice, end_of_song)
+    return sorted(tuple(n[:5]) + (n[7] if len(n) > 7 else -120.0, n[6]) for n in out)
+
+
+def semitones(part, pitch):
+    """The MIDI note (fractional) a melodic part's pitch register value sounds."""
+    reference, at = part['reference']
+    return at + 12 * math.log2(pitch / reference)
+
+
+def note_of(part, pitch):
+    return round(semitones(part, pitch))
+
+
+BEND_RANGE = 2.0             # midi2vgm takes the GM default (semitones)
+
+
+def drum_of(part, pitch):
+    """The GM drum note of the pitch nearest `pitch` in the part's table."""
+    table = {int(p): n for p, n in part['drums'].items()}
+    return table[min(table, key=lambda p: abs(math.log(p / pitch)))]
+
+
+def _var(value):
+    out = [value & 0x7F]
+    while value > 0x7F:
+        value >>= 7
+        out.append(value & 0x7F | 0x80)
+    return bytes(reversed(out))
+
+
+def _track(events):
+    """events: [(tick, bytes)] -> MTrk chunk."""
+    data, last = bytearray(), 0
+    for tick, message in sorted(events, key=lambda e: (e[0], e[1][0] & 0xF0 != 0x80)):
+        data += _var(tick - last) + message
+        last = tick
+    data += b'\x00\xff\x2f\x00'
+    return b'MTrk' + struct.pack('>I', len(data)) + bytes(data)
+
+
+def midi(events, song):
+    """A format 1 MIDI file of the traced song per the table's entry `song`."""
+    parts = song['parts']
+    tick = lambda at: round(at / DSP_RATE * PPQ * 1_000_000 / TEMPO)
+    channels, tracks = {}, {}
+    sounding = {}
+    played = notes(events, song['seconds'])
+    # A note the cut ends has no level of its own: its sample's median.
+    measured = {}
+    for n in played:
+        if n[5] > -100:
+            measured.setdefault(n[3], []).append(n[5])
+    median = {sample: sorted(v)[len(v) // 2] for sample, v in measured.items()}
+    played_moves = {(n[0], n[2]): n[6] for n in played}
+    played = [n[:5] + (n[5] if n[5] > -100 else median.get(n[3], -100.0),) for n in played]
+    loudest = max(n[5] for n in played)
+    for start, end, voice, sample, pitch, level in played:
+        part = parts.get(str(sample))
+        moves = played_moves.get((start, voice), [])
+        if part is None:
+            raise ValueError(f'Sound {song["logical"]}: sample {sample} has no part in the table')
+        # MIDI velocity against the song's loudest note, 40 log10 (GM's curve), and the part's gain (dB).
+        velocity = max(1, min(127, round(127 * 10 ** ((level - loudest + part.get('gain', 0.0)) / 40))))
+        if 'drums' in part:
+            channel, keys = DRUM_CHANNEL, [drum_of(part, pitch)]
+            end = start + DSP_RATE // 20
+        else:
+            if str(sample) not in channels:
+                channels[str(sample)] = len(channels) + (len(channels) >= DRUM_CHANNEL)
+            channel = channels[str(sample)]
+            # A slide: the note in the middle of its range, the rest as pitch bends (within BEND_RANGE).
+            heard = [semitones(part, pitch)] + [semitones(part, p) for _, p in moves]
+            root = round((min(heard) + max(heard)) / 2)
+            keys = [root + offset for offset in part.get('chord', [0])]
+        track = tracks.setdefault(channel, [])
+        if not track and channel != DRUM_CHANNEL:
+            track.append((0, bytes([0xC0 | channel, part['program']])))
+        if 'drums' not in part:
+            for at, bent in [(start, heard[0])] + [(t, semitones(part, p)) for t, p in moves]:
+                value = 8192 + round(max(-1.0, min(1.0, (bent - root) / BEND_RANGE)) * 8191)
+                track.append((tick(at), bytes([0xE0 | channel, value & 0x7F, value >> 7])))
+        for key in keys:
+            # A key another voice holds already (a detuned pair) plays once.
+            if sounding.get((channel, key), -1) > start:
+                continue
+            sounding[(channel, key)] = end
+            track.append((tick(start), bytes([0x90 | channel, key, velocity])))
+            track.append((tick(end), bytes([0x80 | channel, key, 0])))
+    head = struct.pack('>4sIHHH', b'MThd', 6, 1, len(tracks) + 1, PPQ)
+    tempo = _track([(0, b'\xff\x51\x03' + TEMPO.to_bytes(3, 'big'))])
+    return head + tempo + b''.join(_track(tracks[c]) for c in sorted(tracks))
+
+
+def convert(rom, song):
+    """The MIDI file of a table entry (rom_songs) from the ROM."""
+    return midi(trace(rom, song['logical'], song['seconds']), song)
