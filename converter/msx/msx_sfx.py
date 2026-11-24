@@ -6,7 +6,8 @@ changes a frame (squares 0-2: period and attenuation; the noise: its control and
 module reads those streams back and writes them for the AY:
 
 - a square's period is the same number (both chips divide 3579545 / 32 = 1789773 / 16);
-- the SN's 2 dB attenuation steps become AY volumes of about 3 dB a step (15 - round(a x 2/3); 15 is off);
+- the SN's 2 dB attenuation steps become AY volumes of about 3 dB a step (15 - round(a x 2/3); 15 is off),
+  lowered by data/audio/msx-sfx.json's level_steps (and the noise by noise_steps more);
 - the noise goes on one channel the effect does not use for a square (B, A, then C), white, at the AY
   noise period nearest the SN's shift rate (rates 0-2: 16, 31, 31; following square 2: its period, up
   to 31), and the mixer (register 7) turns on that channel's noise and the squares' tones.
@@ -25,6 +26,7 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+SETTINGS = ROOT / 'data/audio/msx-sfx.json'
 sys.path[:0] = [str(ROOT / 'converter/gg')]
 import gg_sfx  # noqa: E402
 
@@ -64,12 +66,14 @@ def gg_frames(data, start, loop=None):
             pos += 1
 
 
-def volume(attenuation):
-    return 0 if attenuation >= 15 else max(0, 15 - round(attenuation * 2 / 3))
+def volume(attenuation, lower=0):
+    """An SN attenuation (2 dB steps, 15 off) as an AY volume (about 3 dB steps), `lower` steps lower."""
+    return 0 if attenuation >= 15 else max(0, 15 - round(attenuation * 2 / 3) - lower)
 
 
-def ay_frames(frames):
-    """[{AY register: value}] for the SN changes, and the mask of the AY channels the effect uses."""
+def ay_frames(frames, level_steps=0, noise_steps=0):
+    """[{AY register: value}] for the SN changes, and the mask of the AY channels the effect uses.
+    level_steps lowers every channel, noise_steps the noise more (data/audio/msx-sfx.json)."""
     state = {}
     tones = {c for f in frames for c in range(3) if 2 * c in f or (2 * c + 1 in f and f[2 * c + 1] < 15)}
     noisy = any(7 in f and f[7] < 15 for f in frames)
@@ -83,13 +87,13 @@ def ay_frames(frames):
             if 2 * c in state:
                 regs[2 * c] = state[2 * c] & 0xFF
                 regs[2 * c + 1] = state[2 * c] >> 8
-        level = {c: volume(state.get(2 * c + 1, 15)) for c in tones}
+        level = {c: volume(state.get(2 * c + 1, 15), level_steps) for c in tones}
         mixer = 0
         if noisy:
             control = state.get(6, 0)
             rate = control & 3
             regs[6] = NOISE_PERIODS[rate] if rate < 3 else max(1, min(31, state.get(4, 31)))
-            noise_level = volume(state.get(7, 15))
+            noise_level = volume(state.get(7, 15), level_steps + noise_steps)
             level[noise_channel] = max(level.get(noise_channel, 0), noise_level)
             if noise_level:
                 mixer |= 1 << (3 + noise_channel)
@@ -158,6 +162,7 @@ def pack(streams):
 def build(source, output, tokens):
     """gg_sfx's effects of the route as AY streams: write sfx.bin and sfx.json; returns the report (gg_sfx's,
     with each effect's MSX place and channel mask)."""
+    settings = json.loads(SETTINGS.read_text())
     gg = gg_sfx.build(source, output / 'gg', tokens)
     data = (output / 'gg/sfx.bin').read_bytes()
     streams, rows = [], []
@@ -169,14 +174,14 @@ def build(source, output, tokens):
         start = sound['bank'] * BANK + sound['offset']
         loop = sound['loop_bank'] * BANK + sound['loop_offset'] if sound['loop'] is not None else None
         frames, loop_frame = gg_frames(data, start, loop)
-        changes, mask = ay_frames(frames)
+        changes, mask = ay_frames(frames, settings['level_steps'], settings['noise_steps'])
         streams.append(items(changes, loop_frame if sound['loop'] is not None else None))
         rows.append(dict(sound, msx_channels=mask))
     packed, starts = pack(streams)
     for row, (start, loop) in zip(rows, starts):
         row.update(msx_bank=start[0], msx_offset=start[1], msx_loop=loop)
     (output / 'sfx.bin').write_bytes(packed)
-    report = dict(gg, sounds=rows, bytes=len(packed), format='kamaitachi-msx-sfx', version=1)
+    report = dict(gg, sounds=rows, bytes=len(packed), format='kamaitachi-msx-sfx', version=1, settings=settings)
     (output / 'sfx.json').write_text(json.dumps(report, indent=2) + '\n')
     return report
 

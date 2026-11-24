@@ -1,0 +1,7 @@
+{
+  "format": "kamaitachi-msx-sfx-settings",
+  "version": 1,
+  "notes": "Levels of the effects on the MSX's AY-3-8910 (converter/msx/msx_sfx.py), in AY volume steps (about 3 dB): level_steps lowers every effect, noise_steps lowers the noise more. 2026-11-24: at 0 / 0 the user found the effects far too loud and too harsh (the noise of the engine and the winds).",
+  "level_steps": 3,
+  "noise_steps": 3
+}
