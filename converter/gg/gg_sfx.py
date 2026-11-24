@@ -54,6 +54,7 @@ OUTPUT_RATE = render_route_sfx.OUTPUT_RATE
 PSG_CLOCK = 3579545
 PCM_RATE = round(PSG_CLOCK / 447)        # the sample loop in pcm.s (before any VBlank IRQ)
 PCM_MASK = 0x80                         # effect table tag, not a channel mask
+LAYERED = 0x40                          # effect table tag: a loop sound.c plays on layer 2, over layer 1's
 MAX_SECONDS = 12.0
 TRACE_VERSION = 2                       # change when trace() records something else
 FLOOR = 24.0                            # voice level (mean |output|) below which a voice is silent
@@ -669,6 +670,8 @@ def build(source, output, tokens, jobs=None, others=()):
                            swell=swelled is not None, trace=list(key), trace_start=start,
                            start_frame=start, channels=channels_of(changes), tones=settings.get('tones', 1),
                            **dict(menu=entries[0]['menu']) if len(key) == 1 and entries[0].get('menu') else {},
+                           **dict(layer=True) if loop_frame is not None and len(key) == 1
+                           and entries[0].get('layer_start_cursor') else {},
                            stops=sorted({int(c) for e in entries for c, rule in e.get('controls', {}).items()
                                          if rule.get('stop')}),
                            markers=entries[0].get('marker_frames') if len(key) == 1 else None,
@@ -765,7 +768,10 @@ def commands(tokens, report):
     ending (SWITCH) gives ('sound_switch', loop, ending), and a wait on the sound then lasts to the ending's
     end. Looping effects the source starts
     together are one effect (plays()); a stop of any of them stops it, as does a control ($1047) that
-    the map says ends it. A wait ($1046) on a one-shot
+    the map says ends it. A looping effect plays until the next one replaces it, except one the map
+    layers over the ambience (`layer_start_cursor`, the stabbing route's 36: the report's `layer`): it
+    plays over the loops started after it until it stops, switches or a one-shot replaces it, as on
+    sound.c's layer 2. A wait ($1046) on a one-shot
     lasts to its end, or to its next marker for the effects whose driver signals markers (the clock's
     chimes); a wait on a looping effect is left out. An omitted effect (data/audio/gg-sfx.json) is not
     played; a wait for it is a silent pause of its length."""
@@ -774,13 +780,15 @@ def commands(tokens, report):
     ended = {}                  # logical: the ending its loop was switched to
     omitted = {int(k): v for k, v in report.get('omitted', {}).items() if '+' not in k}
     starts = plays(tokens)
-    looping = None              # the looping effect playing: (index, its logical IDs)
+    loops = {}                  # the looping effects playing, by sound.c layer: (index, its logical IDs)
     waits, out = {}, []
     for position, token in enumerate(tokens):
         if token[0] != 'audio':
             continue
         code, args = token[1], token[2]
         logical = args[-1] if args else None
+        playing = next((layer for layer, (_, keys) in loops.items() if logical in keys), None)
+        looping = loops[playing][0] if playing else None
         command = None
         if logical in omitted:
             if code == 0x1046:
@@ -792,21 +800,24 @@ def commands(tokens, report):
                 command = ('sound', k)
                 waits[logical] = 0
                 if report['sounds'][k]['loop'] is not None:
-                    looping = (k, set(key))
-        elif (looping and code == 0x1047 and logical in looping[1]
-              and str(args[0]) in report['sounds'][looping[0]].get('switches', {})):
-            ended[logical] = report['sounds'][looping[0]]['switches'][str(args[0])]
-            command = ('sound_switch', looping[0], ended[logical])
-            looping = None
+                    loops[2 if report['sounds'][k].get('layer') else 1] = (k, set(key))
+                else:
+                    loops.pop(2, None)              # a one-shot takes layer 2
+        elif (playing and code == 0x1047
+              and str(args[0]) in report['sounds'][looping].get('switches', {})):
+            ended[logical] = report['sounds'][looping]['switches'][str(args[0])]
+            command = ('sound_switch', looping, ended[logical])
+            del loops[playing]
+            loops.pop(2, None)                      # the ending is a one-shot
         elif code == 0x1046 and logical in ended:
             k = ended.pop(logical)
             sound = report['sounds'][k]
             command = ('sound_wait', k, min(65535, max(sound['frames'], sound['marker_min_frames'] or 0)))
-        elif looping and logical in looping[1] and (
+        elif playing and (
                 code in (0x1042, 0x1044)
-                or code == 0x1047 and args[0] in report['sounds'][looping[0]].get('stops', ())):
-            command = ('sound_stop', looping[0])
-            looping = None
+                or code == 0x1047 and args[0] in report['sounds'][looping].get('stops', ())):
+            command = ('sound_stop', looping)
+            del loops[playing]
         elif code in (0x1042, 0x1044) and (logical,) in index:
             k = index[(logical,)]
             if report['sounds'][k]['loop'] is None:
@@ -827,11 +838,13 @@ def commands(tokens, report):
 
 def defines(report):
     """layout.h values for sound.c: every effect's bank (from SFX_BANK), address, loop bank + 1 (0: none),
-    loop address and channel mask. For PCM, the last two fields are the sample count and PCM tag.
+    loop address and channel mask (with LAYERED for a loop played over the ambience). For PCM, the last
+    two fields are the sample count and PCM tag.
     The menu sounds' effects as MENU_DEFINES names them."""
     rows = ','.join(f'{{{s["bank"]},{0x8000 + s["offset"]},{s["loop_bank"] + 1 if s["loop"] is not None else 0},'
                     f'{s.get("pcm_samples", 0x8000 + s["loop_offset"])},'
-                    f'{PCM_MASK if "pcm_samples" in s else s["channels"]}}}' for s in report['sounds'])
+                    f'{PCM_MASK if "pcm_samples" in s else s["channels"] | LAYERED * s.get("layer", False)}}}'
+                    for s in report['sounds'])
     menus = {MENU_DEFINES[s['menu']]: k for k, s in enumerate(report['sounds']) if s.get('menu')}
     return dict(SFX_SOUNDS='{' + rows + '}', SFX_COUNT=len(report['sounds']), **menus)
 

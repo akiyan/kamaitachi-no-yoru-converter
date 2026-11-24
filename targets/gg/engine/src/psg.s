@@ -2,7 +2,7 @@
 ; interrupt, so they keep their timing when the main loop is slow.
 ;
 ; Three layers play streams in gg_music.py's format: 0 the song, 1 a looping
-; effect, 2 a one-shot effect. Stream bytes: 0x80-0xFF a PSG byte (a tone
+; effect, 2 a one-shot effect (or a loop over layer 1's, sound.c). Stream bytes: 0x80-0xFF a PSG byte (a tone
 ; period's latch is followed by its data byte), 0x01-0x7E end of the frame's
 ; group and frames to the next group, 0x00 the end (back to the loop start, or
 ; the layer stops when it has none), 0x7F the next bank's start. Streams are

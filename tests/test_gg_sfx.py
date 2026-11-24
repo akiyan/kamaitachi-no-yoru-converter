@@ -266,6 +266,25 @@ class StreamTest(unittest.TestCase):
         self.assertEqual(gg_sfx.commands(tokens, report),
                          [('sound', 0), None, ('sound_switch', 0, 1), ('sound_wait', 1, 61), None])
 
+    def test_a_layered_loop_stays_under_the_next_loop(self):
+        # 36 (layered) keeps playing when 82 starts after it; its control still switches it to the ending.
+        report = dict(sounds=[dict(logical=36, logicals=[36], loop=366, frames=550, start_frame=2, stops=[],
+                                   markers=None, marker_min_frames=None, switches={'9': 2}, layer=True),
+                              dict(logical=82, logicals=[82], loop=0, frames=479, start_frame=3, stops=[],
+                                   markers=None, marker_min_frames=None),
+                              dict(logical=36, logicals=[36], switch=9, loop=None, frames=200, start_frame=0,
+                                   stops=[], markers=None, marker_min_frames=None)])
+        tokens = [('audio', 0x1041, [36]), ('glyph', 1), ('audio', 0x1041, [82]), ('glyph', 1),
+                  ('audio', 0x1047, [9, 36]), ('audio', 0x1046, [36]), ('audio', 0x1042, [82])]
+        self.assertEqual(gg_sfx.commands(tokens, report),
+                         [('sound', 0), ('sound', 1), ('sound_switch', 0, 2), ('sound_wait', 2, 200),
+                          ('sound_stop', 1)])
+        unlayered = dict(report, sounds=[dict(report['sounds'][0], layer=False), *report['sounds'][1:]])
+        self.assertEqual(gg_sfx.commands(tokens, unlayered)[2], None)      # 82 replaced it
+        rows = dict(bank=0, offset=0, loop_bank=0, loop_offset=0, channels=12)
+        masks = gg_sfx.defines(dict(sounds=[dict(rows, loop=0, layer=True), dict(rows, loop=0)]))['SFX_SOUNDS']
+        self.assertEqual(masks, '{{0,32768,1,32768,76},{0,32768,1,32768,12}}')
+
     def test_omitted_effect(self):
         report = dict(sounds=[], omitted={'146': dict(frames=284)})
         tokens = [('audio', 0x1041, [146]), ('audio', 0x1046, [146]), ('audio', 0x1042, [146])]
