@@ -54,7 +54,7 @@
 
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
        MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
-       SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP };
+       SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN };
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
 #define GLYPH 0x80
 #define WAIT_LINE 1
@@ -577,6 +577,20 @@ void text_run(void)
             break;
         case CURTAINS:
             scene_curtains();
+            break;
+        case STRETCH:
+            scene_stretch();
+            data_bank(bank);
+            break;
+        case BLADES_CLOSE: {
+            unsigned int after = byte() << 8;
+            after |= byte();
+            scene_blades_close(after);
+            data_bank(bank);
+            break;
+        }
+        case BLADES_OPEN:
+            scene_blades_open();
             break;
         case CURTAINS_STOP: {
             unsigned int after = byte() << 8;

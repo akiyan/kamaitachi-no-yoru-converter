@@ -32,6 +32,7 @@
 #define INKS_AT (BURN_AT + 16)       /* the first of the figures' inks (LEVELS: none) */
 #define MASK_INDEX 3U                /* bytes of a change's entry in the index */
 #define BLIND_STEP_FRAMES 3
+#define TEXT_PAGE_Y 512
 
 static const unsigned char five_to_three[32] = FIVE_TO_THREE;
 static const unsigned char start_palette[16 * 3] = PALETTE;   /* the text's entries 13-15 */
@@ -40,6 +41,8 @@ static unsigned char maximum;
 static unsigned int shown_loss = BLACK_LOSS;  /* the picture's palette now (picture_palette) */
 static unsigned char dark;                    /* a blackout: picture and text black until the next picture */
 static unsigned char inks_from = LEVELS;      /* the picture's first figure ink (LEVELS: none) */
+static unsigned char blades_opening, blades_pending;   /* $14 (scene_blades_open) */
+static unsigned int blades_start, blades_next;
 
 static unsigned char flash_frame(void);
 
@@ -146,11 +149,13 @@ static void start_fade(unsigned char in, unsigned char speed)
 }
 
 static void curtain_frame(void);
+static void blades_frame(void);
 
 void scene_frame(void)
 {
     unsigned int done;
     curtain_frame();
+    blades_frame();
     if (flash_frame())
         return;
     if (!fade_active)
@@ -195,7 +200,15 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
     shown_record = record;
     fig_phase = 0xFF;
     figures_apply(change, 0);
-    vdp_hmmm(0, 256, 0, 0, 256, VDP_LINES);                     /* page 1 -> page 0 */
+    if (blades_pending) {
+        /* $14: page 0 black with the text, the blades open the picture (blades_frame) */
+        blades_pending = 0;
+        vdp_hmmv(0, 0, 256, VDP_LINES, 0xEE);
+        blades_opening = 1;
+        blades_next = 0;
+        blades_start = frame_now() + BLADE_OPEN_LEAD;
+    } else
+        vdp_hmmm(0, 256, 0, 0, 256, VDP_LINES);                 /* page 1 -> page 0 */
     vdp_lmmm_op(0, 512, 0, 0, 256, VDP_LINES, VDP_TIMP);        /* the text (page 2) over it */
     vdp_wait();
     start_fade(1, speed & 0x7F);
@@ -422,4 +435,168 @@ void scene_curtains_stop(unsigned int after)
     while ((unsigned int)(frame_now() - text_input_at) < after)
         text_frame();
     picture_palette(BLACK_LOSS);
+}
+
+/* $06: the picture stretched down and drained away (the source's $03:A5E2 and its line table $03:A667, as
+   gg_scene.stretch_rows): from the 6th frame the boundary falls from source line 223 to -63, 2 lines a
+   frame; above it the picture's own lines, below it runs of 1, 2, 3... lines of the picture's lines from
+   it (a negative boundary -n: n(n + 1) / 2 black lines first, then runs of n, n + 1... from line 0). The
+   lines whose picture line changed are written from the picture's record (page 0; the page is clear of
+   text then), as the frame count allows; at frame 151 the screen is black and page 0 is the picture again.
+   The source's lines are the MSX's + CROP_TOP. */
+#define STRETCH_LEAD 5               /* the first table on the source's 6th frame */
+#define STRETCH_FRAMES 151
+#define STRETCH_FIRST 223
+#define STRETCH_LAST (-63)
+#define SOURCE_LINES 224
+#define STRETCH_BLACK 0xFF
+
+static unsigned char stretch_shown[VDP_LINES];
+
+/* The picture line display line y shows for boundary b (STRETCH_BLACK: black). */
+static void stretch_line(int b, unsigned char *out)
+{
+    int row, run, left, line;
+    unsigned char y;
+    if (b >= 0) {
+        line = b;
+        row = b;
+        run = 1;
+    } else {
+        run = -b;
+        line = run == 1 ? 0 : run * (run + 1) / 2;
+        row = 0;
+    }
+    left = run;
+    for (y = 0; y < VDP_LINES; y++) {
+        int source = y + CROP_TOP, shown;
+        if (b >= 0 && source < b)
+            shown = source;
+        else if (source < line)
+            shown = -1;
+        else {
+            while (line < source) {         /* the runs up to this line */
+                line++;
+                if (!--left) {
+                    row++;
+                    left = ++run;
+                }
+            }
+            shown = row;
+        }
+        if (shown < CROP_TOP || shown >= CROP_TOP + VDP_LINES)
+            out[y] = shown < 0 || shown >= SOURCE_LINES ? STRETCH_BLACK
+                                                       : (shown < CROP_TOP ? 0 : VDP_LINES - 1);
+        else
+            out[y] = (unsigned char)(shown - CROP_TOP);
+    }
+}
+
+void scene_stretch(void)
+{
+    static unsigned char want[VDP_LINES], black[128];
+    unsigned int start;
+    unsigned char y;
+    wait_fade();
+    for (y = 0; y < VDP_LINES; y++)
+        stretch_shown[y] = y;
+    for (y = 0; y < 128; y++)
+        black[y] = 0xEE;                    /* entry 14: black that does not fade */
+    start = frame_now();
+    for (;;) {
+        unsigned int elapsed = frame_now() - start;
+        int b;
+        if (elapsed >= STRETCH_FRAMES)
+            break;
+        if (elapsed < STRETCH_LEAD) {
+            text_frame();
+            continue;
+        }
+        b = STRETCH_FIRST - 2 * (int)(elapsed - STRETCH_LEAD);
+        if (b < STRETCH_LAST)
+            b = STRETCH_LAST;
+        stretch_line(b, want);
+        for (y = 0; y < VDP_LINES; y++)
+            if (want[y] != stretch_shown[y]) {
+                unsigned char row = want[y];
+                stretch_shown[y] = row;
+                if (row == STRETCH_BLACK)
+                    vdp_fast_write((unsigned long)y * 128, black, 128);
+                else {
+                    unsigned int at = (unsigned int)row * 128U;
+                    data_bank(PICTURES_BANK + 2 * shown_record + (at >= BANK_BYTES));
+                    vdp_fast_write((unsigned long)y * 128,
+                                   (const unsigned char *)(DATA_WINDOW + (at & (BANK_BYTES - 1))), 128);
+                }
+            }
+        text_frame();
+    }
+    picture_palette(BLACK_LOSS);
+    vdp_hmmm(0, 256, 0, 0, 256, VDP_LINES);             /* page 1 -> page 0 behind the black */
+    vdp_wait();
+}
+
+/* $1E: two blades close the picture; $14: the next picture opens with them (msx_blades: the cells of 8x8
+   pixels in the order the source's blades pass them: the cell (2 bytes), the frame). A closing cell turns black
+   (entry 14) on page 0, an opening cell comes from page 1; page 2's text goes over both. The closing
+   starts BLADE_CLOSE_LEAD frames after the command (or the source's measure from the input) and holds the
+   text until it ends; the opening starts BLADE_OPEN_LEAD frames after the picture's command and goes on
+   in scene_frame while the text waits. */
+
+/* The cells due by `frame` from entry blades_next on: closed (black) or opened (the picture). */
+static void blade_cells(unsigned char frame, unsigned char open)
+{
+    unsigned char before = data_bank_now;
+    data_bank(BLADES_BANK);
+    for (; blades_next < BLADE_CELLS; blades_next++) {
+        const unsigned char *p = (const unsigned char *)(DATA_WINDOW + 3U * blades_next);
+        unsigned int cell = p[0] | (p[1] << 8), x, y, rows;
+        if (p[2] > frame)
+            break;
+        x = (cell & 31) * 8;
+        y = (cell >> 5) * 8;
+        rows = y + 8 > VDP_LINES ? VDP_LINES - y : 8;
+        if (open)
+            vdp_hmmm(x, 256 + y, x, y, 8, rows);
+        else
+            vdp_hmmv(x, y, 8, rows, 0xEE);
+        vdp_lmmm_op(x, TEXT_PAGE_Y + y, x, y, 8, rows, VDP_TIMP);
+    }
+    vdp_wait();
+    data_bank(before);
+}
+
+void scene_blades_close(unsigned int after)
+{
+    unsigned int start;
+    wait_fade();
+    while ((unsigned int)(frame_now() - text_input_at) < after)
+        text_frame();
+    start = frame_now();
+    blades_next = 0;
+    for (;;) {
+        unsigned int elapsed = frame_now() - start;
+        blade_cells(elapsed > BLADE_FRAMES ? BLADE_FRAMES : (unsigned char)elapsed, 0);
+        if (blades_next >= BLADE_CELLS)
+            break;
+        text_frame();
+    }
+}
+
+void scene_blades_open(void)
+{
+    blades_pending = 1;
+}
+
+static void blades_frame(void)
+{
+    unsigned int elapsed;
+    if (!blades_opening)
+        return;
+    elapsed = frame_now() - blades_start;
+    if ((int)elapsed < 0)
+        return;
+    blade_cells(elapsed > BLADE_FRAMES ? BLADE_FRAMES : (unsigned char)elapsed, 1);
+    if (blades_next >= BLADE_CELLS)
+        blades_opening = 0;
 }
