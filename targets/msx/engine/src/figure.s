@@ -1,0 +1,381 @@
+;; The figures burned into the picture (scene.c; msx_figures; docs/msx.md "人物").
+;;
+;; fig_apply makes a change of the figures (figures.bin): for each row it lists, the picture's bytes of
+;; the row's columns are copied from its record into _fig_buf, the change's bits (the mask after it)
+;; burn their pixels through the tables fig_tables made from the picture's burn map, and fig_write puts
+;; them into page 1 (the picture behind the text) and, when the picture shows, into page 0 with the
+;; text of page 2 over them (page 2 holds the text alone, 0 elsewhere).
+;;
+;; Tables (256 bytes each, free RAM above the program's data and below the stack; blit.s has $E000):
+;;   $E500 the right pixel burned, $E600 the left, $E700 both (a byte's 2 mask bits + $E4 is its table)
+;;   $E800 per byte of page 2, $F0 / $0F / $FF where its left / right pixel is text
+
+        .module figure
+        .globl  _fig_tables
+        .globl  _fig_apply
+        .globl  _fig_map
+        .globl  _fig_buf
+        .globl  _fig_page0
+        .globl  _fig_bank
+        .globl  _fig_at
+        .globl  _fig_picture
+        .globl  _fig_phase
+        .globl  _data_bank_now
+        .globl  _text_bottom
+
+VDP_DATA = 0x98
+VDP_CTRL = 0x99
+TABLES = 0xE4                           ; + the 2 mask bits: the table's page (bits 0: none)
+RIGHT = 0xE5
+LEFT = 0xE6
+BOTH = 0xE7
+TEXT = 0xE8
+
+        .area   _DATA
+_fig_map:       .ds 16                  ; the picture's burn map: entry -> entry
+_fig_buf:       .ds 128
+_fig_page0:     .ds 1                   ; page 0 too (the picture shows)
+_fig_bank:      .ds 1                   ; the change's bank
+_fig_at:        .ds 2                   ; and its address in the window
+_fig_picture:   .ds 1                   ; the picture's first bank
+_fig_phase:     .ds 1                   ; only rows y % 8 == phase (a blind's step); 0xFF all
+fig_bits:       .ds 32                  ; the row's bits: a byte per 8-pixel column
+fig_count:      .ds 1                   ; SCREEN5 bytes of the row's columns
+fig_x0:         .ds 1                   ; the first
+fig_y:          .ds 1
+rows_left:      .ds 1
+text_row:       .ds 128
+
+        .area   _CODE
+
+;; void fig_tables(void): the burn tables from _fig_map, and the text table.
+_fig_tables:
+        ld      hl, #RIGHT * 256
+1$:     ld      a, l
+        and     #0x0F
+        call    mapped                  ; A: the right pixel's entry burned
+        ld      c, a
+        ld      a, l
+        and     #0xF0
+        or      c
+        ld      (hl), a
+        inc     l
+        jr      nz, 1$
+        ld      hl, #LEFT * 256
+2$:     ld      a, l
+        rrca
+        rrca
+        rrca
+        rrca
+        and     #0x0F
+        call    mapped
+        rlca
+        rlca
+        rlca
+        rlca
+        ld      c, a
+        ld      a, l
+        and     #0x0F
+        or      c
+        ld      (hl), a
+        inc     l
+        jr      nz, 2$
+        ld      hl, #BOTH * 256
+3$:     ld      d, #RIGHT
+        ld      e, l
+        ld      a, (de)                 ; right burned
+        and     #0x0F
+        ld      c, a
+        ld      d, #LEFT
+        ld      a, (de)                 ; left burned
+        and     #0xF0
+        or      c
+        ld      (hl), a
+        inc     l
+        jr      nz, 3$
+        ld      hl, #TEXT * 256
+4$:     ld      c, #0
+        ld      a, l
+        and     #0xF0
+        jr      z, 5$
+        ld      c, #0xF0
+5$:     ld      a, l
+        and     #0x0F
+        jr      z, 6$
+        ld      a, c
+        or      #0x0F
+        ld      c, a
+6$:     ld      (hl), c
+        inc     l
+        jr      nz, 4$
+        ret
+
+;; A (0-15) through _fig_map. Keeps HL.
+mapped:
+        push    hl
+        ld      hl, #_fig_map
+        add     a, l
+        ld      l, a
+        jr      nc, 1$
+        inc     h
+1$:     ld      a, (hl)
+        pop     hl
+        ret
+
+;; void fig_apply(void): the change at _fig_at in bank _fig_bank over the picture whose record starts at
+;; bank _fig_picture (page 0 too when _fig_page0), its rows y % 8 == _fig_phase only unless that is 0xFF.
+;; The data window is left on one of the two banks.
+_fig_apply:
+        ld      a, (_fig_bank)
+        call    set_bank
+        ld      hl, (_fig_at)
+        ld      a, (hl)
+        inc     hl
+        or      a
+        ret     z
+        ld      (rows_left), a
+apply_row:
+        ld      a, (hl)
+        inc     hl
+        ld      (fig_y), a
+        ld      c, a
+        ld      a, (_fig_phase)
+        cp      #0xFF
+        jr      z, 1$
+        xor     c
+        and     #7
+        jr      z, 1$
+        inc     hl                      ; another step's row: past it
+        ld      c, (hl)
+        inc     hl
+        ld      b, #0
+        add     hl, bc
+        jr      next_row
+1$:     ld      a, (hl)
+        inc     hl
+        add     a, a
+        add     a, a
+        ld      (fig_x0), a             ; 4 bytes a column
+        ld      a, (hl)
+        inc     hl
+        ld      c, a
+        ld      b, #0
+        add     a, a
+        add     a, a
+        ld      (fig_count), a
+        ld      de, #fig_bits
+        ldir                            ; the row's bits
+        ld      (_fig_at), hl
+        ld      a, (fig_y)              ; the picture's bank of the row
+        rlca
+        and     #0x01
+        ld      b, a
+        ld      a, (_fig_picture)
+        add     a, b
+        call    set_bank
+        ld      a, (fig_y)              ; its bytes: $8000 + (row & $7F) x 128 + x0
+        and     #0x7F
+        srl     a
+        ld      h, a
+        ld      a, #0
+        rra
+        ld      l, a
+        ld      a, (fig_x0)
+        or      l
+        ld      l, a
+        set     7, h
+        ld      de, #_fig_buf
+        ld      a, (fig_count)
+        ld      c, a
+        ld      b, #0
+        ldir
+        call    burn
+        call    fig_write
+        ld      a, (_fig_bank)
+        call    set_bank
+        ld      hl, (_fig_at)
+next_row:
+        ld      a, (rows_left)
+        dec     a
+        ld      (rows_left), a
+        jr      nz, apply_row
+        ret
+
+;; The data window to bank A (as main.c's data_bank).
+set_bank:
+        ld      (_data_bank_now), a
+        ld      (0x7000), a
+        ret
+
+;; fig_count bytes of _fig_buf burned where fig_bits cover their pixels (2 bits a byte, the left
+;; pixel's first).
+burn:
+        ld      a, (fig_count)
+        rrca
+        rrca
+        and     #0x3F
+        ret     z
+        ld      b, a                    ; B: columns
+        ld      hl, #fig_bits
+        ld      de, #_fig_buf
+burn_column:
+        ld      c, (hl)                 ; C: the column's 8 bits
+        inc     hl
+        ld      a, c
+        or      a
+        jr      nz, 2$
+        inc     de                      ; nothing burned in these 4 bytes
+        inc     de
+        inc     de
+        inc     de
+        djnz    burn_column
+        ret
+2$:     push    hl
+        ld      a, c
+        and     #0xC0
+        jr      z, 3$
+        rlca
+        rlca
+        add     a, #TABLES
+        ld      h, a
+        ld      a, (de)
+        ld      l, a
+        ld      a, (hl)
+        ld      (de), a
+3$:     inc     de
+        ld      a, c
+        and     #0x30
+        jr      z, 4$
+        rrca
+        rrca
+        rrca
+        rrca
+        add     a, #TABLES
+        ld      h, a
+        ld      a, (de)
+        ld      l, a
+        ld      a, (hl)
+        ld      (de), a
+4$:     inc     de
+        ld      a, c
+        and     #0x0C
+        jr      z, 5$
+        rrca
+        rrca
+        add     a, #TABLES
+        ld      h, a
+        ld      a, (de)
+        ld      l, a
+        ld      a, (hl)
+        ld      (de), a
+5$:     inc     de
+        ld      a, c
+        and     #0x03
+        jr      z, 6$
+        add     a, #TABLES
+        ld      h, a
+        ld      a, (de)
+        ld      l, a
+        ld      a, (hl)
+        ld      (de), a
+6$:     inc     de
+        pop     hl
+        djnz    burn_column
+        ret
+
+;; fig_count bytes of _fig_buf to row fig_y from byte fig_x0 of page 1 and, when _fig_page0, of page 0
+;; with page 2's text over them (none to read below text_bottom, the rows text.c has drawn into).
+fig_write:
+        di
+        ld      a, #1
+        call    write_address
+        ld      a, (fig_count)
+        ld      b, a
+        ld      hl, #_fig_buf
+        ld      c, #VDP_DATA
+        otir
+        ei
+        ld      a, (_fig_page0)
+        or      a
+        ret     z
+        ld      a, (fig_y)              ; below the text drawn on the page: no text to keep
+        ld      hl, #_text_bottom
+        cp      (hl)
+        jr      nc, to_page0
+
+        di
+        ld      a, #2
+        call    read_address
+        ld      a, (fig_count)
+        ld      b, a
+        ld      hl, #text_row
+        ld      c, #VDP_DATA
+        inir
+        ei
+
+        ; where page 2 has text: _fig_buf[i] = v ^ ((v ^ t) & table[t]), v the picture's byte, t the text's
+        ld      a, (fig_count)
+        ld      b, a
+        ld      hl, #text_row
+        ld      de, #_fig_buf
+merge:
+        ld      a, (hl)                 ; t
+        or      a
+        jr      z, 1$
+        push    hl
+        ld      l, a
+        ld      h, #TEXT
+        ld      c, (hl)                 ; the text's pixels
+        ld      a, (de)                 ; v
+        xor     l                       ; v ^ t
+        and     c
+        ld      c, a
+        ld      a, (de)
+        xor     c
+        ld      (de), a
+        pop     hl
+1$:     inc     hl
+        inc     de
+        djnz    merge
+
+to_page0:
+        di
+        xor     a
+        call    write_address
+        ld      a, (fig_count)
+        ld      b, a
+        ld      hl, #_fig_buf
+        ld      c, #VDP_DATA
+        otir
+        ei
+        ret
+
+;; The VRAM address of row fig_y, byte fig_x0, of page A (0-2) to read or write. Interrupts off.
+read_address:
+        ld      e, #0x00
+        jr      set_address
+write_address:
+        ld      e, #0x40
+set_address:
+        add     a, a                    ; A16-A15 of the page
+        ld      d, a
+        ld      a, (fig_y)
+        rlca
+        and     #0x01                   ; A14: row bit 7
+        or      d
+        out     (VDP_CTRL), a
+        ld      a, #0x8E                ; R#14
+        out     (VDP_CTRL), a
+        ld      a, (fig_y)
+        rrca
+        and     #0x80                   ; row bit 0 -> A7
+        ld      d, a
+        ld      a, (fig_x0)
+        or      d
+        out     (VDP_CTRL), a           ; A7-A0
+        ld      a, (fig_y)
+        and     #0x7E
+        rrca                            ; row bits 6-1 -> A13-A8
+        or      e
+        out     (VDP_CTRL), a
+        ret

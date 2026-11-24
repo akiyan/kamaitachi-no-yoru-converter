@@ -13,6 +13,7 @@ import font_source  # noqa: E402
 import msx_picture  # noqa: E402
 import msx_music  # noqa: E402
 import msx_rom  # noqa: E402
+import msx_figures  # noqa: E402
 import msx_save  # noqa: E402
 import msx_scene  # noqa: E402
 import msx_sfx  # noqa: E402
@@ -205,8 +206,27 @@ class SceneTest(unittest.TestCase):
         tokens = [('bg_out', 122, True, '$00:0000'), ('bg', 5, 111, False, '$00:0000')]
         code = msx_text.program(tokens, msx_text.Font({}, set()), {5: 3})
         self.assertEqual(code, bytes([msx_text.FADE_OUT, 122 | msx_text.FADE_SYNC, msx_text.PICTURE, 3, 111,
-                                      msx_text.END]))
+                                      0xFF, 0xFF, msx_text.END]))
         self.assertEqual(msx_text.program(tokens, msx_text.Font({}, set())), bytes([msx_text.END]))
+
+    def test_program_figure_ops(self):
+        # the bg loads with change 2 then, after 4 frames, makes change 3; a figure command makes change 7;
+        # an effect that changes nothing emits nothing
+        tokens = [('bg', 5, 111, False, '$00:0000'), ('figure', 9, False), ('effect', 8)]
+        code = msx_text.program(tokens, msx_text.Font({}, set()), {5: 3},
+                                figures=[dict(steps=[(2, 4), (3, 0)], state=1), dict(steps=[(7, 0)], state=0),
+                                         dict(steps=[(msx_text.NO_MASK, 0)], state=0)])
+        self.assertEqual(code, bytes([msx_text.PICTURE, 3, 111, 2, 0, msx_text.WAIT_FRAMES, 0, 4,
+                                      msx_text.SHOW, 3, 0, msx_text.SHOW, 7, 0, msx_text.END]))
+        # a pair command's change goes as a blind, its first step after the given frames
+        code = msx_text.program([('figure', 9, True)], msx_text.Font({}, set()), {5: 3},
+                                figures=[dict(steps=[(0x102, 0, 17)], state=0)])
+        self.assertEqual(code, bytes([msx_text.SHOW_BLIND, 2, 1, 17, msx_text.END]))
+
+    def test_blinds_are_the_pair_commands(self):
+        tokens = [('figure', 1, True), ('figure', 1, False), ('figure', 2, False)]
+        events = [{'event': {'token': 0x1031}}, {'event': {'token': 0x102C}}, {'event': {'token': 0x102B}}]
+        self.assertEqual(msx_figures.blinds(tokens, [0, 1, 2], events, b''), {1: 2, 2: 2})
 
 
 def vgm(commands):
@@ -283,13 +303,20 @@ class SaveTest(unittest.TestCase):
     def test_pages_keys_and_states(self):
         pages = msx_save.pages(self.TOKENS, self.ORIGINS, self.EVENTS, {7: 2}, [('play', 9, 0), ('fade', 0, 30, 1)])
         # the first clear has another clear before any text; the last page repeats the first key
-        self.assertEqual(pages, [(1, (1, 5, 0x104, 0), None, None), (6, (1, 5, 0x107, 0), 2, 9)])
+        self.assertEqual(pages, [(1, (1, 5, 0x104, 0), None, None, msx_save.NO_MASK),
+                                 (6, (1, 5, 0x107, 0), 2, 9, msx_save.NO_MASK)])
+
+    def test_pages_keep_the_figures_shown(self):
+        # per 'bg' / 'bg_out' token the state after it: the bg ends in state 8, whose change from none is 5
+        pages = msx_save.pages(self.TOKENS, self.ORIGINS, self.EVENTS, {7: 2}, [('play', 9, 0), ('fade', 0, 30, 1)],
+                               [dict(steps=[(4, 3), (6, 0)], state=8), dict(steps=[], state=8)], {7: 4, 8: 5})
+        self.assertEqual([page[4] for page in pages], [msx_save.NO_MASK, 5])
 
     def test_table(self):
-        data = msx_save.table([(1, (1, 5, 0x104, 2), None, 9)], [(0, 0x8123)])
+        data = msx_save.table([(1, (1, 5, 0x104, 2), None, 9, 0x0102)], [(0, 0x8123)])
         self.assertEqual(len(data), msx_save.RECORD)
         self.assertEqual(data[:16], bytes([0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 1, 4, 0, 0, 0, 2]))
-        self.assertEqual(data[16:21], bytes([0, 0x23, 0x81, msx_save.NONE, 9]))
+        self.assertEqual(data[16:24], bytes([0, 0x23, 0x81, msx_save.NONE, 9, 2, 1, 0]))
 
     def test_crc_table_is_zlibs(self):
         table = msx_save.crc_table()
@@ -512,11 +539,12 @@ class RomTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             streams, defines, _ = msx_text.build(Path(folder) / 'text', tokens, TextTest.GLYPHS, TextTest.NAMES)
             streams['pictures'] = msx_scene.record(bytes(128 * 212), [(0, 0, 0)] * 16)
+            streams['figures'] = msx_figures.stream([])
             defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
             defines['FIVE_TO_THREE'] = msx_scene.five_to_three()
             streams['music'] = msx_music.pack([[bytes([0x0E, 0x20, msx_music.WAIT | 1])]])[0]
             defines.update(msx_music.defines(dict(songs=[dict(bank=0, offset=0)])))
-            streams['pages'] = msx_save.table([(0, (1, 5, 0x100, 0), None, None)], [(0, 0x8000)])
+            streams['pages'] = msx_save.table([(0, (1, 5, 0x100, 0), None, None, msx_save.NO_MASK)], [(0, 0x8000)])
             streams['sfx'] = msx_sfx.pack([msx_sfx.items([{8: 15}], None)])[0]
             defines.update(msx_sfx.defines(dict(sounds=[dict(msx_bank=0, msx_offset=0, msx_loop=None,
                                                              msx_channels=4)])))

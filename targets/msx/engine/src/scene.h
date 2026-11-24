@@ -2,8 +2,15 @@
 #ifndef SCENE_H
 #define SCENE_H
 
-/* Load picture `record` and fade it in; speed: the source's 0-127, bit 7 waits for the end. */
-void scene_picture(unsigned char record, unsigned char speed);
+#define SCENE_NO_MASK 0xFFFFU
+
+/* Load picture `record` with the figures of `change` (msx_figures, from none; SCENE_NO_MASK none) and
+   fade it in; speed: the source's 0-127, bit 7 waits for the end. */
+void scene_picture(unsigned char record, unsigned char speed, unsigned int change);
+/* Make a change of the figures over the picture (msx_figures). */
+void scene_show(unsigned int change);
+/* The same as the source's blind: its first step `delay` frames later. */
+void scene_show_blind(unsigned int change, unsigned char delay);
 /* Fade the picture out; speed as scene_picture's. */
 void scene_fade_out(unsigned char speed);
 /* One frame of the running fade (called once a frame by text_frame). */

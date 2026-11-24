@@ -7,7 +7,15 @@
  * shrinks by floor(32768 / (1 + 6 x (127 - speed))) in 1/1024 levels, each 5-bit level
  * loses its whole levels (red one more from 2/8 of a level, green from 5/8) and the
  * result goes to the 3-bit palette. The text's entries 13-15 never fade. One fade at a
- * time: a new one waits for the last to end. */
+ * time: a new one waits for the last to end.
+ *
+ * Figures (msx_figures): a figure's pixels take the entries the picture's burn map gives, the rest of
+ * the picture stays. The converter lists every change of the figures the program makes: the rows and
+ * columns where the masks before and after differ, with the after mask's bits; fig_apply (figure.s)
+ * takes the picture's own bytes there from its record and burns them. A new picture gets its figures
+ * (a change from none) in page 1 before it goes to page 0; a change while it shows goes into page 1
+ * and into page 0 under page 2's text, at once or as the source's blind (8 steps of the rows
+ * y % 8 == step, BLIND_STEP_FRAMES apart). */
 #include "layout.h"
 #include "bank.h"
 #include "scene.h"
@@ -19,6 +27,9 @@
 #define PICTURE_BYTES (128U * VDP_LINES)
 #define LEVELS 13
 #define BLACK_LOSS (32U << 10)
+#define BURN_AT (LEVELS * 3 + 1)     /* in the record's second bank, after the levels and their largest */
+#define MASK_INDEX 3U                /* bytes of a change's entry in the index */
+#define BLIND_STEP_FRAMES 3
 
 static const unsigned char five_to_three[32] = FIVE_TO_THREE;
 static unsigned char levels[LEVELS * 3];
@@ -26,6 +37,60 @@ static unsigned char maximum;
 
 static unsigned char fade_active, fade_in;
 static unsigned int fade_delta, fade_max, fade_step, fade_count;
+
+/* figure.s */
+extern unsigned char fig_map[16], fig_page0, fig_bank, fig_picture, fig_phase;
+extern const unsigned char *fig_at;
+void fig_tables(void);
+void fig_apply(void);
+
+static unsigned char shown_record = 0xFF;
+
+/* Make change `change` of the figures (figures.bin) over the loaded picture: page 1, and page 0 when
+   `shows` (with page 2's text over them). */
+static void figures_apply(unsigned int change, unsigned char shows)
+{
+    const unsigned char *p;
+    if (change == SCENE_NO_MASK || shown_record == 0xFF)
+        return;
+    data_bank(FIGURES_BANK);
+    p = (const unsigned char *)(DATA_WINDOW + MASK_INDEX * change);
+    fig_bank = FIGURES_BANK + p[0];
+    fig_at = (const unsigned char *)(p[1] | (p[2] << 8));
+    fig_picture = PICTURES_BANK + 2 * shown_record;
+    fig_page0 = shows;
+    fig_apply();
+}
+
+void scene_show(unsigned int change)
+{
+    fig_phase = 0xFF;
+    figures_apply(change, 1);
+}
+
+extern volatile unsigned int frames;
+
+static unsigned int frame_now(void)
+{
+    unsigned int n;
+    __asm__("di");
+    n = frames;
+    __asm__("ei");
+    return n;
+}
+
+void scene_show_blind(unsigned int change, unsigned char delay)
+{
+    unsigned int at = frame_now() + delay;
+    unsigned char step;
+    for (step = 0; step < 8; step++, at += BLIND_STEP_FRAMES) {
+        while ((int)(frame_now() - at) < 0)
+            text_frame();
+        fig_phase = step;
+        figures_apply(change, 1);
+    }
+    fig_phase = 0xFF;
+}
 
 static unsigned char lower(unsigned char level, unsigned char loss)
 {
@@ -82,7 +147,7 @@ static void wait_fade(void)
         text_frame();
 }
 
-void scene_picture(unsigned char record, unsigned char speed)
+void scene_picture(unsigned char record, unsigned char speed, unsigned int change)
 {
     unsigned char bank = PICTURES_BANK + 2 * record;
     const unsigned char *rest = (const unsigned char *)(DATA_WINDOW + PICTURE_BYTES - BANK_BYTES);
@@ -96,6 +161,12 @@ void scene_picture(unsigned char record, unsigned char speed)
     for (k = 0; k < LEVELS * 3; k++)
         levels[k] = rest[k];
     maximum = rest[LEVELS * 3];
+    for (k = 0; k < 16; k++)
+        fig_map[k] = rest[BURN_AT + k];
+    fig_tables();
+    shown_record = record;
+    fig_phase = 0xFF;
+    figures_apply(change, 0);
     vdp_hmmm(0, 256, 0, 0, 256, VDP_LINES);                     /* page 1 -> page 0 */
     vdp_lmmm_op(0, 512, 0, 0, 256, VDP_LINES, VDP_TIMP);        /* the text (page 2) over it */
     vdp_wait();

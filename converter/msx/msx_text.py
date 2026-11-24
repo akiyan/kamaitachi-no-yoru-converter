@@ -27,7 +27,9 @@ crosses a bank, NEXT_BANK moves to the next):
   DELAY n                            n frames more after each glyph
   CHOICE count, selected             then per alternative OPTION label (2 bytes) and its GLYPH /
                                      NAME / LF, then CHOOSE
-  PICTURE record, speed | FADE_SYNC  load msx_scene's record and fade it in ($1027 / $1029)
+  PICTURE record, speed | FADE_SYNC, change (2 bytes)
+                                     load msx_scene's record with the figures of the change from none
+                                     burned (msx_figures; 0xFFFF none) and fade it in ($1027 / $1029)
   FADE_OUT speed | FADE_SYNC         fade the picture out ($1028 / $102A)
   MUSIC song, frames (2 bytes)       start a song (msx_music), its volume rising over that many frames
   MUSIC_FADE level, frames (2), stop  the song's volume to level (0-128) over frames; stop at the end
@@ -35,8 +37,11 @@ crosses a bank, NEXT_BANK moves to the next):
   SOUND k / SOUND_STOP k              start / stop effect k (msx_sfx)
   SOUND_SWITCH loop, ending           stop the looping effect and play its ending
   WAIT_FRAMES n (2 bytes)             wait n frames (a wait for an effect, a pause)
+  SHOW change (2 bytes)               change the figures over the picture (msx_figures; $1031-$1036)
+  SHOW_BLIND change (2 bytes), frames as a blind: the first of 8 steps (rows y % 8 == step, 3 frames
+                                     apart) that many frames later ($102B-$1030, $00:B0BC)
   END
-Figures and picture effects are left out at this stage. A fade's speed is the source's
+Picture effects are left out at this stage. A fade's speed is the source's
 argument (0-127); a sync fade holds the text until it ends.
 """
 import json
@@ -66,7 +71,8 @@ OPTION_GAP = 30                     # frames between alternatives (the source's)
 BLINK = 15
 
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
- MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES) = range(21)
+ MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND) = range(23)
+NO_MASK = 0xFFFF
 FADE_SYNC = 0x80                    # PICTURE / FADE_OUT: wait until the fade ends
 GLYPH = 0x80
 WAIT_LINE, WAIT_PAGE, WAIT_CHOICE = 1, 2, 4
@@ -170,8 +176,9 @@ def wait_flags(tokens, index):
             | (WAIT_CHOICE if following == 'choice' else 0))
 
 
-def program(tokens, font, pictures=None, music=None, pages=None, positions=None, sounds=None):
-    """pictures: {picture: msx_scene record}; music: msx_music.commands() (one per 'audio' token);
+def program(tokens, font, pictures=None, music=None, pages=None, positions=None, sounds=None, figures=None):
+    """pictures: {picture: msx_scene record}; figures: msx_figures' commands (one per 'bg', 'bg_out',
+    'figure' and 'effect' token: the changes it makes and the frames after each); music: msx_music.commands() (one per 'audio' token);
     without them the pictures or the songs are left out. pages: {clear token index: page number}
     (msx_save.pages): a PAGE follows that CLEAR, and positions (a list) gets each PAGE's (bank from
     the program's first, window address)."""
@@ -179,6 +186,16 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
     pages = pages or {}
     music = iter(music) if music is not None else None
     sounds = iter(sounds) if sounds is not None else None
+    figures = iter(figures) if figures is not None else None
+
+    def show(steps):
+        for change, frames, *blind in steps:
+            if change != NO_MASK and blind and blind[0] is not None:
+                emit(SHOW_BLIND, change & 0xFF, change >> 8, min(blind[0], 255))
+            elif change != NO_MASK:
+                emit(SHOW, change & 0xFF, change >> 8)
+            if frames:
+                emit(WAIT_FRAMES, frames >> 8, frames & 0xFF)
 
     def emit(*values):
         if len(out) % BANK + len(values) + 1 > BANK:
@@ -214,9 +231,17 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
         elif kind == 'delay':
             emit(DELAY, token[1])
         elif kind == 'bg' and pictures is not None:
-            emit(PICTURE, pictures[token[1]], min(token[2], 127) | (FADE_SYNC if token[3] else 0))
+            steps = next(figures)['steps'] if figures is not None else [(NO_MASK, 0)]
+            first, frames = steps[0][:2]
+            emit(PICTURE, pictures[token[1]], min(token[2], 127) | (FADE_SYNC if token[3] else 0),
+                 first & 0xFF, first >> 8)
+            show([(NO_MASK, frames)] + steps[1:])
         elif kind == 'bg_out' and pictures is not None:
+            if figures is not None:
+                next(figures)
             emit(FADE_OUT, min(token[1], 127) | (FADE_SYNC if token[2] else 0))
+        elif kind in ('figure', 'effect') and figures is not None:
+            show(next(figures)['steps'])
         elif kind == 'audio':
             command = next(music) if music is not None else None
             if command and command[0] == 'play':
@@ -413,7 +438,7 @@ class Layout:
         return self.shots
 
 
-def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, sounds=None):
+def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, sounds=None, figures=None):
     """Write font.bin and text.bin into output; returns (streams, defines, report).
     pictures: {picture: msx_scene record} for PICTURE; music: msx_music.commands() for MUSIC;
     pages: msx_save.pages() for PAGE (the report's 'page_positions')."""
@@ -425,7 +450,7 @@ def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, 
         raise ValueError(f'{layout.clipped} glyphs fall below the screen')
     positions = []
     marks = {page[0]: n for n, page in enumerate(pages or [])}
-    data, text = font.data(), program(tokens, font, pictures, music, marks, positions, sounds)
+    data, text = font.data(), program(tokens, font, pictures, music, marks, positions, sounds, figures)
     masks = masks_data(font)
     (output / 'font.bin').write_bytes(data)
     (output / 'masks.bin').write_bytes(masks)
