@@ -13,6 +13,12 @@ void vdp_display(unsigned char on);
 void vdp_palette(const unsigned char *rgb, unsigned char count);
 /* Write count bytes from src to VRAM address (17 bits). */
 void vdp_write(unsigned long address, const unsigned char *src, unsigned int count);
+/* Write count bytes from src to VRAM address (17 bits) with OTIR (out.s). */
+void vdp_fast_write(unsigned long address, const unsigned char *src, unsigned int count);
+/* One palette entry from its two bytes (0RRR0BBB, 00000GGG). */
+void vdp_palette_entry(unsigned char entry, unsigned char rb, unsigned char g);
+/* Show page 0-3. */
+void vdp_show_page(unsigned char page);
 /* Read count bytes of VRAM from address (17 bits) into dst. */
 void vdp_read(unsigned long address, unsigned char *dst, unsigned int count);
 void vdp_wait(void);

@@ -73,6 +73,38 @@ void vdp_write(unsigned long address, const unsigned char *src, unsigned int cou
         VDP_DATA = *src++;
 }
 
+extern const unsigned char *vdp_out_src;
+extern unsigned int vdp_out_count;
+void vdp_out(void);
+
+void vdp_fast_write(unsigned long address, const unsigned char *src, unsigned int count)
+{
+    __asm__("di");
+    VDP_CTRL = (unsigned char)(address >> 14) & 7;
+    VDP_CTRL = 0x80 | 14;
+    VDP_CTRL = (unsigned char)address;
+    VDP_CTRL = 0x40 | ((unsigned char)(address >> 8) & 0x3F);
+    __asm__("ei");
+    vdp_out_src = src;
+    vdp_out_count = count;
+    vdp_out();
+}
+
+void vdp_palette_entry(unsigned char entry, unsigned char rb, unsigned char g)
+{
+    __asm__("di");
+    VDP_CTRL = entry;
+    VDP_CTRL = 0x80 | 16;
+    VDP_PALETTE = rb;
+    VDP_PALETTE = g;
+    __asm__("ei");
+}
+
+void vdp_show_page(unsigned char page)
+{
+    vdp_reg(2, 0x1F | (page << 5));
+}
+
 void vdp_read(unsigned long address, unsigned char *dst, unsigned int count)
 {
     __asm__("di");
