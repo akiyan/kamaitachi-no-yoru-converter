@@ -113,6 +113,13 @@ BLOOD_DARK, BLOOD_BAND, BLOOD_FULL, BLOOD_RED = (8, 0, 2), (11, 0, 3), (17, 0, 1
 EFFECT_END_GLYPH, END_GLYPH = 0x4B, 0x10000 | 0x4B      # END_GLYPH: in a state's figures (with its step)
 END_GLYPH_DATA, END_GLYPH_AT = 4 * 0x8000 + 0x3F04, (208, 168)
 END_GLYPH_STEPS = ((.2, 18), (.55, 18), (1, 30))        # the part of its dots, frames it stands
+# $0B and $37 (the flashbacks) subtract a round gray overlay from the picture, but not from its figures
+# (decoder tools/picture_effect_0b.py, variants 0 and 1): black outside, a ramp at the rim. The source
+# starts one while the screen is black and stops it ($00) after the picture faded out. Its states keep to
+# the colors of their background's others (fit's `more`; one conversion per background), with the text's
+# shadow (black) where that is closer.
+EFFECT_LENS = {0x0B: 0, 0x37: 1}
+LENS = 0x10000 | 0x0B                                   # in a state's figures: (LENS, variant)
 # $103C-$103E give the next figure another color to subtract (route_text 'tint').
 TINT = 0x20000                                          # in a state's figures: (TINT | figure, bgr15)
 # $0C closes a round iris on the picture; the text stays. Here the picture fades out.
@@ -238,6 +245,7 @@ def scenes(tokens, animations, blocks, states=None):
     next command)]; for the curtains the first of their 9 states) and the backgrounds shown in snow."""
     states, out, snowy = [] if states is None else states, [], set()
     slots, active, pending, black, background, snowing, curtains = [None] * 4, {}, [], False, None, False, False
+    lens = None                         # the flashback's variant (EFFECT_LENS) for the pictures loaded
     tint, tints = None, {}              # for the next figure loaded; of the figures loaded
 
     def state(cels=None):
@@ -258,7 +266,7 @@ def scenes(tokens, animations, blocks, states=None):
     for token in tokens:
         kind = token[0]
         if kind == 'bg':
-            background, active = token[1], {}
+            background, active = token[1], {} if lens is None else {LENS: lens}
             if not pending:
                 slots = [None] * 4
             for figure in pending:
@@ -287,8 +295,11 @@ def scenes(tokens, animations, blocks, states=None):
                 snowing = True
                 if background is not None and not black:
                     snowy.add(background)
+            elif token[1] in EFFECT_LENS:
+                lens = EFFECT_LENS[token[1]]
             elif token[1] == EFFECT_STOP:
                 snowing = curtains = False
+                lens = None
             elif token[1] == EFFECT_RED_NOISE:
                 background, active = RED_NOISE, {f: animations[f][0][0] for f in pending}
                 steps, pending, black, curtains = [(state(), 0)], [], False, False
@@ -404,6 +415,19 @@ FIVE_OF_8BIT = np.zeros(256, dtype=np.int64)
 FIVE_OF_8BIT[video.sfc_8bit(np.arange(32))] = np.arange(32)
 
 
+def lens_overlay(source, rom, variant):
+    """The 5-bit components the flashback lens `variant` subtracts from each pixel (224, 256, 3)."""
+    if str(source / 'tools') not in sys.path:
+        sys.path.insert(0, str(source / 'tools'))
+    import picture_effect_0b
+    return picture_effect_0b.overlay(rom, variant)
+
+
+def lensed(state):
+    """Whether a state has the flashback lens."""
+    return any(figure == LENS for figure, _ in state[1])
+
+
 def curtain_effect(source):
     """The decoder's picture effect $30 module (tools/picture_effect_30.py of the prepared source)."""
     if str(source / 'tools') not in sys.path:
@@ -478,14 +502,16 @@ def render(source, found, sets, state, rom=None):
     five = FIVE_OF_8BIT[np.asarray(source_image(source, found[background]).convert('RGB'))[:224]]
     covered = np.zeros(five.shape[:2], dtype=bool)
     for figure, frame in figures:
-        if figure & TINT:
-            continue                    # the color of the figure it names
+        if figure & TINT or figure == LENS:
+            continue                    # the color of the figure it names; the lens (below)
         entry = next(f for f in sets[figure]['frames'] if f['frame_id'] == frame)
         mask = np.asarray(Image.open(source / entry['output']).convert('RGBA'))[:224, :, 3] > 0
         color = marks.get(TINT | figure, sets[figure]['silhouette_color_bgr15'])
         new = mask & ~covered               # overlapping figures: the first one's color
         five[new] = np.maximum(five[new] - [color & 31, color >> 5 & 31, color >> 10 & 31], 0)
         covered |= mask
+    if LENS in marks:
+        five[~covered] = np.maximum(five[~covered] - lens_overlay(source, rom, marks[LENS])[~covered], 0)
     rgb = video.sfc_8bit(five).astype(np.uint8)
     if cels is not None:
         effect = curtain_effect(source)
@@ -498,12 +524,13 @@ SLOT_SNOW = 12                  # palette slot of the falling snow (sprites use 
 SNOW_COLOR = (24, 24, 26)       # 5-bit
 
 
-def fit(images, maximum, reference=0, snow=False, more=(), single=False):
+def fit(images, maximum, reference=0, snow=False, more=(), single=False, dark=()):
     """The states of one background, reduced (144, 160, 3): (CRAM words (32), fade levels (32, 3),
     [(slots (144, 160), cell palettes (18, 20))]). Cells a state shows as images[reference] does keep
     its tiles, so that they are shared. snow: keep SLOT_SNOW for the snow's color. more: states after
     the images that only use their palettes (those of the other ways, so that they leave the route's
-    pictures as they are). single: one palette (a picture $06 stretches)."""
+    pictures as they are). single: one palette (a picture $06 stretches). dark: indices of states (in
+    images then more) whose pixels take the text's shadow (black) where it is closer than their color."""
     reserved = text_cram()
     if snow:
         reserved[SLOT_SNOW] = tuple(int(v) for v in video.quantize(np.array(SNOW_COLOR)))
@@ -520,6 +547,11 @@ def fit(images, maximum, reference=0, snow=False, more=(), single=False):
         same = (picture.cells(image) == base).all(axis=(1, 2)).reshape(palette.shape)
         pixels = np.repeat(np.repeat(same, 8, 0), 8, 1)
         shared.append((np.where(pixels, base_slots, slots), np.where(same, base_palette, palette)))
+    for index in dark:
+        slots, palette = shared[index]
+        image = np.asarray(images[index], dtype=np.float64)
+        error = ((image - picture.render(words, slots, palette)) ** 2).sum(-1)
+        shared[index] = (np.where((image ** 2).sum(-1) < error, SLOT_SHADOW, slots), palette)
     return cram, np.minimum(levels, maximum), shared
 
 
@@ -596,8 +628,12 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
         waiting = []
         for background in dict.fromkeys(b for b, _, _ in states):
             members = [k for k, (b, _, _) in enumerate(states) if b == background]
-            # A background of the route has the route's states' palettes; its states on other ways keep to them.
-            own = sum(1 for k in members if k < route_states) or len(members)
+            # A background of the route has the route's states' palettes; its states on other ways and its
+            # states in the lens keep to them.
+            first = [k for k in members if k < route_states and not lensed(states[k])]
+            if first:
+                members = first + [k for k in members if k not in first]
+            own = len(first) or sum(1 for k in members if k < route_states) or len(members)
             # The cells the figures leave alone keep the tiles of the background alone (or of its first state).
             reference = next((i for i, k in enumerate(members[:own]) if not states[k][1] and states[k][2] is None), 0)
             images = [picture.shrink(render(source, found, sets, states[k], rom)) if background not in (low or {})
@@ -608,7 +644,8 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
                 images = [np.repeat((i @ [77, 150, 29] / 256)[..., None], 3, axis=-1) for i in images]
             waiting.append((members, executor.submit(fit, images[:own], largest(background, rom, found),
                                                      reference, background in snowy, images[own:],
-                                                     background in single)))
+                                                     background in single,
+                                                     [i for i, k in enumerate(members) if lensed(states[k])])))
         for members, future in waiting:
             cram, levels, shown = future.result()
             for k, (slots, palette) in zip(members, shown):

@@ -8,6 +8,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/gg')]
+import gg_picture  # noqa: E402
 import gg_scene  # noqa: E402
 import gg_video as video  # noqa: E402
 import route_text  # noqa: E402
@@ -101,6 +102,27 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(states[2:11], [(45, (), (left, right)) for left in gg_scene.CURTAIN_LEFT
                                         for right in gg_scene.CURTAIN_RIGHT])
         self.assertEqual(steps, [[], [(0, 0)], [], [(1, 0)], [(2, 0)], [], [(1, 0)], [(2, 0)]])
+
+    def test_lens(self):
+        # $0B while black: the next picture and its figures are states in the lens until $00; $37 is variant 1.
+        tokens = [('effect', 0x0B), ('bg', 3), ('figure', 5, True), ('bg_out',), ('effect', 0),
+                  ('bg', 3), ('bg_out',), ('effect', 0x37), ('bg', 4)]
+        states, steps, snowy = gg_scene.scenes(tokens, {5: [(0, 2)]}, {5: 1})
+        lens = (gg_scene.LENS, 0)
+        self.assertEqual([s[:2] for s in states], [(3, (lens,)), (3, ((5, 0), lens)), (3, ()),
+                                                   (4, ((gg_scene.LENS, 1),))])
+        self.assertEqual([gg_scene.lensed(s) for s in states], [True, True, False, True])
+
+    def test_lens_keeps_to_the_palette_with_black(self):
+        bright = np.full((video.HEIGHT, video.WIDTH, 3), 200.0)
+        rimmed = bright.copy()
+        rimmed[:, :8] = 0                       # the lens's black at the left
+        rimmed[:, 8:16] = 40                    # its rim: darker than any color of the picture
+        cram, levels, shown = gg_scene.fit([bright], 31, more=[rimmed], dark=[1])
+        slots, palette = shown[1]
+        screen = gg_picture.render([cram[:16], cram[16:]], slots, palette)
+        self.assertFalse(screen[:, :16].any())          # black, and the rim's 40 nearer black than 200
+        self.assertTrue((slots[:, 16:] == shown[0][0][:, 16:]).all())       # the rest as the picture
 
     def test_records_and_tiles(self):
         slots = np.zeros((video.HEIGHT, video.WIDTH), dtype=np.int64)
