@@ -617,19 +617,31 @@ static void prompt(u16 who)
     drawGrid();
 }
 
-static void putCharacter(u16 raw)
+static void sound(u16 which) { if (host->sound) host->sound(which); }
+
+/* Types a glyph, with the source's decision sound (the sixth too). A full name takes no more:
+ * returns FALSE, and the source then only moves the cursor to "end", silently. */
+static bool putCharacter(u16 raw)
 {
+    if (neName[SAVE_NAME_MAX - 1] != SAVE_NAME_END) return FALSE;
     neName[nePos] = raw;
     if (nePos + 1 < SAVE_NAME_MAX) nePos++;
     drawName();
+    sound(PRF_SOUND_DECIDE);
+    return TRUE;
 }
 
+/* Removes a glyph, with the source's switch sound; nothing to remove is silent. */
 static void backspace(void)
 {
     if (neName[nePos] == SAVE_NAME_END && nePos > 0) nePos--;
+    if (neName[nePos] == SAVE_NAME_END) return;
     neName[nePos] = SAVE_NAME_END;
     drawName();
+    sound(PRF_SOUND_SWITCH);
 }
+
+static bool nameEmpty(void) { return neName[0] == SAVE_NAME_END; }
 
 static void setMode(u16 mode)
 {
@@ -700,12 +712,17 @@ static void editName(u16 who)
             if ((edge & BUTTON_DOWN) && neSide < 3) { neSide++; moved = TRUE; }
             if (edge & BUTTON_LEFT) { neColumn = GRID_COLUMNS - 1; neRow = BUTTON_GRID_ROW[neSide]; moved = TRUE; }
             if (edge & (BUTTON_A | BUTTON_C)) {
-                if (neSide == BUTTON_SPACE) putCharacter(0);
+                if (neSide == BUTTON_SPACE) { if (!putCharacter(0)) neSide = BUTTON_END; }
                 else if (neSide == BUTTON_BACK) backspace();
                 else if (neSide == BUTTON_CLEAR) {
+                    /* The source plays the switch sound, even for an empty name, and returns the
+                     * cursor to the table's first cell. */
                     for (u16 i = 0; i < SAVE_NAME_MAX; i++) neName[i] = SAVE_NAME_END;
                     nePos = 0;
                     drawName();
+                    sound(PRF_SOUND_SWITCH);
+                    neColumn = 0; neRow = 0;
+                    if (neTop) { neTop = 0; drawGrid(); }
                 } else end = TRUE;
                 moved = TRUE;
             }
@@ -730,13 +747,16 @@ static void editName(u16 who)
                 moved = TRUE;
             }
             if (edge & (BUTTON_A | BUTTON_C)) {
-                /* An empty cell types a space, as the button does (the source). */
-                putCharacter(cellCode(neRow, neColumn));
+                /* An empty cell types a space, as the button does (the source). With a full
+                 * name the source moves the cursor to "end" instead. */
+                if (!putCharacter(cellCode(neRow, neColumn))) { neColumn = GRID_COLUMNS; neSide = BUTTON_END; }
                 moved = TRUE;
             }
         }
         if (end) {
             neEndAt = vtimer;
+            /* The source plays the decision for a name that is not empty. */
+            if (!nameEmpty()) sound(PRF_SOUND_DECIDE);
             if (!culprit || culprit_branch(culpritCheck, neName) == culpritBranch) break;
             clearName();
             moved = TRUE;

@@ -156,7 +156,9 @@ GG版はしおりと名前の入力で鳴らします（[gg.md](gg.md#メニュ�
 
 MDは2音をルートの効果音と同じくROMのサウンドドライバから合成し（`data/audio/early-solution-sfx.json` の `menu`）、
 `profile.c` がホストの `sound` で鳴らします。番号は `audio.json` の `menu_sfx` から `PORT_SFX_BOOKMARK_SWITCH`、
-`PORT_SFX_BOOKMARK_DECIDE` になります。
+`PORT_SFX_BOOKMARK_DECIDE` になります。名前の入力（主人公・ヒロインと犯人）も上の原典の決まりどおりに鳴らし、
+6字そろった後に表で押すとカーソルを「終り」へ移し、「全消」の後は表の最初の升へ戻します（2026-11-24、BlastEMで
+犯人の名前入力を押して確認）。原典と違い、MDは固定ルートの分岐にならない犯人の名前を打ち直しにします（下記）。
 
 ## 原典との違い
 
