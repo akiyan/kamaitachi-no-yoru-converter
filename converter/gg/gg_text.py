@@ -59,7 +59,7 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
     STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT, HELD, \
-    BRANCH, DELAY, LINE, BLADES, JUMP, TOP, STRETCH, INPUT_DELAY = range(36)
+    BRANCH, DELAY, LINE, BLADES, JUMP, TOP, STRETCH, INPUT_DELAY, MORPH = range(37)
 SELECTED_BITS = 3               # of a CHOICE's second byte; the alternatives with a branch above them
 LINE_PAUSE = 100                # frames before a LINE's page clears by itself (text.c)
 SOUND_HOLD = 0x1046             # the source's wait for a sound effect's end or next marker
@@ -81,6 +81,10 @@ EFFECT_FLASH, EFFECT_GRAY = 0x11, 0x01
 # ($08 at the pension, $09 in the forest) and the end of both ($00; after the curtains the source
 # blanks the picture).
 EFFECT_CURTAINS, EFFECT_SNOW, EFFECT_STOP = 0x30, (0x08, 0x09), 0x00
+# $103F n: the pictures loaded after it fade in to step n of 31 of their colors (the source's morph from
+# black, route_text 'morph'). The story starts at MORPH_FULL, which the pictures' colors are: only steps
+# below it change them (as the Mega Drive's PORT_MORPH).
+MORPH_FULL = 30
 GLYPH = 0x80                    # 0x80 | index >> 8, index & 0xFF
 RECORD = 32                     # bytes per glyph in the font banks: width | class << 6, 0, 14 rows of 2 bytes
 TEXT_KINDS = ('glyph', 'name', 'lf', 'para', 'wait', 'clear', 'choice')
@@ -165,7 +169,7 @@ def input_delays(tokens, measured=None):
     return out
 
 
-def program(tokens, font, scene=(), music=None, places=None, branches=()):
+def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs=(), snowy=()):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
     FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
@@ -189,7 +193,9 @@ def program(tokens, font, scene=(), music=None, places=None, branches=()):
     with_tops() gives it). STRETCH n: $06 stretches the picture shown, the n-th of
     gg_scene.stretch_states() (its lines from STRETCH_BANK + n), then the screen is black. INPUT_DELAY frames
     (2 bytes) before a PICTURE or FADE_OUT: its fade starts no earlier than that many frames after the input
-    that ended the last wait (the source's, input_delays())."""
+    that ended the last wait (the source's, input_delays()). MORPH map + 1 | snow << 7 before the PICTURE of a
+    'bg' token loaded under a 'morph' step below MORPH_FULL: the picture's colors go through morphs[map]'s step
+    (morph_maps()), but for the snow's color when its background is in `snowy` (gg_scene.plans)."""
     out = bytearray()
     stretches = gg_scene.stretch_states([scene] + [s for _, s, _ in branches])
     leaving = {}                        # (way, its choice's token): [(alternative, way leaving there)]
@@ -212,6 +218,7 @@ def program(tokens, font, scene=(), music=None, places=None, branches=()):
         scene, music = iter(scene), iter(music or ())
         delays = input_delays(tokens)
         paging = False                  # Layout.paging
+        morph = MORPH_FULL
         for index, token in enumerate(tokens):
             if index == merge:
                 at = route_at[rejoin]
@@ -224,6 +231,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=()):
                 paging = False
             elif kind == 'effect' and token[1] == gg_scene.EFFECT_BLOOD:
                 paging = True
+            elif kind == 'morph':
+                morph = token[1]
             if index < start:
                 if kind in ('bg', 'bg_out', 'figure', 'effect'):
                     next(scene, None)
@@ -263,6 +272,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=()):
                 if index in delays:
                     emit(INPUT_DELAY, delays[index] >> 8, delays[index] & 0xFF)
                 (first, stay), rest = command['steps'][0], command['steps'][1:]
+                if morph < MORPH_FULL:
+                    emit(MORPH, morphs.index(morph) + 1 | (token[1] in snowy) << 7)
                 emit(PICTURE, first >> 8, first & 0xFF, min(command['load'], 255), token[2],
                      command['maximum'] | token[3] << 7)
                 for state, stay in ([(first, stay)] if stay else []) + rest:
@@ -330,8 +341,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=()):
                     emit(SOUND_WAIT, command[1], command[2] >> 8, command[2] & 0xFF)
                 elif command and command[0] == 'pause':
                     emit(SYNC, min(255, round(command[1] / 10)))
-            elif kind == 'tint':
-                pass                    # gg_scene's states have the color
+            elif kind in ('tint', 'morph'):
+                pass                    # gg_scene's states have the color; the next PICTURE has its MORPH
             elif kind == 'lf' and paging:
                 emit(LINE)
             else:
@@ -714,6 +725,18 @@ def layout(tokens, font, names, screens=True, scene=None):
     return model.shots, report
 
 
+def morph_steps(ways):
+    """The 'morph' steps below MORPH_FULL that the ways use, in order."""
+    return sorted({t[1] for way in ways for t in way.tokens if t[0] == 'morph' and t[1] < MORPH_FULL})
+
+
+def morph_maps(rom, steps):
+    """For every step, a 5-bit level's level at that step of the source's morph from black
+    (profile_source.blend, the table at $5F:E19A): 32 levels each."""
+    table = rom[profile_source.file_offset(profile_source.BLEND_TABLE):][:32 * 64]
+    return [[profile_source.blend(0, level, step, table) for level in range(32)] for step in steps]
+
+
 def build(source, output, rom, music=None, sfx=None):
     """music, sfx: gg_music.build()'s and gg_sfx.build()'s reports (the sounds are left out without them)."""
     ways = route_text.load_ways(source, ROOT)
@@ -741,11 +764,12 @@ def build(source, output, rom, music=None, sfx=None):
     culprit = {t[1:]: gg_names.culprit_keys(tables, check, *t[1:]) for t in own if t[0] == 'culprit'}
     if not all(culprit.values()):
         raise ValueError('No name the hiragana table can type takes the route\'s branch of the culprit\'s entry')
-    _, shown, _ = gg_scene.plans(ways, source, rom)
+    _, shown, snowy = gg_scene.plans(ways, source, rom)
+    morphs = morph_steps(ways)
     places = []
     data = font.data()
     text = program(tokens, font, shown[0], sounds[0], places,
-                   list(zip(ways[1:], shown[1:], sounds[1:])))
+                   list(zip(ways[1:], shown[1:], sounds[1:])), morphs, snowy)
     _, report = layout(tokens, font, names, screens=False)
     branches = []
     for way in ways[1:]:
@@ -764,6 +788,7 @@ def build(source, output, rom, music=None, sfx=None):
                            for t, offset in zip((t for t in own if t[0] == 'culprit'),
                                                 (o for kind, o in places if kind == 'culprit'))],
                   choice_offsets=[o for kind, o in places if kind == 'choice'], branches=branches,
+                  morphs=morphs, morph_maps=morph_maps(rom, morphs),
                   lowered={p: dict(y=y, line=line, rows=Y0 + PITCH * line - 1) for p, (y, line) in lines.items()},
                   **report)
     (output / 'text.json').write_text(json.dumps(result, indent=2) + '\n')

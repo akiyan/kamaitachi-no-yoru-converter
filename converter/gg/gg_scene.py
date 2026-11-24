@@ -651,6 +651,7 @@ def defines(report):
                 SCENE_BLADES='{' + ','.join(map(str, blades())) + '}', SCENE_BLADE_CLOSE_LEAD=BLADE_LEADS[0],
                 SCENE_BLADE_OPEN_LEAD=BLADE_LEADS[1],
                 SCENE_FADE_OUT_DELAY=timing['fade_out_frames'],
+                SCENE_SNOW_SLOT=16 + SLOT_SNOW,
                 SCENE_NEAREST='{' + ','.join(str(int(v)) for v in video.NEAREST) + '}', SCENE_TEXT_CRAM='{' + text + '}',
                 SCENE_TEXT_LEVELS='{' + ','.join(str(v) for s in (SLOT_SELECTED, SLOT_SHADOW, SLOT_TEXT)
                                                  for v in TEXT_COLORS[s]) + '}',
