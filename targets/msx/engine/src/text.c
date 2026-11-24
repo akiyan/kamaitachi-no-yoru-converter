@@ -20,6 +20,7 @@
  * text_waits counts the waits (and choices) once their screen is complete. */
 #include "layout.h"
 #include "bank.h"
+#include "music.h"
 #include "scene.h"
 #include "text.h"
 #include "vdp.h"
@@ -46,7 +47,8 @@
 #define RECORD 32
 #define NO_GLYPH 0xFFFF
 
-enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT };
+enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
+       MUSIC_FADE };
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
 #define GLYPH 0x80
 #define WAIT_LINE 1
@@ -450,6 +452,20 @@ void text_run(void)
             scene_fade_out(byte());
             data_bank(bank);
             break;
+        case MUSIC: {
+            unsigned char song = byte();
+            unsigned int frames_ = byte() << 8;
+            frames_ |= byte();
+            music_play(song, frames_);
+            break;
+        }
+        case MUSIC_FADE: {
+            unsigned char level = byte();
+            unsigned int frames_ = byte() << 8;
+            frames_ |= byte();
+            music_fade(level, frames_, byte());
+            break;
+        }
 
         default:
             text_done = 2;          /* unknown op */

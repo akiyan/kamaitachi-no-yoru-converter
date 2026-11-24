@@ -133,11 +133,13 @@ gsinit:
         .area   _CODE
         .globl  _msx_trigger
 GTTRIG  = 0x00D8
-_msx_trigger:
+_msx_trigger:                           ; interrupts off: the frame interrupt writes the PSG
+        di
         xor     a
         call    GTTRIG
         or      a
-        ret     nz
+        jr      nz, 1$
         ld      a, #1
         call    GTTRIG
+1$:     ei
         ret
