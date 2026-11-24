@@ -9,14 +9,6 @@
     "63": {
       "tones": 2
     },
-    "70": {
-      "tones": 2,
-      "loop_frames": [
-        2,
-        1569
-      ],
-      "note": "Turns every 1,567 frames (26.2 s) from its first note (60 s traced)."
-    },
     "96": {
       "tones": 2
     },
