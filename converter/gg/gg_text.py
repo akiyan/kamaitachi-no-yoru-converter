@@ -59,7 +59,7 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
     STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT, HELD, \
-    BRANCH, DELAY, LINE, BLADES, JUMP, TOP, STRETCH, INPUT_DELAY, MORPH, WAVE = range(38)
+    BRANCH, DELAY, LINE, BLADES, JUMP, TOP, STRETCH, INPUT_DELAY, MORPH, WAVE, SOUND_SWITCH = range(39)
 SELECTED_BITS = 3               # of a CHOICE's second byte; the alternatives with a branch above them
 LINE_PAUSE = 100                # frames before a LINE's page clears by itself (text.c)
 SOUND_HOLD = 0x1046             # the source's wait for a sound effect's end or next marker
@@ -182,7 +182,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
     alternative OPTION and its label's glyph index (2 bytes), then its glyphs, names and line feeds;
     then CHOOSE. music: one command per 'audio' token, gg_music.commands() or gg_sfx.commands() (MUSIC
     song, fade-in frames (2 bytes); MUSIC_FADE level, frames (2 bytes), stop; SOUND effect; SOUND_STOP
-    effect; SOUND_WAIT effect, frames (2 bytes); a pause as SYNC); without it the sounds are left out.
+    effect; SOUND_WAIT effect, frames (2 bytes); SOUND_SWITCH loop, ending, period, point, first (2 bytes
+    each, gg_sfx.switch_turns); a pause as SYNC); without it the sounds are left out.
     HELD comes with every $1046, whatever becomes of its sound (Layout: the text may page by itself).
     CREDITS starts the staff roll (gg_credits). CULPRIT list, branch: the culprit's name entry (profile.c).
     places: gets (kind, offset) of every CHOICE and CULPRIT (where a check can start the text,
@@ -342,8 +343,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
                 elif command and command[0] == 'sound_stop':
                     emit(SOUND_STOP, command[1])
                 elif command and command[0] == 'sound_switch':
-                    emit(SOUND_STOP, command[1])
-                    emit(SOUND, command[2])
+                    emit(SOUND_SWITCH, command[1], command[2],
+                         *(b for value in command[3:] for b in (value >> 8, value & 0xFF)))
                 elif command and command[0] == 'sound_wait':
                     emit(SOUND_WAIT, command[1], command[2] >> 8, command[2] & 0xFF)
                 elif command and command[0] == 'pause':

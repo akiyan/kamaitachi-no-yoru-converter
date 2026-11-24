@@ -695,7 +695,8 @@ def build(source, output, tokens, jobs=None, others=()):
                            swell=False, trace=list(switch), trace_start=trim + start, start_frame=start,
                            channels=channels_of(changes),
                            tones=settings.get('tones', 1), stops=[], markers=None,
-                           marker_min_frames=rule.get('marker_min_frames')))
+                           marker_min_frames=rule.get('marker_min_frames'),
+                           **switch_turns(rule, start - base['start_frame'])))
     data, starts = pack(streams)
     for row, (bank, offset, loop_bank, loop_offset) in zip(
             (row for row in report if 'pcm_samples' not in row), starts):
@@ -761,12 +762,28 @@ def pack(streams):
     return bytes(data), starts
 
 
+def switch_turns(rule, shift):
+    """When the source's driver switches a loop to its ending after the control: at the next of the loop's
+    turns, the table's (the Mega Drive's) switch_points_16 + k x switch_period_16 in 1/16 frames from the loop's
+    start command, and not before switch_first_frames when the control comes before the first point. Both are
+    NTSC frames, the Game Gear's rate. Given from the loop's first frame (its stream starts at its start_frame)
+    to the ending's first frame (shift: the ending's start_frame less the loop's), for sound.c's switch;
+    switch_period 0 switches at once."""
+    if 'switch_period_16' not in rule:
+        return dict(switch_period=0, switch_point=0, switch_first=0)
+    if len(rule['switch_points_16']) != 1 or rule.get('switch_delay_frames'):
+        raise ValueError('The Game Gear times a switch from one point and a period')
+    first = rule.get('switch_first_frames', 0)
+    return dict(switch_period=rule['switch_period_16'], switch_point=max(0, rule['switch_points_16'][0] + 16 * shift),
+                switch_first=max(1, first + shift) if first else 0)
+
+
 def commands(tokens, report):
     """One entry per 'audio' token (route_text): ('sound', effect), ('sound_stop', effect),
     ('sound_wait', effect, frames), ('pause', frames) or None (songs and what the effects leave alone:
     the volume controls and the switches of 149 are not reproduced). A control that switches a loop to its
-    ending (SWITCH) gives ('sound_switch', loop, ending), and a wait on the sound then lasts to the ending's
-    end. Looping effects the source starts
+    ending (SWITCH) gives ('sound_switch', loop, ending, period, point, first): the ending replaces the loop at
+    the loop's next turn (switch_turns), and a wait on the sound then lasts to the ending's end. Looping effects the source starts
     together are one effect (plays()); a stop of any of them stops it, as does a control ($1047) that
     the map says ends it. A looping effect plays until the next one replaces it, except one the map
     layers over the ambience (`layer_start_cursor`, the stabbing route's 36: the report's `layer`): it
@@ -806,7 +823,9 @@ def commands(tokens, report):
         elif (playing and code == 0x1047
               and str(args[0]) in report['sounds'][looping].get('switches', {})):
             ended[logical] = report['sounds'][looping]['switches'][str(args[0])]
-            command = ('sound_switch', looping, ended[logical])
+            turns = report['sounds'][ended[logical]]
+            command = ('sound_switch', looping, ended[logical], turns.get('switch_period', 0),
+                       turns.get('switch_point', 0), turns.get('switch_first', 0))
             del loops[playing]
             loops.pop(2, None)                      # the ending is a one-shot
         elif code == 0x1046 and logical in ended:

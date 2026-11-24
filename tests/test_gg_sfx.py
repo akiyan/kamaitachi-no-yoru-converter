@@ -264,7 +264,25 @@ class StreamTest(unittest.TestCase):
         tokens = [('audio', 0x1041, [144]), ('audio', 0x1046, [144]), ('audio', 0x1047, [9, 144]),
                   ('audio', 0x1046, [144]), ('audio', 0x1046, [144])]
         self.assertEqual(gg_sfx.commands(tokens, report),
-                         [('sound', 0), None, ('sound_switch', 0, 1), ('sound_wait', 1, 61), None])
+                         [('sound', 0), None, ('sound_switch', 0, 1, 0, 0, 0), ('sound_wait', 1, 61), None])
+
+    def test_a_switch_waits_for_the_loops_turn(self):
+        # 36: the ending at the loop's turns every 2,949/16 frames from its start command; its stream starts
+        # 2 frames in, the ending's at once. 144: every 7.5 frames from 274, not before frame 335.
+        self.assertEqual(gg_sfx.switch_turns(dict(switch_period_16=2949, switch_points_16=[2949]), 0 - 2),
+                         dict(switch_period=2949, switch_point=2917, switch_first=0))
+        rule = dict(switch_period_16=120, switch_points_16=[4384], switch_first_frames=335)
+        self.assertEqual(gg_sfx.switch_turns(rule, 0 - 10), dict(switch_period=120, switch_point=4224, switch_first=325))
+        self.assertEqual(gg_sfx.switch_turns(dict(loop=False), 0), dict(switch_period=0, switch_point=0, switch_first=0))
+        with self.assertRaises(ValueError):
+            gg_sfx.switch_turns(dict(switch_period_16=5513, switch_points_16=[1755, 2122]), 0)
+        report = dict(sounds=[dict(logical=36, logicals=[36], loop=366, frames=550, start_frame=2, stops=[],
+                                   markers=None, marker_min_frames=None, switches={'9': 1}),
+                              dict(logical=36, logicals=[36], switch=9, loop=None, frames=200, start_frame=0, stops=[],
+                                   markers=None, marker_min_frames=None, switch_period=2949, switch_point=2917,
+                                   switch_first=0)])
+        tokens = [('audio', 0x1041, [36]), ('audio', 0x1047, [9, 36])]
+        self.assertEqual(gg_sfx.commands(tokens, report), [('sound', 0), ('sound_switch', 0, 1, 2949, 2917, 0)])
 
     def test_a_layered_loop_stays_under_the_next_loop(self):
         # 36 (layered) keeps playing when 82 starts after it; its control still switches it to the ending.
@@ -277,7 +295,7 @@ class StreamTest(unittest.TestCase):
         tokens = [('audio', 0x1041, [36]), ('glyph', 1), ('audio', 0x1041, [82]), ('glyph', 1),
                   ('audio', 0x1047, [9, 36]), ('audio', 0x1046, [36]), ('audio', 0x1042, [82])]
         self.assertEqual(gg_sfx.commands(tokens, report),
-                         [('sound', 0), ('sound', 1), ('sound_switch', 0, 2), ('sound_wait', 2, 200),
+                         [('sound', 0), ('sound', 1), ('sound_switch', 0, 2, 0, 0, 0), ('sound_wait', 2, 200),
                           ('sound_stop', 1)])
         unlayered = dict(report, sounds=[dict(report['sounds'][0], layer=False), *report['sounds'][1:]])
         self.assertEqual(gg_sfx.commands(tokens, unlayered)[2], None)      # 82 replaced it
