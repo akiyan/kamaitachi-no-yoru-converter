@@ -138,6 +138,20 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(data[0x4000:0x4000 + 80], gg_scene.stretch_data(slots)[:80])     # palette 1's: its own
         self.assertEqual(data[4:8], bytes(4))       # palette 0's: the red cell as its nearest (0, black)
 
+    def test_wave(self):
+        # A sine of 32767 at index 32 (the source's): the largest amplitude's shifts reach WAVE_MAX, floor as the source.
+        rom = bytearray(0x300000)
+        at = (gg_scene.WAVE_SINE >> 16) * 0x8000 + (gg_scene.WAVE_SINE & 0x7FFF)
+        for i in range(128):
+            rom[at + 2 * i:at + 2 * i + 2] = int(round(32767 * np.sin(2 * np.pi * i / 128))).to_bytes(2, 'little', signed=True)
+        data = gg_scene.wave_data(bytes(rom))
+        tables = len(gg_scene.WAVE_AMPLITUDES)
+        self.assertEqual(len(data), tables * 256 + video.HEIGHT)
+        last = [v - 256 if v > 127 else v for v in data[(tables - 1) * 256:tables * 256]]
+        self.assertEqual(last[:128], last[128:])                     # twice: the frame + phase needs no mask
+        self.assertEqual((min(last), max(last)), (-(gg_scene.WAVE_MAX - 1), gg_scene.WAVE_MAX))     # negated
+        self.assertEqual(list(data[tables * 256:tables * 256 + 3]), [0, 6, 12])    # lines 0, 1, 2: rows 0, 2, 4
+
     def test_shutter(self):
         # Above s as it is; below it black but line s + 1 + k(k + 1)/2, which shows row s + 1 + k.
         rows = gg_scene.shutter_rows(100)
