@@ -4598,8 +4598,10 @@ static bool logoPlay(u32 *blackFrame)
     PAL_setColors(0, palette_black, 64, DMA_QUEUE);
     doVBlankFrame();
     VDP_setEnable(FALSE);
-    hideSnowSprites();
+    // Move the sprite table back first: a hide queued for the logo's table at 0xF400 would land
+    // in the text frame buffer's tail tiles after TFB_init cleared them.
     VDP_setPlaneSize(32, 32, TRUE);
+    hideSnowSprites();
     VDP_setWindowOff();
     VDP_setScrollingMode(HSCROLL_PLANE, VSCROLL_PLANE);
     VDP_setHorizontalScroll(BG_A, 0);
