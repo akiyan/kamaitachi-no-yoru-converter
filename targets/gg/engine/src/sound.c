@@ -7,12 +7,16 @@
  * bank (0: none) and address, the channel mask) come from converter/gg/gg_music.py
  * and gg_sfx.py. A looping effect plays on layer 1, a one-shot on layer 2; a new
  * effect replaces the one on its layer. A loop is silent while a song that uses
- * one of its parts plays; only a one-shot comes before the song. See docs/gg.md.
+ * one of its parts plays; only a one-shot comes before the song. A loop tagged
+ * LAYERED (the stabbing route's 36) plays on layer 2, over the ambience started
+ * after it on layer 1. See docs/gg.md.
  */
 #include "layout.h"
 #include "sound.h"
 
 #define LAYER 21
+#define LAYERED 0x40            /* in an effect's mask (gg_sfx.LAYERED) */
+#define CHANNELS 0x0F
 enum { L_WAIT, L_BANK, L_PTR, L_LOOP_BANK = 4, L_LOOP_PTR, L_MASK = 7, L_TONE, L_NOISE = 14, L_ATTEN, L_ELAPSED = 19 };
 
 const unsigned char music_fade_table[129] = MUSIC_FADE;
@@ -95,7 +99,7 @@ void sound_play(unsigned char effect)
     unsigned char saved = SLOT1, which, *layer, before;
     __asm__("di");
     SLOT1 = 1;
-    which = e->loop_bank ? 1 : 2;
+    which = e->loop_bank && !(e->mask & LAYERED) ? 1 : 2;
     layer = sound_layers + which * LAYER;
     before = layer[L_WAIT] ? layer[L_MASK] : 0;
     if (e->mask == 0x80) {
@@ -106,9 +110,10 @@ void sound_play(unsigned char effect)
         __asm__("ei");
         return;
     }
-    start(layer, SFX_BANK + e->bank, e->address, e->loop_bank ? SFX_BANK + e->loop_bank - 1 : 0, e->loop, e->mask);
+    start(layer, SFX_BANK + e->bank, e->address, e->loop_bank ? SFX_BANK + e->loop_bank - 1 : 0, e->loop,
+          e->mask & CHANNELS);
     layer_effect[which] = effect;
-    sound_recompute(before | e->mask);
+    sound_recompute(before | (e->mask & CHANNELS));
     SLOT1 = saved;
     __asm__("ei");
 }

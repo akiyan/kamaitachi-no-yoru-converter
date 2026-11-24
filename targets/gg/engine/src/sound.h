@@ -7,7 +7,7 @@ typedef struct {
     unsigned int address;
     unsigned char loop_bank;
     unsigned int loop;             /* PCM: sample count */
-    unsigned char mask;             /* 0x80: PCM */
+    unsigned char mask;             /* channels; 0x80: PCM; 0x40: a loop on layer 2 */
 } Effect;
 extern const Effect sound_effects[]; /* slot 1 must map bank 1 */
 
