@@ -4875,10 +4875,12 @@ int main(bool hardReset)
                     u32 choiceLastFrame = vtimer;
                     u16 limit = NVL_takeCursorWaitFrames(135);
                     port_choice_wait_frames = limit;
+                    u16 blink = 0; bool cursorOn = TRUE;   // the source blinks the cursor every 15 frames
                     while (TRUE)
                     {
                         updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE);
                         doVBlankFrame();
+                        if (++blink >= NVL_CURSOR_BLINK) { blink = 0; cursorOn = !cursorOn; NVL_choiceCursorBlink(cursorOn); }
                         u16 j = JOY_readJoypad(JOY_1), pressed = j & ~pj;
                         pj = j;
                         if (pressed & BUTTON_X) NVL_toggleAuto();
@@ -4889,7 +4891,7 @@ int main(bool hardReset)
                         {
                             s16 step = (pressed & BUTTON_UP) ? -1 : 1;
                             for (s16 k = (s16)port_choice_selected + step; k >= 0 && k < (s16)choice->count; k += step)
-                                if (choice->movable & (1 << k)) { NVL_selectChoice(k); port_choice_selected = k; break; }
+                                if (choice->movable & (1 << k)) { NVL_selectChoice(k); port_choice_selected = k; blink = 0; cursorOn = TRUE; break; }
                         }
                         if (NVL_isAuto()) elapsed += vtimer - choiceLastFrame;
                         choiceLastFrame = vtimer;

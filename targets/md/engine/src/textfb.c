@@ -922,6 +922,37 @@ void TFB_cursor(const u16 *icon, s16 px, s16 py, bool on)
     if (icon) TFB_blitMono(icon, 12, px, py, FALSE);
 }
 
+// A glyph as a sprite of one tile column (8 pixels) and two rows, from its first column and row with
+// ink: the choice cursor, which the source draws at x 7, left of the text area (TFB_RX). The tiles
+// keep the glyph's colours (15 the ink, 14 the shadow). dx, dy: where the tiles start in its cell.
+bool TFB_glyphSprite(u16 code, u32 tiles[16], s16 *dx, s16 *dy)
+{
+    const u8 *g = glyphPtr(code >> 8, code & 255);
+    if (!g) return FALSE;
+    s16 left = FONT12_FRAG_W, top = FONT12_FRAG_H;
+    for (s16 y = 0; y < FONT12_FRAG_H; y++)
+        for (s16 x = 0; x < FONT12_FRAG_W; x++)
+        {
+            u8 v = g[y * FONT12_FRAG_ROW_BYTES + (x >> 1)];
+            if ((x & 1 ? v & 15 : v >> 4) != 0) { if (x < left) left = x; if (y < top) top = y; }
+        }
+    if (left == FONT12_FRAG_W) return FALSE;
+    for (s16 r = 0; r < 16; r++)
+    {
+        u32 row = 0;
+        for (s16 c = 0; c < 8; c++)
+        {
+            s16 x = left + c, y = top + r;
+            if (x >= FONT12_FRAG_W || y >= FONT12_FRAG_H) continue;
+            u8 v = g[y * FONT12_FRAG_ROW_BYTES + (x >> 1)];
+            row |= (u32)(x & 1 ? v & 15 : v >> 4) << (28 - 4 * c);
+        }
+        tiles[r] = row;                       // a 1x2 sprite: tile 0 is rows 0-7, tile 1 rows 8-15
+    }
+    *dx = left; *dy = top;
+    return TRUE;
+}
+
 // ROM glyphs include their original shape and shadow; preserve the same underlay.
 void TFB_cursorGlyph(u16 code, s16 px, s16 py, bool on)
 {
