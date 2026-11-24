@@ -626,34 +626,12 @@ void NVL_showSourceSegment(const char *page, bool clear)
 // Source cursor glyph and its position left of the A-E label (SFC x=7 for a label at x=16).
 #define CHOICE_CURSOR_CODE 0x85FB
 #define CHOICE_CURSOR_X    7
-// The source draws the choice cursor at x 7, left of the MD's text area (it begins at x 8 and cut
-// the cursor's first column), and blinks it every 15 frames: the MD shows it as a sprite on the
-// tiles after the snow's (2045-2046) and blinks it (NVL_choiceCursorBlink).
-#define CHOICE_CURSOR_TILE 2045
-static s16 choiceCursorX, choiceCursorY = -1;
-static void choiceCursorShow(s16 py, bool on)
-{
-    static bool loaded;
-    static s16 dx, dy;
-    if (!loaded)
-    {
-        u32 tiles[16];
-        if (!TFB_glyphSprite(CHOICE_CURSOR_CODE, tiles, &dx, &dy)) return;
-        VDP_loadTileData(tiles, CHOICE_CURSOR_TILE, 2, DMA);
-        loaded = TRUE;
-    }
-    choiceCursorX = CHOICE_CURSOR_X + dx; choiceCursorY = py + dy;
-    VDP_setSpriteFull(0, choiceCursorX, on ? choiceCursorY : 240, SPRITE_SIZE(1, 2),
-                      TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, CHOICE_CURSOR_TILE), 0);
-    VDP_updateSprites(1, DMA_QUEUE);
-}
-
+// The source draws the choice cursor at x 7, left of the MD's text area, and blinks it every 15
+// frames: the MD shows it as a sprite (TFB_spriteCursor).
+static bool choiceCursorOn;
 void NVL_choiceCursorBlink(bool on)
 {
-    if (choiceCursorY < 0) return;
-    VDP_setSpriteFull(0, choiceCursorX, on ? choiceCursorY : 240, SPRITE_SIZE(1, 2),
-                      TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, CHOICE_CURSOR_TILE), 0);
-    VDP_updateSprites(1, DMA_QUEUE);
+    if (choiceCursorOn) TFB_spriteCursorBlink(on);
 }
 
 static void revealChoiceOption(const char *option, bool (*glyph)(void))
@@ -713,7 +691,7 @@ void NVL_selectChoice(u16 index)
                     TFB_CHOICE_PAL_IDX, TFB_GLYPH_PAL_IDX);
     TFB_recolorRows(choiceY[index], choiceBottom[index] - choiceY[index], TFB_GLYPH_PAL_IDX, TFB_CHOICE_PAL_IDX);
     choiceSelected = index;
-    choiceCursorShow(choiceY[index], TRUE);
+    TFB_spriteCursor(CHOICE_CURSOR_CODE, CHOICE_CURSOR_X, choiceY[index], TRUE); choiceCursorOn = TRUE;
 }
 
 void NVL_showFixedChoice(const char *const *options, const char *intro, u16 count, u16 selected,
@@ -750,14 +728,14 @@ void NVL_showFixedChoice(const char *const *options, const char *intro, u16 coun
     choiceSelected = selected;
     choiceY[selected] = selectedY;
     drawChoiceOption(selected, TFB_CHOICE_PAL_IDX);
-    choiceCursorShow(selectedY, TRUE);
+    TFB_spriteCursor(CHOICE_CURSOR_CODE, CHOICE_CURSOR_X, selectedY, TRUE); choiceCursorOn = TRUE;
     nvlState = ST_DONE;
 }
 
 void NVL_hideChoiceCursor(void)
 {
     TFB_cursor(0, 0, 0, FALSE);
-    if (choiceCursorY >= 0) { NVL_choiceCursorBlink(FALSE); choiceCursorY = -1; }
+    if (choiceCursorOn) { TFB_spriteCursor(0, 0, 0, FALSE); choiceCursorOn = FALSE; }
 }
 #endif
 

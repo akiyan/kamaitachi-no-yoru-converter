@@ -27,6 +27,8 @@ static int count, clears, frame; static int xs[100], ys[100], drawnAt[100];
 static int cx,cy; static u16 cursorCode; static u8 ink=15, inks[100];
 void TFB_cursor(const u16 *r,s16 x,s16 y,bool on) { if(on) {cx=x;cy=y;} }
 void TFB_cursorGlyph(u16 code,s16 x,s16 y,bool on) { if(on) {cx=x;cy=y;cursorCode=code;} }
+void TFB_spriteCursor(u16 code,s16 x,s16 y,bool on) { if(on) {cx=x;cy=y;cursorCode=code;} }
+void TFB_spriteCursorBlink(bool on) {}
 void TFB_init(VDPPlane p,u16 pal,u16 base) {}
 void TFB_clear(void) { clears++; }
 bool TFB_isClearing(void) { return false; }

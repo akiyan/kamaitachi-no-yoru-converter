@@ -953,6 +953,31 @@ bool TFB_glyphSprite(u16 code, u32 tiles[16], s16 *dx, s16 *dy)
     return TRUE;
 }
 
+// A cursor glyph as a sprite (the choice cursor at x 7, left of the text area) on the tiles after the
+// snow's (2045-2046); on FALSE takes it away. TFB_spriteCursorBlink hides or shows it in place.
+#define SPRITE_CURSOR_TILE 2045
+static s16 spriteCursorX, spriteCursorY;
+void TFB_spriteCursorBlink(bool on)
+{
+    VDP_setSpriteFull(0, spriteCursorX, on ? spriteCursorY : 240, SPRITE_SIZE(1, 2),
+                      TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, SPRITE_CURSOR_TILE), 0);
+    VDP_updateSprites(1, DMA_QUEUE);
+}
+void TFB_spriteCursor(u16 code, s16 px, s16 py, bool on)
+{
+    static u16 loaded;
+    static s16 dx, dy;
+    if (on && loaded != code)
+    {
+        u32 tiles[16];
+        if (!TFB_glyphSprite(code, tiles, &dx, &dy)) return;
+        VDP_loadTileData(tiles, SPRITE_CURSOR_TILE, 2, DMA);
+        loaded = code;
+    }
+    spriteCursorX = px + dx; spriteCursorY = py + dy;
+    TFB_spriteCursorBlink(on);
+}
+
 // ROM glyphs include their original shape and shadow; preserve the same underlay.
 void TFB_cursorGlyph(u16 code, s16 px, s16 py, bool on)
 {
