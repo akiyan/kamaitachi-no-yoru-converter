@@ -47,6 +47,9 @@ crosses a bank, NEXT_BANK moves to the next):
   SNOW forest / SNOW_STOP            $103A $08 (0) / $09 (1): snow (msx_snow); $00 stops it
   CURTAINS / CURTAINS_STOP after (2)  $103A $30: the curtains move; $00 after them stops them and blanks the
                                      picture `after` frames after the last input
+  STRETCH                            $103A $06: the picture stretched down to black (151 frames)
+  BLADES_CLOSE after (2) / BLADES_OPEN  $103A $1E: the blades close the picture from `after` frames after the
+                                     last input; $14: the next picture opens with them (msx_blades)
   END
 Picture effects are left out at this stage. A fade's speed is the source's
 argument (0-127); a sync fade holds the text until it ends.
@@ -80,8 +83,10 @@ BLINK = 15
 
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
  MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
- SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP) = range(30)
-EFFECT_CURTAINS = 0x30
+ SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN) = range(33)
+EFFECT_CURTAINS, EFFECT_STRETCH = 0x30, 0x06
+EFFECT_BLADES_CLOSE, EFFECT_BLADES_OPEN = 0x1E, 0x14
+BLADE_CLOSE_LEAD = 6                    # frames from $1E to the closing when the source has no measure
 EFFECT_SNOW = {0x08: 0, 0x09: 1}        # the pension's, the forest's
 EFFECT_STOP = 0x00
 EFFECT_FLASH, EFFECT_GRAY = 0x11, 0x01
@@ -95,7 +100,7 @@ def effect_delays(tokens, origins, events):
     measured = json.loads(TIMING.read_text()).get('from_input', {})
     runs, out = {}, {}
     for k, token in enumerate(tokens):
-        if token[0] == 'effect' and (token[1] in EFFECT_DARKEN or token[1] == EFFECT_STOP):
+        if token[0] == 'effect' and (token[1] in EFFECT_DARKEN or token[1] in (EFFECT_STOP, 0x1E)):
             cursor = events[origins[k]]['event']['source_ready_cursor']['lorom']
             runs[cursor] = runs.get(cursor, 0) + 1
             frames = measured.get(cursor if runs[cursor] == 1 else f'{cursor}#{runs[cursor]}')
@@ -287,6 +292,13 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
             elif token[1] == EFFECT_CURTAINS:
                 emit(CURTAINS)
                 curtains = True
+            elif token[1] == EFFECT_STRETCH:
+                emit(STRETCH)
+            elif token[1] == EFFECT_BLADES_CLOSE:
+                after = min((delays or {}).get(index, BLADE_CLOSE_LEAD), 0xFFFF)
+                emit(BLADES_CLOSE, after >> 8, after & 0xFF)
+            elif token[1] == EFFECT_BLADES_OPEN:
+                emit(BLADES_OPEN)
             elif token[1] == EFFECT_STOP:
                 emit(SNOW_STOP)
                 if curtains:

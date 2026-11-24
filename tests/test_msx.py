@@ -15,6 +15,7 @@ import msx_music  # noqa: E402
 import msx_rom  # noqa: E402
 import msx_figures  # noqa: E402
 import msx_snow  # noqa: E402
+import msx_blades  # noqa: E402
 import msx_save  # noqa: E402
 import msx_scene  # noqa: E402
 import msx_sfx  # noqa: E402
@@ -249,6 +250,18 @@ class SceneTest(unittest.TestCase):
         code = msx_text.program(tokens, msx_text.Font({}, set()), {}, delays={1: 12})
         self.assertEqual(code, bytes([msx_text.CURTAINS, msx_text.SNOW_STOP, msx_text.CURTAINS_STOP, 0, 12,
                                       msx_text.END]))
+
+    def test_blades(self):
+        order = msx_blades.order()
+        self.assertEqual(len(order), msx_blades.COLUMNS * msx_blades.ROWS)
+        self.assertEqual(sorted(c for _, c in order), list(range(len(order))))
+        self.assertTrue(all(0 <= f < msx_blades.BLADE_FRAMES for f, _ in order))
+        # the cell up and right of the middle goes first, its opposite with it
+        first = [c for f, c in order if f == 0]
+        self.assertIn(13 * 32 + 16 + 2 - 3 * 32, first + [c for f, c in order if f <= 1])
+        tokens = [('effect', 0x1E), ('effect', 0x14)]
+        code = msx_text.program(tokens, msx_text.Font({}, set()), {}, delays={0: 10})
+        self.assertEqual(code, bytes([msx_text.BLADES_CLOSE, 0, 10, msx_text.BLADES_OPEN, msx_text.END]))
 
     def test_pages_keep_the_gray(self):
         tokens = [('bg', 7, 122, True), ('effect', 0x01), ('clear',), ('glyph', 1), ('para',)]
@@ -577,6 +590,8 @@ class RomTest(unittest.TestCase):
                            CURTAIN_SCRIPT='{0,0}')
             streams['snow'] = msx_snow.build()
             defines.update(msx_snow.defines())
+            streams['blades'] = msx_blades.build()
+            defines.update(msx_blades.defines())
             defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
             defines['FIVE_TO_THREE'] = msx_scene.five_to_three()
             streams['music'] = msx_music.pack([[bytes([0x0E, 0x20, msx_music.WAIT | 1])]])[0]
