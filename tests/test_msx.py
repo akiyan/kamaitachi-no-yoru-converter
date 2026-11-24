@@ -546,8 +546,10 @@ class SfxTest(unittest.TestCase):
         tokens = [('audio', 0x1040, [5]), ('audio', 0x1046, [5]), ('audio', 0x1042, [9]), ('audio', 0x1047, [3, 9])]
         sounds = [('sound', 4), ('sound_wait', 4, 300), ('sound_stop', 2), ('sound_switch', 2, 7)]
         code = msx_text.program(tokens, msx_text.Font({}, set()), sounds=sounds)
-        self.assertEqual(code, bytes([msx_text.SOUND, 4, msx_text.WAIT_FRAMES, 1, 44, msx_text.SOUND_STOP, 2,
+        self.assertEqual(code, bytes([msx_text.SOUND, 4, msx_text.SOUND_WAIT, 4, 1, 44, msx_text.SOUND_STOP, 2,
                                       msx_text.SOUND_SWITCH, 2, 7, msx_text.END]))
+        code = msx_text.program([('audio', 0x1046, [5])], msx_text.Font({}, set()), sounds=[('pause', 30)])
+        self.assertEqual(code, bytes([msx_text.WAIT_FRAMES, 0, 30, msx_text.END]))
 
 
 class FontSourceTest(unittest.TestCase):
