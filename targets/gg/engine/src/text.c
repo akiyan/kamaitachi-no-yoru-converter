@@ -62,7 +62,7 @@ __sfr __at 0x7E vcount_port;
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
        OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT, OP_HELD,
-       OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES, OP_JUMP, OP_TOP, OP_STRETCH };
+       OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES, OP_JUMP, OP_TOP, OP_STRETCH, OP_INPUT_DELAY };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -157,6 +157,10 @@ unsigned int snow_at;                           /* ... the record of the frame *
 static unsigned char snow_due;
 static unsigned char display_on = DISPLAY_ON;   /* register 1 while the display is on */
 static unsigned int fade_ready, fade_delta, fade_maximum, fade_step, fade_count;
+/* The frame the last wait ended (a button, AUTO, a choice, the culprit's entry), and the next fade's
+ * first step from it on the source (OP_INPUT_DELAY; 0xFFFF: none): no fade starts earlier. */
+unsigned int text_input_at;                     /* also set by profile.c (its last press) */
+static unsigned int input_delay = 0xFFFF;
 static unsigned char cram_buffer[64];
 static const unsigned char nearest[32] = SCENE_NEAREST;
 static const unsigned char text_colors[6] = SCENE_TEXT_CRAM;    /* slots 13, 14, 15 */
@@ -307,6 +311,10 @@ static void start_fade(unsigned char in, unsigned char speed, unsigned char maxi
     if (!fade_count) fade_count = 1;
     fade_step = 0;
     fade_ready = vblank_count + delay;
+    /* The source's value is the frame its first step shows; a step here shows the frame after its own. */
+    if (input_delay != 0xFFFF && (int)(text_input_at + input_delay - 1 - fade_ready) > 0)
+        fade_ready = text_input_at + input_delay - 1;
+    input_delay = 0xFFFF;
     fade_active = 1;
 }
 
@@ -590,6 +598,7 @@ static void wait_button(unsigned int glyph, unsigned char x, unsigned char row, 
         before = buttons;
 #endif
     }
+    text_input_at = vblank_count;
     text_waiting = 0;
 }
 
@@ -839,7 +848,10 @@ static void still(void)
 static void fade_out(unsigned char speed, unsigned char arg)
 {
     finish_fade();
-    if (black) return;
+    if (black) {
+        input_delay = 0xFFFF;
+        return;
+    }
     start_fade(0, speed, arg & 0x7F, SCENE_FADE_OUT_DELAY);
     if (arg & 0x80) finish_fade();
 }
@@ -970,7 +982,7 @@ static unsigned char skip_size(unsigned char op, const unsigned char *args)
     if (op == OP_SYNC || op == OP_DELAY || op == OP_DARKEN || op == OP_SNOW || op == OP_SOUND || op == OP_SOUND_STOP
         || op == OP_BLADES || op == OP_TOP || op == OP_STRETCH) return 2;
     if (op == OP_PICTURE) return 6;
-    if (op == OP_FADE_OUT || op == OP_CURTAINS) return 3;
+    if (op == OP_FADE_OUT || op == OP_CURTAINS || op == OP_INPUT_DELAY) return 3;
     if (op == OP_SHOW || op == OP_MUSIC || op == OP_SOUND_WAIT) return 4;
     if (op == OP_MUSIC_FADE || op == OP_BRANCH) return 5;
     if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL || op == OP_CREDITS || op == OP_HELD) return 1;
@@ -1350,6 +1362,7 @@ static void choose(unsigned char selected)
         }
 #endif
     }
+    text_input_at = vblank_count;
     text_waiting = 0;
 }
 
@@ -1416,7 +1429,7 @@ static void culprit(void)
     unsigned char list = next_byte(), branch = next_byte(), count = next_byte(), k;
     for (k = 0; k < count; k++) keys[k] = next_byte();
     *(volatile unsigned char *)0xFFFE = 1;
-    profile_culprit(list, branch, keys, count);
+    profile_culprit(list, branch, keys, count);   /* it sets text_input_at to its end key's frame */
     map_text();
 }
 
@@ -1577,6 +1590,10 @@ void text_run(void)
             break;
         case OP_DELAY:
             glyph_delay = next_byte();
+            break;
+        case OP_INPUT_DELAY:
+            input_delay = next_byte() << 8;
+            input_delay |= next_byte();
             break;
         case OP_TOP:
             /* A page the source writes below its picture: from this line (gg_text.tops). */

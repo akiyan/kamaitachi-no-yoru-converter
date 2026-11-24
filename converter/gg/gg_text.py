@@ -59,7 +59,7 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
     STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT, HELD, \
-    BRANCH, DELAY, LINE, BLADES, JUMP, TOP, STRETCH = range(35)
+    BRANCH, DELAY, LINE, BLADES, JUMP, TOP, STRETCH, INPUT_DELAY = range(36)
 SELECTED_BITS = 3               # of a CHOICE's second byte; the alternatives with a branch above them
 LINE_PAUSE = 100                # frames before a LINE's page clears by itself (text.c)
 SOUND_HOLD = 0x1046             # the source's wait for a sound effect's end or next marker
@@ -148,6 +148,28 @@ class Font:
         return bytes(out)
 
 
+TIMING = ROOT / 'data/config/background-transition-timing.json'
+
+
+def input_delays(tokens, measured=None):
+    """{token index: frames} for the 'bg' and 'bg_out' tokens with a fade measured on the source from the
+    input that ended the last wait to its first step (the timing table's from_input, as the Mega Drive's
+    port_route: the command's cursor, '#n' for its n-th run from power-on)."""
+    if measured is None:
+        measured = json.loads(TIMING.read_text()).get('from_input', {})
+    runs, out = {}, {}
+    for k, token in enumerate(tokens):
+        if token[0] in ('bg', 'bg_out') and len(token) > 3:
+            cursor = token[-1]
+            runs[cursor] = runs.get(cursor, 0) + 1
+            frames = measured.get(cursor if runs[cursor] == 1 else f'{cursor}#{runs[cursor]}')
+            if frames is not None:
+                if not 0 <= frames < 0xFFFF:
+                    raise ValueError(f'Invalid fade timing at {cursor}')
+                out[k] = frames
+    return out
+
+
 def program(tokens, font, scene=(), music=None, culprit=None, places=None, branches=()):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
@@ -171,7 +193,9 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
     (route_text.Way.merge) ends its own tokens with JUMP bank from TEXT_BANK, address (2 bytes): the
     route's code from the token it rejoins at. TOP line: the page starts at that line (a 'top' token as
     with_tops() gives it). STRETCH n: $06 stretches the picture shown, the n-th of
-    gg_scene.stretch_states() (its lines from STRETCH_BANK + n), then the screen is black."""
+    gg_scene.stretch_states() (its lines from STRETCH_BANK + n), then the screen is black. INPUT_DELAY frames
+    (2 bytes) before a PICTURE or FADE_OUT: its fade starts no earlier than that many frames after the input
+    that ended the last wait (the source's, input_delays())."""
     out = bytearray()
     stretches = gg_scene.stretch_states([scene] + [s for _, s, _ in branches])
     leaving = {}                        # (way, its choice's token): [(alternative, way leaving there)]
@@ -192,6 +216,7 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
         """Way `number`'s own tokens; scene and music are its whole tokens' commands. One that rejoins
         the route stops at tokens[merge] and jumps to the route's token `rejoin`."""
         scene, music = iter(scene), iter(music or ())
+        delays = input_delays(tokens)
         paging = False                  # Layout.paging
         for index, token in enumerate(tokens):
             if index == merge:
@@ -241,12 +266,16 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
                 emit(SYNC, min(token[1], 255))
             elif kind == 'bg':
                 command = next(scene)
+                if index in delays:
+                    emit(INPUT_DELAY, delays[index] >> 8, delays[index] & 0xFF)
                 (first, stay), rest = command['steps'][0], command['steps'][1:]
                 emit(PICTURE, first >> 8, first & 0xFF, min(command['load'], 255), token[2],
                      command['maximum'] | token[3] << 7)
                 for state, stay in ([(first, stay)] if stay else []) + rest:
                     emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))
             elif kind == 'bg_out':
+                if index in delays:
+                    emit(INPUT_DELAY, delays[index] >> 8, delays[index] & 0xFF)
                 emit(FADE_OUT, token[1], next(scene)['maximum'] | token[2] << 7)
             elif kind == 'figure':
                 for state, stay in next(scene)['steps']:

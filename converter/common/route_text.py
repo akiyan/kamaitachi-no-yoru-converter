@@ -26,7 +26,7 @@ docs/runtime.md):
 - ('bg', picture, selector, sync, cursor): load background `picture` and fade it
   in ($1027 waits for the fade, $1029 does not and adds 1 to the speed). cursor
   is the source position ('$05:FE80'), for timings measured per command.
-- ('bg_out', selector, sync): fade the background out ($1028 waits, $102A does not).
+- ('bg_out', selector, sync, cursor): fade the background out ($1028 waits, $102A does not); cursor as 'bg'.
 - ('figure', number, load): load or free figure (silhouette) `number`
   ($102B-$1036; number = argument + 256 x bank, as the Mega Drive's
   build_route_silhouettes.control).
@@ -215,7 +215,8 @@ def tokens(route, punctuation):
             out.append(('bg', picture, selector + (token == BG_IN_ASYNC), token == BG_IN,
                         event['source_ready_cursor']['lorom']))
         elif token in (BG_OUT, BG_OUT_ASYNC):
-            out.append(('bg_out', event['arguments'][0]['value'], token == BG_OUT))
+            out.append(('bg_out', event['arguments'][0]['value'], token == BG_OUT,
+                        event['source_ready_cursor']['lorom']))
         elif token in TINTS:
             shift = TINTS[token]
             tint = tint & ~(31 << shift) | min(event['arguments'][0]['value'], 31) << shift

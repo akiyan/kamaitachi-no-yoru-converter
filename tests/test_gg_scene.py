@@ -24,8 +24,25 @@ class TokenTests(unittest.TestCase):
                              control(0x1027, 122, 74), control(0x102A, 100),
                              control(0x1024), control(0x1027, 122, 9), control(0x1025)])
         self.assertEqual(route_text.tokens(route, {}), [
-            ('bg', 1, 111, False, '$05:FE80'), ('bg_out', 122, True), ('bg', 74, 122, True, '$06:8146'),
-            ('bg_out', 100, False), ('clear',)])
+            ('bg', 1, 111, False, '$05:FE80'), ('bg_out', 122, True, '$06:8146'), ('bg', 74, 122, True, '$06:8146'),
+            ('bg_out', 100, False, '$06:8146'), ('clear',)])
+
+    def test_input_delays(self):
+        import gg_text
+        tokens = [('bg', 1, 122, True, '$06:0001'), ('wait',), ('bg_out', 122, True, '$06:0002'),
+                  ('bg', 1, 122, True, '$06:0001'), ('bg_out', 122, True)]
+        measured = {'$06:0001': 30, '$06:0001#2': 300, '$06:0002': 7}
+        self.assertEqual(gg_text.input_delays(tokens, measured), {0: 30, 2: 7, 3: 300})
+        scene = [dict(steps=[(0, 0)], load=14, maximum=20), dict(maximum=19)]
+        data = gg_text.program([('bg', 1, 122, True, '$06:8146'), ('bg_out', 100, False, '$06:A9FC')], None, scene)
+        delays = gg_text.input_delays([('bg', 1, 122, True, '$06:8146'), ('bg_out', 100, False, '$06:A9FC')])
+        expected = []
+        if 0 in delays:
+            expected += [gg_text.INPUT_DELAY, delays[0] >> 8, delays[0] & 0xFF]
+        expected += [gg_text.PICTURE, 0, 0, 14, 122, 20 | 0x80]
+        if 1 in delays:
+            expected += [gg_text.INPUT_DELAY, delays[1] >> 8, delays[1] & 0xFF]
+        self.assertEqual(list(data), expected + [gg_text.FADE_OUT, 100, 19, gg_text.END])
 
 
 class SceneTests(unittest.TestCase):

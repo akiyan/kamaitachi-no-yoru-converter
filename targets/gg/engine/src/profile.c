@@ -67,6 +67,7 @@ enum { UP = 0x01, DOWN = 0x02, LEFT = 0x04, RIGHT = 0x08, ONE = 0x10, TWO = 0x20
 #define NAME_MAX 6
 
 extern volatile unsigned int vblank_count;
+extern unsigned int text_input_at;              /* text.c: the input the text's fades are timed from */
 
 /* draw.s */
 extern const unsigned char *draw_src, *cp_bg;
@@ -1149,6 +1150,7 @@ void profile_culprit(unsigned char list, unsigned char branch, const unsigned ch
     pad_before = 0xFF;                          /* a button held from the story does not count */
     arrow_patterns();
     ended = edit_name(CULPRIT, start + PROFILE_CULPRIT);
+    text_input_at = vblank_count - (power_on_frame() - ended);   /* the end key: the text's next fades */
     /* The cursors go in the VBlank before E + 2 (the source): the arrows, the table's cursor, the name's place
      * (its bare tiles when they are ready) and the button's fill. */
     until(ended + PROFILE_CULPRIT_CURSORS);
@@ -1262,6 +1264,7 @@ void profile_run(unsigned int bookmarks)
             }
 #endif
         }
+        text_input_at = vblank_count;           /* the text's fades are timed from this press (text.c) */
         if (!item) break;
         text_frame = rename(start);
     }
