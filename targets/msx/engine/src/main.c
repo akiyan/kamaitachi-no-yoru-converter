@@ -1,6 +1,7 @@
 /* MSX2 runtime (docs/msx.md): SCREEN5 with the text's palette entries, then the
    route's text (text.c) over its pictures (scene.c). Page 0 is shown, page 1 holds the
    picture, page 2 the text; all start black. */
+#include <string.h>
 #include "layout.h"
 #include "bank.h"
 #include "front.h"
@@ -42,6 +43,8 @@ void main(void)
     vdp_wait();
     vdp_display(1);
     music_init();
+    data_bank(RAMCODE_BANK);        /* the code of the screens before the story, linked to RAM (msx_rom) */
+    memcpy((void *)RAM_CODE, (const void *)0x8000, RAM_CODE_BYTES);
     ready = 1;
 #if FRONT
     front_play();                   /* the logo, the copyright and the title (front.c) */
