@@ -72,6 +72,7 @@ void NVL_setNextTextY(u16 y);
 void NVL_showFixedChoice(const char *const *options, const char *intro, u16 count, u16 selected,
                          bool restore, void (*nextFrame)(bool typing));
 void NVL_hideChoiceCursor(void);
+void NVL_choiceCursorBlink(bool on);
 /* Move the choice cursor to another option: it is drawn in the choice color, the last one in white. */
 void NVL_selectChoice(u16 index);
 void NVL_doubleNextCursorWait(void);
