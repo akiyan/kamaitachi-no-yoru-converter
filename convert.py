@@ -4,7 +4,7 @@
 Targets: the Mega Drive (md), in progress the Game Gear (gg, the power-on
 logo, copyright, title, bookmarks and name check, the route's text, backgrounds, figures and effects, the
 music and sound effects on the PSG and the staff roll so far; docs/gg.md) and, from its
-first stage, the MSX turbo R (msx, a probe screen so far; docs/msx.md). Every asset except music is decoded from the SFC ROM.
+first stages, the MSX turbo R (msx, the fixed route's text in the source's layout so far; docs/msx.md). Every asset except music is decoded from the SFC ROM.
 Music is arranged from the fan-made MIDI files named in
 data/audio/early-solution-music.json, with PCM drums taken from the SFC ROM
 (on the Game Gear, PSG only with the drums on the noise channel).
@@ -42,7 +42,8 @@ import gg_text  # noqa: E402
 import route_text  # noqa: E402
 import gg_rom  # noqa: E402
 import font_source  # noqa: E402
-import msx_probe  # noqa: E402
+import msx_picture  # noqa: E402
+import msx_text  # noqa: E402
 import msx_rom  # noqa: E402
 
 TARGETS = ('md', 'gg', 'msx')
@@ -63,7 +64,7 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
     if target == 'gg':
         return convert_gg(source, output, report, demo, download_cache)
     if target == 'msx':
-        return convert_msx(source, output, report)
+        return convert_msx(source, output, report, demo)
     try:
         if music is None:
             # Fetch the mapped fan-made MIDI files and convert them with ROM drums.
@@ -139,13 +140,15 @@ def convert_gg(source, output, report, demo=False, download_cache=None):
     return report
 
 
-def convert_msx(source, output, report):
-    """The MSX turbo R ROM, stage M0: the route's first picture and glyphs on SCREEN5 (docs/msx.md)."""
+def convert_msx(source, output, report, demo=False):
+    """The MSX turbo R ROM, stage M3: the fixed route's text in the source's layout on SCREEN5 (docs/msx.md)."""
     try:
         ways = route_text.load_ways(source, ROOT)
         glyphs = font_source.bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf')
-        streams, defines, probe = msx_probe.build(source, output / 'assets/probe', ways[0].tokens, glyphs)
-        report['probe'] = probe
+        names = route_text.default_names((source / 'original.smc').read_bytes())
+        streams, defines, text = msx_text.build(output / 'assets/text', ways[0].tokens, glyphs, names, demo)
+        report['text'] = {k: v for k, v in text.items() if k != 'codes'}
+        defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
         report['result'] = msx_rom.build(output / 'build', streams, defines=defines)
         report['status'] = 'passed'
     except BaseException as exc:

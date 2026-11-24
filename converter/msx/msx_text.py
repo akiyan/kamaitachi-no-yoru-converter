@@ -1,51 +1,335 @@
 #!/usr/bin/env python3
-"""SFC glyphs for the MSX runtime.
+"""The route's text for the MSX runtime (docs/msx.md, stage M3).
 
-Stage M0 (docs/msx.md): the first glyphs of the route's text as cells of one byte per
-pixel, for the runtime's LMMC with TIMP (0 leaves the picture visible). A cell is the
-glyph's 14 rows below its 2 empty ones, 16 pixels wide, with a shadow one pixel right
-and down in the text's shadow colour. The text system itself (wrapping, waits,
-choices) comes in M3 and keeps the source's 256-pixel layout.
+SCREEN5 is 256 pixels wide like the source, so the text keeps the source's own layout
+(as the Mega Drive's PORT_SOURCE_GLYPHS, targets/md/engine/src/novel.c): pen from
+(13, 13) in source pixels, lines 23 apart, glyph width + 2 per glyph, and the source's
+wrapping states ($00:A0E7-$A271): a glyph whose right side reaches 227 starts the
+right-edge state; there a closing glyph hangs (the pen goes to 246, the next glyph
+wraps), an opening glyph waits for the next one and both go to the next line when they
+reach 244 together, any other glyph that reaches 244 goes to the next line. Pages
+break only where the source clears them. The screen shows the source's lines from
+msx_picture.CROP_TOP down, so a source y is drawn CROP_TOP higher.
+
+A glyph is the source font's 14 rows below its 2 empty ones, ink in colour 15 (13 for
+the fixed route's alternative of a choice) with a shadow in 14 one pixel right, down
+and right-down where there is no ink.
+
+Program (the runtime's text.c reads it through the page 2 window; no instruction
+crosses a bank, NEXT_BANK moves to the next):
+  GLYPH | index >> 8, index & 0xFF   a glyph of the font (index < 0x8000 >> 8... see GLYPH)
+  NAME n                             default name n (TEXT_NAMES)
+  LF                                 new line
+  WAIT flags                         button wait (WAIT_*): new line first, page cursor, a choice next
+  CLEAR                              clear the page (the text goes back to the start)
+  TOP y                              the next line starts at source y
+  SYNC n                             wait n x 10 frames
+  DELAY n                            n frames more after each glyph
+  CHOICE count, selected             then per alternative OPTION label (2 bytes) and its GLYPH /
+                                     NAME / LF, then CHOOSE
+  END
+Sounds, pictures and effects are left out at this stage.
 """
-from msx_picture import TEXT_INK, TEXT_SHADOW
+import json
 
-GLYPH_W, GLYPH_H = 16, 15
-RECORD_HEADER = 4                   # x (2 bytes), y, 0
-RECORD = RECORD_HEADER + GLYPH_W * GLYPH_H
+from msx_picture import CROP_TOP, TEXT_INK, TEXT_SHADOW
+
+X0, Y0, PITCH = 13, 13, 23
+SOFT, HARD, HANG = 227, 244, 246
+BOTTOM = 216                        # a line with y + 16 past this is not drawn (source y; novel.c)
+GAP = 2
+GLYPH_ROWS, GLYPH_W, GLYPH_H = 14, 16, 15
+CURSOR_X, LABEL_X, OPTION_X = 7, 16, 32
+CURSOR_ARROW, CURSOR_PAGE = 0x6F4, 0x6E4
+TEXT_SELECTED = 13
+SOURCE_OPEN = {0x6EB, 0x6DB, 0x6ED, 0x6EF}
+SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
+RECORD = 32                         # width | class << 6, 0, 14 rows of 2 bytes, padding
+BANK = 0x4000
+GLYPHS_PER_BANK = BANK // RECORD
+AUTO_FRAMES = 45                    # AUTO: frames before a button wait goes on by itself
+CHOICE_FRAMES = 135                 # AUTO: frames before a choice goes on
+OPTION_GAP = 30                     # frames between alternatives (the source's)
+BLINK = 15
+
+(END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE) = range(12)
+GLYPH = 0x80
+WAIT_LINE, WAIT_PAGE, WAIT_CHOICE = 1, 2, 4
+TEXT_KINDS = ('glyph', 'name', 'lf', 'para', 'wait', 'clear', 'choice')
 
 
-def cell(rows):
-    """16 rows of 16-bit glyph bits as GLYPH_W x GLYPH_H pixel bytes."""
-    rows = rows[2:]
-    ink = [[bool(r >> (15 - x) & 1) for x in range(16)] for r in rows]
-    out = bytearray(GLYPH_W * GLYPH_H)
-    for y in range(GLYPH_H):
-        for x in range(GLYPH_W):
-            if y < len(ink) and ink[y][x]:
-                out[y * GLYPH_W + x] = TEXT_INK
-            elif y >= 1 and x >= 1 and y - 1 < len(ink) and ink[y - 1][x - 1]:
-                out[y * GLYPH_W + x] = TEXT_SHADOW
+def layout_class(code):
+    """0: closing (hangs at the right edge), 1: opening (goes with the next glyph), 2: other."""
+    return 1 if code in SOURCE_OPEN else 0 if code in SOURCE_CLOSE else 2
+
+
+class Font:
+    """The glyphs the text uses, indexed in code order."""
+    def __init__(self, glyphs, codes):
+        self.codes = sorted(codes)
+        self.index = {c: k for k, c in enumerate(self.codes)}
+        self.width, self.rows = {}, {}
+        for c in self.codes:
+            width, rows = glyphs[c]
+            if any(rows[:2]) or any(r & 3 for r in rows):
+                raise ValueError(f'Glyph {c:#x} leaves the 14-row box or its shadow columns')
+            self.width[c], self.rows[c] = width, rows[2:]
+
+    def data(self):
+        out = bytearray()
+        for c in self.codes:
+            out += bytes([self.width[c] | layout_class(c) << 6, 0])
+            for row in self.rows[c]:
+                out += row.to_bytes(2, 'big')
+            out += bytes(RECORD - 2 - 2 * GLYPH_ROWS)
+        return bytes(out)
+
+
+def used_codes(tokens, names):
+    used = {CURSOR_ARROW, CURSOR_PAGE} | {c for n in names for c in n}
+    for token in tokens:
+        if token[0] == 'glyph':
+            used.add(token[1])
+        elif token[0] == 'choice':
+            for label, body in token[2]:
+                used.add(label)
+                used.update(p[1] for p in body if p[0] == 'glyph')
+    return used
+
+
+def next_text(tokens, start):
+    """The kind of the first text token from `start` (None at the end)."""
+    return next((t[0] for t in tokens[start:] if t[0] in TEXT_KINDS), None)
+
+
+def wait_flags(tokens, index):
+    kind = tokens[index][0]
+    following = next_text(tokens, index + 1)
+    return ((WAIT_LINE if kind == 'para' else 0) | (WAIT_PAGE if following == 'clear' else 0)
+            | (WAIT_CHOICE if following == 'choice' else 0))
+
+
+def program(tokens, font):
+    out = bytearray()
+
+    def emit(*values):
+        if len(out) % BANK + len(values) + 1 > BANK:
+            out.append(NEXT_BANK)
+            out.extend(bytes(-len(out) % BANK))
+        out.extend(values)
+
+    def glyph(code):
+        index = font.index[code]
+        emit(GLYPH | index >> 8, index & 0xFF)
+
+    for index, token in enumerate(tokens):
+        kind = token[0]
+        if kind == 'glyph':
+            glyph(token[1])
+        elif kind == 'name':
+            emit(NAME, token[1])
+        elif kind == 'lf':
+            emit(LF)
+        elif kind in ('para', 'wait'):
+            emit(WAIT, wait_flags(tokens, index))
+        elif kind == 'clear':
+            emit(CLEAR)
+        elif kind == 'top':
+            emit(TOP, token[1])
+        elif kind == 'sync':
+            emit(SYNC, min(token[1], 255))
+        elif kind == 'delay':
+            emit(DELAY, token[1])
+        elif kind == 'choice':
+            emit(CHOICE, len(token[2]), token[1])
+            for label, body in token[2]:
+                index_ = font.index[label]
+                emit(OPTION, index_ >> 8, index_ & 0xFF)
+                for part in body:
+                    if part[0] == 'glyph':
+                        glyph(part[1])
+                    elif part[0] == 'name':
+                        emit(NAME, part[1])
+                    else:
+                        emit(LF)
+            emit(CHOOSE)
+    emit(END)
+    if font.index and max(font.index.values()) >= 0x8000:
+        raise ValueError('Too many glyphs')
     return bytes(out)
 
 
-def sample(tokens, glyphs, x0=16, y0=16, right=240, pitch=18, limit=24):
-    """The first glyphs of the text up to its first wait, placed left to right from (x0, y0).
-    Returns the records and their count."""
-    out, x, y = bytearray(), x0, y0
-    count = 0
-    for token in tokens:
-        if token[0] in ('wait', 'para', 'clear', 'choice') and count:
-            break
-        if token[0] == 'lf' and count:
-            x, y = x0, y + pitch
-        if token[0] != 'glyph':
-            continue
-        width, rows = glyphs[token[1]]
-        if x + width > right:
-            x, y = x0, y + pitch
-        out += x.to_bytes(2, 'little') + bytes([y, 0]) + cell(rows)
-        x += width
-        count += 1
-        if count == limit:
-            break
-    return bytes(out), count
+def stamp(screen, font, code, x, y, ink=TEXT_INK):
+    """Draw glyph `code` at source (x, y) into screen (a dict {(x, y): colour} in screen pixels)."""
+    y -= CROP_TOP
+    cells = {}
+    rows = font.rows[code]
+    for gy, row in enumerate(rows):
+        for gx in range(16):
+            if row >> (15 - gx) & 1:
+                cells[(x + gx, y + gy)] = ink
+    for (px, py) in list(cells):
+        for dx, dy in ((1, 0), (0, 1), (1, 1)):
+            cells.setdefault((px + dx, py + dy), TEXT_SHADOW)
+    for p, c in cells.items():
+        if 0 <= p[0] < 256 and 0 <= p[1] < 212:
+            screen[p] = c
+
+
+class Layout:
+    """The runtime's layout (text.c), giving the screen at every button wait."""
+    def __init__(self, font, names):
+        self.font, self.names = font, names
+        self.screen = {}
+        self.shots = []                         # per wait: (screen copy, cursor (code, x, y))
+        self.indent = X0
+        self.clipped = 0                        # glyphs below the screen (the runtime leaves them out)
+        self.home()
+
+    def home(self):
+        self.x, self.y, self.edge, self.pending = X0, Y0, False, None
+        self.end = (X0, Y0)
+
+    def newline(self):
+        self.y += PITCH
+        self.x, self.edge = self.indent, False
+
+    def put(self, code, ink=TEXT_INK):
+        if self.y + 16 <= BOTTOM:
+            stamp(self.screen, self.font, code, self.x, self.y, ink)
+        else:
+            self.clipped += 1
+        self.x += self.font.width[code] + GAP
+        self.end = (self.x, self.y)
+
+    def glyph(self, code, ink=TEXT_INK):
+        width = self.font.width[code]
+        if self.pending is not None:
+            pending, self.pending = self.pending, None
+            self.edge = True
+            if self.x + self.font.width[pending] + width >= HARD:
+                self.newline()
+            self.put(pending, ink)
+            self.put(code, ink)
+        elif not self.edge:
+            self.edge = self.x + width >= SOFT
+            self.put(code, ink)
+        else:
+            kind = layout_class(code)
+            if kind == 1:
+                self.pending = code
+            elif kind == 0:
+                self.put(code, ink)
+                self.x = HANG
+                self.end = (HANG, self.y)
+            else:
+                if self.x + width >= HARD:
+                    self.newline()
+                self.put(code, ink)
+
+    def flush(self, new_line_first, ink=TEXT_INK):
+        if self.pending is not None:
+            pending, self.pending = self.pending, None
+            if new_line_first:
+                self.newline()
+            self.put(pending, ink)
+
+    def cursor(self, flags):
+        if flags & WAIT_PAGE:
+            x, y = self.end
+            if x >= HARD and y + PITCH + 16 <= BOTTOM:
+                return CURSOR_PAGE, X0, y + PITCH
+            return CURSOR_PAGE, x, y
+        if flags & WAIT_CHOICE and self.x == X0:
+            return CURSOR_ARROW, LABEL_X, self.y
+        return CURSOR_ARROW, self.x, self.y
+
+    def wait(self, flags):
+        self.flush(not flags & WAIT_LINE)
+        if flags & WAIT_LINE:
+            self.newline()
+        code, x, y = self.cursor(flags)
+        shot = dict(self.screen)
+        if y + 16 <= BOTTOM:
+            stamp(shot, self.font, code, x, y)
+        self.shots.append((shot, (code, x, y)))
+
+    def option(self, label, body, ink=TEXT_INK):
+        self.x, self.edge = LABEL_X, False
+        self.put(label, ink)
+        self.x, self.indent = OPTION_X, OPTION_X
+        for part in body:
+            if part[0] == 'glyph':
+                self.glyph(part[1], ink)
+            elif part[0] == 'name':
+                for c in self.names[part[1]]:
+                    self.glyph(c, ink)
+            else:
+                self.flush(False, ink)
+                self.newline()
+        self.flush(False, ink)
+        self.newline()
+        self.indent = X0
+
+    def choice(self, selected, options):
+        self.flush(False)
+        if self.x != X0:
+            self.newline()
+        tops = []
+        for label, body in options:
+            tops.append(self.y)
+            self.option(label, body)
+        self.y = tops[selected]
+        self.option(*options[selected], ink=TEXT_SELECTED)
+        shot = dict(self.screen)
+        stamp(shot, self.font, CURSOR_ARROW, CURSOR_X, tops[selected])
+        self.shots.append((shot, (CURSOR_ARROW, CURSOR_X, tops[selected])))
+        self.screen = {}                        # the source clears the page once a choice is made
+        self.home()
+
+    def run(self, tokens):
+        for index, token in enumerate(tokens):
+            kind = token[0]
+            if kind == 'glyph':
+                self.glyph(token[1])
+            elif kind == 'name':
+                for c in self.names[token[1]]:
+                    self.glyph(c)
+            elif kind == 'lf':
+                self.flush(False)
+                self.newline()
+            elif kind in ('para', 'wait'):
+                self.wait(wait_flags(tokens, index))
+            elif kind == 'clear':
+                self.flush(True)
+                self.screen = {}
+                self.home()
+            elif kind == 'top':
+                self.y = token[1]
+            elif kind == 'choice':
+                self.choice(token[1], token[2])
+        return self.shots
+
+
+def build(output, tokens, glyphs, names, demo=False):
+    """Write font.bin and text.bin into output; returns (streams, defines, report)."""
+    output.mkdir(parents=True, exist_ok=False)
+    font = Font(glyphs, used_codes(tokens, names))
+    layout = Layout(font, names)
+    layout.run(tokens)
+    if layout.clipped:
+        raise ValueError(f'{layout.clipped} glyphs fall below the screen')
+    data, text = font.data(), program(tokens, font)
+    (output / 'font.bin').write_bytes(data)
+    (output / 'text.bin').write_bytes(text)
+    names_c = ','.join('{' + ','.join(str(font.index[c]) for c in n) + (',' if n else '') + '0xFFFF}' for n in names)
+    report = dict(glyphs=len(font.codes), font_bytes=len(data), text_bytes=len(text),
+                  waits=sum(1 for t in tokens if t[0] in ('para', 'wait')) + sum(1 for t in tokens if t[0] == 'choice'),
+                  codes=font.codes)
+    (output / 'text.json').write_text(json.dumps(report, indent=2) + '\n')
+    defines = dict(TEXT_AUTO=int(demo), TEXT_AUTO_FRAMES=AUTO_FRAMES, TEXT_CHOICE_FRAMES=CHOICE_FRAMES,
+                   TEXT_OPTION_GAP=OPTION_GAP, TEXT_BLINK=BLINK,
+                   TEXT_CURSOR_ARROW=font.index[CURSOR_ARROW], TEXT_CURSOR_PAGE=font.index[CURSOR_PAGE],
+                   TEXT_NAMES='{' + names_c + '}', TEXT_NAME_MAX=max(len(n) for n in names) + 1,
+                   GLYPHS_PER_BANK=GLYPHS_PER_BANK, CROP_TOP=CROP_TOP)
+    return {'font': data, 'text': text}, defines, report

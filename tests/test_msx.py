@@ -48,29 +48,98 @@ class PictureTest(unittest.TestCase):
             msx_picture.convert(Image.new('RGB', (256, 212)))
 
 
+def glyph(width, column=0):
+    """A synthetic glyph: one ink pixel at the top-left of its 14-row box (rows 2-15)."""
+    rows = [0] * 16
+    rows[2] = 0x8000 >> column
+    return (width, rows)
+
+
 class TextTest(unittest.TestCase):
-    def glyph(self):
-        rows = [0] * 16
-        rows[2] = 0x8000                                   # top-left pixel of the 14-row box
-        return (10, rows)
+    GLYPHS = {1: glyph(10), 2: glyph(10), msx_text.CURSOR_ARROW: glyph(8), msx_text.CURSOR_PAGE: glyph(8),
+              0x6E0: glyph(10), 0x6ED: glyph(10), 0x41: glyph(10)}
+    NAMES = [[1, 2], [2]]
 
-    def test_cell_draws_ink_and_shadow(self):
-        cell = msx_text.cell(self.glyph()[1])
-        self.assertEqual(len(cell), msx_text.GLYPH_W * msx_text.GLYPH_H)
-        self.assertEqual(cell[0], msx_picture.TEXT_INK)
-        self.assertEqual(cell[msx_text.GLYPH_W + 1], msx_picture.TEXT_SHADOW)
-        self.assertEqual(sum(1 for p in cell if p), 2)
+    def font(self, tokens):
+        return msx_text.Font(self.GLYPHS, msx_text.used_codes(tokens, self.NAMES))
 
-    def test_sample_stops_at_the_first_wait_and_wraps(self):
-        glyphs = {1: self.glyph()}
-        tokens = [('bg', 1, 0, 0, '$00:0000')] + [('glyph', 1)] * 30 + [('para',), ('glyph', 1)]
-        records, count = msx_text.sample(tokens, glyphs, x0=16, right=60, limit=24)
-        self.assertEqual(count, 24)
-        self.assertEqual(len(records), 24 * msx_text.RECORD)
-        positions = [(records[k] | records[k + 1] << 8, records[k + 2]) for k in range(0, len(records), msx_text.RECORD)]
-        self.assertEqual(positions[:5], [(16, 16), (26, 16), (36, 16), (46, 16), (16, 34)])
-        records, count = msx_text.sample(tokens[:5] + [('para',), ('glyph', 1)], glyphs)
-        self.assertEqual(count, 4)
+    def layout(self, tokens):
+        layout = msx_text.Layout(self.font(tokens), self.NAMES)
+        return layout, layout.run(tokens)
+
+    def test_font_records(self):
+        font = self.font([('glyph', 0x6E0)])
+        data = font.data()
+        self.assertEqual(len(data), msx_text.RECORD * len(font.codes))
+        k = font.index[0x6E0]
+        self.assertEqual(data[k * msx_text.RECORD], 10 | 0 << 6)           # closing class
+        self.assertEqual(data[k * msx_text.RECORD + 2:k * msx_text.RECORD + 4], bytes([0x80, 0]))
+
+    def test_font_rejects_glyphs_outside_the_box(self):
+        with self.assertRaises(ValueError):
+            msx_text.Font({1: (8, [0x8000] + [0] * 15)}, {1})
+        with self.assertRaises(ValueError):
+            msx_text.Font({1: (8, [0, 0, 1] + [0] * 13)}, {1})
+
+    def test_program_ops(self):
+        tokens = [('glyph', 1), ('name', 0), ('lf',), ('para',), ('top', 168), ('sync', 300), ('delay', 2),
+                  ('wait',), ('clear',), ('bg', 3, 0, 0, '$00:0000')]
+        font = self.font(tokens)
+        code = msx_text.program(tokens, font)
+        i = font.index[1]
+        self.assertEqual(code, bytes([msx_text.GLYPH | i >> 8, i & 0xFF, msx_text.NAME, 0, msx_text.LF,
+                                      msx_text.WAIT, msx_text.WAIT_LINE, msx_text.TOP, 168, msx_text.SYNC, 255,
+                                      msx_text.DELAY, 2, msx_text.WAIT, msx_text.WAIT_PAGE, msx_text.CLEAR,
+                                      msx_text.END]))
+
+    def test_program_keeps_instructions_in_a_bank(self):
+        tokens = [('glyph', 1)] * (msx_text.BANK // 2 + 3)
+        code = msx_text.program(tokens, self.font(tokens))
+        self.assertEqual(code[msx_text.BANK - 2], msx_text.NEXT_BANK)
+        self.assertEqual(code[msx_text.BANK] & msx_text.GLYPH, msx_text.GLYPH)
+
+    def test_wait_flags(self):
+        tokens = [('para',), ('choice', 0, [])]
+        self.assertEqual(msx_text.wait_flags(tokens, 0), msx_text.WAIT_LINE | msx_text.WAIT_CHOICE)
+        tokens = [('wait',), ('audio', 1, ()), ('clear',)]
+        self.assertEqual(msx_text.wait_flags(tokens, 0), msx_text.WAIT_PAGE)
+
+    def test_layout_wraps_at_the_right_edge(self):
+        # 12 pixels a glyph from 13: the right side reaches 227 at the 18th (13 + 17 * 12 + 10 = 227)
+        layout, shots = self.layout([('glyph', 1)] * 19 + [('wait',)])
+        self.assertEqual(len(shots), 1)
+        code, x, y = shots[0][1]
+        # the 18th starts the right-edge state, the 19th (ending at 13 + 18 * 12 + 10 = 239) still fits
+        self.assertEqual((x, y), (13 + 19 * 12, 13))
+        layout, shots = self.layout([('glyph', 1)] * 20 + [('wait',)])
+        self.assertEqual(shots[0][1][1:], (13 + 12, 13 + 23))      # the 20th would end at 251
+
+    def test_closing_glyph_hangs(self):
+        tokens = [('glyph', 1)] * 18 + [('glyph', 0x6E0), ('glyph', 1), ('wait',)]
+        layout, shots = self.layout(tokens)
+        self.assertEqual(shots[0][1][1:], (13 + 12, 13 + 23))
+
+    def test_page_cursor_after_the_last_glyph(self):
+        layout, shots = self.layout([('glyph', 1), ('para',), ('clear',)])
+        code, x, y = shots[0][1]
+        self.assertEqual((code, x, y), (msx_text.CURSOR_PAGE, 13 + 12, 13))
+
+    def test_stamp_draws_ink_and_shadow(self):
+        screen = {}
+        font = self.font([('glyph', 1)])
+        msx_text.stamp(screen, font, 1, 20, 13)
+        y = 13 - msx_picture.CROP_TOP
+        self.assertEqual(screen, {(20, y): 15, (21, y): 14, (20, y + 1): 14, (21, y + 1): 14})
+
+    def test_choice_shows_every_alternative_and_the_selected_one_in_pink(self):
+        options = [(0x41, [('glyph', 1)]), (0x41, [('glyph', 2)])]
+        layout, shots = self.layout([('choice', 1, options)])
+        shot, cursor = shots[0]
+        self.assertEqual(cursor, (msx_text.CURSOR_ARROW, msx_text.CURSOR_X, 13 + 23))
+        y = 13 + 23 - msx_picture.CROP_TOP
+        self.assertEqual(shot[(msx_text.LABEL_X, y)], msx_text.TEXT_SELECTED)
+        self.assertEqual(shot[(msx_text.OPTION_X, y)], msx_text.TEXT_SELECTED)
+        self.assertEqual(shot[(msx_text.LABEL_X, y - 23)], 15)
 
 
 class FontSourceTest(unittest.TestCase):
@@ -109,16 +178,16 @@ class RomTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('sdcc') and shutil.which('sdasz80'), 'SDCC is not installed')
     def test_runtime_builds(self):
-        streams = {'picture': bytes(128 * 212), 'glyphs': bytes(msx_text.RECORD)}
-        defines = dict(PALETTE=[0] * 48, PICTURE_BYTES=128 * 212, GLYPH_COUNT=1, GLYPH_W=msx_text.GLYPH_W,
-                       GLYPH_H=msx_text.GLYPH_H, GLYPH_RECORD=msx_text.RECORD)
+        tokens = [('glyph', 1), ('para',)]
         with tempfile.TemporaryDirectory() as folder:
+            streams, defines, _ = msx_text.build(Path(folder) / 'text', tokens, TextTest.GLYPHS, TextTest.NAMES)
+            defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
             report = msx_rom.build(Path(folder) / 'build', streams, defines)
             rom = (Path(folder) / 'build' / msx_rom.ROM_NAME).read_bytes()
         self.assertEqual(rom[:2], b'AB')
         self.assertEqual(len(rom), report['rom_bytes'])
         self.assertLess(report['code_bytes'], msx_rom.CODE_LIMIT - msx_rom.CODE_START)
-        self.assertEqual(set(report['symbols']), {'_frames', '_ready'})
+        self.assertEqual(set(report['symbols']), {'_frames', '_ready', '_text_waits', '_text_done'})
 
 
 if __name__ == '__main__':

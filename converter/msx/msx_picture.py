@@ -12,7 +12,11 @@ CROP_TOP = (SOURCE_HEIGHT - HEIGHT) // 2
 PICTURE_COLORS = 13
 TEXT_SHADOW, TEXT_INK = 14, 15
 # 3-bit levels of the text's entries (red, green, blue)
-TEXT_COLORS = {13: (0, 0, 0), TEXT_SHADOW: (0, 0, 0), TEXT_INK: (7, 7, 7)}
+TEXT_SELECTED = 13
+# the selected alternative's pink is the source's (27, 15, 19) in 5 bits
+TEXT_COLORS = {TEXT_SELECTED: (6, 3, 4), TEXT_SHADOW: (0, 0, 0), TEXT_INK: (7, 7, 7)}
+# the palette while no picture is shown: black, and the text's entries
+TEXT_PALETTE = [(0, 0, 0)] * 13 + [TEXT_COLORS[k] for k in (TEXT_SELECTED, TEXT_SHADOW, TEXT_INK)]
 
 
 def level(value):

@@ -22,4 +22,10 @@ void vdp_hmmm(unsigned int sx, unsigned int sy, unsigned int dx, unsigned int dy
 void vdp_lmmc_timp(unsigned int dx, unsigned int dy, unsigned int nx, unsigned int ny,
                    const unsigned char *pixels);
 
+/* Fill a rectangle with one colour (HMMV; x and width even). */
+void vdp_hmmv(unsigned int dx, unsigned int dy, unsigned int nx, unsigned int ny, unsigned char colour);
+/* Pixel copy of a rectangle (LMMM, logical operation IMP: any x). */
+void vdp_lmmm(unsigned int sx, unsigned int sy, unsigned int dx, unsigned int dy,
+              unsigned int nx, unsigned int ny);
+
 #endif
