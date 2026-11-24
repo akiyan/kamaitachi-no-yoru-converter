@@ -45,6 +45,8 @@ crosses a bank, NEXT_BANK moves to the next):
   DARKEN frames, after (2 bytes)     $103A $22 / $45: the screen, text too, to black over the frames, from
                                      `after` frames after the last input (the source's, measured)
   SNOW forest / SNOW_STOP            $103A $08 (0) / $09 (1): snow (msx_snow); $00 stops it
+  CURTAINS / CURTAINS_STOP after (2)  $103A $30: the curtains move; $00 after them stops them and blanks the
+                                     picture `after` frames after the last input
   END
 Picture effects are left out at this stage. A fade's speed is the source's
 argument (0-127); a sync fade holds the text until it ends.
@@ -78,7 +80,8 @@ BLINK = 15
 
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
  MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
- SNOW, SNOW_STOP) = range(28)
+ SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP) = range(30)
+EFFECT_CURTAINS = 0x30
 EFFECT_SNOW = {0x08: 0, 0x09: 1}        # the pension's, the forest's
 EFFECT_STOP = 0x00
 EFFECT_FLASH, EFFECT_GRAY = 0x11, 0x01
@@ -92,7 +95,7 @@ def effect_delays(tokens, origins, events):
     measured = json.loads(TIMING.read_text()).get('from_input', {})
     runs, out = {}, {}
     for k, token in enumerate(tokens):
-        if token[0] == 'effect' and token[1] in EFFECT_DARKEN:
+        if token[0] == 'effect' and (token[1] in EFFECT_DARKEN or token[1] == EFFECT_STOP):
             cursor = events[origins[k]]['event']['source_ready_cursor']['lorom']
             runs[cursor] = runs.get(cursor, 0) + 1
             frames = measured.get(cursor if runs[cursor] == 1 else f'{cursor}#{runs[cursor]}')
@@ -215,6 +218,7 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
     music = iter(music) if music is not None else None
     sounds = iter(sounds) if sounds is not None else None
     figures = iter(figures) if figures is not None else None
+    curtains = False
 
     def show(steps):
         for change, frames, *blind in steps:
@@ -280,8 +284,15 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                 emit(DARKEN, EFFECT_DARKEN[token[1]], after >> 8, after & 0xFF)
             elif token[1] in EFFECT_SNOW:
                 emit(SNOW, EFFECT_SNOW[token[1]])
+            elif token[1] == EFFECT_CURTAINS:
+                emit(CURTAINS)
+                curtains = True
             elif token[1] == EFFECT_STOP:
                 emit(SNOW_STOP)
+                if curtains:
+                    after = min((delays or {}).get(index, 0), 0xFFFF)
+                    emit(CURTAINS_STOP, after >> 8, after & 0xFF)
+                    curtains = False
         elif kind == 'audio':
             command = next(music) if music is not None else None
             if command and command[0] == 'play':

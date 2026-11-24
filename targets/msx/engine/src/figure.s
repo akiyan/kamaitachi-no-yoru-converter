@@ -21,6 +21,9 @@
         .globl  _fig_at
         .globl  _fig_picture
         .globl  _fig_phase
+        .globl  _fig_continue
+        .globl  _fig_budget
+        .globl  _fig_left
         .globl  _data_bank_now
         .globl  _text_bottom
 
@@ -44,7 +47,9 @@ fig_bits:       .ds 32                  ; the row's bits: a byte per 8-pixel col
 fig_count:      .ds 1                   ; SCREEN5 bytes of the row's columns
 fig_x0:         .ds 1                   ; the first
 fig_y:          .ds 1
+_fig_left:                              ; the change's entries still to make (0: done)
 rows_left:      .ds 2
+_fig_budget:    .ds 1                   ; entries to make before returning (0: all)
 explicit:       .ds 1
 text_row:       .ds 128
 
@@ -139,6 +144,18 @@ _fig_apply:
         or      e
         ret     z
         ld      (rows_left), de
+        jr      apply_row
+
+;; void fig_continue(void): go on with the change fig_apply left (_fig_left entries at _fig_at, bank
+;; _fig_bank), _fig_budget more entries at most.
+_fig_continue:
+        ld      hl, (rows_left)
+        ld      a, h
+        or      l
+        ret     z
+        ld      a, (_fig_bank)
+        call    set_bank
+        ld      hl, (_fig_at)
 apply_row:
         ld      a, (hl)
         inc     hl
@@ -253,7 +270,14 @@ next_row:
         ld      a, h
         or      l
         ex      de, hl
+        ret     z
+        ld      a, (_fig_budget)        ; a budget: stop when it is spent (where it goes on: _fig_at)
+        or      a
+        jp      z, apply_row
+        dec     a
+        ld      (_fig_budget), a
         jp      nz, apply_row
+        ld      (_fig_at), hl
         ret
 
 ;; The data window to bank A (as main.c's data_bank).

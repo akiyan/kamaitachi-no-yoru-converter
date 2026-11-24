@@ -213,7 +213,7 @@ class SceneTest(unittest.TestCase):
     def test_program_figure_ops(self):
         # the bg loads with change 2 then, after 4 frames, makes change 3; a figure command makes change 7;
         # an effect that changes nothing emits nothing
-        tokens = [('bg', 5, 111, False, '$00:0000'), ('figure', 9, False), ('effect', 0x30)]
+        tokens = [('bg', 5, 111, False, '$00:0000'), ('figure', 9, False), ('effect', 0x37)]
         code = msx_text.program(tokens, msx_text.Font({}, set()), {5: 3},
                                 figures=[dict(steps=[(2, 4), (3, 0)], state=1), dict(steps=[(7, 0)], state=0),
                                          dict(steps=[(msx_text.NO_MASK, 0)], state=0)])
@@ -226,7 +226,7 @@ class SceneTest(unittest.TestCase):
 
     def test_program_palette_effects(self):
         tokens = [('bg', 5, 111, False, '$00:0000'), ('effect', 0x01), ('effect', 0x11), ('effect', 0x22),
-                  ('effect', 0x45), ('effect', 0x30)]
+                  ('effect', 0x45), ('effect', 0x37)]
         code = msx_text.program(tokens, msx_text.Font({}, set()), {5: 3})
         self.assertEqual(code, bytes([msx_text.PICTURE, 3, 111, 0xFF, 0xFF, msx_text.GRAY, msx_text.FLASH,
                                       msx_text.DARKEN, 42, 0, 0, msx_text.DARKEN, 112, 0, 0, msx_text.END]))
@@ -244,6 +244,11 @@ class SceneTest(unittest.TestCase):
         tokens = [('effect', 0x08), ('effect', 0x09), ('effect', 0x00)]
         code = msx_text.program(tokens, msx_text.Font({}, set()), {})
         self.assertEqual(code, bytes([msx_text.SNOW, 0, msx_text.SNOW, 1, msx_text.SNOW_STOP, msx_text.END]))
+        # the curtains, and the blank 12 frames after the input when $00 ends them
+        tokens = [('effect', 0x30), ('effect', 0x00)]
+        code = msx_text.program(tokens, msx_text.Font({}, set()), {}, delays={1: 12})
+        self.assertEqual(code, bytes([msx_text.CURTAINS, msx_text.SNOW_STOP, msx_text.CURTAINS_STOP, 0, 12,
+                                      msx_text.END]))
 
     def test_pages_keep_the_gray(self):
         tokens = [('bg', 7, 122, True), ('effect', 0x01), ('clear',), ('glyph', 1), ('para',)]
@@ -331,8 +336,8 @@ class SaveTest(unittest.TestCase):
     def test_pages_keys_and_states(self):
         pages = msx_save.pages(self.TOKENS, self.ORIGINS, self.EVENTS, {7: 2}, [('play', 9, 0), ('fade', 0, 30, 1)])
         # the first clear has another clear before any text; the last page repeats the first key
-        self.assertEqual(pages, [(1, (1, 5, 0x104, 0), None, None, msx_save.NO_MASK, False, None),
-                                 (6, (1, 5, 0x107, 0), 2, 9, msx_save.NO_MASK, False, None)])
+        self.assertEqual(pages, [(1, (1, 5, 0x104, 0), None, None, msx_save.NO_MASK, False, None, False),
+                                 (6, (1, 5, 0x107, 0), 2, 9, msx_save.NO_MASK, False, None, False)])
 
     def test_pages_keep_the_figures_shown(self):
         # per 'bg' / 'bg_out' token the state after it: the bg ends in state 8, whose change from none is 5
@@ -568,6 +573,8 @@ class RomTest(unittest.TestCase):
             streams, defines, _ = msx_text.build(Path(folder) / 'text', tokens, TextTest.GLYPHS, TextTest.NAMES)
             streams['pictures'] = msx_scene.record(bytes(128 * 212), [(0, 0, 0)] * 16)
             streams['figures'] = msx_figures.stream([])
+            defines.update(CURTAIN_CHANGES='{' + ','.join(['65535'] * 18) + '}', CURTAIN_STEPS=1,
+                           CURTAIN_SCRIPT='{0,0}')
             streams['snow'] = msx_snow.build()
             defines.update(msx_snow.defines())
             defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
