@@ -6,6 +6,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blades  # noqa: E402
+import iris_tables  # noqa: E402
 
 
 # Starting wind phases measured during the two outdoor blizzard scenes.
@@ -51,6 +52,9 @@ NO_TINT = 0xFFFF    # PORT_SIL_COLOR: the default inks; else the BGR15 color tha
 VIGNETTE_EFFECTS = {11: 0, 55: 1}
 # $1E closes the picture with two blades, $14 opens the next one with them (scripts/blades.py).
 BLADES_CLOSE, BLADES_OPEN = 30, 20
+# $0C closes the picture with the round iris, $0D opens the next one with it (scripts/iris_tables.py):
+# PORT_IRIS (the scene, | OPEN), then PORT_IRIS_BG (the picture) and PORT_IRIS_SIL (its people).
+IRIS_CLOSE, IRIS_OPEN = 12, 13
 # $103F n: the pictures loaded after it fade in to step n of 31 of their colors, from black (the
 # source's morph $01:D1A5). 30 is the usual step, from the start of the story: the MD shows it as
 # its full colors and darkens only below it (PORT_MORPH, the step).
@@ -144,6 +148,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     lens_numbers = {(e['sfc_id'], e['variant']): n + 1 for n, e in enumerate(backgrounds.get('lenses', []))}
     vignette = vignette_ended = None
     blades_open = False                 # $14: the next background opens with the blades
+    iris_open = False                   # $0D: the next background opens with the iris
+    iris_scenes = 0
     morph = MORPH_FULL                  # $103F: the step the next backgrounds fade in to
     noise_scenes = 0                    # PORT_NOISE scenes so far
     noise_people = []                   # raw IDs the red noise took (hidden after it; noise_end)
@@ -376,7 +382,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     glyph_frames = 1
     title = False   # the hidden block collects a new chapter title
     def compile_event(index, item):
-        nonlocal blades_open, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title
+        nonlocal blades_open, iris_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -550,6 +556,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if scene['lens']: emit('PORT_LENS', scene['lens'])
             if blades_open:
                 emit('PORT_BLADES', blades.OPEN | blades.OPEN_DELAY); blades_open = False
+            if iris_open:
+                iris_scenes += 1
+                emit('PORT_IRIS', iris_tables.OPEN | iris_scenes); emit('PORT_IRIS_BG', scene['bg'])
+                for raw in pending_sil: emit('PORT_IRIS_SIL', sil_map[raw]['steps'][-1]['md_id'])
+                iris_open = False
             scene['morph'] = morph if morph < MORPH_FULL else 0
             if scene['morph']: emit('PORT_MORPH', scene['morph'])
             sil_tints = {raw: color for raw, color in sil_tints.items() if raw in pending_sil}
@@ -659,6 +670,16 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); input_delay(event); emit('PORT_BLADES', blades.CLOSE_DELAY)
         elif token == 0x103A and effect == BLADES_OPEN:
             blades_open = True
+        elif token == 0x103A and effect == IRIS_CLOSE:
+            # The text waits until the iris has closed; the picture is then hidden.
+            flush(); input_delay(event)
+            iris_scenes += 1
+            emit('PORT_IRIS', iris_scenes); emit('PORT_IRIS_BG', scene['bg'])
+            people = [sil_map[raw]['steps'][-1]['md_id'] for raw in pending_sil] if black else list(active_controls.values())
+            for md_id in people: emit('PORT_IRIS_SIL', md_id)
+            black = True
+        elif token == 0x103A and effect == IRIS_OPEN:
+            iris_open = True
         elif token == 0x103A and event['arguments'][0]['value'] in (22, 34, 69):
             # Brightness fades of the picture-effect driver; their measured length when known
             # (0x2000 | frames), else the fast or slow MD fade.
@@ -792,14 +813,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         if chars is not None:
             text += chars; runs.append(chars)
             sources.append(dict(cursor=event['source_ready_cursor'], control=token))
-    STATE = ('blades_open', 'morph', 'current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound',
+    STATE = ('blades_open', 'iris_open', 'morph', 'current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound',
              'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
              'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
              'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'glyph_frames', 'title',
              'next_tint', 'sil_tints', 'noise_people')
 
     def snapshot():
-        return deepcopy(dict(blades_open=blades_open, morph=morph, current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
+        return deepcopy(dict(blades_open=blades_open, iris_open=iris_open, morph=morph, current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
                              fade_runs=fade_runs, active_ambience=active_ambience, active_sound=active_sound,
                              pending_sil=pending_sil, black=black, active_controls=active_controls,
                              overlay_fade_max=overlay_fade_max, picture_effect=picture_effect, palette_full=palette_full,
@@ -810,12 +831,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                              next_tint=next_tint, sil_tints=sil_tints, noise_people=noise_people))
 
     def restore(state):
-        nonlocal blades_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
+        nonlocal blades_open, iris_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
             skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people
         state = deepcopy(state)
-        (blades_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
+        (blades_open, iris_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
          skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people) = (state[name] for name in STATE)

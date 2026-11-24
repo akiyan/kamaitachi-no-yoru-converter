@@ -506,6 +506,28 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual([p['scene']['silhouettes'] for p in pages],[[],[],[]])
         self.assertEqual(pages[0]['scene']['noise'],1)
 
+    def test_the_iris_names_its_picture_and_people(self):
+        events=[]
+        def cmd(token,*args):
+            events.append(dict(event=dict(op='control',token=token,arguments=[dict(value=v) for v in args],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+        def text():
+            events.append(dict(event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+        # A picture with a person, the iris closes ($0C); then $0D, a person loaded and the next picture.
+        cmd(0x1028,122);cmd(0x102B,127,59);cmd(0x1027,122,10);text();cmd(0x1025)
+        cmd(0x103A,12);text();cmd(0x1025)
+        cmd(0x1028,127);cmd(0x103A,13);cmd(0x1031,60);cmd(0x1027,127,11);text()
+        sil=dict(resources=[dict(sfc_id=n,allocation_slots=1,steps=[dict(md_id=m,duration=2)]) for n,m in [(59,7),(60,8)]])
+        _,_,program,_,_=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=10,md_id=0),dict(sfc_id=11,md_id=1)]),
+                                compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+        ops=compile_port.OPS
+        pairs=list(zip(program[::2],program[1::2]))
+        iris=[(op,arg) for op,arg in pairs if op in (ops['PORT_IRIS'],ops['PORT_IRIS_BG'],ops['PORT_IRIS_SIL'])]
+        self.assertEqual(iris,[(ops['PORT_IRIS'],1),(ops['PORT_IRIS_BG'],0),(ops['PORT_IRIS_SIL'],7),
+                               (ops['PORT_IRIS'],0x8001+1),(ops['PORT_IRIS_BG'],1),(ops['PORT_IRIS_SIL'],8)])
+        # The opening follows its picture's BG.
+        at=pairs.index((ops['PORT_IRIS'],0x8002))
+        self.assertEqual(pairs[at-1],(ops['BG'],1))
+
     def test_speed_80_changes_are_blinds_timed_by_their_kind(self):
         events=[]
         def cmd(token,*args):
