@@ -42,6 +42,7 @@ import gg_text  # noqa: E402
 import route_text  # noqa: E402
 import gg_rom  # noqa: E402
 import font_source  # noqa: E402
+import msx_music  # noqa: E402
 import msx_picture  # noqa: E402
 import msx_scene  # noqa: E402
 import msx_text  # noqa: E402
@@ -65,7 +66,7 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
     if target == 'gg':
         return convert_gg(source, output, report, download_cache)
     if target == 'msx':
-        return convert_msx(source, output, report, demo)
+        return convert_msx(source, output, report, demo, download_cache)
     try:
         if music is None:
             # Fetch the mapped fan-made MIDI files and convert them with ROM drums.
@@ -141,17 +142,21 @@ def convert_gg(source, output, report, download_cache=None):
     return report
 
 
-def convert_msx(source, output, report, demo=False):
+def convert_msx(source, output, report, demo=False, download_cache=None):
     """The MSX2 ROM: the fixed route's text in the source's layout on SCREEN5 over its pictures
-    with their fades (docs/msx.md; the MSX-MIDI songs are on the msx-midi branch)."""
+    with their fades, and the mapped songs on MSX-MUSIC and the PSG (docs/msx.md)."""
     try:
         ways = route_text.load_ways(source, ROOT)
         glyphs = font_source.bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf')
         names = route_text.default_names((source / 'original.smc').read_bytes())
         records, pictures, scene = msx_scene.build(source, output / 'assets/scene', ways[0].tokens)
+        music = msx_music.build(output / 'assets/music', (source / 'original.smc').read_bytes(), cache=download_cache)
         streams, defines, text = msx_text.build(output / 'assets/text', ways[0].tokens, glyphs, names, demo,
-                                                records)
+                                                records, msx_music.commands(ways[0].tokens, music))
         streams['pictures'] = pictures
+        streams['music'] = (output / 'assets/music/music.bin').read_bytes()
+        defines.update(msx_music.defines(music))
+        report['music'] = dict(bytes=music['bytes'], songs=len(music['songs']), genopll=music['genopll_revision'])
         report['text'] = {k: v for k, v in text.items() if k != 'codes'}
         report['scene'] = scene
         defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)

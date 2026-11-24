@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/msx')]
 import font_source  # noqa: E402
 import msx_picture  # noqa: E402
+import msx_music  # noqa: E402
 import msx_rom  # noqa: E402
 import msx_scene  # noqa: E402
 import msx_text  # noqa: E402
@@ -188,6 +189,53 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(msx_text.program(tokens, msx_text.Font({}, set())), bytes([msx_text.END]))
 
 
+def vgm(commands):
+    header = bytearray(0x40)
+    header[0:4] = b'Vgm '
+    header[0x34:0x38] = (0x40 - 0x34).to_bytes(4, 'little')
+    return bytes(header) + bytes(commands) + bytes([0x66])
+
+
+class MusicTest(unittest.TestCase):
+    def test_vgm_writes(self):
+        data = vgm([0x51, 0x30, 0x13, 0xA0, 0x08, 0x0F, 0x61, 0xDF, 0x02, 0x62, 0x70, 0x51, 0x20, 0x15])
+        writes, end = msx_music.vgm_writes(data)
+        self.assertEqual(writes, [(0, 'opll', 0x30, 0x13), (0, 'psg', 8, 0x0F), (735 + 735 + 1, 'opll', 0x20, 0x15)])
+        self.assertEqual(end, 1471)
+        with self.assertRaises(ValueError):
+            msx_music.vgm_writes(vgm([0x52, 0, 0]))
+
+    def test_groups_leave_out_unchanged_writes(self):
+        writes = [(0, 'opll', 0x30, 0x13), (0, 'opll', 0x30, 0x13), (0, 'psg', 7, 0xB8),
+                  (735, 'opll', 0x20, 0x00), (735, 'opll', 0x20, 0x15), (735, 'opll', 0x30, 0x13)]
+        items = msx_music.groups(writes, 735 * 3, fps=60)
+        self.assertEqual(items[0], bytes([0x30, 0x13, 0x47, 0xB8, msx_music.WAIT | 1]))
+        self.assertEqual(items[1], bytes([0x20, 0x00, 0x20, 0x15, msx_music.WAIT | 2]))
+
+    def test_long_waits_split(self):
+        items = msx_music.groups([(0, 'opll', 0x0E, 0x20)], 735 * 300, fps=60)
+        self.assertEqual(items[0], bytes([0x0E, 0x20, msx_music.WAIT | msx_music.WAIT_MAX]))
+        self.assertEqual(items[1], bytes([msx_music.WAIT | msx_music.WAIT_MAX]))
+        self.assertEqual(items[2], bytes([msx_music.WAIT | (300 - 2 * msx_music.WAIT_MAX)]))
+
+    def test_pack_keeps_groups_in_a_bank_and_ends_songs(self):
+        group = bytes(100) + bytes([msx_music.WAIT | 1])
+        data, starts = msx_music.pack([[group] * 170, [bytes([msx_music.WAIT | 1])]])
+        per_bank = (msx_music.BANK - 1) // len(group)
+        self.assertEqual(data[per_bank * len(group)], msx_music.NEXT_BANK)
+        self.assertEqual(data[starts[1][0] * msx_music.BANK + starts[1][1] - 1], msx_music.LOOP)
+
+    def test_attenuation_table(self):
+        table = msx_music.attenuation_table()
+        self.assertEqual((len(table), table[0], table[128], table[64]), (129, 15, 0, 2))
+
+    def test_program_music_ops(self):
+        tokens = [('audio', 0x1041, [0, 1]), ('audio', 0x1040, [3]), ('audio', 0x1044, [16, 1])]
+        commands = [('play', 4, 300), None, ('fade', 0, 90, 1)]
+        code = msx_text.program(tokens, msx_text.Font({}, set()), music=commands)
+        self.assertEqual(code, bytes([msx_text.MUSIC, 4, 1, 44, msx_text.MUSIC_FADE, 0, 0, 90, 1, msx_text.END]))
+
+
 class FontSourceTest(unittest.TestCase):
     def test_bdf(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -230,12 +278,15 @@ class RomTest(unittest.TestCase):
             streams['pictures'] = msx_scene.record(bytes(128 * 212), [(0, 0, 0)] * 16)
             defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
             defines['FIVE_TO_THREE'] = msx_scene.five_to_three()
+            streams['music'] = msx_music.pack([[bytes([0x0E, 0x20, msx_music.WAIT | 1])]])[0]
+            defines.update(msx_music.defines(dict(songs=[dict(bank=0, offset=0)])))
             report = msx_rom.build(Path(folder) / 'build', streams, defines)
             rom = (Path(folder) / 'build' / msx_rom.ROM_NAME).read_bytes()
         self.assertEqual(rom[:2], b'AB')
         self.assertEqual(len(rom), report['rom_bytes'])
         self.assertLess(report['code_bytes'], msx_rom.CODE_LIMIT - msx_rom.CODE_START)
-        self.assertEqual(set(report['symbols']), {'_frames', '_ready', '_text_waits', '_text_done'})
+        self.assertEqual(set(report['symbols']), {'_frames', '_ready', '_text_waits', '_text_done', '_fm_kind',
+                                                  '_fm_slot'})
 
 
 if __name__ == '__main__':
