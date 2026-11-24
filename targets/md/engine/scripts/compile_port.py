@@ -16,7 +16,7 @@ NODES = ("n_05_fe6c_0054", "n_05_ff2c_03f4")
 OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
            WAIT=7, TEXT=8, RESTART=9, SILHOUETTE=10, UNSILHOUETTE=11, LABEL=12,
            CLEAR=13, ONTYPED=14, SNOWSTART=15, SNOWSTOP=16, SFX=17, GOTO=18,
-           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48, PORT_MORPH=49, PORT_SHUTTER=50, PORT_WAVE=51, PORT_NOISE=52, PORT_NOISE_SIL=53, PORT_COLLAPSE=54, PORT_COLLAPSE_SIL=55, PORT_END_GLYPH=56)
+           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48, PORT_MORPH=49, PORT_SHUTTER=50, PORT_WAVE=51, PORT_NOISE=52, PORT_NOISE_SIL=53, PORT_COLLAPSE=54, PORT_COLLAPSE_SIL=55, PORT_END_GLYPH=56, PORT_IRIS=57, PORT_IRIS_BG=58, PORT_IRIS_SIL=59)
 PUNCT = dict(zip(range(0x1058, 0x1062), "。」』、！？！？「『"))
 NAME_MAX = 6  # source name entry box
 MIN_PCM_SEGMENT_GAP = 4 * 256  # keep enough silence to quantize starts to video frames
@@ -618,6 +618,40 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         blood = json.loads(Path(backgrounds).read_text())['blood_fall']
         banked['BLOOD'] = blood_tables.table(blood)
         lines += blood_tables.header_lines(blood)
+    if OPS['PORT_IRIS'] in program[::2]:
+        # Picture effects $0C/$0D (iris_tables.py): each scene's frames, made for its picture and people.
+        import iris_tables
+        from rom_banks import MAP_BYTES, TILE_BYTES, SIL_COLOR_BASE
+        manifest = json.loads(Path(backgrounds).read_text())
+        assets = Path(backgrounds).parent
+        sil_info = json.loads(Path(silhouettes).read_text())
+        entries = sorted(manifest['resources'], key=lambda e: e['md_id'])
+        tiles_all, maps_all = (assets / 'back_tiles.bin').read_bytes(), (assets / 'back_maps.bin').read_bytes()
+        blob = (Path(silhouettes).parent / 'silhouette_masks.bin').read_bytes()
+        colors = {st['md_id']: r.get('color_bgr15', SIL_COLOR_BASE) for r in sil_info['resources'] for st in r['steps']}
+        made = manifest.get('burn_tables') or [None] * len(entries)
+
+        def assets_of(bg):
+            e = entries[bg]
+            if any(lens.get('md_id') == bg for lens in manifest.get('lenses', [])):
+                raise ValueError(f'The iris cannot open or close picture {bg}, which has a lens')
+            start = e['tile_offset'] * TILE_BYTES
+            return dict(entry=e, tiles=tiles_all[start:start + e['tiles'] * TILE_BYTES],
+                        maps=maps_all[bg * MAP_BYTES:(bg + 1) * MAP_BYTES], palette=manifest['palettes'][bg],
+                        nsil=e['settings'].get('silhouette_colors', 0), made=made[bg], masks=blob,
+                        mask_cells=sil_info['mask_cells'], colors=colors)
+        scenes, pairs = [], list(zip(program[::2], program[1::2]))
+        for at, (op, arg) in enumerate(pairs):
+            if op != OPS['PORT_IRIS']: continue
+            if (arg & ~iris_tables.OPEN) != len(scenes) + 1: raise ValueError('Iris scenes out of order')
+            scene = dict(open=bool(arg & iris_tables.OPEN), bg=None, people=[])
+            for op2, arg2 in pairs[at + 1:]:
+                if op2 == OPS['PORT_IRIS_BG']: scene['bg'] = arg2
+                elif op2 == OPS['PORT_IRIS_SIL']: scene['people'].append(arg2)
+                else: break
+            scenes.append(scene)
+        banked['IRIS'] = iris_tables.table(manifest['iris'], scenes, assets_of)
+        lines += iris_tables.header_lines()
     if OPS['PORT_END_GLYPH'] in program[::2]:
         # Picture effect $4B (end_glyph_tables.py): 「終」 as one sprite.
         import end_glyph_tables

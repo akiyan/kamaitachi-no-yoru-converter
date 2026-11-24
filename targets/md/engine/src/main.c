@@ -274,6 +274,11 @@ static inline void burnSync(void) {}
 static void bladesTick(void);
 static void bladesArm(void);
 #endif
+#ifdef PORT_IRIS
+static void irisTick(void);
+static void irisArm(void);
+static void irisStop(void);
+#endif
 #ifdef PORT_WAVES
 static void waveTick(void);
 static void waveStop(void);
@@ -314,6 +319,9 @@ static void doVBlankFrame(void)
 #endif
 #ifdef PORT_BLADES
     bladesTick();
+#endif
+#ifdef PORT_IRIS
+    irisTick();
 #endif
 #ifdef PORT_WAVES
     waveTick();
@@ -982,6 +990,9 @@ static void __attribute__((optimize("O2"))) lensLoad(u16 i, const u32 *src, bool
 static void loadBackgroundTilesHidden(u16 i)
 {
     burnSync();                               // a queued burn must not land on the next picture
+#ifdef PORT_IRIS
+    irisStop();                               // a new picture ends an iris
+#endif
 #if SIL_COUNT > 0
     gBurnSig = 0xFFFFFFFF;                    // its cells are the plain picture again
 #endif
@@ -1065,6 +1076,9 @@ static void loadBackgroundTilesHidden(u16 i)
     }
 #ifdef PORT_BLADES
     bladesArm();                      // $14: the picture stays hidden until the blades open it
+#endif
+#ifdef PORT_IRIS
+    irisArm();                        // $0D: and until the iris opens it
 #endif
 #if PORT_CURTAIN_BG != 0xFFFF
     if (i == PORT_CURTAIN_BG) curtainStart();
@@ -3423,6 +3437,113 @@ static void bladesArm(void)
 }
 #endif
 
+#ifdef PORT_IRIS
+// Picture effects $0C (close the picture) and $0D (open the next one) with the round iris
+// (scripts/iris_tables.py): each frame's map of plane B and its edge tiles, made for the picture and
+// its people by the converter, are copied to SGDK's DMA buffer and go out in the next VBlank. A
+// frame holds the whole state, so frames the updates fall behind on are skipped. The text waits
+// for the closing; the opening runs beside it.
+_Static_assert(PORT_IRIS_USER_INDEX == TILE_USER_INDEX, "The iris's maps assume another first user tile");
+_Static_assert(PORT_IRIS_WINDOW_TILE == PORT_SNOW_WINDOW_TILE && PORT_IRIS_TAIL_TILE == PORT_SNOW_TAIL_TILE
+               && PORT_IRIS_TAIL_TILES == PORT_SNOW_TAIL_TILES, "The iris's slots are not the snow's tiles");
+static u8 gIrisOn;
+static u32 gIrisScene;                        // the scene's byte offset in BANK_IRIS
+static u32 gIrisStart;                        // vtimer of frame 0
+static s16 gIrisShown;                        // the last frame sent, -1 before the first
+static u16 gIrisOpenNext;                     // PORT_IRIS of the next load (opening), 0 if none
+static bool gIrisAfterFade;                   // opening: start PORT_IRIS_OPEN_DELAY after the fade's first step
+
+static void irisScene(u16 arg)
+{
+    u8 page = gBankPage;
+    bankSelect(BANK_IRIS);
+    const u8 *base = (const u8 *)BANK_IRIS_DATA;
+    gIrisScene = *(const u32 *)(base + 2 + 4 * ((arg & ~PORT_IRIS_OPEN) - 1));
+    bankSelect(page);
+    gIrisShown = -1;
+}
+
+static void irisSend(const void *data, u16 to, u16 words)
+{
+    if (!DMA_copyAndQueueDma(DMA_VRAM, (void *)data, to, words, 2)) DMA_doDma(DMA_VRAM, (void *)data, to, words, 2);
+}
+
+static void irisFrame(u16 f)
+{
+    u8 page = gBankPage;
+    bankSelect(BANK_IRIS);
+    const u8 *scene = (const u8 *)BANK_IRIS_DATA + gIrisScene;
+    const u16 *frame = (const u16 *)(scene + ((const u32 *)scene)[f]);
+    u16 n = frame[0];
+    irisSend(frame + 1, VDP_BG_B, BACK_W * BACK_H);
+    const u16 *tiles = frame + 1 + BACK_W * BACK_H;
+    for (u16 r = 0; r < 3 && n; r++)
+    {
+        u16 k = n < port_iris_runs[r][1] ? n : port_iris_runs[r][1];
+        irisSend(tiles, port_iris_runs[r][0] * 32, k * 16);
+        tiles += k * 16;
+        n -= k;
+    }
+    bankSelect(page);
+}
+
+static void irisTick(void)
+{
+    if (!gIrisOn) return;
+    if (gIrisAfterFade)                       // the fade is set up after the load that armed the iris
+    {
+        gIrisStart = (gSourceFade && (s32)(gSourceFadeReadyAt - vtimer) > 0 ? gSourceFadeReadyAt : vtimer)
+                     + PORT_IRIS_OPEN_DELAY;
+        gIrisAfterFade = FALSE;
+    }
+    s32 f = (s32)(vtimer - gIrisStart);
+    if (f < 0) return;
+    if (f >= PORT_IRIS_FRAMES - 1) { f = PORT_IRIS_FRAMES - 1; gIrisOn = FALSE; }
+    if (f > gIrisShown) { irisFrame((u16)f); gIrisShown = (s16)f; }
+}
+
+static void irisStop(void) { gIrisOn = FALSE; gIrisAfterFade = FALSE; }
+
+// $0C: close the picture on the screen; the text waits until it is closed.
+static void irisClose(u16 arg)
+{
+    u32 start = vtimer + PORT_IRIS_CLOSE_DELAY;
+    if (gSourceNextInputDelay != 0xFFFF)
+    {
+        u32 at = NVL_inputAt() + gSourceNextInputDelay;
+        if ((s32)(at - start) > 0) start = at;
+        gSourceNextInputDelay = 0xFFFF;
+    }
+    if (!bgLoaded || gScreenBlack) return;
+    if (gSnowActive)                          // its tiles are the snow's: closed at once
+    {
+        VDP_fillTileMapRect(BG_B, 0, BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H);
+        return;
+    }
+#ifdef PORT_BLADES
+    bladesStop();
+#endif
+    irisScene(arg);
+    gIrisStart = start;
+    gIrisOn = TRUE;
+    while (gIrisOn) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
+    doVBlankFrame();                          // the last frame goes out
+}
+
+// Called by the loader: a picture that $0D opens is hidden behind the blank tile until then.
+static void irisArm(void)
+{
+    if (!gIrisOpenNext) return;
+    u16 arg = gIrisOpenNext;
+    gIrisOpenNext = 0;
+    if (gSnowActive) return;                  // its tiles are the snow's: shown at once
+    VDP_fillTileMapRect(BG_B, 0, BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H);
+    irisScene(arg);
+    gIrisAfterFade = TRUE;
+    gIrisOn = TRUE;
+}
+#endif
+
 // The frames a script wait has waited since at (vtimer before the frame's work, turning: the blades
 // were turning then). A frame of the blades can take two, and the second counts too: the source
 // turns its blades for free. Else 1, as the waits counted before the blades.
@@ -3898,6 +4019,13 @@ static void execAsyncOp(u16 op, u16 arg)
             if (arg & PORT_BLADE_OPEN) gBladeOpenNext = arg;
             else bladesClose(arg);
             break;
+#endif
+#ifdef PORT_IRIS
+        case NVL_OP_PORT_IRIS:
+            if (arg & PORT_IRIS_OPEN) gIrisOpenNext = arg;
+            else irisClose(arg);
+            break;
+        case NVL_OP_PORT_IRIS_BG: case NVL_OP_PORT_IRIS_SIL: break;   // the scene's frames have them
 #endif
 #ifdef PORT_MORPHS
         case NVL_OP_PORT_MORPH: gMorphNext = (u8)arg; break;
@@ -4865,6 +4993,9 @@ int main(bool hardReset)
 #endif
 #ifdef PORT_BLADES
                 case NVL_OP_PORT_BLADES:
+#endif
+#ifdef PORT_IRIS
+                case NVL_OP_PORT_IRIS: case NVL_OP_PORT_IRIS_BG: case NVL_OP_PORT_IRIS_SIL:
 #endif
 #ifdef PORT_MORPHS
                 case NVL_OP_PORT_MORPH:
