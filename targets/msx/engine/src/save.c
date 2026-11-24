@@ -32,7 +32,7 @@ static unsigned char record[SIZE];
 static unsigned char newest_slot = 0xFF;
 static unsigned long sequence;
 
-static const unsigned long crc_table[256] = CRC32_TABLE;
+static unsigned long crc_table[256];   /* made at the first use: 1 KB of RAM rather than of the code bank */
 static unsigned char zeros[4];
 static unsigned char check[SIZE];
 
@@ -46,9 +46,24 @@ static void copy(unsigned int offset, unsigned char *ram, unsigned char n, unsig
     sram_copy();
 }
 
+/* The CRC-32/ISO-HDLC table (reflected 0xEDB88320; msx_save.crc_table). */
+static void crc_make(void)
+{
+    unsigned int n;
+    unsigned char k;
+    for (n = 0; n < 256; n++) {
+        unsigned long c = n;
+        for (k = 0; k < 8; k++)
+            c = c & 1 ? (c >> 1) ^ 0xEDB88320UL : c >> 1;
+        crc_table[n] = c;
+    }
+}
+
 static unsigned long crc32(const unsigned char *p, unsigned char n)
 {
     unsigned long crc = 0xFFFFFFFFUL;
+    if (!crc_table[1])
+        crc_make();
     while (n--)
         crc = crc_table[(unsigned char)crc ^ *p++] ^ (crc >> 8);
     return ~crc;

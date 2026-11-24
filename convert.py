@@ -173,8 +173,7 @@ def convert_msx(source, output, report, download_cache=None):
         streams['pictures'] = pictures
         streams['figures'] = figures['data']
         streams['pages'] = msx_save.table(pages, text['page_positions'])
-        defines.update(PAGE_COUNT=len(pages), PAGE_RECORD=msx_save.RECORD,
-                       CRC32_TABLE='{' + ','.join(f'{c:#x}UL' for c in msx_save.crc_table()) + '}')
+        defines.update(PAGE_COUNT=len(pages), PAGE_RECORD=msx_save.RECORD)
         streams['music'] = (output / 'assets/music/music.bin').read_bytes()
         defines.update(msx_music.defines(music))
         streams['sfx'] = (output / 'assets/sfx/sfx.bin').read_bytes()
