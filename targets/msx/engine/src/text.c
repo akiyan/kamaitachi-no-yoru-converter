@@ -51,6 +51,12 @@ enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, 
 
 extern volatile unsigned int frames;
 
+/* blit.s */
+extern unsigned int blit_addr;
+extern unsigned char blit_rows, blit_n, blit_odd, blit_ink;
+extern unsigned char blit_masks[];
+void glyph_blit(void);
+
 volatile unsigned int text_waits;   /* waits and choices with their screen complete */
 volatile unsigned char text_done;
 
@@ -69,7 +75,6 @@ static unsigned char drawing = 1;   /* 0 while the selected alternative is laid 
 static unsigned char glyph_width;
 static unsigned char glyph_class;
 static unsigned int glyph_rows[ROWS];
-static unsigned char cell[CELL_W * CELL_H];
 
 static void data_bank(unsigned char b)
 {
@@ -126,25 +131,33 @@ static unsigned char width_of(unsigned int index)
 }
 
 /* Draw the loaded glyph at source (x, y): ink where its bits are, the shadow right, down and
-   right-down of them where there is no ink. */
+   right-down of them where there is no ink; every other pixel stays as it is. blit.s reads each
+   of the 15 rows from VRAM page 0, changes it and writes it back (8 or 9 bytes). */
 static void draw_loaded(unsigned int x, unsigned int y, unsigned char colour)
 {
-    unsigned char row, col, nx;
+    unsigned char row, n;
     unsigned int prev = 0;
-    unsigned char *p = cell;
+    unsigned char *m = blit_masks;
     if (y + 16 > BOTTOM || x >= 256)
         return;
-    nx = x + CELL_W > 256 ? (unsigned char)(256 - x) : CELL_W;
+    n = (x & 1) ? 9 : 8;
+    if ((x >> 1) + n > 128)
+        n = 128 - (x >> 1);
     for (row = 0; row < CELL_H; row++) {
         unsigned int bits = row < ROWS ? glyph_rows[row] : 0;
         unsigned int shade = ((bits >> 1) | prev | (prev >> 1)) & ~bits;
-        for (col = 0; col < nx; col++) {
-            unsigned int mask = 0x8000U >> col;
-            *p++ = (bits & mask) ? colour : (shade & mask) ? SHADOW : 0;
-        }
         prev = bits;
+        *m++ = bits >> 8;
+        *m++ = bits;
+        *m++ = shade >> 8;
+        *m++ = shade;
     }
-    vdp_lmmc_timp(x, y - CROP_TOP, nx, CELL_H, cell);
+    blit_addr = (y - CROP_TOP) * 128U + (x >> 1);
+    blit_rows = CELL_H;
+    blit_n = n;
+    blit_odd = x & 1;
+    blit_ink = colour;
+    glyph_blit();
 }
 
 /* Put back what is behind the loaded glyph drawn at (x, y): its width and the shadow's column only,
