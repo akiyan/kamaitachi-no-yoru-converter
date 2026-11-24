@@ -4,10 +4,12 @@
 ;; the row's columns are copied from its record into _fig_buf, the change's bits (the mask after it)
 ;; burn their pixels through the tables fig_tables made from the picture's burn map (a row of the lens
 ;; brings its bytes instead: its first column | $80, or one byte to fill with: | $C0), and fig_write puts
-;; them into page 1 (the picture behind the text) and, when the picture shows, into page 0 with the
-;; text of page 2 over them (page 2 holds the text alone, 0 elsewhere).
+;; them into the page _fig_clean names (page 1, the picture behind the text, or the back page a new picture
+;; is made in) and, unless _fig_shown is $FF, into that page with the text of page 2 over them (page 2 holds
+;; the text alone, 0 elsewhere). _fig_top and _fig_end grow to the rows the changes made since the caller
+;; set them (scene.c marks those rows of the back page to be copied again).
 ;;
-;; Tables (256 bytes each, free RAM above the program's data and below the stack; blit.s has $E000):
+;; Tables (256 bytes each, free RAM above the code in RAM and below the stack; blit.s has $E400):
 ;;   $E500 the right pixel burned, $E600 the left, $E700 both (a byte's 2 mask bits + $E4 is its table)
 ;;   $E800 per byte of page 2, $F0 / $0F / $FF where its left / right pixel is text
 
@@ -16,7 +18,10 @@
         .globl  _fig_apply
         .globl  _fig_map
         .globl  _fig_buf
-        .globl  _fig_page0
+        .globl  _fig_shown
+        .globl  _fig_clean
+        .globl  _fig_top
+        .globl  _fig_end
         .globl  _fig_bank
         .globl  _fig_at
         .globl  _fig_picture
@@ -39,7 +44,10 @@ TEXT = 0xE8
         .area   _DATA
 _fig_map:       .ds 16                  ; the picture's burn map: entry -> entry
 _fig_buf:       .ds 128
-_fig_page0:     .ds 1                   ; page 0 too (the picture shows)
+_fig_shown:     .ds 1                   ; the page with the text over the picture (0, 3), or $FF: none
+_fig_clean:     .ds 1                   ; the page of the picture alone (1, or a back page)
+_fig_top:       .ds 1                   ; the first row the changes made (from $FF)
+_fig_end:       .ds 1                   ; and the row after their last (from 0)
 _fig_bank:      .ds 1                   ; the change's bank
 _fig_at:        .ds 2                   ; and its address in the window
 _fig_picture:   .ds 1                   ; the picture's first bank
@@ -132,7 +140,8 @@ mapped:
         ret
 
 ;; void fig_apply(void): the change at _fig_at in bank _fig_bank over the picture whose record starts at
-;; bank _fig_picture (page 0 too when _fig_page0), its rows y % 8 == _fig_phase only unless that is 0xFF.
+;; bank _fig_picture (into _fig_clean, and _fig_shown unless $FF), its rows y % 8 == _fig_phase only unless
+;; that is 0xFF.
 ;; The data window is left on one of the two banks.
 _fig_apply:
         ld      a, (_fig_bank)
@@ -163,6 +172,17 @@ apply_row:
         inc     hl
         ld      (fig_y), a
         ld      c, a
+        push    hl                      ; the rows made: _fig_top, _fig_end
+        ld      hl, #_fig_top
+        cp      (hl)
+        jr      nc, 7$
+        ld      (hl), a
+7$:     inc     a
+        ld      hl, #_fig_end
+        cp      (hl)
+        jr      c, 8$
+        ld      (hl), a
+8$:     pop     hl
         ld      a, (_fig_phase)
         cp      #0xFF
         jr      z, 1$
@@ -371,7 +391,7 @@ write_row:
         jp      z, fig_write
 
 ;; fig_count bytes of _fig_buf as the text layer's: into row fig_y from byte fig_x0 of page 2, and over
-;; the picture of page 1 into page 0.
+;; the picture of page 1 into page _fig_shown.
 layer_write:
         di
         ld      a, #2
@@ -415,7 +435,7 @@ layer_write:
         inc     de
         djnz    1$
         di
-        xor     a
+        ld      a, (_fig_shown)
         call    write_address
         ld      a, (fig_count)
         ld      b, a
@@ -425,11 +445,12 @@ layer_write:
         ei
         ret
 
-;; fig_count bytes of _fig_buf to row fig_y from byte fig_x0 of page 1 and, when _fig_page0, of page 0
-;; with page 2's text over them (none to read below text_bottom, the rows text.c has drawn into).
+;; fig_count bytes of _fig_buf to row fig_y from byte fig_x0 of page _fig_clean and, unless _fig_shown is
+;; $FF, of that page with page 2's text over them (none to read below text_bottom, the rows text.c has drawn
+;; into).
 fig_write:
         di
-        ld      a, #1
+        ld      a, (_fig_clean)
         call    write_address
         ld      a, (fig_count)
         ld      b, a
@@ -437,8 +458,8 @@ fig_write:
         ld      c, #VDP_DATA
         otir
         ei
-        ld      a, (_fig_page0)
-        or      a
+        ld      a, (_fig_shown)
+        inc     a
         ret     z
         ld      a, (fig_y)              ; below the text drawn on the page: no text to keep
         ld      hl, #_text_bottom
@@ -482,7 +503,7 @@ merge:
 
 to_page0:
         di
-        xor     a
+        ld      a, (_fig_shown)
         call    write_address
         ld      a, (fig_count)
         ld      b, a
@@ -492,7 +513,7 @@ to_page0:
         ei
         ret
 
-;; The VRAM address of row fig_y, byte fig_x0, of page A (0-2) to read or write. Interrupts off.
+;; The VRAM address of row fig_y, byte fig_x0, of page A (0-3) to read or write. Interrupts off.
 read_address:
         ld      e, #0x00
         jr      set_address

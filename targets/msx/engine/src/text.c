@@ -8,9 +8,10 @@
  * in Python; keep the two in step.
  *
  * Glyphs go into VRAM page 2 (the text alone, ink 15 or 13, shadow 14, 0 elsewhere) and
- * from there over page 0 with LMMM and TIMP; page 1 holds the picture behind the text, so a
- * page clear is one HMMM (and page 2 filled with 0), a cursor goes away with an LMMM of its
- * box, and a new picture (scene.c) gets the text laid over it again from page 2. One glyph per frame (more after DELAY).
+ * from there over the shown page (0 or 3, scene.c) with LMMM and TIMP; page 1 holds the picture behind the
+ * text, so a cursor goes away with an LMMM of its box, a page clear shows the back page (the picture
+ * alone, scene_clear) and fills page 2's text rows with 0, and a new picture (scene.c) gets the text laid
+ * over it from page 2. One glyph per frame (more after DELAY).
  * A button wait shows the source's cursor, on for 16 frames and then blinking every 15:
  * the page glyph after the last glyph (on the next line from the right edge) when the
  * page is cleared next, otherwise the arrow at the pen (at the label's column before a
@@ -165,8 +166,8 @@ static void draw_glyph_box(unsigned int index, unsigned int x, unsigned int y, u
         text_bottom = y - CROP_TOP + CELL_H + 1;
     glyph_blit();
     data_bank(bank);
-    vdp_lmmm_op(x, TEXT_PAGE_Y + y - CROP_TOP, x, y - CROP_TOP, x + width > 256 ? 256 - x : width, CELL_H,
-                VDP_TIMP);
+    vdp_lmmm_op(x, TEXT_PAGE_Y + y - CROP_TOP, x, SHOWN_Y + y - CROP_TOP, x + width > 256 ? 256 - x : width,
+                CELL_H, VDP_TIMP);
 }
 
 static void draw_glyph(unsigned int index, unsigned int x, unsigned int y, unsigned char colour)
@@ -184,7 +185,7 @@ static void erase(unsigned int x, unsigned int y)
     if (x + nx > 256)
         nx = 256 - x;
     vdp_lmmv(x, TEXT_PAGE_Y + y - CROP_TOP, nx, CELL_H, 0);
-    vdp_lmmm(x, 256 + y - CROP_TOP, x, y - CROP_TOP, nx, CELL_H);
+    vdp_lmmm(x, 256 + y - CROP_TOP, x, SHOWN_Y + y - CROP_TOP, nx, CELL_H);
     vdp_wait();
 }
 
@@ -257,8 +258,10 @@ static void flush(unsigned char new_line_first)
 
 static void clear_page(void)
 {
-    vdp_hmmm(0, 256, 0, 0, 256, VDP_LINES);
-    vdp_hmmv(0, TEXT_PAGE_Y, 256, VDP_LINES, 0);
+    unsigned char rows = text_bottom;
+    scene_clear(rows);
+    if (rows)
+        vdp_hmmv(0, TEXT_PAGE_Y, 256, rows, 0);
     vdp_wait();
     text_bottom = 0;
     home();
@@ -369,7 +372,7 @@ static void recolor_option(unsigned char k, unsigned char colour)
     unsigned int y = option_top[k], right;
     blit_ink = colour;
     recolor_table();
-    blit_page = 0;
+    blit_page = shown_page << 1;
     blit_rows = CELL_H;
     for (line = 0; line < option_lines[k] && y + 16 <= BOTTOM; line++, y += PITCH) {
         right = line + 1 == option_lines[k] ? option_end[k] + CELL_W : 256;

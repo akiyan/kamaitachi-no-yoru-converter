@@ -31,4 +31,12 @@ void scene_blades_open(void);
 /* One frame of the running fade (called once a frame by text_frame). */
 void scene_frame(void);
 
+/* The page shown (0 or 3; the other is the back page, made ready behind it) and its y for the VDP's
+   commands. */
+extern unsigned char shown_page;
+#define SHOWN_Y ((unsigned int)shown_page << 8)
+/* The page is cleared (text.c): the back page, the picture alone, shows from the next frame; the page
+   left behind gets its `rows` rows of text (from the top) copied over from the picture again. */
+void scene_clear(unsigned char rows);
+
 #endif

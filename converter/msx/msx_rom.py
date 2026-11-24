@@ -21,11 +21,13 @@ FIRST_DATA_BANK = 1
 ASM_SOURCES = ('crt0.s', 'blit.s', 'fm.s', 'out.s', 'figure.s', 'flakes.s')
 C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front.c', 'profile.c', 'snow.c',
              'credits.c')
-# Code that runs only before the story (the screens before it) or rarely (the staff roll) is linked to RAM at RAM_CODE: its bytes go to
-# the stream 'ramcode' (one bank) and main.c copies RAM_CODE_BYTES of it there at power-on, which leaves
-# room in bank 0 (16 KB) for the rest. Its .s files name the area RAMCODE themselves.
-RAM_C_SOURCES = ('front.c', 'profile.c', 'credits.c')
-RAM_CODE, RAM_CODE_BYTES = 0xD000, 0x1000
+# Code that runs only before the story (the screens before it), rarely (the staff roll) or not from the frame interrupt
+# (the bookmarks) is linked to RAM at RAM_CODE: its bytes go to the stream 'ramcode' (one bank) and main.c copies
+# RAM_CODE_BYTES of it there at power-on, which leaves room in bank 0 (16 KB) for the rest. Its .s files name the
+# area RAMCODE themselves. RAM: the variables from $C000, this code from RAM_CODE up to the tables at $E400 (blit.s,
+# figure.s), the stack below $F380.
+RAM_C_SOURCES = ('front.c', 'profile.c', 'credits.c', 'save.c')
+RAM_CODE, RAM_CODE_BYTES = 0xCE00, 0x1600
 ROM_NAME = 'rom.rom'
 WATCHED = {'_frames': 2, '_ready': 1, '_text_waits': 2, '_text_done': 1, '_fm_kind': 1, '_fm_slot': 1,
            '_save_count': 2, '_text_resumed': 1, '_profile_waits': 1}  # runtime variables the checks read (build.json symbols)
@@ -151,9 +153,10 @@ def build(output, streams, defines=None):
     code, code_bytes = code_bank(image)
     ram, ram_bytes = ram_code(image)
     names = symbols(work / 'rom.noi')
-    if any(RAM_CODE <= a < RAM_CODE + RAM_CODE_BYTES for n, a in names.items()
-           if n in ('s__DATA', 's__INITIALIZED', 's__BSS', 's__HEAP')):
-        raise ValueError('The variables reach the code in RAM')
+    ends = [names[f's__{area}'] + names.get(f'l__{area}', 0) for area in ('DATA', 'INITIALIZED', 'BSS')
+            if f's__{area}' in names and names[f's__{area}'] < RAM_CODE]
+    if max(ends, default=0) > RAM_CODE:
+        raise ValueError(f'The variables reach the code in RAM (${max(ends):04X})')
     banks[list(streams).index('ramcode')] = ram + bytes(BANK - len(ram))
     rom = assemble(code, banks)
     (output / ROM_NAME).write_bytes(rom)

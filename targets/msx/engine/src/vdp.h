@@ -22,6 +22,8 @@ void vdp_show_page(unsigned char page);
 /* Read count bytes of VRAM from address (17 bits) into dst. */
 void vdp_read(unsigned long address, unsigned char *dst, unsigned int count);
 void vdp_wait(void);
+/* 1 while a VDP command runs. */
+unsigned char vdp_command_busy(void);
 /* High-speed byte copy of a rectangle (x and width even). */
 void vdp_hmmm(unsigned int sx, unsigned int sy, unsigned int dx, unsigned int dy,
               unsigned int nx, unsigned int ny);
