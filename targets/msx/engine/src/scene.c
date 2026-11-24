@@ -19,6 +19,7 @@
 #include "layout.h"
 #include "bank.h"
 #include "scene.h"
+#include "snow.h"
 #include "text.h"
 #include "vdp.h"
 
@@ -113,6 +114,7 @@ static void picture_palette(unsigned int loss)
     shown_loss = loss;
     if (dark)
         loss = BLACK_LOSS;
+    snow_hidden = loss >= BLACK_LOSS;   /* the snow's sprites over a black screen would darken the text */
     whole = loss >> 10;
     eighths = (loss >> 7) & 7;
     red = whole + (eighths >= 2);

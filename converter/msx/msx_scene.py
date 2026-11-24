@@ -68,8 +68,7 @@ def build(source, output, tokens, rom, blind=None):
     figures = msx_figures.build(source, rom, tokens, used, blind)
     data = bytearray()
     for picture in used:
-        indices, colors, burn = figures['pictures'][picture]
-        inks = msx_figures.FIGURE_PICTURE_COLORS if burn != list(range(16)) else msx_picture.PICTURE_COLORS
+        indices, colors, burn, inks = figures['pictures'][picture]
         data += record(msx_picture.pack(indices.tolist()), colors, burn, inks)
     (output / 'pictures.bin').write_bytes(data)
     (output / 'figures.bin').write_bytes(figures['data'])

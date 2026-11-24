@@ -14,6 +14,7 @@ import msx_picture  # noqa: E402
 import msx_music  # noqa: E402
 import msx_rom  # noqa: E402
 import msx_figures  # noqa: E402
+import msx_snow  # noqa: E402
 import msx_save  # noqa: E402
 import msx_scene  # noqa: E402
 import msx_sfx  # noqa: E402
@@ -212,7 +213,7 @@ class SceneTest(unittest.TestCase):
     def test_program_figure_ops(self):
         # the bg loads with change 2 then, after 4 frames, makes change 3; a figure command makes change 7;
         # an effect that changes nothing emits nothing
-        tokens = [('bg', 5, 111, False, '$00:0000'), ('figure', 9, False), ('effect', 8)]
+        tokens = [('bg', 5, 111, False, '$00:0000'), ('figure', 9, False), ('effect', 0x30)]
         code = msx_text.program(tokens, msx_text.Font({}, set()), {5: 3},
                                 figures=[dict(steps=[(2, 4), (3, 0)], state=1), dict(steps=[(7, 0)], state=0),
                                          dict(steps=[(msx_text.NO_MASK, 0)], state=0)])
@@ -225,12 +226,24 @@ class SceneTest(unittest.TestCase):
 
     def test_program_palette_effects(self):
         tokens = [('bg', 5, 111, False, '$00:0000'), ('effect', 0x01), ('effect', 0x11), ('effect', 0x22),
-                  ('effect', 0x45), ('effect', 0x08)]
+                  ('effect', 0x45), ('effect', 0x30)]
         code = msx_text.program(tokens, msx_text.Font({}, set()), {5: 3})
         self.assertEqual(code, bytes([msx_text.PICTURE, 3, 111, 0xFF, 0xFF, msx_text.GRAY, msx_text.FLASH,
                                       msx_text.DARKEN, 42, 0, 0, msx_text.DARKEN, 112, 0, 0, msx_text.END]))
         code = msx_text.program(tokens, msx_text.Font({}, set()), {5: 3}, delays={3: 18, 4: 366})
         self.assertIn(bytes([msx_text.DARKEN, 42, 0, 18, msx_text.DARKEN, 112, 1, 110]), code)
+
+    def test_snow(self):
+        data = msx_snow.build()
+        d = msx_snow.defines()
+        self.assertEqual(len(data), d['SNOW_WIND_AT'] + 8)
+        self.assertLessEqual(len(data), 0x4000)
+        # at most 8 of the 32x32 sprites on a line as they start (they all move together)
+        ys = [data[d['SNOW_INIT'] + 4 * k + 1] for k in range(msx_snow.SPRITES)]
+        self.assertLessEqual(max(sum(1 for y in ys if (line - y) % 256 < 32) for line in range(256)), 8)
+        tokens = [('effect', 0x08), ('effect', 0x09), ('effect', 0x00)]
+        code = msx_text.program(tokens, msx_text.Font({}, set()), {})
+        self.assertEqual(code, bytes([msx_text.SNOW, 0, msx_text.SNOW, 1, msx_text.SNOW_STOP, msx_text.END]))
 
     def test_pages_keep_the_gray(self):
         tokens = [('bg', 7, 122, True), ('effect', 0x01), ('clear',), ('glyph', 1), ('para',)]
@@ -318,8 +331,8 @@ class SaveTest(unittest.TestCase):
     def test_pages_keys_and_states(self):
         pages = msx_save.pages(self.TOKENS, self.ORIGINS, self.EVENTS, {7: 2}, [('play', 9, 0), ('fade', 0, 30, 1)])
         # the first clear has another clear before any text; the last page repeats the first key
-        self.assertEqual(pages, [(1, (1, 5, 0x104, 0), None, None, msx_save.NO_MASK, False),
-                                 (6, (1, 5, 0x107, 0), 2, 9, msx_save.NO_MASK, False)])
+        self.assertEqual(pages, [(1, (1, 5, 0x104, 0), None, None, msx_save.NO_MASK, False, None),
+                                 (6, (1, 5, 0x107, 0), 2, 9, msx_save.NO_MASK, False, None)])
 
     def test_pages_keep_the_figures_shown(self):
         # per 'bg' / 'bg_out' token the state after it: the bg ends in state 8, whose change from none is 5
@@ -555,6 +568,8 @@ class RomTest(unittest.TestCase):
             streams, defines, _ = msx_text.build(Path(folder) / 'text', tokens, TextTest.GLYPHS, TextTest.NAMES)
             streams['pictures'] = msx_scene.record(bytes(128 * 212), [(0, 0, 0)] * 16)
             streams['figures'] = msx_figures.stream([])
+            streams['snow'] = msx_snow.build()
+            defines.update(msx_snow.defines())
             defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
             defines['FIVE_TO_THREE'] = msx_scene.five_to_three()
             streams['music'] = msx_music.pack([[bytes([0x0E, 0x20, msx_music.WAIT | 1])]])[0]
