@@ -6,8 +6,10 @@
 ;; brings its bytes instead: its first column | $80, or one byte to fill with: | $C0), and fig_write puts
 ;; them into the page _fig_clean names (page 1, the picture behind the text, or the back page a new picture
 ;; is made in) and, unless _fig_shown is $FF, into that page with the text of page 2 over them (page 2 holds
-;; the text alone, 0 elsewhere). _fig_top and _fig_end grow to the rows the changes made since the caller
-;; set them (scene.c marks those rows of the back page to be copied again).
+;; the text alone, 0 elsewhere): a row with text goes into the back page (_fig_back), the VDP lays page 2's
+;; row over it (LMMM, TIMP) and, when _fig_shown is not the back page, copies it there (HMMM), so the row
+;; shows with its text at once. _fig_top and _fig_end grow to the rows the changes made since the caller set
+;; them (scene.c marks those rows of the back page to be copied again).
 ;;
 ;; Tables (256 bytes each, free RAM above the code in RAM and below the stack; blit.s has $E400):
 ;;   $E500 the right pixel burned, $E600 the left, $E700 both (a byte's 2 mask bits + $E4 is its table)
@@ -22,6 +24,7 @@
         .globl  _fig_clean
         .globl  _fig_top
         .globl  _fig_end
+        .globl  _fig_back
         .globl  _fig_bank
         .globl  _fig_at
         .globl  _fig_picture
@@ -46,6 +49,7 @@ _fig_map:       .ds 16                  ; the picture's burn map: entry -> entry
 _fig_buf:       .ds 128
 _fig_shown:     .ds 1                   ; the page with the text over the picture (0, 3), or $FF: none
 _fig_clean:     .ds 1                   ; the page of the picture alone (1, or a back page)
+_fig_back:      .ds 1                   ; the back page (0, 3): where a row is laid under the text
 _fig_top:       .ds 1                   ; the first row the changes made (from $FF)
 _fig_end:       .ds 1                   ; and the row after their last (from 0)
 _fig_bank:      .ds 1                   ; the change's bank
@@ -62,6 +66,8 @@ _fig_budget:    .ds 1                   ; entries to make before returning (0: a
 _fig_layer:     .ds 1                   ; the rows are the text layer's (page 2; the staff roll), not the picture's
 explicit:       .ds 1
 text_row:       .ds 128
+command:        .ds 15                  ; a VDP command from R#32: SX SY DX DY NX NY (2 bytes each), CLR ARG CMD
+pending:        .ds 1                   ; 1: `command` (a row's copy to the shown page) is still to start
 
         .area   _CODE
 
@@ -144,6 +150,7 @@ mapped:
 ;; that is 0xFF.
 ;; The data window is left on one of the two banks.
 _fig_apply:
+        call    wait_command            ; the back page's copy (scene.c) may run into these rows
         ld      a, (_fig_bank)
         call    set_bank
         ld      hl, (_fig_at)
@@ -155,7 +162,8 @@ _fig_apply:
         or      e
         ret     z
         ld      (rows_left), de
-        jr      apply_row
+        call    apply_row
+        jp      copy_pending            ; the last row's copy to the shown page
 
 ;; void fig_continue(void): go on with the change fig_apply left (_fig_left entries at _fig_at, bank
 ;; _fig_bank), _fig_budget more entries at most.
@@ -164,25 +172,17 @@ _fig_continue:
         ld      a, h
         or      l
         ret     z
+        call    wait_command
         ld      a, (_fig_bank)
         call    set_bank
         ld      hl, (_fig_at)
+        call    apply_row
+        jp      copy_pending
 apply_row:
         ld      a, (hl)
         inc     hl
         ld      (fig_y), a
         ld      c, a
-        push    hl                      ; the rows made: _fig_top, _fig_end
-        ld      hl, #_fig_top
-        cp      (hl)
-        jr      nc, 7$
-        ld      (hl), a
-7$:     inc     a
-        ld      hl, #_fig_end
-        cp      (hl)
-        jr      c, 8$
-        ld      (hl), a
-8$:     pop     hl
         ld      a, (_fig_phase)
         cp      #0xFF
         jr      z, 1$
@@ -206,7 +206,19 @@ apply_row:
         rl      b
 2$:     add     hl, bc
         jp      next_row
-1$:     ld      a, (hl)
+1$:     push    hl                      ; the rows made: _fig_top, _fig_end
+        ld      a, c
+        ld      hl, #_fig_top
+        cp      (hl)
+        jr      nc, 7$
+        ld      (hl), a
+7$:     inc     a
+        ld      hl, #_fig_end
+        cp      (hl)
+        jr      c, 8$
+        ld      (hl), a
+8$:     pop     hl
+        ld      a, (hl)
         inc     hl
         ld      (explicit), a           ; bit 7: the row's bytes follow, not bits (bit 6: one, a fill)
         and     #0x3F
@@ -446,71 +458,142 @@ layer_write:
         ret
 
 ;; fig_count bytes of _fig_buf to row fig_y from byte fig_x0 of page _fig_clean and, unless _fig_shown is
-;; $FF, of that page with page 2's text over them (none to read below text_bottom, the rows text.c has drawn
-;; into).
+;; $FF, of that page with page 2's text over them: a row above text_bottom (the rows text.c has drawn into)
+;; goes into the back page, the VDP lays page 2's row over it and, unless that is the page shown, copies it
+;; there; a row below goes straight in. The copy is started after the next row's bytes are written (or at
+;; the end, copy_pending), so the VDP works while the CPU makes that row.
 fig_write:
         di
         ld      a, (_fig_clean)
         call    write_address
-        ld      a, (fig_count)
-        ld      b, a
-        ld      hl, #_fig_buf
-        ld      c, #VDP_DATA
-        otir
+        call    out_row
         ei
+        call    copy_pending
         ld      a, (_fig_shown)
-        inc     a
+        cp      #0xFF
         ret     z
-        ld      a, (fig_y)              ; below the text drawn on the page: no text to keep
+        ld      a, (fig_y)
         ld      hl, #_text_bottom
         cp      (hl)
-        jr      nc, to_page0
-
-        di
-        ld      a, #2
-        call    read_address
-        ld      a, (fig_count)
-        ld      b, a
-        ld      hl, #text_row
-        ld      c, #VDP_DATA
-        inir
-        ei
-
-        ; where page 2 has text: _fig_buf[i] = v ^ ((v ^ t) & table[t]), v the picture's byte, t the text's
-        ld      a, (fig_count)
-        ld      b, a
-        ld      hl, #text_row
-        ld      de, #_fig_buf
-merge:
-        ld      a, (hl)                 ; t
-        or      a
-        jr      z, 1$
-        push    hl
-        ld      l, a
-        ld      h, #TEXT
-        ld      c, (hl)                 ; the text's pixels
-        ld      a, (de)                 ; v
-        xor     l                       ; v ^ t
-        and     c
-        ld      c, a
-        ld      a, (de)
-        xor     c
-        ld      (de), a
-        pop     hl
-1$:     inc     hl
-        inc     de
-        djnz    merge
-
-to_page0:
-        di
+        jr      c, 1$
+        di                              ; no text in this row
         ld      a, (_fig_shown)
         call    write_address
+        call    out_row
+        ei
+        ret
+1$:     di
+        ld      a, (_fig_back)
+        call    write_address
+        call    out_row
+        ei
+        ; LMMM page 2 -> the back page, this row's bytes, TIMP
+        ld      a, (fig_x0)
+        add     a, a                    ; x = 2 x byte
+        ld      l, a
+        ld      a, #0
+        adc     a, a
+        ld      h, a
+        ld      (command), hl           ; SX
+        ld      (command + 4), hl       ; DX
+        ld      a, (fig_y)
+        ld      (command + 2), a        ; SY: page 2's row
+        ld      a, #2
+        ld      (command + 3), a
+        ld      a, (fig_y)
+        ld      (command + 6), a        ; DY: the back page's row
+        ld      a, (_fig_back)
+        ld      (command + 7), a
         ld      a, (fig_count)
-        ld      b, a
+        add     a, a
+        ld      l, a
+        ld      a, #0
+        adc     a, a
+        ld      h, a
+        ld      (command + 8), hl       ; NX
+        ld      hl, #1
+        ld      (command + 10), hl      ; NY
+        xor     a
+        ld      (command + 12), a
+        ld      (command + 13), a
+        ld      a, #0x98                ; LMMM, TIMP
+        ld      (command + 14), a
+        call    issue
+        ld      a, (_fig_shown)
+        ld      hl, #_fig_back
+        cp      (hl)
+        ret     z                       ; the back page is the one to show
+        ; HMMM the back page -> the shown page, the same box: after the next row (copy_pending)
+        ld      a, (_fig_back)
+        ld      (command + 3), a        ; SY's page
+        ld      a, (_fig_shown)
+        ld      (command + 7), a        ; DY's page
+        ld      a, #0xD0                ; HMMM
+        ld      (command + 14), a
+        ld      a, #1
+        ld      (pending), a
+        ret
+
+;; Start the copy fig_write left at `command`, if any.
+copy_pending:
+        ld      a, (pending)
+        or      a
+        ret     z
+        xor     a
+        ld      (pending), a
+        jp      issue
+
+;; fig_count bytes of _fig_buf to the VRAM address set (interrupts off): OUTI from the place in the
+;; unrolled run that leaves fig_count of them (16 cycles a byte, OTIR's 21).
+out_row:
+        ld      a, (fig_count)
+        ld      hl, #outs_end
+        ld      c, a
+        ld      b, #0
+        or      a
+        sbc     hl, bc
+        sbc     hl, bc                  ; 2 bytes an OUTI
+        push    hl
         ld      hl, #_fig_buf
         ld      c, #VDP_DATA
+        ret                             ; into the run
+outs:
+        .rept   128
+        outi
+        .endm
+outs_end:
+        ret
+
+;; Wait for the VDP's command to end (S#2 bit 0), then start the one at `command` (R#32-R#46).
+issue:
+        call    wait_command
+        di
+        ld      a, #32
+        out     (VDP_CTRL), a
+        ld      a, #0x91                ; R#17: indirect from R#32, auto-increment
+        out     (VDP_CTRL), a
+        ld      hl, #command
+        ld      bc, #(15 << 8) | 0x9B
         otir
         ei
+        ret
+
+;; Wait while a VDP command runs (S#2 read with interrupts off; S#0 selected again for the BIOS).
+wait_command:
+        di
+        ld      a, #2
+        out     (VDP_CTRL), a
+        ld      a, #0x8F
+        out     (VDP_CTRL), a
+        in      a, (VDP_CTRL)
+        ld      b, a
+        xor     a
+        out     (VDP_CTRL), a
+        ld      a, #0x8F
+        out     (VDP_CTRL), a
+        ei
+        rr      b
+        jr      c, wait_command
         ret
 
 ;; The VRAM address of row fig_y, byte fig_x0, of page A (0-3) to read or write. Interrupts off.
