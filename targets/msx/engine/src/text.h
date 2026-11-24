@@ -8,6 +8,8 @@ extern volatile unsigned char text_done;
 extern unsigned int text_input_at;
 /* The rows above it may have text (page 2 and the shown page); 0 after a clear. */
 extern unsigned char text_bottom;
+/* The first row that may have text (0 but for the staff roll's page). */
+extern unsigned char text_top;
 
 void text_run(void);
 /* Wait for the next frame and step the picture's fade (scene.c). */

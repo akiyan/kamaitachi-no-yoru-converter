@@ -11,9 +11,9 @@
 ;; shows with its text at once. _fig_top and _fig_end grow to the rows the changes made since the caller set
 ;; them (scene.c marks those rows of the back page to be copied again).
 ;;
-;; Tables (256 bytes each, free RAM above the code in RAM and below the stack; blit.s has $E400):
-;;   $E500 the right pixel burned, $E600 the left, $E700 both (a byte's 2 mask bits + $E4 is its table)
-;;   $E800 per byte of page 2, $F0 / $0F / $FF where its left / right pixel is text
+;; Tables (256 bytes each, free RAM above the code in RAM and below the stack; blit.s has $EB00):
+;;   $EC00 the right pixel burned, $ED00 the left, $EE00 both (a byte's 2 mask bits + $EB is its table)
+;;   $EF00 per byte of page 2, $F0 / $0F / $FF where its left / right pixel is text
 
         .module figure
         .globl  _fig_tables
@@ -35,14 +35,15 @@
         .globl  _fig_layer
         .globl  _data_bank_now
         .globl  _text_bottom
+        .globl  _text_top
 
 VDP_DATA = 0x98
 VDP_CTRL = 0x99
-TABLES = 0xE4                           ; + the 2 mask bits: the table's page (bits 0: none)
-RIGHT = 0xE5
-LEFT = 0xE6
-BOTH = 0xE7
-TEXT = 0xE8
+TABLES = 0xEB                           ; + the 2 mask bits: the table's page (bits 0: none)
+RIGHT = 0xEC
+LEFT = 0xED
+BOTH = 0xEE
+TEXT = 0xEF
 PHASES = 8                              ; a change's table: per phase its entries' offset and count (msx_figures)
 
         .area   _DATA
@@ -402,7 +403,7 @@ write_row:
         jp      z, fig_write
 
 ;; fig_count bytes of _fig_buf as the text layer's: into row fig_y from byte fig_x0 of page 2, and over
-;; the picture of page 1 into page _fig_shown.
+;; the picture of page 1 into page _fig_shown unless that is $FF.
 layer_write:
         di
         ld      a, #2
@@ -413,6 +414,9 @@ layer_write:
         ld      c, #VDP_DATA
         otir
         ei
+        ld      a, (_fig_shown)
+        cp      #0xFF
+        ret     z                       ; page 2 only (the staff roll lays it in the back page)
         di
         ld      a, #1
         call    read_address
@@ -457,7 +461,7 @@ layer_write:
         ret
 
 ;; fig_count bytes of _fig_buf to row fig_y from byte fig_x0 of page _fig_clean and, unless _fig_shown is
-;; $FF, of that page with page 2's text over them: a row above text_bottom (the rows text.c has drawn into)
+;; $FF, of that page with page 2's text over them: a row from text_top to text_bottom (the text's rows)
 ;; goes into the back page, the VDP lays page 2's row over it and, unless that is the page shown, copies it
 ;; there; a row below goes straight in. The copy is started after the next row's bytes are written (or at
 ;; the end, copy_pending), so the VDP works while the CPU makes that row.
@@ -472,10 +476,13 @@ fig_write:
         cp      #0xFF
         ret     z
         ld      a, (fig_y)
+        ld      hl, #_text_top
+        cp      (hl)
+        jr      c, 2$
         ld      hl, #_text_bottom
         cp      (hl)
         jr      c, 1$
-        di                              ; no text in this row
+2$:     di                              ; no text in this row
         ld      a, (_fig_shown)
         call    write_address
         call    out_row

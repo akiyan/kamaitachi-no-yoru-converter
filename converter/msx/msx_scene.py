@@ -6,9 +6,13 @@ Every background a 'bg' token of the route loads becomes a SCREEN5 bitmap
 The pictures stream holds one record per picture, two banks each:
   0      27136 bytes: the bitmap (128 bytes a line, 212 lines)
   27136  39 bytes: the 13 entries as 5-bit levels (red, green, blue), where the fades start
-  27175  1 byte: their largest level (the fades' end)
+  27175  1 byte: the level the fades run from or to: the largest 5-bit component of the source's palette
+         (gg_scene.largest, as the source's fades: a dark picture with a bright colour stays black at a
+         fade's start), at least the largest of the 13
   27176  16 bytes: the burn map, the entry a figure makes of each (msx_figures)
   27192  1 byte: the first entry of the figures' inks (13 when the picture has none)
+  27193  1 byte: the largest of the 13 (the runtime scales a fade's loss by it over the fade's level, so
+         the picture shows through the source's whole fade)
 The program's PICTURE takes the record's number. A picture some figure stands on is fitted with the
 figures (msx_figures.fit_picture); effects come later.
 """
@@ -16,11 +20,13 @@ import json
 
 import msx_figures
 import msx_picture
+import gg_scene  # noqa: E402  (msx_figures puts converter/gg on the path)
 
 RECORD = 0x8000                     # two 16 KiB banks
 LEVELS_AT = msx_picture.WIDTH // 2 * msx_picture.HEIGHT
 BURN_AT = LEVELS_AT + 40
 INKS_AT = BURN_AT + 16
+FITTED_AT = INKS_AT + 1
 
 
 def level5(level3):
@@ -49,14 +55,15 @@ def picture_path(source, picture):
     return source / primary['output'][0]
 
 
-def record(bitmap, colors, burn=None, inks=msx_picture.PICTURE_COLORS):
+def record(bitmap, colors, burn=None, inks=msx_picture.PICTURE_COLORS, maximum=0):
     levels = [level5(v) for c in colors[:msx_picture.PICTURE_COLORS] for v in c]
     data = bytearray(RECORD)
     data[:len(bitmap)] = bitmap
     data[LEVELS_AT:LEVELS_AT + len(levels)] = bytes(levels)
-    data[LEVELS_AT + len(levels)] = max(levels) if levels else 0
+    data[LEVELS_AT + len(levels)] = max([maximum] + levels)
     data[BURN_AT:BURN_AT + 16] = bytes(burn if burn is not None else range(16))
     data[INKS_AT] = inks
+    data[FITTED_AT] = max(levels) if levels else 0
     return bytes(data)
 
 
@@ -66,10 +73,12 @@ def build(source, output, tokens, rom, blind=None):
     output.mkdir(parents=True, exist_ok=False)
     used = pictures(tokens)
     figures = msx_figures.build(source, rom, tokens, used, blind)
+    found = gg_scene.resources(source)
     data = bytearray()
     for picture in used:
         indices, colors, burn, inks = figures['pictures'][picture]
-        data += record(msx_picture.pack(indices.tolist()), colors, burn, inks)
+        data += record(msx_picture.pack(indices.tolist()), colors, burn, inks,
+                       gg_scene.largest(picture, rom, found))
     (output / 'pictures.bin').write_bytes(data)
     (output / 'figures.bin').write_bytes(figures['data'])
     report = dict(pictures=used, bytes=len(data), figures=figures['report'])

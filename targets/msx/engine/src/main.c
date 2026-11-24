@@ -44,6 +44,8 @@ static const unsigned char black[16 * 3];
 
 void main(void)
 {
+    data_bank(RAMCODE_BANK);        /* the code linked to RAM (msx_rom: vdp.c, the screens before the story...) */
+    memcpy((void *)RAM_CODE, (const void *)0x8000, RAM_CODE_BYTES);
     vdp_screen5();
     vdp_palette(black, 16);
     vdp_hmmv(0, 0, 256, 512, 0);    /* pages 0-3 */
@@ -51,8 +53,6 @@ void main(void)
     vdp_wait();
     vdp_display(1);
     music_init();
-    data_bank(RAMCODE_BANK);        /* the code of the screens before the story, linked to RAM (msx_rom) */
-    memcpy((void *)RAM_CODE, (const void *)0x8000, RAM_CODE_BYTES);
     ready = 1;
 #if FRONT
     front_play();                   /* the logo, the copyright and the title (front.c) */

@@ -26,7 +26,7 @@ VDP_DATA = 0x98
 VDP_CTRL = 0x99
 ROWS = 15
 ROW_BYTES = 27
-RECOLOR = 0xE400                        ; 256-byte table: free RAM above the code in RAM, below the stack
+RECOLOR = 0xEB00                        ; 256-byte table: free RAM above the code in RAM, below the stack
 
         .area   _DATA
 _blit_addr:     .ds 2
