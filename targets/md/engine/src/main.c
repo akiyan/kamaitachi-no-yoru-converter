@@ -2586,6 +2586,9 @@ static void portRestartLayer(void)
     u16 id = portSfxPlaying[2];
     if (id == 0xFFFF) return;
     const PortSfx *effect = &PORT_SFX[id];
+    // Only a loop goes on after the stop. A finished sound stays named in the slot (the clock's
+    // fade tail, 103): replaying it at each music stop doubled the lounge's clock (2026-11-24).
+    if (!effect->loop) { portSfxPlaying[2] = 0xFFFF; return; }
     if (effect->segment_count) {
         // The BGM fade can finish inside V-Int. Let the foreground reset
         // the timeline state together with all the other segment updates.
