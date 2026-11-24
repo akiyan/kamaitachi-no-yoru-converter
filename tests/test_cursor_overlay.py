@@ -18,6 +18,11 @@ typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int16_t 
 #define DMA_QUEUE 0
 #define DMA_VRAM 0
 #define TILE_ATTR_FULL(a,b,c,d,e) (0x8000 | (e))
+#define DMA 1
+#define PAL0 0
+#define SPRITE_SIZE(w,h) (((w) - 1) << 2 | ((h) - 1))
+void VDP_setSpriteFull(u16 i, s16 x, s16 y, u8 s, u16 a, u8 l) {}
+void VDP_updateSprites(u16 n, int mode) {}
 static int loadedTiles, loadCalls, mapCalls;
 static u16 nameTable[32 * 32];          /* one 32x32 plane; queued writes land at once */
 static bool zeroTile[2048];             /* what each VRAM pattern last received */

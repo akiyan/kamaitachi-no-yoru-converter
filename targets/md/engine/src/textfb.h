@@ -86,6 +86,8 @@ bool TFB_isBlank(void);
 void TFB_cursor(const u16 *icon, s16 px, s16 py, bool on);
 void TFB_cursorGlyph(u16 code, s16 px, s16 py, bool on);
 bool TFB_glyphSprite(u16 code, u32 tiles[16], s16 *dx, s16 *dy);
+void TFB_spriteCursor(u16 code, s16 px, s16 py, bool on);
+void TFB_spriteCursorBlink(bool on);
 /** 以後のグリフの本体色を palette index で指定する（影は変えない）。既定は TFB_GLYPH_PAL_IDX。
  *  既存の本体色の画素は上書きするので、同じ位置へ描き直すと色だけを変えられる。 */
 void TFB_setInk(u8 index);
