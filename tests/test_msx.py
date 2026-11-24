@@ -161,15 +161,25 @@ class TextTest(unittest.TestCase):
         y = 13 - msx_picture.CROP_TOP
         self.assertEqual(screen, {(20, y): 15, (21, y): 14, (20, y + 1): 14, (21, y + 1): 14})
 
-    def test_choice_shows_every_alternative_and_the_selected_one_in_pink(self):
+    def test_choice_waits_with_the_cursor_on_the_first_alternative(self):
         options = [(0x41, [('glyph', 1)]), (0x41, [('glyph', 2)])]
         layout, shots = self.layout([('choice', 1, options)])
         shot, cursor = shots[0]
-        self.assertEqual(cursor, (msx_text.CURSOR_ARROW, msx_text.CURSOR_X, 13 + 23))
-        y = 13 + 23 - msx_picture.CROP_TOP
+        self.assertEqual(cursor, (msx_text.CURSOR_ARROW, msx_text.CURSOR_X, 13))   # the source's cursor starts there
+        y = 13 - msx_picture.CROP_TOP
         self.assertEqual(shot[(msx_text.LABEL_X, y)], msx_text.TEXT_SELECTED)
         self.assertEqual(shot[(msx_text.OPTION_X, y)], msx_text.TEXT_SELECTED)
-        self.assertEqual(shot[(msx_text.LABEL_X, y - 23)], 15)
+        self.assertEqual(shot[(msx_text.LABEL_X, y + 23)], 15)
+        # pressed on the fixed route's: that one in pink, the first white again
+        shot, cursor = layout.chosen[0]
+        self.assertEqual(cursor, (msx_text.CURSOR_ARROW, msx_text.CURSOR_X, 13 + 23))
+        self.assertEqual(shot[(msx_text.LABEL_X, y + 23)], msx_text.TEXT_SELECTED)
+        self.assertEqual(shot[(msx_text.OPTION_X, y + 23)], msx_text.TEXT_SELECTED)
+        self.assertEqual(shot[(msx_text.LABEL_X, y)], 15)
+        self.assertEqual(len(shots), 1)
+        bare = layout.chosen_bare[0]
+        self.assertNotIn((msx_text.CURSOR_X, y + 23), bare)
+        self.assertEqual(bare[(msx_text.LABEL_X, y + 23)], msx_text.TEXT_SELECTED)
 
 
 class SceneTest(unittest.TestCase):

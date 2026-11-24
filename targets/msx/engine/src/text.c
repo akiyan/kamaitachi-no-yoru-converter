@@ -15,8 +15,10 @@
  * the page glyph after the last glyph (on the next line from the right edge) when the
  * page is cleared next, otherwise the arrow at the pen (at the label's column before a
  * choice). A choice shows every alternative, one glyph a frame and OPTION_GAP frames
- * apart, then the fixed route's in the selected colour with the arrow at CURSOR_X; once it is
- * made the page is cleared, as the source does.
+ * apart, then the cursor on the first, as the source's: that alternative in the selected colour
+ * and the arrow at CURSOR_X. Up and down move it (the alternatives recoloured in place);
+ * the button goes on from the fixed route's only. Once it is made the page is cleared, as the
+ * source does.
  * text_waits counts the waits (and choices) once their screen is complete. */
 #include "layout.h"
 #include "bank.h"
@@ -64,6 +66,9 @@ extern unsigned int blit_addr;
 extern unsigned char blit_n, blit_ink, blit_page;
 extern const unsigned char *blit_src;
 void glyph_blit(void);
+extern unsigned char blit_rows;
+void band_recolor(void);
+void recolor_table(void);
 
 volatile unsigned int text_waits;   /* waits and choices with their screen complete */
 volatile unsigned char text_done;
@@ -77,9 +82,7 @@ static const unsigned char *pc;
 static unsigned int pen_x, pen_y, end_x, end_y, indent;
 static unsigned char edge;
 static unsigned int pending;
-static unsigned char ink = INK;
 static unsigned char delay;
-static unsigned char drawing = 1;   /* 0 while the selected alternative is laid out again */
 
 static unsigned char glyph_width;
 static unsigned char glyph_class;
@@ -135,8 +138,10 @@ static unsigned char width_of(unsigned int index)
 
 /* Draw glyph `index` at source (x, y): ink where its bits are, the shadow right, down and right-down of
    them where there is no ink; every other pixel stays as it is. blit.s does it in VRAM page 2 from the
-   glyph's masks (msx_text.glyph_masks), then the box goes over page 0 with LMMM and TIMP. */
-static void draw_glyph(unsigned int index, unsigned int x, unsigned int y, unsigned char colour)
+   glyph's masks (msx_text.glyph_masks), then the box (`width` columns from x) goes over page 0 with LMMM
+   and TIMP. */
+static void draw_glyph_box(unsigned int index, unsigned int x, unsigned int y, unsigned char colour,
+                           unsigned int width)
 {
     unsigned char n;
     if (y + 16 > BOTTOM || x >= 256)
@@ -153,8 +158,13 @@ static void draw_glyph(unsigned int index, unsigned int x, unsigned int y, unsig
     blit_page = 4;                  /* page 2 */
     glyph_blit();
     data_bank(bank);
-    vdp_lmmm_op(x, TEXT_PAGE_Y + y - CROP_TOP, x, y - CROP_TOP, x + CELL_W > 256 ? 256 - x : CELL_W, CELL_H,
+    vdp_lmmm_op(x, TEXT_PAGE_Y + y - CROP_TOP, x, y - CROP_TOP, x + width > 256 ? 256 - x : width, CELL_H,
                 VDP_TIMP);
+}
+
+static void draw_glyph(unsigned int index, unsigned int x, unsigned int y, unsigned char colour)
+{
+    draw_glyph_box(index, x, y, colour, CELL_W);
 }
 
 /* Put back what is behind the loaded glyph drawn at (x, y): its width and the shadow's column only,
@@ -174,8 +184,7 @@ static void erase(unsigned int x, unsigned int y)
 static void put(unsigned int index)
 {
     load_glyph(index);
-    if (drawing)
-        draw_glyph(index, pen_x, pen_y, ink);
+    draw_glyph(index, pen_x, pen_y, INK);
     pen_x += glyph_width + GAP;
     end_x = pen_x;
     end_y = pen_y;
@@ -225,8 +234,7 @@ static void glyph(unsigned int index)
             newline();
         put(index);
     }
-    if (drawing == 1)
-        wait_frames(delay ? delay : 1);
+    wait_frames(delay ? delay : 1);
 }
 
 static void flush(unsigned char new_line_first)
@@ -314,8 +322,7 @@ static void option(void)
     pen_x = LABEL_X;
     edge = 0;
     put(label);
-    if (drawing == 1)
-        frame();
+    frame();
     pen_x = OPTION_X;
     indent = OPTION_X;
     for (;;) {
@@ -339,12 +346,105 @@ static void option(void)
     indent = X0;
 }
 
+/* The alternatives of the choice shown: each one's top, its lines and where its last line's text ends. */
+static unsigned int option_top[8], option_end[8];
+static unsigned char option_lines[8];
+
+/* Alternative k's ink to `colour` on page 0, in place: the boxes of its lines from the label's column (the
+   last only as far as its text) go through band_recolor. Page 2 keeps the colour they were drawn in until
+   the page is cleared (draw_arrow copies only the arrow's columns from it). */
+static void recolor_option(unsigned char k, unsigned char colour)
+{
+    unsigned char line;
+    unsigned int y = option_top[k], right;
+    blit_ink = colour;
+    recolor_table();
+    blit_page = 0;
+    blit_rows = CELL_H;
+    for (line = 0; line < option_lines[k] && y + 16 <= BOTTOM; line++, y += PITCH) {
+        right = line + 1 == option_lines[k] ? option_end[k] + CELL_W : 256;
+        if (right > 256)
+            right = 256;
+        blit_addr = (y - CROP_TOP) * 128U + LABEL_X / 2;
+        blit_n = (unsigned char)((right + 1) / 2 - LABEL_X / 2);
+        band_recolor();
+    }
+}
+
+/* The arrow at an alternative: only its own columns go over page 0 (page 2's label right of it may be of
+   the colour it was drawn in). */
+static void draw_arrow(unsigned int y)
+{
+    load_glyph(TEXT_CURSOR_ARROW);
+    draw_glyph_box(TEXT_CURSOR_ARROW, CURSOR_X, y, INK, glyph_width + 1);
+}
+
+#define STICK_UP 1
+#define STICK_DOWN 2
+
+static unsigned char stick(void)
+{
+    unsigned char s = msx_stick();
+    if (s == 1 || s == 2 || s == 8)
+        return STICK_UP;
+    if (s >= 4 && s <= 6)
+        return STICK_DOWN;
+    return 0;
+}
+
+/* The choice's wait: the arrow left of the cursor's label, blinking as wait_button's. Up and down (when they
+   go down) move the cursor: the arrow goes, the alternative it leaves is drawn white and the new one in the
+   selected colour, then the arrow shows at it. The button (pressed after it was up) goes on from `selected`,
+   the fixed route's, only. */
+static void choose(unsigned char count, unsigned char selected)
+{
+    unsigned char cursor = 0, on = 1, blink = 16, before = 1, held = stick(), d;
+    draw_arrow(option_top[0]);
+    vdp_wait();
+    text_waits++;
+    for (;;) {
+        frame();
+        if (!--blink) {
+            if (on) {
+                load_glyph(TEXT_CURSOR_ARROW);
+                erase(CURSOR_X, option_top[cursor]);
+            } else
+                draw_arrow(option_top[cursor]);
+            on = !on;
+            blink = TEXT_BLINK;
+        }
+        if (msx_trigger()) {
+            if (!before && cursor == selected)
+                break;
+            before = 1;
+        } else
+            before = 0;
+        d = stick();
+        if (d != held) {
+            held = d;
+            if ((d == STICK_UP && cursor) || (d == STICK_DOWN && cursor + 1 < count)) {
+                load_glyph(TEXT_CURSOR_ARROW);
+                if (on)
+                    erase(CURSOR_X, option_top[cursor]);
+                recolor_option(cursor, INK);
+                cursor += d == STICK_DOWN ? 1 : 0xFF;
+                recolor_option(cursor, SELECTED);
+                draw_arrow(option_top[cursor]);
+                vdp_wait();
+                on = 1;
+                blink = 16;
+            }
+        }
+    }
+    if (on) {
+        load_glyph(TEXT_CURSOR_ARROW);
+        erase(CURSOR_X, option_top[cursor]);
+    }
+}
+
 static void choice(void)
 {
     unsigned char count = byte(), selected = byte(), k;
-    unsigned int tops[8];
-    unsigned char at_bank = 0;
-    const unsigned char *at_pc = 0;
     flush(0);
     if (pen_x != X0)
         newline();
@@ -353,32 +453,15 @@ static void choice(void)
             wait_frames(TEXT_OPTION_GAP);
         op_peek();
         byte();                     /* OPTION */
-        tops[k] = pen_y;
-        if (k == selected) {
-            at_bank = bank;
-            at_pc = pc;
-        }
+        option_top[k] = pen_y;
         option();
+        option_lines[k] = (unsigned char)((pen_y - option_top[k]) / PITCH);
+        option_end[k] = end_x;
     }
     op_peek();
     byte();                         /* CHOOSE */
-    {
-        unsigned char back_bank = bank;
-        const unsigned char *back_pc = pc;
-        bank = at_bank;
-        data_bank(bank);
-        pc = at_pc;
-        pen_y = tops[selected];
-        ink = SELECTED;
-        drawing = 2;                /* draw without waiting */
-        option();
-        ink = INK;
-        drawing = 1;
-        bank = back_bank;
-        data_bank(bank);
-        pc = back_pc;
-    }
-    wait_button(TEXT_CURSOR_ARROW, CURSOR_X, tops[selected]);
+    recolor_option(0, SELECTED);    /* the source's cursor starts on the first */
+    choose(count, selected);
     clear_page();                   /* the source clears the page once a choice is made */
 }
 
