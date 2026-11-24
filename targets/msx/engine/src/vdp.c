@@ -76,6 +76,18 @@ void vdp_write(unsigned long address, const unsigned char *src, unsigned int cou
         VDP_DATA = *src++;
 }
 
+void vdp_read(unsigned long address, unsigned char *dst, unsigned int count)
+{
+    __asm__("di");
+    VDP_CTRL = (unsigned char)(address >> 14) & 7;
+    VDP_CTRL = 0x80 | 14;
+    VDP_CTRL = (unsigned char)address;
+    VDP_CTRL = (unsigned char)(address >> 8) & 0x3F;
+    while (count--)
+        *dst++ = VDP_DATA;
+    __asm__("ei");
+}
+
 void vdp_wait(void)
 {
     while (status2() & 0x01)

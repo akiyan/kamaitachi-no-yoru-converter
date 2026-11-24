@@ -13,6 +13,8 @@ void vdp_display(unsigned char on);
 void vdp_palette(const unsigned char *rgb, unsigned char count);
 /* Write count bytes from src to VRAM address (17 bits). */
 void vdp_write(unsigned long address, const unsigned char *src, unsigned int count);
+/* Read count bytes of VRAM from address (17 bits) into dst. */
+void vdp_read(unsigned long address, unsigned char *dst, unsigned int count);
 void vdp_wait(void);
 /* High-speed byte copy of a rectangle (x and width even). */
 void vdp_hmmm(unsigned int sx, unsigned int sy, unsigned int dx, unsigned int dy,
