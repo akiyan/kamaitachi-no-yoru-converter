@@ -28,7 +28,7 @@ _fr_n:          .ds 1
 _fr_rows:       .ds 1
 _fr_src:        .ds 2
 
-        .area   _CODE
+        .area   RAMCODE                 ; linked to RAM (msx_rom.RAM_CODE): it runs before the story only
 _vdp_out::
         ld      hl, (_vdp_out_src)
         ld      de, (_vdp_out_count)
