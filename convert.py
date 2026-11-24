@@ -62,7 +62,7 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
     prepare(rom, source, ROOT / 'decoder')
     report = dict(status='running', target=target, source=source_state())
     if target == 'gg':
-        return convert_gg(source, output, report, demo, download_cache)
+        return convert_gg(source, output, report, download_cache)
     if target == 'msx':
         return convert_msx(source, output, report, demo)
     try:
@@ -99,7 +99,7 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
     return report
 
 
-def convert_gg(source, output, report, demo=False, download_cache=None):
+def convert_gg(source, output, report, download_cache=None):
     """The Game Gear ROM: the power-on logo, copyright and title, then the route's text, with
     the mapped MIDI songs on the PSG (docs/gg.md)."""
     try:
@@ -126,7 +126,7 @@ def convert_gg(source, output, report, demo=False, download_cache=None):
                    'sfx': ((output / 'assets/sfx/sfx.bin').read_bytes(), {}),
                    'credits': ((output / 'assets/credits/credits.bin').read_bytes(), {}),
                    'snow': ((output / 'assets/snow/snow.bin').read_bytes(), {})}
-        defines = {**gg_rom.text_defines(text, demo), **gg_profile.defines(profile, boot['last_frame']),
+        defines = {**gg_rom.text_defines(text), **gg_profile.defines(profile, boot['last_frame']),
                    **gg_scene.defines(scene), **gg_music.defines(music, boot['title']['first'], boot['title']['black']),
                    **gg_sfx.defines(sfx), **gg_credits.defines(credits),
                    **gg_snow.defines(snow)}

@@ -143,9 +143,8 @@ class PackTests(unittest.TestCase):
         labels = dict(modes=[(2, 29, [(5, 4)])], buttons=[(2, 50, [(6, 4), (7, 15)])])
         report = dict(frames=gg_profile.FRAMES, cram_index=dict(bookmarks=0, black=1, fade_in=2, check=21, fade_out=22,
                                                                entry=118),
-                      auto_frames=120, blink_frames=16, places=dict(screens=[(0, 0x8000), (1, 0x8000)], entry=(1, 0x8100),
+                      blink_frames=16, places=dict(screens=[(0, 0x8000), (1, 0x8000)], entry=(1, 0x8100),
                                                                      pool_bank=2),
-                      culprit_auto=dict(first=60, gap=16),
                       entry=dict(offsets=dict(kanji=0, labels=10), kanji_rows=116, placeholder=3, space=0, pulse=[1, 2],
                                  culprit_results=13,
                                  strip_tiles={n: 1 for n in gg_profile.CHECK_STRIPS},
@@ -173,9 +172,9 @@ class PackTests(unittest.TestCase):
         self.assertEqual(words(tables['culprit_names']), [6, 7, end, sep, untyped, end, end])
         self.assertEqual(tables['culprit_results'], bytes([9, 1, 2, 8, 2, 1]))
 
-    def test_auto_timeline(self):
+    def test_timeline(self):
         index = dict(bookmarks=0, black=1, fade_in=2, check=21, fade_out=22)
-        timeline, marks = gg_profile.auto_timeline(1000, index)
+        timeline, marks = gg_profile.timeline(1000, index, 120, 120)
         self.assertEqual(marks, dict(bookmarks=1051, chosen=1171, text=1245, start=1365, story=1694))
         self.assertEqual(timeline[1001], 'black')
         self.assertEqual(timeline[1051], (0, 0))

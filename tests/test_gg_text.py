@@ -88,9 +88,8 @@ class TokenTests(unittest.TestCase):
 
     def test_culprit_command(self):
         places = []
-        program = gg_text.program([('culprit', 1, 1)], font({}), culprit={(1, 1): ['down', 'one', 'pause']},
-                                  places=places)
-        self.assertEqual(list(program), [gg_text.CULPRIT, 1, 1, 3, 0x02, 0x10, 0x80, gg_text.END])
+        program = gg_text.program([('culprit', 1, 1)], font({}), places=places)
+        self.assertEqual(list(program), [gg_text.CULPRIT, 1, 1, gg_text.END])
         self.assertEqual(places, [('culprit', 0)])
 
     def test_default_names(self):
@@ -232,13 +231,14 @@ class LayoutTests(unittest.TestCase):
         one, three = option(5), option(25)                     # 1 and 3 lines from OPTION_X (9 a line)
         model = gg_text.Layout(self.font, [[1], [1]])
         self.assertEqual(model.lines([one, three]), 4)
-        # Fits below a line of text: the selected one (the second) in the selected color.
+        # Fits below a line of text: the cursor on the first (as the source's), in the selected color,
+        # though the fixed route takes the second.
         tokens = [('glyph', 1), ('lf',), ('choice', 1, [one, three]), ('glyph', 1), ('para',)]
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
         self.assertEqual((report['waits'], report['added_waits'], report['choices']), (2, 0, 1))
-        top = gg_text.Y0 + 2 * gg_text.PITCH
-        self.assertEqual(report['highlights'][0], (top, top + 2 * gg_text.PITCH + gg_text.GLYPH_ROWS))
-        self.assertEqual(report['cursors'][0], (gg_text.CURSOR_ARROW, gg_text.CURSOR_X, 2))
+        top = gg_text.Y0 + gg_text.PITCH
+        self.assertEqual(report['highlights'][0], (top, top + gg_text.GLYPH_ROWS))
+        self.assertEqual(report['cursors'][0], (gg_text.CURSOR_ARROW, gg_text.CURSOR_X, 1))
         self.assertTrue(shots[0][gg_text.Y0 + gg_text.PITCH, gg_text.LABEL_X])  # the first label
         self.assertTrue(shots[1][gg_text.Y0, gg_text.X0])                       # cleared after the choice
         # 3 + 3 + 3 lines do not fit a screen: the selected one open, the others cut to a line.

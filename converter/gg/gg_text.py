@@ -27,8 +27,8 @@ fit one screen (8 lines; 5 of the route's 22 choices), the one under the cursor 
 and every other on one line, cut with an ellipsis (revised 2026-11-22 at the user's direction).
 A choice that does not fit below the text before it starts a new screen at the wait before it,
 so no wait is added. The cursor (the arrow left of the label, the alternative in the selected
-color) starts on the fixed route's alternative and moves with up and down, opening the cut
-alternatives as it reaches them; only the fixed route's goes on (no branches yet).
+color) starts on the first alternative, as the source's, and moves with up and down, opening the cut
+alternatives as it reaches them; only the fixed route's and those with a branch go on.
 """
 import argparse
 import json
@@ -63,9 +63,6 @@ END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLAS
 SELECTED_BITS = 3               # of a CHOICE's second byte; the alternatives with a branch above them
 LINE_PAUSE = 100                # frames before a LINE's page clears by itself (text.c)
 SOUND_HOLD = 0x1046             # the source's wait for a sound effect's end or next marker
-# The runtime's buttons (profile.c), for the culprit's name that AUTO types.
-BUTTON_BITS = dict(up=0x01, down=0x02, left=0x04, right=0x08, one=0x10, two=0x20, pause=0x80)
-CULPRIT_KEYS = 64               # at most (text.c)
 # The source's cursor glyphs at a button wait ($00:ADC0 draws them; they blink every 15 frames).
 CURSOR_ARROW, CURSOR_PAGE = 0x6F4, 0x6E4
 # Choices: the cursor, the A-E label and the text of every alternative (the source: 7, 16 and 32 with
@@ -86,8 +83,6 @@ EFFECT_FLASH, EFFECT_GRAY = 0x11, 0x01
 EFFECT_CURTAINS, EFFECT_SNOW, EFFECT_STOP = 0x30, (0x08, 0x09), 0x00
 GLYPH = 0x80                    # 0x80 | index >> 8, index & 0xFF
 RECORD = 32                     # bytes per glyph in the font banks: width | class << 6, 0, 14 rows of 2 bytes
-AUTO_FRAMES = 45                # AUTO (--demo): frames before a button wait goes on by itself
-CHOICE_FRAMES = 135             # AUTO: frames before a choice goes on (as the Mega Drive's)
 TEXT_KINDS = ('glyph', 'name', 'lf', 'para', 'wait', 'clear', 'choice')
 BANK = 0x4000
 
@@ -170,7 +165,7 @@ def input_delays(tokens, measured=None):
     return out
 
 
-def program(tokens, font, scene=(), music=None, culprit=None, places=None, branches=()):
+def program(tokens, font, scene=(), music=None, places=None, branches=()):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
     FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
@@ -181,8 +176,7 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
     song, fade-in frames (2 bytes); MUSIC_FADE level, frames (2 bytes), stop; SOUND effect; SOUND_STOP
     effect; SOUND_WAIT effect, frames (2 bytes); a pause as SYNC); without it the sounds are left out.
     HELD comes with every $1046, whatever becomes of its sound (Layout: the text may page by itself).
-    CREDITS starts the staff roll (gg_credits). CULPRIT list, branch, count, buttons: the culprit's name
-    entry (profile.c) with the buttons AUTO types, culprit[(list, branch)] (gg_names.culprit_keys).
+    CREDITS starts the staff roll (gg_credits). CULPRIT list, branch: the culprit's name entry (profile.c).
     places: gets (kind, offset) of every CHOICE and CULPRIT (where a check can start the text,
     scripts/verify_gg_culprit.py and verify_gg_choice.py).
     branches: [(way, scene, music)] of the ways that leave the route (route_text.Way; the commands of
@@ -314,12 +308,9 @@ def program(tokens, font, scene=(), music=None, culprit=None, places=None, branc
             elif kind == 'credits':
                 emit(CREDITS)
             elif kind == 'culprit':
-                keys = [BUTTON_BITS[k] for k in (culprit or {}).get(token[1:], [])]
-                if len(keys) > CULPRIT_KEYS:
-                    raise ValueError('Too many buttons for the culprit\'s name')
-                emit(CULPRIT, token[1], token[2], len(keys), *keys)
+                emit(CULPRIT, token[1], token[2])
                 if places is not None:
-                    places.append(('culprit', len(out) - 4 - len(keys)))
+                    places.append(('culprit', len(out) - 3))
             elif kind == 'audio':
                 command = next(music, None)
                 if token[1] == SOUND_HOLD:
@@ -588,9 +579,9 @@ class Layout:
         return shown
 
     def choice(self, token):
-        """A choice: the alternatives (the ones not under the cursor cut when they do not all fit), then the
-        fixed route's in the selected color, and a wait."""
-        _, selected, options = token
+        """A choice: the alternatives (the ones not under the cursor cut when they do not all fit), the
+        first under the cursor in the selected color (the source's cursor starts there), and a wait."""
+        _, _, options = token
         self.start_choice()
         per, short, size = self.choice_size(options)
         if size > LINES:
@@ -599,7 +590,7 @@ class Layout:
             self.wait(True, added=True)
             self.clear()
         self.choice_bases.append((self.ink.copy(), self.line, short))
-        shown = self.draw_choice(options, selected, short)
+        shown = self.draw_choice(options, 0, short)
         top, bottom = Y0 + PITCH * shown[0], Y0 + PITCH * shown[1] + GLYPH_ROWS
         self.wait(False, cursor=(CURSOR_X, shown[0]), highlight=(top, bottom))
         self.choice_waits.append(self.waits)
@@ -753,7 +744,7 @@ def build(source, output, rom, music=None, sfx=None):
     _, shown, _ = gg_scene.plans(ways, source, rom)
     places = []
     data = font.data()
-    text = program(tokens, font, shown[0], sounds[0], culprit, places,
+    text = program(tokens, font, shown[0], sounds[0], places,
                    list(zip(ways[1:], shown[1:], sounds[1:])))
     _, report = layout(tokens, font, names, screens=False)
     branches = []
@@ -764,7 +755,7 @@ def build(source, output, rom, music=None, sfx=None):
     output.mkdir(parents=True, exist_ok=True)
     (output / 'font.bin').write_bytes(data)
     (output / 'text.bin').write_bytes(text)
-    result = dict(format='kamaitachi-gg-text', version=2, auto_frames=AUTO_FRAMES, choice_frames=CHOICE_FRAMES,
+    result = dict(format='kamaitachi-gg-text', version=3,
                   cursors=[font.index[CURSOR_ARROW], font.index[CURSOR_PAGE]], ellipsis=font.index[ELLIPSIS],
                   glyphs=len(font.codes), font_bytes=len(data),
                   program_bytes=len(text), tokens=len(tokens), names=[[font.index[c] for c in n] for n in names],

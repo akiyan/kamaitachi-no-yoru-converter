@@ -10,10 +10,8 @@ extern unsigned int boot_played, boot_frame;
 
 void player_frame(void);
 
-#if !TEXT_AUTO
 __sfr __at 0xDC pad_port;
 __sfr __at 0x00 start_port;
-#endif
 
 /* The source starts lowering brightness three frames after the press. Its audio
  * fade then starts 23 frames after black instead of immediately after black. */
@@ -25,9 +23,7 @@ unsigned int boot_run(void)
 {
     unsigned int advance = 0, music_fade_at;
     unsigned char title_music = 0;
-#if !TEXT_AUTO
     unsigned char previous = 0;
-#endif
 
     while (boot_played < BOOT_FRAMES) {
         wait_vblank();
@@ -37,7 +33,6 @@ unsigned int boot_run(void)
             music_play(MUSIC_TITLE, 0);
             title_music = 1;
         }
-#if !TEXT_AUTO
         {
             unsigned char now = (~pad_port & 0x30) | (~start_port & 0x80);
             if ((now & ~previous) && !advance && boot_frame >= BOOT_TITLE_READY
@@ -51,7 +46,6 @@ unsigned int boot_run(void)
             }
             previous = now;
         }
-#endif
         /* The commands played now are visible on the next frame. */
         if (boot_frame + 1 + advance >= BOOT_FIRST_FRAME + boot_played) {
             __asm__("di");

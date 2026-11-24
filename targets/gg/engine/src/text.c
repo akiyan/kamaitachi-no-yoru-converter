@@ -157,7 +157,7 @@ unsigned int snow_at;                           /* ... the record of the frame *
 static unsigned char snow_due;
 static unsigned char display_on = DISPLAY_ON;   /* register 1 while the display is on */
 static unsigned int fade_ready, fade_delta, fade_maximum, fade_step, fade_count;
-/* The frame the last wait ended (a button, AUTO, a choice, the culprit's entry), and the next fade's
+/* The frame the last wait ended (a button, a choice, the culprit's entry), and the next fade's
  * first step from it on the source (OP_INPUT_DELAY; 0xFFFF: none): no fade starts earlier. */
 unsigned int text_input_at;                     /* also set by profile.c (its last press) */
 static unsigned int input_delay = 0xFFFF;
@@ -570,9 +570,9 @@ static void cursor_hide(void)
     cursor_on = 0;
 }
 
-/* Wait for a button (AUTO: `frames` frames) with the cursor `glyph` at (x, row): shown for 16 frames,
- * then hidden and shown for 15 each, as the source's. The caller hides it (cursor_hide). */
-static void wait_button(unsigned int glyph, unsigned char x, unsigned char row, unsigned char frames)
+/* Wait for a button with the cursor `glyph` at (x, row): shown for 16 frames, then hidden and shown
+ * for 15 each, as the source's. The caller hides it (cursor_hide). */
+static void wait_button(unsigned int glyph, unsigned char x, unsigned char row)
 {
     unsigned char before = 0xFF, blink = 16;
     cursor_glyph = glyph;
@@ -589,14 +589,8 @@ static void wait_button(unsigned int glyph, unsigned char x, unsigned char row, 
             blink = 15;
         }
         frame();
-#if TEXT_AUTO
-        if (!--frames) break;
-        (void)before;
-#else
-        (void)frames;
         if (buttons & ~before & GO) break;
         before = buttons;
-#endif
     }
     text_input_at = vblank_count;
     text_waiting = 0;
@@ -617,7 +611,7 @@ static void wait_here(unsigned char page, unsigned char next)
     } else if (next == OP_CHOICE && x == X0) {
         x = LABEL_X;
     }
-    wait_button(page ? TEXT_CURSOR_PAGE : TEXT_CURSOR_ARROW, x, row, TEXT_AUTO_FRAMES);
+    wait_button(page ? TEXT_CURSOR_PAGE : TEXT_CURSOR_ARROW, x, row);
     cursor_hide();
 }
 
@@ -975,14 +969,13 @@ static unsigned char peek(void)
     }
 }
 
-/* The bytes of the ops that change no text, with the op; args: the bytes after the op. */
-static unsigned char skip_size(unsigned char op, const unsigned char *args)
+/* The bytes of the ops that change no text, with the op. */
+static unsigned char skip_size(unsigned char op)
 {
-    if (op == OP_CULPRIT) return 4 + args[2];
     if (op == OP_SYNC || op == OP_DELAY || op == OP_DARKEN || op == OP_SNOW || op == OP_SOUND || op == OP_SOUND_STOP
         || op == OP_BLADES || op == OP_TOP || op == OP_STRETCH) return 2;
     if (op == OP_PICTURE) return 6;
-    if (op == OP_FADE_OUT || op == OP_CURTAINS || op == OP_INPUT_DELAY) return 3;
+    if (op == OP_FADE_OUT || op == OP_CURTAINS || op == OP_INPUT_DELAY || op == OP_CULPRIT) return 3;
     if (op == OP_SHOW || op == OP_MUSIC || op == OP_SOUND_WAIT) return 4;
     if (op == OP_MUSIC_FADE || op == OP_BRANCH) return 5;
     if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL || op == OP_CREDITS || op == OP_HELD) return 1;
@@ -1083,7 +1076,7 @@ static unsigned char fits(unsigned char to_line_feed)
             if (to_line_feed) break;
             newline();
         }
-        else if (skip_size(op, text_ptr)) text_ptr += skip_size(op, text_ptr) - 1;
+        else if (skip_size(op)) text_ptr += skip_size(op) - 1;
         else if (op == OP_NEXT_BANK) { text_bank++; map_text(); text_ptr = (const unsigned char *)0x8000; }
         else if (op == OP_JUMP) jump();
         else {
@@ -1118,8 +1111,8 @@ static unsigned char following(void)
     const unsigned char *ptr = text_ptr;
     for (;;) {
         op = peek();
-        if (!skip_size(op, text_ptr + 1)) break;
-        text_ptr += skip_size(op, text_ptr + 1);
+        if (!skip_size(op)) break;
+        text_ptr += skip_size(op);
     }
     text_bank = bank;
     map_text();
@@ -1314,16 +1307,10 @@ static void move_cursor(unsigned char to)
 
 /* The choice's wait: the arrow left of the cursor's label, blinking as wait_button's (after a move in a cut
  * choice hidden until refresh() has written the last cell, the buttons read meanwhile); up and down move the
- * cursor, and 1, 2 or Start go on from the fixed route's alternative (AUTO: after TEXT_CHOICE_FRAMES). */
+ * cursor, and 1, 2 or Start go on from the fixed route's alternative or one with a branch. */
 static void choose(unsigned char selected)
 {
-    unsigned char blink = 16;
-#if TEXT_AUTO
-    unsigned char frames = TEXT_CHOICE_FRAMES;
-    (void)selected;
-#else
-    unsigned char before = 0xFF;
-#endif
+    unsigned char blink = 16, before = 0xFF;
     cursor_glyph = TEXT_CURSOR_ARROW;
     cursor_x = CURSOR_X;
     cursor_line = option_line(choice_cursor);
@@ -1345,9 +1332,6 @@ static void choose(unsigned char selected)
             blink = 15;
         }
         frame();
-#if TEXT_AUTO
-        if (!--frames) break;
-#else
         {
             unsigned char pressed = buttons & ~before;
             before = buttons;
@@ -1360,7 +1344,6 @@ static void choose(unsigned char selected)
                 blink = 16;
             }
         }
-#endif
     }
     text_input_at = vblank_count;
     text_waiting = 0;
@@ -1397,7 +1380,7 @@ static void choice(void)
     size = choice_short ? count - 1 + longest : total;
     if (line && line + size > LINES) choice_page();
     choice_top = line;
-    choice_cursor = selected;
+    choice_cursor = 0;                          /* the source's cursor starts on the first */
     for (k = 0; k < count; k++) {
         if (k) {
             unsigned char f;
@@ -1420,16 +1403,13 @@ static void choice(void)
     clear_screen();
 }
 
-/* The culprit's name entry (text_ptr past OP_CULPRIT: the check's list, the route's branch and the
- * buttons AUTO types): profile.c, from bank 1. The screen is black before and after it. */
-#define CULPRIT_KEYS 64
+/* The culprit's name entry (text_ptr past OP_CULPRIT: the check's list and the route's branch):
+ * profile.c, from bank 1. The screen is black before and after it. */
 static void culprit(void)
 {
-    static unsigned char keys[CULPRIT_KEYS];
-    unsigned char list = next_byte(), branch = next_byte(), count = next_byte(), k;
-    for (k = 0; k < count; k++) keys[k] = next_byte();
+    unsigned char list = next_byte(), branch = next_byte();
     *(volatile unsigned char *)0xFFFE = 1;
-    profile_culprit(list, branch, keys, count);   /* it sets text_input_at to its end key's frame */
+    profile_culprit(list, branch);              /* it sets text_input_at to its end key's frame */
     map_text();
 }
 

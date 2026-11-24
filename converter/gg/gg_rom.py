@@ -92,12 +92,11 @@ def header(rom):
     rom[HEADER + 15] = 0x7C
 
 
-def text_defines(text, demo):
-    """layout.h values of the text (gg_text.json): default names and the cursors as glyph indices, and AUTO."""
+def text_defines(text):
+    """layout.h values of the text (gg_text.json): default names and the cursors as glyph indices."""
     names = ','.join('{' + ','.join(str(v) for v in n + [0xFFFF]) + '}' for n in text['names'])
     arrow, page = text['cursors']
-    return {'TEXT_NAMES': '{' + names + '}', 'TEXT_AUTO': int(demo), 'TEXT_AUTO_FRAMES': text['auto_frames'],
-            'TEXT_CHOICE_FRAMES': text['choice_frames'], 'TEXT_CURSOR_ARROW': arrow, 'TEXT_CURSOR_PAGE': page,
+    return {'TEXT_NAMES': '{' + names + '}', 'TEXT_CURSOR_ARROW': arrow, 'TEXT_CURSOR_PAGE': page,
             'TEXT_ELLIPSIS': text['ellipsis']}
 
 
@@ -179,7 +178,6 @@ if __name__ == '__main__':
     parser.add_argument('assets', type=Path, help='OUTPUT/assets of convert.py --target gg (boot, text, profile, scene, '
                                                   'music, sfx, credits, snow)')
     parser.add_argument('output', type=Path)
-    parser.add_argument('--demo', action='store_true', help='AUTO: waits and menus go on by themselves')
     args = parser.parse_args()
     boot = json.loads((args.assets / 'boot/boot.json').read_text())
     text = json.loads((args.assets / 'text/text.json').read_text())
@@ -200,7 +198,7 @@ if __name__ == '__main__':
     sfx = json.loads((args.assets / 'sfx/sfx.json').read_text())
     credits = json.loads((args.assets / 'credits/credits.json').read_text())
     snow = json.loads((args.assets / 'snow/snow.json').read_text())
-    defines = {**text_defines(text, args.demo), **gg_profile.defines(profile, boot['last_frame']),
+    defines = {**text_defines(text), **gg_profile.defines(profile, boot['last_frame']),
                **gg_scene.defines(scene), **gg_music.defines(music, boot['title']['first'], boot['title']['black']),
                **gg_sfx.defines(sfx), **gg_credits.defines(credits),
                **gg_snow.defines(snow)}
