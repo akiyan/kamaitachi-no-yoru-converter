@@ -62,8 +62,6 @@ MASK_PARITY = 2 + GLYPH_H * MASK_ROW
 MASK_RECORD = 2 * MASK_PARITY
 MASKS_PER_BANK = BANK // MASK_RECORD
 GLYPHS_PER_BANK = BANK // RECORD
-AUTO_FRAMES = 45                    # AUTO: frames before a button wait goes on by itself
-CHOICE_FRAMES = 135                 # AUTO: frames before a choice goes on
 OPTION_GAP = 30                     # frames between alternatives (the source's)
 BLINK = 15
 
@@ -406,7 +404,7 @@ class Layout:
         return self.shots
 
 
-def build(output, tokens, glyphs, names, demo=False, pictures=None, music=None, pages=None, sounds=None):
+def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, sounds=None):
     """Write font.bin and text.bin into output; returns (streams, defines, report).
     pictures: {picture: msx_scene record} for PICTURE; music: msx_music.commands() for MUSIC;
     pages: msx_save.pages() for PAGE (the report's 'page_positions')."""
@@ -428,8 +426,7 @@ def build(output, tokens, glyphs, names, demo=False, pictures=None, music=None, 
                   waits=sum(1 for t in tokens if t[0] in ('para', 'wait')) + sum(1 for t in tokens if t[0] == 'choice'),
                   codes=font.codes, page_positions=positions)
     (output / 'text.json').write_text(json.dumps(report, indent=2) + '\n')
-    defines = dict(TEXT_AUTO=int(demo), TEXT_AUTO_FRAMES=AUTO_FRAMES, TEXT_CHOICE_FRAMES=CHOICE_FRAMES,
-                   TEXT_OPTION_GAP=OPTION_GAP, TEXT_BLINK=BLINK,
+    defines = dict(TEXT_OPTION_GAP=OPTION_GAP, TEXT_BLINK=BLINK,
                    TEXT_CURSOR_ARROW=font.index[CURSOR_ARROW], TEXT_CURSOR_PAGE=font.index[CURSOR_PAGE],
                    TEXT_NAMES='{' + names_c + '}', TEXT_NAME_MAX=max(len(n) for n in names) + 1,
                    TEXT_NAME_CODES='{' + ','.join('{' + ','.join(str(c) for c in (list(n) + [0xFFFF] * 6)[:6]) + '}'
