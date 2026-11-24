@@ -808,9 +808,9 @@ static void set_mode(unsigned char m)
     arrows();
 }
 
-/* The source's menu sounds play as the name changes and as a name that is not empty ends: the decision
- * (SFX_MENU_DECIDE) for a glyph typed and the end, the switch (SFX_MENU_SWITCH) for one taken back and the
- * name cleared. Moving the cursor is silent. */
+/* The source's menu sounds: the decision (SFX_MENU_DECIDE) for a glyph typed and for a name that is not
+ * empty ending, the switch (SFX_MENU_SWITCH) for a glyph taken back and for "clear" (always). Moving the
+ * cursor is silent. */
 static unsigned char name_empty(void)
 {
     unsigned char k;
@@ -1023,7 +1023,7 @@ static unsigned int edit_name(unsigned char who, unsigned int shown)
                 if (side == BUTTON_SPACE) put_glyph(ENTRY_SPACE);
                 else if (side == BUTTON_BACK) backspace();
                 else if (side == BUTTON_CLEAR) {
-                    if (!name_empty()) sound_play(SFX_MENU_SWITCH);
+                    sound_play(SFX_MENU_SWITCH);         /* even on an empty name (the source) */
                     clear_name();
                 } else {
                     if (!name_empty()) sound_play(SFX_MENU_DECIDE);
