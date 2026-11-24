@@ -21,6 +21,7 @@
 #include "layout.h"
 #include "bank.h"
 #include "music.h"
+#include "save.h"
 #include "scene.h"
 #include "text.h"
 #include "vdp.h"
@@ -48,7 +49,7 @@
 #define NO_GLYPH 0xFFFF
 
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
-       MUSIC_FADE };
+       MUSIC_FADE, PAGE };
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
 #define GLYPH 0x80
 #define WAIT_LINE 1
@@ -65,6 +66,7 @@ void glyph_blit(void);
 
 volatile unsigned int text_waits;   /* waits and choices with their screen complete */
 volatile unsigned char text_done;
+volatile unsigned char text_resumed;    /* 1 when the text went on from a bookmark */
 
 static const unsigned int names[2][TEXT_NAME_MAX] = TEXT_NAMES;
 
@@ -395,11 +397,30 @@ static void choice(void)
     clear_page();                   /* the source clears the page once a choice is made */
 }
 
+/* Go on from bookmark 1's page (save.c) when there is one: its PAGE instruction, with the picture and
+   the song of that moment. */
+static void resume(void)
+{
+    unsigned char page[PAGE_RECORD];
+    unsigned int n = save_resume_page();
+    if (n == SAVE_NONE)
+        return;
+    save_page_record(n, page);
+    bank = TEXT_BANK + page[16];
+    pc = (const unsigned char *)(page[17] | page[18] << 8);
+    if (page[19] != 0xFF)
+        scene_picture(page[19], 0x80 | 127);
+    if (page[20] != 0xFF)
+        music_play(page[20], 0);
+    text_resumed = 1;
+}
+
 void text_run(void)
 {
     bank = TEXT_BANK;
-    data_bank(bank);
     pc = (const unsigned char *)DATA_WINDOW;
+    resume();
+    data_bank(bank);
     indent = X0;
     home();
     for (;;) {
@@ -452,6 +473,13 @@ void text_run(void)
             scene_fade_out(byte());
             data_bank(bank);
             break;
+        case PAGE: {
+            unsigned int n = byte();
+            n |= byte() << 8;
+            save_page(n);
+            data_bank(bank);
+            break;
+        }
         case MUSIC: {
             unsigned char song = byte();
             unsigned int frames_ = byte() << 8;

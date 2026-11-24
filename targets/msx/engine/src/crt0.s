@@ -14,6 +14,7 @@
         .module crt0
         .globl  _main
         .globl  _vblank
+        .globl  _rom_slot
         .globl  l__INITIALIZER
         .globl  s__INITIALIZED
         .globl  s__INITIALIZER
@@ -42,6 +43,9 @@ H_TIMI  = 0xFD9F
         .area   _INITIALIZED
         .area   _BSS
         .area   _HEAP
+
+        .area   _DATA
+_rom_slot:      .ds 1
 
         .area   _CODE
 init:
@@ -73,6 +77,7 @@ init:
         and     #0x0C                   ; secondary slot of page 1
         or      c
 1$:     or      c
+        push    af                      ; the slot ID, stored once the variables are zeroed
         ld      h, #0x80                ; page 2
         call    ENASLT
         di
@@ -96,6 +101,8 @@ init:
         ld      de, #s__DATA + 1
         ldir
 3$:
+        pop     af
+        ld      (_rom_slot), a          ; for code that lends page 1 to another slot (fm.s)
         call    gsinit
 
         ;; H.TIMI: jp _vblank (the BIOS saves the registers before the hook)
