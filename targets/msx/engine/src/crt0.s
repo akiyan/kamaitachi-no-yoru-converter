@@ -136,6 +136,38 @@ gsinit:
         .area   _GSFINAL
         ret
 
+;; unsigned char msx_stick(void): the cursor keys' direction, else joystick 1's (BIOS GTSTCK: 0 none,
+;; 1 up, then clockwise to 8 up-left)
+        .area   _CODE
+        .globl  _msx_stick
+GTSTCK  = 0x00D5
+_msx_stick:
+        di
+        xor     a
+        call    GTSTCK
+        or      a
+        jr      nz, 2$
+        ld      a, #1
+        call    GTSTCK
+2$:     ei
+        ret
+
+;; unsigned char msx_cancel(void): ESC or joystick 1 button B held (BIOS SNSMAT row 7 bit 2, GTTRIG 3)
+        .area   _CODE
+        .globl  _msx_cancel
+SNSMAT  = 0x0141
+_msx_cancel:
+        di
+        ld      a, #7
+        call    SNSMAT
+        cpl
+        and     #4
+        jr      nz, 3$
+        ld      a, #3
+        call    GTTRIG
+3$:     ei
+        ret
+
 ;; unsigned char msx_trigger(void): space or joystick 1 button A held (BIOS GTTRIG)
         .area   _CODE
         .globl  _msx_trigger

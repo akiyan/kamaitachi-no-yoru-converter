@@ -5,6 +5,8 @@
 #include "bank.h"
 #include "front.h"
 #include "music.h"
+#include "profile.h"
+#include "save.h"
 #include "text.h"
 #include "vdp.h"
 
@@ -41,6 +43,13 @@ void main(void)
     ready = 1;
 #if FRONT
     front_play();                   /* the logo, the copyright and the title (front.c) */
+#endif
+#if PROFILE
+    profile_run();                  /* the bookmarks and the name screens (profile.c) */
+#else
+    profile_resume = 1;             /* bookmark 1's page when it has one */
+#endif
+#if FRONT || PROFILE
     vdp_show_page(0);
     vdp_hmmv(0, 0, 256, 768, 0);    /* pages 0, 1 and 2 for the story */
     vdp_wait();

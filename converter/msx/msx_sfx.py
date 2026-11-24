@@ -626,10 +626,11 @@ def commands(tokens, report):
 
 def defines(report):
     """layout.h: per effect its bank (from SFX_BANK), address, loop bank + 1 (0: none), loop address and
-    channel mask."""
+    channel mask; the menu sounds' effects (gg_sfx.MENU_DEFINES)."""
     rows = []
     for s in report['sounds']:
         loop = s['msx_loop']
         rows.append(f'{{{s["msx_bank"]},{0x8000 + s["msx_offset"]},{loop[0] + 1 if loop else 0},'
                     f'{0x8000 + loop[1] if loop else 0},{s["msx_channels"]}}}')
-    return dict(SFX_SOUNDS='{' + ','.join(rows) + '}', SFX_COUNT=len(rows))
+    menus = {gg_sfx.MENU_DEFINES[s['menu']]: k for k, s in enumerate(report['sounds']) if s.get('menu')}
+    return dict(SFX_SOUNDS='{' + ','.join(rows) + '}', SFX_COUNT=len(rows), **menus)

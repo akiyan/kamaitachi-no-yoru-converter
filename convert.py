@@ -47,6 +47,7 @@ import msx_picture  # noqa: E402
 import msx_scene  # noqa: E402
 import msx_sfx  # noqa: E402
 import msx_front  # noqa: E402
+import msx_profile  # noqa: E402
 import msx_text  # noqa: E402
 import msx_rom  # noqa: E402
 import msx_save  # noqa: E402
@@ -172,6 +173,8 @@ def convert_msx(source, output, report, demo=False, download_cache=None):
         defines.update(msx_sfx.defines(sfx))
         streams['front'], report['front'] = msx_front.build(source, output / 'assets/front', music)
         defines['FRONT'] = 1
+        streams['profile'], profile_defines, report['profile'] = msx_profile.build(source, glyphs, names)
+        defines.update(profile_defines, PROFILE=1, MUSIC_PROFILE=music['screens']['profile'])
         report['sfx'] = dict(bytes=sfx['bytes'], sounds=len(sfx['sounds']),
                              skipped=[s['logical'] for s in sfx['sounds'] if s.get('pcm_skipped')])
         report['music'] = dict(bytes=music['bytes'], songs=len(music['songs']), genopll=music['genopll_revision'])

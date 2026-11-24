@@ -1,7 +1,8 @@
-/* MSX runtime: bookmark 1 in the FM-PAC's battery-backed SRAM (docs/msx.md, docs/save-format.md).
+/* MSX runtime: the three bookmarks in the FM-PAC's battery-backed SRAM (docs/msx.md,
+ * docs/save-format.md). save_bookmark (0-2, the bookmark screen's choice) picks the one read and written.
  *
  * The record is the Mega Drive's format 2 (96 bytes, big-endian, CRC-32 and the COMT marker), two
- * slots of 128 bytes at SRAM offsets 0 and 128. A save goes to the slot that does not hold the
+ * slots of 128 bytes at SRAM offsets 256 x bookmark and 128 more. A save goes to the slot that does not hold the
  * newest valid record: its markers are cleared first, then the body, then COMT, and it is read
  * back. The SRAM shows at $4000-$5FFD of the FM-PAC's slot while $5FFE/$5FFF hold $4D/$69; fm.s's
  * sram_copy lends it page 1 from RAM for each copy and closes it again. The CRC is table-driven.
@@ -24,6 +25,7 @@ void sram_copy(void);
 extern unsigned int copy_src, copy_dst, copy_len;
 
 volatile unsigned int save_count;
+unsigned char save_bookmark;
 
 static const unsigned int name_codes[2][6] = TEXT_NAME_CODES;
 static unsigned char record[SIZE];
@@ -37,6 +39,7 @@ static unsigned char check[SIZE];
 /* Copy n bytes between the SRAM (offset) and RAM; to_sram picks the way (fm.s's sram_copy). */
 static void copy(unsigned int offset, unsigned char *ram, unsigned char n, unsigned char to_sram)
 {
+    offset += (unsigned int)save_bookmark << 8;
     copy_src = to_sram ? (unsigned int)ram : SRAM + offset;
     copy_dst = to_sram ? SRAM + offset : (unsigned int)ram;
     copy_len = n;
@@ -162,4 +165,17 @@ void save_page(unsigned int n)
         sequence++;
         save_count++;
     }
+}
+
+void save_erase(void)
+{
+    unsigned char k, slot;
+    if (fm_kind != 2)
+        return;
+    for (k = 0; k < SIZE; k++)
+        check[k] = 0;
+    for (slot = 0; slot < 2; slot++)
+        copy(slot * SLOT_BYTES, check, SIZE, 1);
+    newest_slot = 0xFF;
+    sequence = 0;
 }
