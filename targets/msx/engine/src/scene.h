@@ -18,6 +18,10 @@ void scene_fade_out(unsigned char speed);
 void scene_flash(void);
 void scene_gray(void);
 void scene_darken(unsigned char frames, unsigned int after);
+/* $30: the curtains move (the source's script) until scene_curtains_stop: $00 after them, which blanks
+   the picture `after` frames after the last input. */
+void scene_curtains(void);
+void scene_curtains_stop(unsigned int after);
 /* One frame of the running fade (called once a frame by text_frame). */
 void scene_frame(void);
 

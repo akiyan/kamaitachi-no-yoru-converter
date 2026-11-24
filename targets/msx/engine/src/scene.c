@@ -58,7 +58,9 @@ static unsigned char fade_active, fade_in;
 static unsigned int fade_delta, fade_max, fade_step, fade_count;
 
 /* figure.s */
-extern unsigned char fig_map[16], fig_page0, fig_bank, fig_picture, fig_phase;
+extern unsigned char fig_map[16], fig_page0, fig_bank, fig_picture, fig_phase, fig_budget;
+extern unsigned int fig_left;
+void fig_continue(void);
 extern const unsigned char *fig_at;
 void fig_tables(void);
 void fig_apply(void);
@@ -143,9 +145,12 @@ static void start_fade(unsigned char in, unsigned char speed)
     fade_active = 1;
 }
 
+static void curtain_frame(void);
+
 void scene_frame(void)
 {
     unsigned int done;
+    curtain_frame();
     if (flash_frame())
         return;
     if (!fade_active)
@@ -347,4 +352,74 @@ void scene_darken(unsigned char frames, unsigned int after)
         out[k] = 0;
     vdp_palette(out, 16);
     dark = 1;
+}
+
+/* $30: the guest room's curtains, the source's script ($03:D575: frames to wait - 1, a side's cel) by the
+   frame count. A cel change of one side is a change of the figures (msx_figures: the bytes of the rows it
+   alters) made CURTAIN_ROWS entries a frame, so the text goes on; while one is being made the script runs
+   on and the next change goes straight to the side's cel of that moment. */
+#define CURTAIN_ROWS 8
+static const unsigned int curtain_changes[2 * 3 * 3] = CURTAIN_CHANGES;
+static const unsigned char curtain_script[2 * CURTAIN_STEPS] = CURTAIN_SCRIPT;
+static unsigned char curtains, curtain_step, curtain_shown[2], curtain_target[2];
+static unsigned int curtain_at;
+
+void scene_curtains(void)
+{
+    curtains = 1;
+    curtain_step = 0;
+    curtain_shown[0] = curtain_shown[1] = curtain_target[0] = curtain_target[1] = 0;
+    curtain_at = frame_now() + curtain_script[0] + 1;
+    fig_left = 0;
+}
+
+static void curtain_frame(void)
+{
+    unsigned char before, side;
+    if (!curtains)
+        return;
+    while ((int)(frame_now() - curtain_at) >= 0) {
+        unsigned char cel = curtain_script[2 * curtain_step + 1];
+        curtain_target[cel >> 4] = cel & 15;
+        if (++curtain_step >= CURTAIN_STEPS)
+            curtain_step = 0;
+        curtain_at += curtain_script[2 * curtain_step] + 1;
+    }
+    before = data_bank_now;             /* the text's program is in the window */
+    fig_page0 = 1;
+    fig_phase = 0xFF;
+    fig_budget = CURTAIN_ROWS;
+    if (fig_left)
+        fig_continue();
+    else
+        for (side = 0; side < 2; side++)
+            if (curtain_shown[side] != curtain_target[side]) {
+                unsigned int change = curtain_changes[9 * side + 3 * curtain_shown[side] + curtain_target[side]];
+                curtain_shown[side] = curtain_target[side];
+                if (change != SCENE_NO_MASK) {
+                    const unsigned char *p;
+                    data_bank(FIGURES_BANK);
+                    p = (const unsigned char *)(DATA_WINDOW + MASK_INDEX * change);
+                    fig_bank = FIGURES_BANK + p[0];
+                    fig_at = (const unsigned char *)(p[1] | (p[2] << 8));
+                    fig_picture = PICTURES_BANK + 2 * shown_record;
+                    fig_apply();
+                }
+                break;
+            }
+    fig_budget = 0;
+    data_bank(before);
+}
+
+/* $00 after the curtains: they stop and, `after` frames after the last input (the source's), the picture
+   goes black (the text stays) until the next. */
+void scene_curtains_stop(unsigned int after)
+{
+    curtains = 0;
+    fig_budget = 0;
+    if (fig_left)
+        fig_continue();                 /* the change being made, to its end */
+    while ((unsigned int)(frame_now() - text_input_at) < after)
+        text_frame();
+    picture_palette(BLACK_LOSS);
 }

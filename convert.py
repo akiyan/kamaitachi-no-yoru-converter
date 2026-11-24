@@ -173,6 +173,7 @@ def convert_msx(source, output, report, download_cache=None):
                                                 msx_text.effect_delays(tokens, origins, route['events']))
         streams['pictures'] = pictures
         streams['figures'] = figures['data']
+        defines.update(figures['defines'])
         streams['snow'] = msx_snow.build()
         defines.update(msx_snow.defines())
         streams['pages'] = msx_save.table(pages, text['page_positions'])

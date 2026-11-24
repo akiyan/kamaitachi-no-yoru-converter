@@ -285,17 +285,28 @@ def build(source, rom, tokens, pictures_used, blind=None):
     sets = gg_scene.figure_sets(source)
     with_figures = [n for n, state in enumerate(states) if figures_of(state)]
     covered = {n: mask(source, sets, states[n]) for n in with_figures}
-    pictures = {}
+    pictures, images = {}, {}
+    curtained = [n for n, state in enumerate(states) if state[2] is not None]
     for picture in pictures_used:
         own = [n for n in with_figures if states[n][0] == picture]
+        cels = [n for n in curtained if states[n][0] == picture]
+        if cels:
+            # the curtains ($30): the picture fitted with its cels; those states as whole pictures
+            if own:
+                raise ValueError(f'A picture with curtains and figures: {picture}')
+            fitted, colors = fit_together([gg_scene.source_image(source, found[picture])]
+                                          + [gg_scene.render(source, found, sets, states[n], rom) for n in cels])
+            pictures[picture] = (fitted[0], colors, list(range(16)), msx_picture.PICTURE_COLORS)
+            images.update(zip(cels, fitted[1:]))
+            continue
         pictures[picture] = fit_picture(gg_scene.source_image(source, found[picture]),
                                         [gg_scene.render(source, found, sets, states[n], rom) for n in own],
                                         [covered[n] for n in own], picture in snowy)
     packed = {n: columns(covered[n]) for n in with_figures}
     # the lens ($0B / $37): those states as whole pictures (their figures, if any, drawn as the source)
-    images = {n: lensed(source, found, sets, state, rom, *pictures[state[0]][:2])
-              for n, state in enumerate(states) if dict(state[1]).get(gg_scene.LENS) is not None
-              and state[0] in pictures}
+    images.update({n: lensed(source, found, sets, state, rom, *pictures[state[0]][:2])
+                   for n, state in enumerate(states) if dict(state[1]).get(gg_scene.LENS) is not None
+                   and state[0] in pictures})
     numbers, records = {}, []
 
     def image(n, picture):
@@ -330,8 +341,48 @@ def build(source, rom, tokens, pictures_used, blind=None):
             full.setdefault(state, change(None, state))
             shown = state
         out.append(dict(steps=steps, state=shown))   # after a fade-out the figures stay with the picture
+    # the curtains' changes of one side (the two do not meet): [side][from cel][to cel], cels blank, 1, 2
+    curtain = [[[NONE] * 3 for _ in range(3)] for _ in range(2)]
+    if curtained:
+        first = curtained[0]
+        for side in range(2):
+            for a in range(3):
+                for b in range(3):
+                    if a != b:
+                        before, after = (first + 3 * a, first + 3 * b) if side == 0 else (first + a, first + b)
+                        record = explicit_record(images[before], images[after])
+                        if record is not None:
+                            curtain[side][a][b] = len(records)
+                            records.append(record)
     data = stream(records)
+    script = gg_scene.curtain_effect(source).load(rom)['script'] if curtained else []
+    defines = dict(CURTAIN_CHANGES='{' + ','.join(str(v) for side in curtain for row in side for v in row) + '}',
+                   CURTAIN_STEPS=max(1, len(script)),
+                   CURTAIN_SCRIPT='{' + ','.join(f'{delay},{CURTAIN_CELS[cel]}' for delay, cel in script or [(0, 0)]) + '}')
     report = dict(states=len(states), figure_states=len(with_figures), changes=len(records), bytes=len(data),
                   pictures_with_figures=sorted({states[n][0] for n in with_figures}))
     return dict(pictures=pictures, data=data, commands=out, full=full, states=states, covered=covered,
-                images=images, report=report)
+                images=images, defines=defines, report=report)
+
+
+# The curtains' script ($03:D575) names a side's cel: 0 / 1 the left's, 3 / 4 the right's; as side << 4 | cel
+# (1 or 2; 0 is the blank) for the runtime.
+CURTAIN_CELS = {0: 0x01, 1: 0x02, 3: 0x11, 4: 0x12}
+
+
+def fit_together(images):
+    """256 x 224 pictures fitted together to the 13 picture entries (median cut, no dither): (indices of
+    each (212, 256), the entries as 3-bit levels)."""
+    from PIL import Image
+    crops = [image.convert('RGB').crop((0, msx_picture.CROP_TOP, msx_picture.WIDTH,
+                                        msx_picture.CROP_TOP + msx_picture.HEIGHT)) for image in images]
+    joined = Image.new('RGB', (msx_picture.WIDTH, msx_picture.HEIGHT * len(crops)))
+    for k, crop in enumerate(crops):
+        joined.paste(crop, (0, k * msx_picture.HEIGHT))
+    count = msx_picture.PICTURE_COLORS
+    fitted = joined.quantize(colors=count, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    raw = fitted.getpalette()[:3 * count]
+    colors = [tuple(msx_picture.level(v) for v in raw[k:k + 3]) for k in range(0, len(raw) - 2, 3)]
+    colors += [(0, 0, 0)] * (count - len(colors))
+    pixels = np.asarray(fitted, dtype=np.uint8).reshape(len(crops), msx_picture.HEIGHT, msx_picture.WIDTH)
+    return list(pixels), colors

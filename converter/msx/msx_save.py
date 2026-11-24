@@ -13,7 +13,8 @@ pages.bin: one record per page, RECORD bytes:
   19  1   the picture shown then (msx_scene record), 0xFF for none
   20  1   the song playing then (msx_music song), 0xFF for none
   21  2   the figures shown then (msx_figures: the change from none, little-endian), 0xFFFF for none
-  23  1   bit 0: the picture is in gray ($103A $01); bit 1: it snows ($103A $08 / $09), bit 2: the forest's
+  23  1   bit 0: the picture is in gray ($103A $01); bit 1: it snows ($103A $08 / $09), bit 2: the forest's;
+          bit 3: the curtains move ($103A $30)
 """
 import struct
 
@@ -32,7 +33,7 @@ def pages(tokens, origins, events, pictures=None, music=None, figures=None, full
     music = list(music) if music is not None else None
     figures = iter(figures) if figures is not None else None
     audio = 0
-    picture, song, mask, gray, snow = None, None, NO_MASK, False, None
+    picture, song, mask, gray, snow, curtains = None, None, NO_MASK, False, None, False
     out, keys = [], set()
     for index, token in enumerate(tokens):
         kind = token[0]
@@ -47,8 +48,10 @@ def pages(tokens, origins, events, pictures=None, music=None, figures=None, full
             gray = True
         elif kind == 'effect' and token[1] in (0x08, 0x09):
             snow = token[1]
+        elif kind == 'effect' and token[1] == 0x30:
+            curtains = True
         elif kind == 'effect' and token[1] == 0x00:
-            snow = None
+            snow, curtains = None, False
         elif kind == 'audio' and music is not None:
             command = music[audio]
             audio += 1
@@ -67,7 +70,7 @@ def pages(tokens, origins, events, pictures=None, music=None, figures=None, full
         if key in keys:
             continue                    # the same source page again: the first one resumes
         keys.add(key)
-        out.append((index, key, picture, song, mask, gray, snow))     # the program goes on from the clear itself
+        out.append((index, key, picture, song, mask, gray, snow, curtains))     # the program goes on from the clear itself
     return out
 
 
@@ -87,10 +90,10 @@ def table(page_list, positions):
     n's PAGE instruction."""
     out = bytearray()
     for (_, key, picture, song, mask, *more), (bank, address) in zip(page_list, positions):
-        gray, snow = (more + [False, None])[:2]
+        gray, snow, curtains = (more + [False, None, False])[:3]
         out += struct.pack('>4I', *key)
         out += bytes([bank]) + address.to_bytes(2, 'little')
         out += bytes([NONE if picture is None else picture, NONE if song is None else song])
-        flags = (1 if gray else 0) | (2 if snow else 0) | (4 if snow == 0x09 else 0)
+        flags = (1 if gray else 0) | (2 if snow else 0) | (4 if snow == 0x09 else 0) | (8 if curtains else 0)
         out += mask.to_bytes(2, 'little') + bytes([flags])
     return bytes(out)
