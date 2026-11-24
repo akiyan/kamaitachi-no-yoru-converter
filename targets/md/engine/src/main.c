@@ -253,6 +253,21 @@ static void curtainTick(void)
 #if SIL_COUNT > 0
 static void silBlindTick(void);
 static void silBlindFinish(void);
+// A silhouette change burns only the cells whose people changed and keeps their tiles in SGDK's DMA
+// buffer, so they all go out in the next VBlank and an animation step changes at once (a step of
+// more than one VBlank's worth finishes in the frame after). burnSync sends them now, before
+// anything reads or replaces the picture's tiles.
+static bool gBurnQueued;
+static u32 gBurnSig = 0xFFFFFFFF;            // colours and step of the burns now in VRAM (none: all)
+static void burnSync(void) { if (gBurnQueued) { DMA_flushQueue(); gBurnQueued = FALSE; } }
+static void burnSend(const u32 *tiles, u16 tile, u16 count)
+{
+    if (DMA_copyAndQueueDma(DMA_VRAM, (void *)tiles, tile * 32, count * 16, 2)) { gBurnQueued = TRUE; return; }
+    burnSync();                               // the buffer is full: keep the order and send it now
+    VDP_loadTileData(tiles, tile, count, DMA);
+}
+#else
+static inline void burnSync(void) {}
 #endif
 
 #ifdef PORT_BLADES
@@ -294,6 +309,7 @@ static void doVBlankFrame(void)
     }
     else SYS_doVBlankProcess();
 #if SIL_COUNT > 0
+    gBurnQueued = FALSE;                      // the VBlank sent the queue
     silBlindTick();
 #endif
 #ifdef PORT_BLADES
@@ -965,6 +981,10 @@ static void __attribute__((optimize("O2"))) lensLoad(u16 i, const u32 *src, bool
 
 static void loadBackgroundTilesHidden(u16 i)
 {
+    burnSync();                               // a queued burn must not land on the next picture
+#if SIL_COUNT > 0
+    gBurnSig = 0xFFFFFFFF;                    // its cells are the plain picture again
+#endif
     bool yield = CRD_isActive();
     // Not while the text's clear is still being sent: the old text would show again when the
     // display comes back (after the blades close, the clear and the next picture come together).
@@ -2058,6 +2078,7 @@ static inline __attribute__((always_inline)) void silBlindPhaseWith(u16 p, const
 
 static void __attribute__((noinline)) silBlindPhase(u16 p)
 {
+    burnSync();                               // the rows it reads back must be the burned ones
     if (LENS_OF_PICTURE) silBlindPhaseWith(p, LENS_OF_PICTURE);
     else silBlindPhaseWith(p, NULL);
 }
@@ -2124,17 +2145,22 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
     makeBurnTable(mainColor);
     u8 otherNib[BG_PAL_COUNT][16];                 // a second colour's table (the stock), on the stack
     if (other != mainColor) makeNibbleTable(otherNib, other);
-    // 走査集合（旧 ∪ want）と、各要素が want に含まれるか（=マスクを焼くか）を作る。
+    // Cells whose old and new people are the same keep their tile when the colours and the step
+    // are those of the burns in VRAM.
+    u32 sig = (u32)mainColor << 16 ^ (u32)other << 1 ^ (u32)burnStep() << 24 ^ curBg;
+    bool sameBurn = sig == gBurnSig;
+    gBurnSig = sig;
+    // 走査集合（旧 ∪ want）と、各要素が旧集合・want に含まれるか（want =マスクを焼く）を作る。
     u16 scan[SIL_MAX_ACTIVE * 2];
-    bool inWant[SIL_MAX_ACTIVE * 2];
+    bool inWant[SIL_MAX_ACTIVE * 2], inOld[SIL_MAX_ACTIVE * 2];
     u16 ptr[SIL_MAX_ACTIVE * 2];
     u16 sN = 0;
-    for (u16 i = 0; i < gActiveN; i++) { scan[sN] = gActiveSil[i]; inWant[sN] = FALSE; ptr[sN] = 0; sN++; }
+    for (u16 i = 0; i < gActiveN; i++) { scan[sN] = gActiveSil[i]; inWant[sN] = FALSE; inOld[sN] = TRUE; ptr[sN] = 0; sN++; }
     for (u16 j = 0; j < wantN; j++)
     {
         bool found = FALSE;
         for (u16 k = 0; k < sN; k++) if (scan[k] == want[j]) { inWant[k] = TRUE; found = TRUE; break; }
-        if (!found) { scan[sN] = want[j]; inWant[sN] = TRUE; ptr[sN] = 0; sN++; }
+        if (!found) { scan[sN] = want[j]; inWant[sN] = TRUE; inOld[sN] = FALSE; ptr[sN] = 0; sN++; }
     }
     // Burned cells that follow each other on a row have consecutive VRAM tiles; they go
     // out in one DMA instead of one per cell.
@@ -2156,7 +2182,7 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
 
         // The wanted masks of this cell: one bit per pixel and row; those of the second colour
         // go on top. Old masks only send the picture's tile again.
-        u8 bits[8] = {0}, bits2[8] = {0};
+        u8 bits[8] = {0}, bits2[8] = {0}, was[8] = {0}, was2[8] = {0};
         bool second = FALSE;
         u16 wantHere = 0;
         const u32 *preTile = NULL;  // this cell burned in ROM (rom_banks.py), for one silhouette
@@ -2166,6 +2192,11 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
             const SilCell *sc = &sil_cells[scan[i]][ptr[i]];
             if (ptr[i] >= sil_ncells[scan[i]] || sc->cell != cell)
                 continue;
+            if (inOld[i])
+            {
+                u8 *w = other != mainColor && silColorOf(scan[i]) == other ? was2 : was;
+                for (u16 r = 0; r < 8; r++) w[r] |= sc->rows[r];
+            }
             if (inWant[i])
             {
                 if (other != mainColor && silColorOf(scan[i]) == other)
@@ -2184,6 +2215,12 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
             ptr[i]++;
         }
 
+        if (sameBurn)
+        {
+            bool same = TRUE;
+            for (u16 r = 0; r < 8 && same; r++) same = bits[r] == was[r] && bits2[r] == was2[r];
+            if (same) continue;                   // its tile already shows these people
+        }
         u16 cx = cell & 31, cy = cell >> 5;
         u16 word = back_map[curBg][cy * BACK_W + cx];
         u16 li = word & 0x07FF;
@@ -2192,7 +2229,7 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
 #ifdef BACK_PACKED_TILES
         if (runLen && (cell != runStart + runLen || runLen == 32))
         {
-            VDP_loadTileData(burnRun[0], TILE_USER_INDEX + runStart, runLen, DMA);
+            burnSend(burnRun[0], TILE_USER_INDEX + runStart, runLen);
             runLen = 0;
         }
         if (!runLen) runStart = cell;
@@ -2250,11 +2287,11 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
         }
         }
 #ifndef BACK_PACKED_TILES
-        VDP_loadTileData(t32, TILE_USER_INDEX + li, 1, DMA);
+        burnSend(t32, TILE_USER_INDEX + li, 1);
 #endif
     }
 #ifdef BACK_PACKED_TILES
-    if (runLen) VDP_loadTileData(burnRun[0], TILE_USER_INDEX + runStart, runLen, DMA);
+    if (runLen) burnSend(burnRun[0], TILE_USER_INDEX + runStart, runLen);
 #endif
     gActiveN = wantN;
     for (u16 i = 0; i < wantN; i++) gActiveSil[i] = want[i];
@@ -2300,6 +2337,7 @@ static void applySilSet(const u16 *want, u16 wantN)
             for (u16 n = sil_ncells[gBlindOld[i]]; n; n--, sc++) blindSet(gBlindOldCell, sc->cell);
         }
         gBlindFrames = blind & 0xFF; gBlindPhase = 0; gBlindActive = TRUE;
+        gBurnSig = 0xFFFFFFFF;                // it burns by rows; the next change burns every cell
         gBlindDue = (u16)vtimer + ((blind >> 8) ? (blind >> 8) : 2);
         return;
     }
@@ -3030,6 +3068,7 @@ static void bloodFrame(void) { updateSfxAdvanceBlock(); snowTick(FALSE); doVBlan
 
 static void portRedScreen(u16 delay)
 {
+    burnSync();
     if (gFadeActive) bgFadeRun();
     shadowAbort();
     // The screen is black from the input on (the source's too): the blood's tiles and a plane of its
@@ -3230,6 +3269,7 @@ static void bladeApply(u16 cell, u32 *tile)
         // read back from VRAM, which is slow while the screen shows.
         if ((gBladeRam->burned[cell >> 3] >> (cell & 7)) & 1 || lensChanges(cell))
         {
+            burnSync();
             vu32 *ctrl = (vu32 *)VDP_CTRL_PORT, *data = (vu32 *)VDP_DATA_PORT;
             VDP_setAutoInc(2);                // a fill before leaves a step of 1
             *ctrl = VDP_READ_VRAM_ADDR((u32)(entry & 0x07FF) * 32);
@@ -3553,6 +3593,7 @@ static void noiseTick(void)
 // input (at once when resuming); the text waits for the fade-in.
 static void noiseStart(u16 scene, bool resume)
 {
+    burnSync();
     if (gFadeActive) bgFadeRun();
     shadowAbort();
     memset(gRedPal, 0, sizeof(gRedPal));
