@@ -129,6 +129,7 @@ def convert_gg(source, output, report, download_cache=None):
                    'tiles': ((output / 'assets/scene/tiles.bin').read_bytes(), {}),
                    'stretch': ((output / 'assets/scene/stretch.bin').read_bytes(), {}),
                    'iris': ((output / 'assets/scene/iris.bin').read_bytes(), {}),
+                   'wave': ((output / 'assets/scene/wave.bin').read_bytes(), {}),
                    'music': ((output / 'assets/music/music.bin').read_bytes(), {}),
                    'sfx': ((output / 'assets/sfx/sfx.bin').read_bytes(), {}),
                    'credits': ((output / 'assets/credits/credits.bin').read_bytes(), {}),

@@ -28,12 +28,18 @@
 	in	a, (0xBF)		; reading the status acknowledges both interrupts
 	or	a
 	jp	m, vblank		; bit 7: frame interrupt
-	exx
+	exx				; a line ends: the next one's scroll, by the V counter (a line
+	in	a, (0x7E)		; interrupt held back while interrupts were off still finds its line)
+	inc	a
+	add	a, #<_line_scroll
+	ld	l, a
+	ld	a, #>_line_scroll
+	adc	a, #0
+	ld	h, a
 	ld	a, (hl)
 	out	(0xBF), a
 	ld	a, #0x88		; register 8: horizontal scroll
 	out	(0xBF), a
-	inc	hl
 	exx
 	ex	af, af'
 	ei

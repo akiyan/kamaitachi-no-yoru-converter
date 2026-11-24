@@ -190,6 +190,31 @@ def stretch_lines(boundary):
     return [DISPLAY_OF[rows[SOURCE_OF[y]]] for y in range(video.HEIGHT)]
 
 
+# $2A sways the picture sideways line by line until $00 (the source's $03:913D, as the Mega Drive's waveTick):
+# line y moves by floor(S[(c + 3y) & 127] x A / 65536), S the sine at $5F:BE92 (128 words), A = min(2 + c/16, 23),
+# c the frame. The Game Gear scrolls each display line (the line interrupt, crt0.s) and its text is in the same
+# cells, so the whole screen sways, by at most WAVE_MAX pixels either way where the source's go to 11 (its sine
+# is +-32767; 2026-11-24, the user's choice: the text stays readable). The uncovered strip shows the black of
+# tile 0 outside the window.
+EFFECT_WAVE = 0x2A
+WAVE_SINE = 0x5FBE92
+WAVE_MAX = 3
+WAVE_AMPLITUDES = list(range(2, 24))
+
+
+def wave_data(rom):
+    """The wave's tables: per amplitude of WAVE_AMPLITUDES a page of 256 scroll values (the 128 shifts in Game Gear
+    pixels twice, negated: the source's shift to the left is a negative scroll), then the phase of each display line
+    (3 x its source line, & 127). The runtime indexes a page with the frame plus the phase, without a mask."""
+    at = (WAVE_SINE >> 16) * 0x8000 + (WAVE_SINE & 0x7FFF)
+    sine = [int.from_bytes(rom[at + 2 * i:at + 2 * i + 2], 'little', signed=True) for i in range(128)]
+    out = bytearray()
+    for amplitude in WAVE_AMPLITUDES:
+        out += bytes(-(v * amplitude * 2 * WAVE_MAX // (WAVE_AMPLITUDES[-1] * 65536)) & 0xFF for v in sine) * 2
+    out += bytes(3 * SOURCE_OF[y] & 127 for y in range(video.HEIGHT))
+    return bytes(out)
+
+
 def shutter_rows(s):
     """The source row every source line shows for one s of $07 (SOURCE_LINES: black), with the source's
     16-bit arithmetic (its ADC takes the carry of the CMP before it while the line is negative)."""
@@ -727,6 +752,7 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
     # Every stretched picture's lines, the version for cells of palette 0 then of palette 1, each from a bank.
     (output / 'stretch.bin').write_bytes(b''.join(stretch_data(fitted[k][2], fitted[k][3], fitted[k][0])
                                                   for k in stretched))
+    (output / 'wave.bin').write_bytes(wave_data(rom))
     # The round iris's orders (iris()), closing then opening: a word a cell.
     orders = [iris(rom, False), iris(rom, True)]
     (output / 'iris.bin').write_bytes(b''.join(v.to_bytes(2, 'little') for order in orders for v in order))
@@ -760,7 +786,7 @@ def defines(report):
     return dict(**stretch, SCENE_RECORD=report['record'], SCENE_POOL=POOL, SCENE_PER_BANK=report['per_bank'], SCENE_CELL_ROWS=rows,
                 SCENE_NT_ADDRESSES=names, SCENE_SHADOW_CELL=SHADOW_CELL,
                 SCENE_BLADES='{' + ','.join(map(str, blades())) + '}', SCENE_BLADE_CLOSE_LEAD=BLADE_LEADS[0],
-                SCENE_IRIS_LEAD=IRIS_LEAD,
+                SCENE_IRIS_LEAD=IRIS_LEAD, SCENE_WAVE_TABLES=len(WAVE_AMPLITUDES),
                 SCENE_SHUTTER_FIRST=SHUTTER_FIRST, SCENE_SHUTTER_TABLES=SHUTTER_FIRST - SHUTTER_LAST + 1,
                 SCENE_SHUTTER_END=SHUTTER_END,
                 SCENE_BLADE_OPEN_LEAD=BLADE_LEADS[1],

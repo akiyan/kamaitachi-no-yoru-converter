@@ -59,7 +59,7 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
     STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT, HELD, \
-    BRANCH, DELAY, LINE, BLADES, JUMP, TOP, STRETCH, INPUT_DELAY, MORPH = range(37)
+    BRANCH, DELAY, LINE, BLADES, JUMP, TOP, STRETCH, INPUT_DELAY, MORPH, WAVE = range(38)
 SELECTED_BITS = 3               # of a CHOICE's second byte; the alternatives with a branch above them
 LINE_PAUSE = 100                # frames before a LINE's page clears by itself (text.c)
 SOUND_HOLD = 0x1046             # the source's wait for a sound effect's end or next marker
@@ -196,7 +196,7 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
     route's code from the token it rejoins at. TOP line: the page starts at that line (a 'top' token as
     with_tops() gives it). STRETCH n: $06 stretches the picture shown, the n-th of
     gg_scene.stretch_states() (its lines from STRETCH_BANK + n), then the screen is black; n | SHUTTER:
-    $07 closes it from the bottom. INPUT_DELAY frames
+    $07 closes it from the bottom. WAVE: $2A sways the screen until STILL (gg_scene.EFFECT_WAVE). INPUT_DELAY frames
     (2 bytes) before a PICTURE or FADE_OUT: its fade starts no earlier than that many frames after the input
     that ended the last wait (the source's, input_delays()). MORPH map + 1 | snow << 7 before the PICTURE of a
     'bg' token loaded under a 'morph' step below MORPH_FULL: the picture's colors go through morphs[map]'s step
@@ -299,6 +299,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
                     emit(SNOW, token[1])
                 elif token[1] == EFFECT_STOP:
                     emit(STILL)
+                elif token[1] == gg_scene.EFFECT_WAVE:
+                    emit(WAVE)
                 elif token[1] == EFFECT_FLASH:
                     emit(FLASH)
                 elif token[1] == EFFECT_GRAY:

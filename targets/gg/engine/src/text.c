@@ -62,7 +62,7 @@ __sfr __at 0x7E vcount_port;
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
        OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT, OP_HELD,
-       OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES, OP_JUMP, OP_TOP, OP_STRETCH, OP_INPUT_DELAY, OP_MORPH };
+       OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES, OP_JUMP, OP_TOP, OP_STRETCH, OP_INPUT_DELAY, OP_MORPH, OP_WAVE };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -84,6 +84,10 @@ void write_picture_cell(unsigned int cell);
 void refresh_cell(unsigned int cell);           /* draw.s: compose() and write_cell() in one, faster */
 void mark_changes(const unsigned int *cells);
 void stretch_run(unsigned char index);          /* stretch.c (bank 1: map it into slot 1 first) */
+extern unsigned char wave_on;                   /* wave.c (bank 1 too): $2A */
+void wave_start(void);
+void wave_stop(void);
+void wave_tick(void);
 void clear_stale(void);                         /* draw.s: every stale cell from the picture, back to back */
 extern unsigned char write_names;               /* draw.s: 0 leaves the cells' name table entries */
 
@@ -541,6 +545,10 @@ static void frame(void)
     __asm__("di");
     upload();
     __asm__("ei");
+    if (wave_on) {
+        *(volatile unsigned char *)0xFFFE = 1;
+        wave_tick();
+    }
     text_cursor = cursor;
     now = (~pad_port & 0x3F) | (~start_port & 0x80);
     buttons = now;
@@ -857,6 +865,10 @@ static void blades(unsigned char arg)
 /* $00: the snow stops; after the curtains the source blanks the picture (the text stays). */
 static void still(void)
 {
+    if (wave_on) {
+        *(volatile unsigned char *)0xFFFE = 1;
+        wave_stop();
+    }
     if (snow_first) {
         snow_first = 0;
         snow_due = 1;
@@ -1009,7 +1021,7 @@ static unsigned char skip_size(unsigned char op)
     if (op == OP_FADE_OUT || op == OP_CURTAINS || op == OP_INPUT_DELAY || op == OP_CULPRIT) return 3;
     if (op == OP_SHOW || op == OP_MUSIC || op == OP_SOUND_WAIT) return 4;
     if (op == OP_MUSIC_FADE || op == OP_BRANCH) return 5;
-    if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL || op == OP_CREDITS || op == OP_HELD) return 1;
+    if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL || op == OP_CREDITS || op == OP_HELD || op == OP_WAVE) return 1;
     return 0;
 }
 
@@ -1608,6 +1620,10 @@ void text_run(void)
             break;
         case OP_MORPH:
             morph_next = next_byte();
+            break;
+        case OP_WAVE:
+            *(volatile unsigned char *)0xFFFE = 1;
+            wave_start();
             break;
         case OP_TOP:
             /* A page the source writes below its picture: from this line (gg_text.tops). */
