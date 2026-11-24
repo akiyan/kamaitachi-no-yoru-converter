@@ -109,8 +109,6 @@ static void portBgmFade(u16 frames, bool fadeIn)
 static void portBgmFadeTick(void)
 {
     if (!port_bgm_fade_active || Z80_isBusTaken()) return;
-    // Let the Z80 see its short V-int pulse before temporarily taking its bus.
-    while (GET_VCOUNTER >= 224 && GET_VCOUNTER < 226) {}
     u32 elapsed = vtimer - portBgmFadeStarted;
     if (elapsed > port_bgm_fade_frames) elapsed = port_bgm_fade_frames;
     port_bgm_fade_elapsed = elapsed;
@@ -272,6 +270,8 @@ static void noiseTick(void);
 static bool gNoiseOn;
 #endif
 static bool gBgOwnTiles;             // the loaded picture has a VRAM tile per cell (else shared patterns)
+static bool gBgDisplayPaused;        // a hidden background load turned the display off
+static u16 *gBgPendingPalette;       // lives in the DMA scratch buffer until the next flush
 
 static void doVBlankFrame(void)
 {
@@ -285,7 +285,15 @@ static void doVBlankFrame(void)
     gFrame8++;
     CRD_tick();
     if (gShadowWant && !TFB_isBlank()) shadowAbort();
-    SYS_doVBlankProcess();
+    if (gBgDisplayPaused)
+    {
+        // The VDP's blank flag stays set while the display is off. Wait for the real
+        // VBlank so consecutive loads and palette changes cannot show part of a frame.
+        VDP_waitVInt();
+        SYS_doVBlankProcessEx(IMMEDIATELY);
+        gBgPendingPalette = NULL;
+    }
+    else SYS_doVBlankProcess();
 #if SIL_COUNT > 0
     silBlindTick();
 #endif
@@ -299,6 +307,16 @@ static void doVBlankFrame(void)
     noiseTick();
 #endif
     if (gShadowOn != gShadowWant) { VDP_setHilightShadow(gShadowWant); gShadowOn = gShadowWant; }
+    if (gBgDisplayPaused)
+    {
+        VDP_setEnable(TRUE);
+        gBgDisplayPaused = FALSE;
+    }
+#ifdef PORT_BGM_CASES
+    // XGM2 can wait for the Z80 to accept a command. Send audio after the video DMA
+    // so that a busy driver cannot delay a CRAM write into active display.
+    portBgmFadeTick();
+#endif
 #ifdef PORT_SFX_COUNT
     portServiceSfx();
 #endif
@@ -471,10 +489,36 @@ static const u16 (*bgPalette(u16 bg))[16]
 #define bgPalette(bg) bgPaletteInked(bg)
 #endif
 
+static bool queueHiddenBackgroundPalette(const u16 *colors)
+{
+    if (!gBgDisplayPaused) return FALSE;
+    // CRAM writes can still leave dots with display disabled. Stage the last palette
+    // requested by consecutive loads, ahead of any queued fade or effect colours.
+    if (!gBgPendingPalette)
+        gBgPendingPalette = DMA_allocateAndQueueDma(DMA_CRAM, 0, 64, 2);
+    if (!gBgPendingPalette)
+    {
+        VDP_waitVInt();                // no queue space: perform the immediate write in VBlank
+        return FALSE;
+    }
+    if (colors) memcpy(gBgPendingPalette, colors, 64 * sizeof(u16));
+    else memset(gBgPendingPalette, 0, 64 * sizeof(u16));
+    gBgPendingPalette[0] = 0;
+    gBgPendingPalette[13] = CHOICE_COLOR;
+    gBgPendingPalette[14] = 0;
+    gBgPendingPalette[15] = RGB24_TO_VDPCOLOR(0xFFFFFF);
+    return TRUE;
+}
+
 static void setBackgroundPaletteInstant(u16 i)
 {
     const u16 (*palette)[16] = bgPalette(i);
     shadowSet(FALSE);
+    if (queueHiddenBackgroundPalette(palette[0]))
+    {
+        setSnowReservedColors();
+        return;
+    }
     PAL_setColors(1, &palette[0][1], 12, DMA);          // PAL0 index1..12 は背景用
     PAL_setColors(16, palette[1], 48, DMA);             // PAL1..3 は全 index を背景用
     setTextReservedColors();                            // PAL0 index0/13/14/15 は常に固定
@@ -486,6 +530,7 @@ static void setBackgroundPaletteInstant(u16 i)
 static void setBackgroundPaletteBlack(void)
 {
     shadowSet(FALSE);
+    if (queueHiddenBackgroundPalette(NULL)) return;
     // SGDK の palette_black は 16 色。48 色まとめて読むと PAL2/PAL3 が配列外＝ゴミ色になり、
     // タイル読み込み中（表示 ON のまま）に背景へゴミが出る。各パレット 16 色ずつ黒で埋める。
     PAL_setColors(1, palette_black, 12, DMA);    // PAL0 index1..12（0/13/14/15 は予約色）
@@ -934,7 +979,11 @@ static void loadBackgroundTilesHidden(u16 i)
     // Not while the text's clear is still being sent: the old text would show again when the
     // display comes back (after the blades close, the clear and the next picture come together).
     bool blank = TFB_isBlank() && !TFB_isClearing() && !gSnowActive && !yield;
-    if (blank) VDP_setEnable(FALSE);   // 表示オフ＝VRAM 全帯域。以後の DMA/CPU 書き込みが最速
+    if (blank && VDP_isEnable())
+    {
+        VDP_setEnable(FALSE);   // 表示オフ＝VRAM 全帯域。以後の DMA/CPU 書き込みが最速
+        gBgDisplayPaused = TRUE;
+    }
     setBackgroundPaletteBlack();   // 黒で戻す（FADEIN は黒から溶明、CUT/SILHOUETTE はこの後実色へ）
 #ifdef PORT_MORPHS
     gMorph = gMorphNext;           // $103F: this picture's step (screens outside the story have none)
@@ -1007,7 +1056,6 @@ static void loadBackgroundTilesHidden(u16 i)
 #ifdef PORT_BLADES
     bladesArm();                      // $14: the picture stays hidden until the blades open it
 #endif
-    if (blank) VDP_setEnable(TRUE);   // 背景は黒。呼び側が最終パレットを確定させる
 #if PORT_CURTAIN_BG != 0xFFFF
     if (i == PORT_CURTAIN_BG) curtainStart();
 #endif
@@ -2823,11 +2871,18 @@ static void playSfxSync(u16 id)
 
 #ifdef NVL_PORT_SAVE
 volatile u16 port_flash_active, port_flash_count;
+
+static void readBackgroundPalette(u16 *colors)
+{
+    if (gBgPendingPalette) memcpy(colors, gBgPendingPalette, 64 * sizeof(u16));
+    else PAL_getColors(0, colors, 64);
+}
+
 static void portApplyLuma(void)
 {
     static u16 palette[64];
     if (gShadowWant) { shadowAbort(); doVBlankFrame(); }   // read back the normal palette
-    PAL_getColors(0, palette, 64);
+    readBackgroundPalette(palette);
     for (u16 i = 0; i < 64; i++) palette[i] = portGray(palette[i]);
     PAL_setColors(0, palette, 64, DMA_QUEUE);
     doVBlankFrame();
@@ -2934,7 +2989,7 @@ static void portFlash(void)
 {
     static u16 original[64], palette[64];
     if (gFadeActive) bgFadeRun();
-    PAL_getColors(0, original, 64);
+    readBackgroundPalette(original);
     port_flash_active = 1; port_flash_count++;
     for (u16 step = 0; step <= 16; step++)
     {
@@ -4683,10 +4738,6 @@ int main(bool hardReset)
     // load it again with interrupts off for about ten frames at the title.
     Z80_loadDriver(Z80_DRIVER_XGM2, TRUE);
     XGM2_setLoopNumber(-1);
-#ifdef PORT_BGM_CASES
-    SYS_setVIntCallback(portBgmFadeTick);
-#endif
-
 #ifdef PORT_PLAY_TITLE
 #ifdef PORT_LOGO
     if (!bootSequence())     // 起動ロゴと著作権表示。ボタンで飛ばすとタイトルを出さずにしおり選択へ
