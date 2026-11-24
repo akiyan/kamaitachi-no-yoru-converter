@@ -2754,9 +2754,11 @@ static void portPlaySfx(u16 id)
     if (index >= PORT_SFX_COUNT) return;
     const PortSfx *effect = &PORT_SFX[index];
     u16 delay = effect->switch_delay;
-    if (effect->switch_count && portSfxPlaying[1] != 0xFFFF) {
-        u32 age = (vtimer - portSfxStartedAt[1]) * 16;
-        if (effect->switch_first) age += portSfxInitialOffset[1] * 16 / 110;
+    // A switch times itself from the sound it replaces: the ambience's, or the layer's (id | 0x8000).
+    u16 base = (id & 0x8000) ? 2 : 1;
+    if (effect->switch_count && portSfxPlaying[base] != 0xFFFF) {
+        u32 age = (vtimer - portSfxStartedAt[base]) * 16;
+        if (effect->switch_first) age += portSfxInitialOffset[base] * 16 / 110;
         u32 next = 0xFFFFFFFFUL;
         for (u16 i = 0; i < effect->switch_count; i++) {
             u32 point = effect->switch_points[i];
@@ -2888,9 +2890,9 @@ static void portWaitSfx(u16 id)
 }
 static void portStopSfx(u16 id)
 {
-    if (portSfxPending == id) {
+    if (portSfxPending != 0xFFFF && (portSfxPending & 0x7FFF) == id) {
+        id = portSfxPlaying[(portSfxPending & 0x8000) ? 2 : 1];
         portSfxPending = 0xFFFF;
-        id = portSfxPlaying[1];
         if (id == 0xFFFF) return;
     }
     for (u16 slot = 0; slot < 3; slot++) if (portSfxPlaying[slot] == id)

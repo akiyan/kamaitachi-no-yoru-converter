@@ -718,7 +718,20 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x1047 and event['arguments'][1]['value'] in sound_effects and str(event['arguments'][0]['value']) in sound_effects[event['arguments'][1]['value']].get('controls', {}):
             flush()
             raw_id=event['arguments'][1]['value']
-            if active_ambience == raw_id:
+            layered = scene['ambience_layer'] != 0xFFFF and scene['ambience_layer'] == current_effects.get(raw_id)
+            if layered:
+                # A layered sound's selector (sound 36's ending): the same on the layer's channel.
+                effect_id=sound_effects[raw_id]['controls'][str(event['arguments'][0]['value'])]
+                if effect_id is None:
+                    emit('PORT_SFX_STOP', current_effects[raw_id])
+                    scene['ambience_layer'] = 0xFFFF
+                    return
+                if effect_id == current_effects.get(raw_id):
+                    return
+                emit('PORT_SFX_PLAY', effect_id | 0x8000)
+                current_effects[raw_id] = effect_id
+                scene['ambience_layer'] = effect_id if effects_by_id[effect_id]['loop'] else 0xFFFF
+            elif active_ambience == raw_id:
                 effect_id=sound_effects[raw_id]['controls'][str(event['arguments'][0]['value'])]
                 if effect_id is None:       # a selector that ends the sound
                     emit('PORT_SFX_STOP', current_effects.get(raw_id, sound_effects[raw_id]['md_id']))
