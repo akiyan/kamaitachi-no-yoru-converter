@@ -3003,68 +3003,97 @@ static void portFlash(void)
 #endif
 
 #ifdef NVL_OP_PORT_RED
-// Picture effect $0E, as measured on the source (MesenCE, frames from the first red): a wavy edge
-// comes down 2 pixels a frame to each column's depth, the deeper columns then run faster to the
-// bottom, all is red at 114, and it brightens until 214. The text waits for it. Cells of 8 pixels.
-#define RED_FULL 114
-#define RED_END 222
-#define RED_PAL PAL1
-#define RED_INDEX 15                // the solid system tile and its color
-static const u8 redDepth[14] = {109, 112, 109, 96, 96, 99, 105, 100, 91, 85, 82, 84, 82, 95};
-static const u8 redStep[7] = {0, 0, 122, 146, 163, 188, 214};       // first frame of each level
+// Picture effect $0E ($03:948F, blood_tables.py): the source's blood picture runs down the black screen.
+// 14 tilemaps grow it one tile row at a time, each shown four frames as it slides down 2 lines a frame;
+// then the last one is stretched downwards from line PORT_BLOOD_STRETCH_FIRST up to _LAST, a line every
+// 2 frames (the stretch's line table, by H-int), while the colours go to one red in 32 steps. The
+// blood's tiles take the picture's VRAM; its pixel 0 and the plane around it are colour 1 of palette 1.
+// The text waits for it.
+#define BLOOD_ATTR TILE_ATTR_FULL(PAL1, FALSE, FALSE, FALSE, TILE_USER_INDEX)
 
-static u16 redRows(u16 column, u16 t)
+static void bloodColors(u16 step)
 {
-    if (t >= RED_FULL) return BACK_H;
-    u16 depth = redDepth[column % sizeof(redDepth)];
-    u16 late = 112 - depth;
-    s16 y = 2 * t + 2 - (late * 3 >> 2);
-    if (y > (s16)depth) y = depth;
-    u16 run = 54 + (late * 5 >> 1);
-    if (t > run) y += (t - run) * (t - run) / 9;
-    if (y <= 0) return 0;
-    u16 rows = (y + 4) >> 3;
-    return rows > BACK_H ? BACK_H : rows;
+    memcpy(gRedPal[1], port_blood_colors[step], sizeof(gRedPal[1]));
+    PAL_setColors(16, gRedPal[1], 16, DMA_QUEUE);
 }
+
+// The source's colour step after the pass of line `line` ($03:95AD): 0 down to line 0x5E, then one
+// step every 2 lines. MesenCE: a step shows on the second frame of the pass two lines on.
+static u16 bloodStep(s16 line)
+{
+    s16 v = line - 0x20;
+    if (v < 0 || v >= 0x40) v = 0x3F;
+    return 31 - (v >> 1);
+}
+
+static void bloodFrame(void) { updateSfxAdvanceBlock(); snowTick(FALSE); doVBlankFrame(); }
 
 static void portRedScreen(u16 delay)
 {
-    u8 drawn[BACK_W];
-    u16 level = 0;
     if (gFadeActive) bgFadeRun();
     shadowAbort();
-    while ((s32)(NVL_inputAt() + delay - 1 - vtimer) > 0)
-        { updateSfxAdvanceBlock(); snowTick(FALSE); doVBlankFrame(); }
+    // The screen is black from the input on (the source's too): the blood's tiles and a plane of its
+    // colour 1 go in with the display off, then the first red comes `delay` frames after the input.
     memset(gRedPal, 0, sizeof(gRedPal));
     PAL_setColors(1, &gRedPal[0][1], 12, DMA_QUEUE);
     PAL_setColors(16, gRedPal[1], 48, DMA_QUEUE);
     doVBlankFrame();
-    VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);     // tile 0 shows the black backdrop
-    memset(drawn, 0, sizeof(drawn));
     gRedScreen = TRUE;
     gScreenBlack = FALSE;
     bgLoaded = FALSE;
-    const u32 start = vtimer;
-    for (u16 t = 0; t <= RED_END; t = vtimer - start)
+    const u8 page = gBankPage;
+    const u16 *table = (const u16 *)BANK_BLOOD_DATA;
+    VDP_setEnable(FALSE);
+    VDP_fillTileMapRect(BG_B, TILE_ATTR_FULL(PAL1, FALSE, FALSE, FALSE, TILE_SYSTEM_INDEX + PORT_BLOOD_BACKDROP),
+                        0, 0, 32, 32);
+    VDP_setVerticalScroll(BG_B, 0);
+    bankSelect(BANK_BLOOD);
+    VDP_loadTileData((const u32 *)(table + 1 + PORT_BLOOD_MAPS), TILE_USER_INDEX, table[0], DMA);
+    bankSelect(page);
+    VDP_setEnable(TRUE);
+    bloodColors(0);
+    while ((s32)(NVL_inputAt() + delay - 1 - vtimer) > 0) bloodFrame();
+    // Each tilemap: its rows into a staging buffer (sent in the next VBlank with the scroll), then a
+    // frame for each offset. The last offset of the last one is the stretch's first pass (the same lines).
+    u16 *rows = (u16 *)portStretchOffsets;
+    for (u16 k = 0; k < PORT_BLOOD_MAPS; k++)
     {
-        for (u16 x = 0; x < BACK_W; x++)
+        bankSelect(BANK_BLOOD);               // a frame's work may have shown another page
+        const u16 *map = table + table[1 + k];
+        u16 n = *map++;
+        u16 *row = rows;
+        for (u16 r = 0; r < n; r++, map += PORT_BLOOD_PERIOD)
+            for (u16 c = 0, m = 0; c < 32; c++, m = m + 1 == PORT_BLOOD_PERIOD ? 0 : m + 1)
+                *row++ = BLOOD_ATTR + map[m];
+        bankSelect(page);
+        VDP_setTileMapDataRect(BG_B, rows, 0, 0, 32, n, 32, DMA_QUEUE);
+        for (u16 f = 0; f < (k + 1 < PORT_BLOOD_MAPS ? 4 : 3); f++)
         {
-            u16 rows = redRows(x, t);
-            if (rows <= drawn[x]) continue;
-            VDP_fillTileMapRect(BG_B, TILE_ATTR_FULL(RED_PAL, FALSE, FALSE, FALSE, TILE_SYSTEM_INDEX + RED_INDEX),
-                                BG_MARGIN_X + x, BG_MARGIN_Y + drawn[x], 1, rows - drawn[x]);
-            drawn[x] = rows;
+            VDP_setVerticalScrollVSync(BG_B, port_blood_steps[f]);
+            bloodFrame();
         }
-        u16 now = 1;
-        while (now + 1 < sizeof(redStep) && t >= redStep[now + 1]) now++;
-        if (now != level)
-        {
-            level = now;
-            gRedPal[1][RED_INDEX] = level << 1;
-            PAL_setColors(16 + RED_INDEX, &gRedPal[1][RED_INDEX], 1, DMA_QUEUE);
-        }
-        updateSfxAdvanceBlock(); snowTick(FALSE); doVBlankFrame();
     }
+    // The stretch: the line table of each pass in turn (double-buffered, switched right after the
+    // VBlank), its colour step on its second frame.
+    u16 buffer = 0;
+    for (s16 line = PORT_BLOOD_STRETCH_FIRST; line >= PORT_BLOOD_STRETCH_LAST; line--)
+    {
+        portStretchTable(portStretchOffsets[buffer], line);
+        bloodFrame();
+        portStretchRows = portStretchOffsets[buffer];
+        VDP_setVerticalScroll(BG_B, portStretchRows[0]);
+        SYS_setHIntCallback(portStretchHInt);
+        VDP_setHIntCounter(0);
+        VDP_setHInterrupt(TRUE);
+        bloodColors(bloodStep(line + 2));
+        for (u16 f = 1; f < PORT_BLOOD_STRETCH_FRAMES; f++) bloodFrame();
+        buffer ^= 1;
+    }
+    bloodColors(31);                          // the source then sets the red itself ($03:C04C)
+    bloodFrame();
+    VDP_setHInterrupt(FALSE);
+    SYS_setHIntCallback(NULL);
+    VDP_setVerticalScroll(BG_B, 0);
 }
 #endif
 

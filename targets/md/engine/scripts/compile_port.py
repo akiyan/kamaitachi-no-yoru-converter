@@ -612,6 +612,12 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         people = [pairs[at + 1][1] for at, (op, arg) in enumerate(pairs) if op == OPS['PORT_COLLAPSE'] and arg]
         lines += collapse.header_lines([collapse.sprites(noise_tables.solid(noise_tables.masks_of(blob, sil_info['mask_cells'], md)))
                                         for md in people])
+    if OPS['PORT_RED'] in program[::2]:
+        # Picture effect $0E (blood_tables.py): the blood's tiles and tilemaps, its colour steps.
+        import blood_tables
+        blood = json.loads(Path(backgrounds).read_text())['blood_fall']
+        banked['BLOOD'] = blood_tables.table(blood)
+        lines += blood_tables.header_lines(blood)
     if OPS['PORT_END_GLYPH'] in program[::2]:
         # Picture effect $4B (end_glyph_tables.py): 「終」 as one sprite.
         import end_glyph_tables

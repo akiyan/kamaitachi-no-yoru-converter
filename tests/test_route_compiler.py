@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'targets/md/engine/scripts'))
 import compile_port
-from port_route import extract, background_fade_arg, blind_arg
+from port_route import extract, background_fade_arg, blind_arg, RED_DELAY
 
 
 class RouteCompiler(unittest.TestCase):
@@ -263,7 +263,7 @@ class RouteCompiler(unittest.TestCase):
             compile_port.OPS,compile_port.PUNCT,compile_port.key)
         ops=program[::2]
         red=ops.index(compile_port.OPS['PORT_RED'])
-        self.assertEqual(program[2*red+1],23)
+        self.assertEqual(program[2*red+1],RED_DELAY)
         self.assertLess(red,ops.index(compile_port.OPS['FADEOUT']))
         self.assertEqual(deferred,[])
 
