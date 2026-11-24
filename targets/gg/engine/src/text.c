@@ -141,6 +141,10 @@ static unsigned char morph_next;                /* OP_MORPH for the next picture
 /* The curtains ($30): the 9 states of their cels from curtain_first (left blank/first/second x right). */
 static const unsigned char curtain_script[2 * SCENE_CURTAIN_STEPS] = SCENE_CURTAIN_SCRIPT;
 extern const unsigned int blade_order[CELLS];   /* blades.c, in bank 1: cell | frame << 9 (gg_scene.blades) */
+static const unsigned int *blade_table;         /* the order in use, through slot 1 from blade_table_bank: the
+                                                 * blades' (bank 1) or the round iris's (IRIS_BANK, gg_scene.iris) */
+static unsigned char blade_table_bank;
+static unsigned char blade_iris;                /* it is the iris's: an opening one starts after the first step */
 unsigned int blade_pos = CELLS;                 /* the next of blade_order (CELLS: the blades stand still) */
 signed char blade_clock;                        /* frames since they began (both also for verification) */
 static unsigned char blade_open, blade_next;    /* to the picture; the next picture opens (BLADES 1) */
@@ -443,13 +447,13 @@ static void blades_frame(void)
     unsigned char count = 8;
     if (blade_pos == CELLS) return;
     if (black) {
-        /* An opening picture's colors have not come yet: its time runs, its cells wait. */
-        if (blade_clock < 0) blade_clock++;
+        /* An opening picture's colors have not come yet: the blades' time runs, the cells wait. */
+        if (blade_clock < 0 && !blade_iris) blade_clock++;
         return;
     }
     while (blade_clock >= 0 && count--) {
-        *(volatile unsigned char *)0xFFFE = 1;
-        cell = blade_order[blade_pos];
+        *(volatile unsigned char *)0xFFFE = blade_table_bank;
+        cell = blade_table[blade_pos];
         if ((unsigned char)(cell >> 9) > (unsigned char)blade_clock) break;
         cell &= 511;
         if (blade_open) {
@@ -729,7 +733,7 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
     elapsed = vblank_count - issued;
     if (opening) {
         blade_pos = 0;
-        blade_clock = elapsed >= SCENE_BLADE_OPEN_LEAD ? 0 : (signed char)elapsed - SCENE_BLADE_OPEN_LEAD;
+        blade_clock = blade_iris ? -1 : elapsed >= SCENE_BLADE_OPEN_LEAD ? 0 : (signed char)elapsed - SCENE_BLADE_OPEN_LEAD;
     }
     start_fade(1, speed, arg & 0x7F, elapsed >= load ? 0 : load - elapsed);
     if (arg & 0x80) while (fade_active) frame();        /* not the blades: they go on with the text */
@@ -829,10 +833,14 @@ static void darken(unsigned char frames)
 }
 
 /* $1E (0): two blades close the picture as the source's, cells to black as they pass (the text stays);
- * $14 (1): the next picture opens with them (picture()). */
-static void blades(unsigned char open)
+ * $14 (1): the next picture opens with them (picture()). | 2: the round iris's ($0C, $0D), which opens
+ * from the frame after the picture's first step. */
+static void blades(unsigned char arg)
 {
-    if (open) {
+    blade_iris = arg >> 1;
+    blade_table_bank = blade_iris ? IRIS_BANK : 1;
+    blade_table = blade_iris ? (const unsigned int *)0x4000 + (arg & 1) * CELLS : blade_order;
+    if (arg & 1) {
         blade_next = 1;
         return;
     }
@@ -840,7 +848,7 @@ static void blades(unsigned char open)
     if (black) return;
     blade_open = 0;
     blade_pos = 0;
-    blade_clock = -SCENE_BLADE_CLOSE_LEAD;
+    blade_clock = blade_iris ? -SCENE_IRIS_LEAD : -SCENE_BLADE_CLOSE_LEAD;
     while (blade_pos != CELLS || text_stale) frame();
     black = 1;
     fade_colors(0);
@@ -1530,7 +1538,7 @@ void text_run(void)
             darken(next_byte());
             break;
         case OP_STRETCH:
-            /* $06 (stretch.c, bank 1), then black as darken's end. */
+            /* $06, or $07 with SHUTTER (stretch.c, bank 1), then black as darken's end. */
             *(volatile unsigned char *)0xFFFE = 1;
             stretch_run(next_byte());
             darken(1);

@@ -124,6 +124,33 @@ class SceneTests(unittest.TestCase):
         self.assertFalse(screen[:, :16].any())          # black, and the rim's 40 nearer black than 200
         self.assertTrue((slots[:, 16:] == shown[0][0][:, 16:]).all())       # the rest as the picture
 
+    def test_stretch_lines_for_both_palettes(self):
+        # A cell of palette 1 next to one of palette 0: each version keeps its palette's cells and gives the
+        # other's pixels the nearest of its own colors (or black).
+        slots = np.zeros((video.HEIGHT, video.WIDTH), dtype=np.int64)
+        slots[:, 8:16] = 2
+        palette = np.zeros((18, 20), dtype=np.int64)
+        palette[:, 1] = 1
+        white, red = int(video.color_word((15, 15, 15))), int(video.color_word((15, 0, 0)))
+        cram = [0, white] + [0] * 14 + [0, 0, red] + [0] * 13
+        data = gg_scene.stretch_data(slots, palette, cram)
+        self.assertEqual(len(data), 2 * 0x4000)
+        self.assertEqual(data[0x4000:0x4000 + 80], gg_scene.stretch_data(slots)[:80])     # palette 1's: its own
+        self.assertEqual(data[4:8], bytes(4))       # palette 0's: the red cell as its nearest (0, black)
+
+    def test_shutter(self):
+        # Above s as it is; below it black but line s + 1 + k(k + 1)/2, which shows row s + 1 + k.
+        rows = gg_scene.shutter_rows(100)
+        black = gg_scene.SOURCE_LINES
+        self.assertEqual(rows[:100], list(range(100)))
+        self.assertEqual(rows[100:108], [black, black, 102, black, 103, black, black, 104])
+        # While s is negative the source's ADC adds the carry: line 12 shows row 1 for s = -5.
+        rows = gg_scene.shutter_rows(-5)
+        self.assertEqual([(line, row) for line, row in enumerate(rows) if row < black][:3], [(12, 1), (18, 2), (25, 3)])
+        self.assertTrue(all(row == black for row in gg_scene.shutter_rows(gg_scene.SHUTTER_LAST)))
+        lines = gg_scene.shutter_lines(223)
+        self.assertEqual(lines[:-1], list(range(video.HEIGHT - 1)))
+
     def test_records_and_tiles(self):
         slots = np.zeros((video.HEIGHT, video.WIDTH), dtype=np.int64)
         slots[:8, 8:16] = 3                     # cell (0, 1): a tile of color 3
@@ -250,6 +277,7 @@ class SceneTests(unittest.TestCase):
 
     def test_defines(self):
         values = gg_scene.defines(dict(record=gg_scene.RECORD, per_bank=gg_scene.PER_BANK, curtain_script=[[2, 0], [4, 1]]))
+        self.assertEqual(values['SCENE_SHUTTER_TABLES'], 352)
         self.assertEqual((values['SCENE_CURTAIN_STEPS'], values['SCENE_CURTAIN_SCRIPT']), (2, '{2,0,4,1}'))
         names = [int(v) for v in values['SCENE_NT_ADDRESSES'].strip('{}').split(',')]
         self.assertEqual((names[0], names[19], names[20]), (0x3800 + (3 * 32 + 6) * 2, 0x3800 + (3 * 32 + 25) * 2,

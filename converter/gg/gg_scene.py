@@ -122,8 +122,14 @@ EFFECT_LENS = {0x0B: 0, 0x37: 1}
 LENS = 0x10000 | 0x0B                                   # in a state's figures: (LENS, variant)
 # $103C-$103E give the next figure another color to subtract (route_text 'tint').
 TINT = 0x20000                                          # in a state's figures: (TINT | figure, bgr15)
-# $0C closes a round iris on the picture; the text stays. Here the picture fades out.
-EFFECT_IRIS = 0x0C
+# $0C closes a round iris on the picture and $0D opens the next one with it (the source's window of a
+# circle around (128, 112) whose radius goes from 255 down by 4 a frame, or from 0 up; converter/md/iris.py
+# runs the source's routine for the lines). The text stays. Here the cells go to black (close) or to the
+# picture (open) as the circle passes their middles, the order the runtime takes (iris(), as the blades'):
+# closing from IRIS_LEAD frames after the command, opening from the frame after the picture's first step.
+EFFECT_IRIS, EFFECT_IRIS_OPEN = 0x0C, 0x0D
+IRIS_FRAMES = 64
+IRIS_LEAD = 4
 # $1E closes the picture with two blades and $14 makes the next background open with them; the text
 # stays (blades()).
 EFFECT_BLADES_CLOSE, EFFECT_BLADES_OPEN = 0x1E, 0x14
@@ -149,6 +155,15 @@ SOURCE_LINES = 224
 SOURCE_OF = [-(-y * SOURCE_LINES // video.HEIGHT) for y in range(video.HEIGHT)]
 DISPLAY_OF = [r * video.HEIGHT // SOURCE_LINES for r in range(SOURCE_LINES)] + [STRETCH_BLACK]
 EFFECT_GRAY = 0x01
+# $07 closes the picture from the bottom in venetian blinds (the source's $03:A6E4, its table $03:A75D, as
+# the Mega Drive's portShutterTable): for s from 223 down to -128, a frame each, the lines above s as they
+# are and below it black, but line s + 1 + k(k + 1)/2 shows row s + 1 + k (k = 1, 2...); the rows fall
+# apart downwards. The runtime writes the tile rows as for $06 (stretch.c), from STRETCH_LEAD on; then the
+# screen is black on SHUTTER_END. Its picture keeps its two palettes: a line it moves to a cell of the other
+# palette shows in that palette's nearest colors (stretch_data()'s second version).
+EFFECT_SHUTTER = 0x07
+SHUTTER_FIRST, SHUTTER_LAST = 223, -128
+SHUTTER_END = STRETCH_LEAD + (SHUTTER_FIRST - SHUTTER_LAST + 1) + 1
 
 
 def stretch_rows(boundary):
@@ -175,13 +190,49 @@ def stretch_lines(boundary):
     return [DISPLAY_OF[rows[SOURCE_OF[y]]] for y in range(video.HEIGHT)]
 
 
+def shutter_rows(s):
+    """The source row every source line shows for one s of $07 (SOURCE_LINES: black), with the source's
+    16-bit arithmetic (its ADC takes the carry of the CMP before it while the line is negative)."""
+    rows = [r if r < s else SOURCE_LINES for r in range(SOURCE_LINES)]
+    carry, k, line, row = 1, 0, s & 0xFFFF, s & 0xFFFF
+    while True:
+        k += 1
+        line = (line + k + carry) & 0xFFFF
+        row = (row + 1) & 0xFFFF
+        if not row & 0x8000 and line < SOURCE_LINES:
+            rows[line] = row + 1
+        carry = int(line >= 0xE0)
+        if not (line - 0xE0) & 0x8000:
+            break
+    return rows
+
+
+def shutter_lines(s):
+    """The picture line every display line shows for one s of $07 (STRETCH_BLACK: black)."""
+    rows = shutter_rows(s)
+    return [DISPLAY_OF[min(rows[SOURCE_OF[y]], SOURCE_LINES)] for y in range(video.HEIGHT)]
+
+
 def stretch_boundaries():
     return list(range(STRETCH_FIRST, STRETCH_LAST - 1, -STRETCH_STEP))
 
 
-def stretch_data(slots):
-    """A picture's tile rows line by line (slots (144, 160) of one palette): for every line its 20 cells'
-    4 planes (80 bytes a line)."""
+def stretch_data(slots, palette=None, cram=None):
+    """A picture's tile rows line by line: for every line its 20 cells' 4 planes (80 bytes a line). With
+    the cells' palettes (18, 20) and the CRAM (32 words): two versions, the lines for cells of palette 0
+    and of palette 1 (a pixel of the other palette's cell as the nearest of the palette's picture slots or
+    the shadow's black), each a bank long; the runtime takes for each cell the version of its palette."""
+    if palette is not None:
+        per_pixel = np.repeat(np.repeat(np.asarray(palette), 8, 0), 8, 1)
+        shown = video.word_rgb(np.array(cram)[np.asarray(slots) + 16 * per_pixel]).astype(np.float64)
+        out = b''
+        for p in (0, 1):
+            candidates = list(range(SLOT_SELECTED)) + [SLOT_SHADOW]
+            colors = video.word_rgb(np.array([cram[16 * p + c] for c in candidates])).astype(np.float64)
+            nearest = np.array(candidates)[((shown[..., None, :] - colors) ** 2).sum(-1).argmin(-1)]
+            version = np.where(per_pixel == p, slots, nearest)
+            out += stretch_data(version).ljust(0x4000, b'\0')
+        return out
     rows, columns = video.HEIGHT, video.WIDTH // 8
     bits = np.asarray(slots, dtype=np.uint8).reshape(rows, columns, 8)
     weights = np.array([128, 64, 32, 16, 8, 4, 2, 1], dtype=np.uint8)
@@ -189,9 +240,11 @@ def stretch_data(slots):
     return np.stack(planes, axis=-1).tobytes()
 
 
-def stretch_states(commands):
-    """The states $06 stretches, in order, from the commands of every way (plan())."""
-    return list(dict.fromkeys(c['stretch'] for way in commands for c in way if 'stretch' in c))
+def stretch_states(commands, shutter=None):
+    """The states $06 stretches and $07 closes, in order, from the commands of every way (plan()); with
+    shutter False / True only those of $06 / $07."""
+    return list(dict.fromkeys(c['stretch'] for way in commands for c in way
+                              if 'stretch' in c and (shutter is None or c.get('shutter', False) == shutter)))
 
 
 def grayed(ways):
@@ -214,6 +267,25 @@ def _until_text(tokens, start):
 
 SHADOW = video.ring_tiles(np.full((8, 8), SLOT_SHADOW))[0, 0].tobytes()
 SHADOW_CELL = 1                         # the cell of SHADOW in every pool (palette 0)
+
+
+def iris(rom, opening):
+    """The cells as the round iris of $0C (closing) or $0D (opening) passes their middles, taken back to
+    the source's screen: cell | frame << 9 for every cell, in order (the cells it never passes, on
+    IRIS_FRAMES)."""
+    sys.path.insert(0, str(ROOT / 'converter/md'))
+    import iris as source_iris
+    radii = source_iris.OPEN_RADII if opening else source_iris.CLOSE_RADII
+    windows = [source_iris.windows(rom, radius) for radius in radii]
+    out = []
+    for cell in range(CELLS):
+        row, column = divmod(cell, video.WIDTH // 8)
+        x = int((column * 8 + 4) * 256 / video.WIDTH)
+        y = int((row * 8 + 4) * 224 / video.HEIGHT)
+        shown = [left <= x <= right for left, right in (w[y] for w in windows)]
+        frame = next((f for f, on in enumerate(shown) if on == opening), IRIS_FRAMES)
+        out.append((frame, cell))
+    return [cell | frame << 9 for frame, cell in sorted(out)]
 
 
 def blades():
@@ -377,10 +449,8 @@ def plan(tokens, source, rom, states=None):
             elif token[0] == 'effect' and token[1] == EFFECT_BLOOD:
                 current = BLOOD
                 command.update(maximum=largest(current, rom, found), load=0)
-            elif token[0] == 'effect' and token[1] == EFFECT_IRIS and current is not None:
-                command.update(maximum=max(largest(current, rom, found) - 1, 0))
-            elif token[0] == 'effect' and token[1] == EFFECT_STRETCH and shown is not None:
-                command.update(stretch=shown)
+            elif token[0] == 'effect' and token[1] in (EFFECT_STRETCH, EFFECT_SHUTTER) and shown is not None:
+                command.update(stretch=shown, shutter=token[1] == EFFECT_SHUTTER)
             out.append(command)
         if out and out[-1].get('steps') and token[0] in ('bg', 'figure', 'effect'):
             shown = out[-1]['steps'][-1][0]
@@ -622,7 +692,7 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
     states, shown, snowy = plans(ways, source, rom)
     route_states = len(plan(ways[0].tokens, source, rom)[0])
     stretched = stretch_states(shown)
-    single, gray = {states[k][0] for k in stretched}, grayed(ways)
+    single, gray = {states[k][0] for k in stretch_states(shown, False)}, grayed(ways)
     fitted = [None] * len(states)
     with ProcessPoolExecutor(jobs or os.cpu_count()) as executor:
         waiting = []
@@ -654,8 +724,12 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
     output.mkdir(parents=True, exist_ok=True)
     (output / 'scene.bin').write_bytes(records)
     (output / 'tiles.bin').write_bytes(tiles)
-    # Every stretched picture's lines from a bank of its own.
-    (output / 'stretch.bin').write_bytes(b''.join(stretch_data(fitted[k][2]).ljust(0x4000, b'\0') for k in stretched))
+    # Every stretched picture's lines, the version for cells of palette 0 then of palette 1, each from a bank.
+    (output / 'stretch.bin').write_bytes(b''.join(stretch_data(fitted[k][2], fitted[k][3], fitted[k][0])
+                                                  for k in stretched))
+    # The round iris's orders (iris()), closing then opening: a word a cell.
+    orders = [iris(rom, False), iris(rom, True)]
+    (output / 'iris.bin').write_bytes(b''.join(v.to_bytes(2, 'little') for order in orders for v in order))
     np.savez_compressed(output / 'pictures.npz', **{f'slots_{k}': f[2] for k, f in enumerate(fitted)},
                         **{f'palette_{k}': f[3] for k, f in enumerate(fitted)},
                         **{f'cram_{k}': np.array(f[0]) for k, f in enumerate(fitted)})
@@ -686,6 +760,9 @@ def defines(report):
     return dict(**stretch, SCENE_RECORD=report['record'], SCENE_POOL=POOL, SCENE_PER_BANK=report['per_bank'], SCENE_CELL_ROWS=rows,
                 SCENE_NT_ADDRESSES=names, SCENE_SHADOW_CELL=SHADOW_CELL,
                 SCENE_BLADES='{' + ','.join(map(str, blades())) + '}', SCENE_BLADE_CLOSE_LEAD=BLADE_LEADS[0],
+                SCENE_IRIS_LEAD=IRIS_LEAD,
+                SCENE_SHUTTER_FIRST=SHUTTER_FIRST, SCENE_SHUTTER_TABLES=SHUTTER_FIRST - SHUTTER_LAST + 1,
+                SCENE_SHUTTER_END=SHUTTER_END,
                 SCENE_BLADE_OPEN_LEAD=BLADE_LEADS[1],
                 SCENE_FADE_OUT_DELAY=timing['fade_out_frames'],
                 SCENE_SNOW_SLOT=16 + SLOT_SNOW,

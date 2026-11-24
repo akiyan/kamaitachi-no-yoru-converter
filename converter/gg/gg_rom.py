@@ -193,6 +193,7 @@ if __name__ == '__main__':
                'scene': ((args.assets / 'scene/scene.bin').read_bytes(), {}),
                'tiles': ((args.assets / 'scene/tiles.bin').read_bytes(), {}),
                'stretch': ((args.assets / 'scene/stretch.bin').read_bytes(), {}),
+               'iris': ((args.assets / 'scene/iris.bin').read_bytes(), {}),
                'music': ((args.assets / 'music/music.bin').read_bytes(), {}),
                'sfx': ((args.assets / 'sfx/sfx.bin').read_bytes(), {}),
                'credits': ((args.assets / 'credits/credits.bin').read_bytes(), {}),
