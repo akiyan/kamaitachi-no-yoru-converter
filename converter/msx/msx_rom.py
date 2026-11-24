@@ -19,7 +19,7 @@ CODE_START = 0x4000
 CODE_LIMIT = 0x8000                 # page 2 is the data window
 FIRST_DATA_BANK = 1
 ASM_SOURCES = ('crt0.s', 'blit.s', 'fm.s', 'out.s')
-C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front.c')
+C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front.c', 'profile.c')
 ROM_NAME = 'rom.rom'
 WATCHED = {'_frames': 2, '_ready': 1, '_text_waits': 2, '_text_done': 1, '_fm_kind': 1, '_fm_slot': 1,
            '_save_count': 2, '_text_resumed': 1}  # runtime variables the checks read (build.json symbols)

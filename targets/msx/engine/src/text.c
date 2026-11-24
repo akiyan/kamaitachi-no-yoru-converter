@@ -21,6 +21,7 @@
 #include "layout.h"
 #include "bank.h"
 #include "music.h"
+#include "profile.h"
 #include "save.h"
 #include "scene.h"
 #include "text.h"
@@ -397,7 +398,7 @@ static void choice(void)
     clear_page();                   /* the source clears the page once a choice is made */
 }
 
-/* Go on from bookmark 1's page (save.c) when there is one: its PAGE instruction, with the picture and
+/* Go on from the bookmark's page (save.c) when there is one: its PAGE instruction, with the picture and
    the song of that moment. */
 static void resume(void)
 {
@@ -419,7 +420,8 @@ void text_run(void)
 {
     bank = TEXT_BANK;
     pc = (const unsigned char *)DATA_WINDOW;
-    resume();
+    if (profile_resume)
+        resume();
     data_bank(bank);
     indent = X0;
     home();

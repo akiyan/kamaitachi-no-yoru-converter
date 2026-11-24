@@ -19,6 +19,7 @@ import msx_sfx  # noqa: E402
 import ay_model  # noqa: E402
 import loudness  # noqa: E402
 import msx_video  # noqa: E402
+import msx_profile  # noqa: E402
 import route_text  # noqa: E402
 import zlib  # noqa: E402
 import msx_text  # noqa: E402
@@ -365,6 +366,27 @@ class VideoTest(unittest.TestCase):
         self.assertEqual(merged[1], merged[2])                  # red and nearly red
         kept = msx_video.classes(indices, colors, keep=2)
         self.assertEqual(sum(v is None for v in kept.values()), 2)
+
+
+class ProfileTest(unittest.TestCase):
+    def test_strip_and_glyph_over_a_picture(self):
+        canvas = msx_profile.Canvas(np.full((32, msx_video.WIDTH, 3), 5))
+        values = np.zeros((16, 8), dtype=np.int64)
+        values[0, 0], values[0, 1] = 1, 2
+        canvas.strip(values, 8, 4, msx_profile.PINK)
+        self.assertEqual(tuple(canvas.rgb[4, 8]), msx_profile.PINK)
+        self.assertEqual(tuple(canvas.rgb[4, 9]), msx_profile.SHADOW)
+        self.assertEqual(tuple(canvas.rgb[4, 10]), (5, 5, 5))
+        canvas.glyph([0x8000] + [0] * 15, 20, 10, msx_profile.CYAN)
+        self.assertEqual(tuple(canvas.rgb[10, 20]), msx_profile.CYAN)
+        self.assertEqual(tuple(canvas.rgb[11, 21]), msx_profile.SHADOW)
+
+    def test_even_boxes_and_fades(self):
+        self.assertEqual(msx_profile.even_box(5, 10), (4, 12))
+        self.assertEqual(msx_profile.even_box(4, 16), (4, 16))
+        steps = msx_profile.fade_palettes([(31, 31, 31), (2, 2, 2)], [0, 4 << 10])
+        self.assertEqual(steps[0], [(31, 31, 31), (2, 2, 2)])
+        self.assertEqual(steps[1], [(27, 27, 27), (0, 0, 0)])
 
 
 class SfxTest(unittest.TestCase):
