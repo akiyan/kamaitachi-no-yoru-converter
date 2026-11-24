@@ -251,6 +251,11 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(code, bytes([msx_text.CURTAINS, msx_text.SNOW_STOP, msx_text.CURTAINS_STOP, 0, 12,
                                       msx_text.END]))
 
+    def test_credits_op(self):
+        code = msx_text.program([('credits',)], msx_text.Font({}, set()), {})
+        self.assertEqual(code, bytes([msx_text.CREDITS, msx_text.END]))
+        self.assertEqual(msx_text.program([('credits',)], msx_text.Font({}, set())), bytes([msx_text.END]))
+
     def test_blades(self):
         order = msx_blades.order()
         self.assertEqual(len(order), msx_blades.COLUMNS * msx_blades.ROWS)
@@ -592,6 +597,8 @@ class RomTest(unittest.TestCase):
             defines.update(msx_snow.defines())
             streams['blades'] = msx_blades.build()
             defines.update(msx_blades.defines())
+            streams['credits'] = msx_figures.stream([bytes(2)])
+            defines.update(CREDITS_PAGES=1, CREDITS_FRAMES='{0}')
             defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
             defines['FIVE_TO_THREE'] = msx_scene.five_to_three()
             streams['music'] = msx_music.pack([[bytes([0x0E, 0x20, msx_music.WAIT | 1])]])[0]

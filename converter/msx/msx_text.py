@@ -50,6 +50,7 @@ crosses a bank, NEXT_BANK moves to the next):
   STRETCH                            $103A $06: the picture stretched down to black (151 frames)
   BLADES_CLOSE after (2) / BLADES_OPEN  $103A $1E: the blades close the picture from `after` frames after the
                                      last input; $14: the next picture opens with them (msx_blades)
+  CREDITS                            $103B $01: the staff roll starts (msx_credits)
   END
 Picture effects are left out at this stage. A fade's speed is the source's
 argument (0-127); a sync fade holds the text until it ends.
@@ -83,7 +84,7 @@ BLINK = 15
 
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
  MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
- SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN) = range(33)
+ SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS) = range(34)
 EFFECT_CURTAINS, EFFECT_STRETCH = 0x30, 0x06
 EFFECT_BLADES_CLOSE, EFFECT_BLADES_OPEN = 0x1E, 0x14
 BLADE_CLOSE_LEAD = 6                    # frames from $1E to the closing when the source has no measure
@@ -321,6 +322,8 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
             elif effect and effect[0] in ('sound_wait', 'pause'):
                 frames = min(effect[-1], 65535)
                 emit(WAIT_FRAMES, frames >> 8, frames & 0xFF)
+        elif kind == 'credits' and pictures is not None:
+            emit(CREDITS)
         elif kind == 'choice':
             emit(CHOICE, len(token[2]), token[1])
             for label, body in token[2]:
