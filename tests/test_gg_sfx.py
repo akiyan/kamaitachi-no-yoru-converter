@@ -52,12 +52,13 @@ class PcmTest(unittest.TestCase):
         self.assertLess(encoded[401], encoded[402])
 
     def test_pcm_keeps_effect_ids_and_does_not_cross_a_bank(self):
-        # (The menu sound comes last, after the ways' effects.)
+        # (A menu sound comes last, after the ways' effects.)
         tokens = [('audio', 0x1041, [5]), ('glyph', 1), ('audio', 0x1041, [6])]
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             sounds, voices = root / 'sounds.json', root / 'voices.json'
-            sounds.write_text(json.dumps(dict(sounds=[dict(logical_id=i, loop=False) for i in (5, 6)])))
+            sounds.write_text(json.dumps(dict(sounds=[dict(logical_id=i, loop=False) for i in (5, 6)]
+                                                 + [dict(logical_id=9, loop=False, menu='bookmark_decide')])))
             voices.write_text(json.dumps(dict(sounds={'5': {'pcm': True}})))
             music = root / 'music.json'
             music.write_text(json.dumps(dict(bgm={})))
@@ -67,13 +68,13 @@ class PcmTest(unittest.TestCase):
                     mock.patch.object(gg_sfx, 'MUSIC', music), \
                     mock.patch.object(gg_sfx, 'render_pcm', return_value=payload), \
                     mock.patch.object(gg_sfx, 'traces', return_value={(6,): [frame(voice(3000, f0=500))],
-                                                                  (gg_sfx.MENU_SOUND,): [frame(voice(3000, f0=900))]}), \
+                                                                  (9,): [frame(voice(3000, f0=900))]}), \
                     mock.patch.object(gg_sfx, 'pack', return_value=(packed, [(0, 0, 0, 0)] * 2)):
                 report = gg_sfx.build(root, root / 'out', tokens)
-            self.assertEqual([row['logical'] for row in report['sounds']], [5, 6, gg_sfx.MENU_SOUND])
+            self.assertEqual([row['logical'] for row in report['sounds']], [5, 6, 9])
             self.assertEqual((root / 'out/sfx.bin').read_bytes()[gg_music.BANK:], payload)
             self.assertEqual(gg_sfx.defines(report)['SFX_SOUNDS'].split('},')[0], '{{1,32768,0,3,128')
-            self.assertEqual(gg_sfx.defines(report)['SFX_MENU'], 2)
+            self.assertEqual(gg_sfx.defines(report)['SFX_MENU_DECIDE'], 2)
 
 
 class PsgTest(unittest.TestCase):
@@ -193,7 +194,7 @@ class StreamTest(unittest.TestCase):
                 with mock.patch.object(gg_sfx, 'SOUNDS', table), mock.patch.object(gg_sfx, 'VOICES', voices), \
                         mock.patch.object(gg_sfx, 'MUSIC', music), \
                         mock.patch.object(gg_sfx, 'traces', return_value={(5,): quiet, (6,): loud}):
-                    return gg_sfx.build(Path(folder), Path(folder) / 'out', played, menu=None)
+                    return gg_sfx.build(Path(folder), Path(folder) / 'out', played)
         alone = built({}, tokens[:1])
         both = built({'6': dict(reference=False)}, tokens)
         self.assertEqual([s['logical'] for s in both['sounds']], [5, 6])
@@ -241,7 +242,7 @@ class StreamTest(unittest.TestCase):
             with mock.patch.object(gg_sfx, 'SOUNDS', table), mock.patch.object(gg_sfx, 'VOICES', voices), \
                     mock.patch.object(gg_sfx, 'MUSIC', music), \
                     mock.patch.object(gg_sfx, 'traces', return_value={(5,): song}) as traced:
-                report = gg_sfx.build(Path(folder), Path(folder) / 'out', tokens, menu=None)
+                report = gg_sfx.build(Path(folder), Path(folder) / 'out', tokens)
         self.assertEqual(traced.call_args.args[3], {(5,): 30})
         sound = report['sounds'][0]
         self.assertEqual((sound['loop'], sound['frames'], sound['swell']), (10, 30, False))
