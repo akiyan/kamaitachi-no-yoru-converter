@@ -808,8 +808,19 @@ static void set_mode(unsigned char m)
     arrows();
 }
 
+/* The source's menu sound (SFX_MENU) plays as the name changes: a glyph typed, one taken back, the name cleared,
+ * and as a name that is not empty ends. Moving the cursor is silent. */
+static unsigned char name_empty(void)
+{
+    unsigned char k;
+    for (k = 0; k < NAME_MAX; k++)
+        if (entry_name[k] != END) return 0;
+    return 1;
+}
+
 static void put_glyph(unsigned int glyph)
 {
+    sound_play(SFX_MENU);
     entry_name[place] = glyph;
     draw_place(place);
     if (place + 1 < NAME_MAX) place++;
@@ -817,6 +828,7 @@ static void put_glyph(unsigned int glyph)
 
 static void backspace(void)
 {
+    if (entry_name[place] != END || place > 0) sound_play(SFX_MENU);
     if (entry_name[place] == END && place > 0) place--;
     entry_name[place] = END;
     draw_place(place);
@@ -984,6 +996,7 @@ static unsigned int edit_name(unsigned char who, unsigned int shown)
         if (culprit && bare_place != place && change_next == change_count) bare_tiles();
         if (!e) continue;
         end = e & START;
+        if (end && !name_empty()) sound_play(SFX_MENU);
         if (end && !culprit) break;
         old_row = row;
         old_column = column;
@@ -1008,9 +1021,14 @@ static unsigned int edit_name(unsigned char who, unsigned int shown)
             } else if (e & ONE) {
                 if (side == BUTTON_SPACE) put_glyph(ENTRY_SPACE);
                 else if (side == BUTTON_BACK) backspace();
-                else if (side == BUTTON_CLEAR) clear_name();
-                else if (culprit) end = 1;
-                else break;
+                else if (side == BUTTON_CLEAR) {
+                    if (!name_empty()) sound_play(SFX_MENU);
+                    clear_name();
+                } else {
+                    if (!name_empty()) sound_play(SFX_MENU);
+                    if (culprit) end = 1;
+                    else break;
+                }
             }
         } else {
             /* Past the table's left or top edge: the tables' labels; right or bottom: the buttons. */
@@ -1179,10 +1197,17 @@ void profile_run(unsigned int bookmarks)
         /* Button 1, button 2 or Start. Like the source, the frame the button went down counts. */
         if (profile_pressed & (ONE | TWO | START)) {
             chosen = power_on_frame();
+            sound_play(SFX_MENU);
             break;
         }
-        if ((profile_pressed & UP) && selected) show(BOOKMARK_0 + --selected);
-        else if ((profile_pressed & DOWN) && selected < 2) show(BOOKMARK_0 + ++selected);
+        /* The source's menu sound as the bookmark changes and as it is chosen (above). */
+        if ((profile_pressed & UP) && selected) {
+            sound_play(SFX_MENU);
+            show(BOOKMARK_0 + --selected);
+        } else if ((profile_pressed & DOWN) && selected < 2) {
+            sound_play(SFX_MENU);
+            show(BOOKMARK_0 + ++selected);
+        }
         tick();
     }
 
