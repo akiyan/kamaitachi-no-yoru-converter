@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build the MSX turbo R ROM: an ASCII16 MegaROM with the runtime in bank 0, the data after it.
+"""Build the MSX2 ROM: an ASCII16 MegaROM with the runtime in bank 0, the data after it.
 
-The runtime in targets/msx/engine/src is compiled with SDCC's R800 port. The BIOS maps
+The runtime in targets/msx/engine/src is compiled with SDCC's Z80 port (MSX2). The BIOS maps
 page 1 ($4000-$7FFF) to the cartridge and calls INIT from the "AB" header at $4000;
 crt0 keeps bank 0 there (all code) and selects the cartridge for page 2 too, where the
 data banks are switched in through the ASCII16 register $7000. Each stream starts at a
@@ -119,11 +119,11 @@ def build(output, streams, defines=None):
         objects.append(target)
     for source in C_SOURCES:
         target = work / source.replace('.c', '.rel')
-        subprocess.run([cc, '-mr800', '-c', '--opt-code-speed', '-I', str(work),
+        subprocess.run([cc, '-mz80', '-c', '--opt-code-speed', '-I', str(work),
                         '-o', str(target), str(ENGINE / 'src' / source)], check=True)
         objects.append(target)
     ihx = work / 'rom.ihx'
-    subprocess.run([cc, '-mr800', '--no-std-crt0', '--code-loc', '0x4010', '--data-loc', '0xC000',
+    subprocess.run([cc, '-mz80', '--no-std-crt0', '--code-loc', '0x4010', '--data-loc', '0xC000',
                     '-o', str(ihx)] + [str(o) for o in objects], check=True)
     code, code_bytes = code_bank(read_ihx(ihx))
     rom = assemble(code, banks)
