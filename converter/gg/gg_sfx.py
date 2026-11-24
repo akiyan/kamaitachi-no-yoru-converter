@@ -72,6 +72,7 @@ SWELL_FRAMES, SWELL_CYCLES, SWELL_WEIGHTS = 575, (2, 3), (.6, .4)
 SWELL_STEPS = 1.5
 SWELL_SPREAD = 3
 SWELL_PITCH = 2 ** (1 / 24)
+MENU_SOUND = 71                 # the source's menu sound: bookmarks, typing a name (SFX_MENU)
 # A looping effect that a control ($1047) switches to an ending of its own (the map's controls with loop
 # false and the cycles the Mega Drive renders them after, as 144's 9: the engine goes round to the back
 # and stops): the ending is traced from the control and plays in the loop's place, and a wait ($1046)
@@ -559,12 +560,15 @@ def append_pcm(data, pcm):
     return bank, offset
 
 
-def build(source, output, tokens, jobs=None, others=()):
-    """Trace the effects of the route and of the other ways' tokens (route_text.ways), write sfx.bin
-    (gg_music's stream format) and sfx.json. The route's come first and alone set the reference of the
-    levels, so that other ways leave the route's effects as they are; of the route's, those omitted or
-    marked "reference": false (data/audio/gg-sfx.json) do not set it either."""
+def build(source, output, tokens, jobs=None, others=(), menu=MENU_SOUND):
+    """Trace the effects of the route and of the other ways' tokens (route_text.ways), then the menu
+    sound (MENU_SOUND, a one-shot the runtime starts itself; None: none), write sfx.bin (gg_music's stream format)
+    and sfx.json. The route's come first and alone set the reference of the levels, so that other ways
+    leave the route's effects as they are; of the route's, those omitted or marked "reference": false
+    (data/audio/gg-sfx.json) do not set it either."""
     sounds = {s['logical_id']: s for s in json.loads(SOUNDS.read_text())['sounds']}
+    if menu is not None:
+        sounds.setdefault(menu, dict(logical_id=menu, loop=False))
     voices = json.loads(VOICES.read_text())['sounds'] if VOICES.exists() else {}
     keys = route_effects(tokens)
     played = []
@@ -574,6 +578,8 @@ def build(source, output, tokens, jobs=None, others=()):
             played.append(key)
     for more in others:
         keys += [key for key in route_effects(more) if key not in keys]
+    if menu is not None and (menu,) not in keys:
+        keys.append((menu,))
     lengths = {key: voices[name(key)]['loop_frames'][1] for key in keys
                if 'loop_frames' in voices.get(name(key), {})}
     switching = [(key, (key[0], SWITCH, int(control), rule['render_delay_cycles'],
@@ -803,11 +809,13 @@ def commands(tokens, report):
 
 def defines(report):
     """layout.h values for sound.c: every effect's bank (from SFX_BANK), address, loop bank + 1 (0: none),
-    loop address and channel mask. For PCM, the last two fields are the sample count and PCM tag."""
+    loop address and channel mask. For PCM, the last two fields are the sample count and PCM tag.
+    SFX_MENU: the menu sound's effect (when built)."""
     rows = ','.join(f'{{{s["bank"]},{0x8000 + s["offset"]},{s["loop_bank"] + 1 if s["loop"] is not None else 0},'
                     f'{s.get("pcm_samples", 0x8000 + s["loop_offset"])},'
                     f'{PCM_MASK if "pcm_samples" in s else s["channels"]}}}' for s in report['sounds'])
-    return dict(SFX_SOUNDS='{' + rows + '}', SFX_COUNT=len(report['sounds']))
+    menu = [k for k, s in enumerate(report['sounds']) if s['logicals'] == [MENU_SOUND] and s.get('switch') is None]
+    return dict(SFX_SOUNDS='{' + rows + '}', SFX_COUNT=len(report['sounds']), **dict(SFX_MENU=menu[0]) if menu else {})
 
 
 if __name__ == '__main__':
