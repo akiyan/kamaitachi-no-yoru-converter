@@ -490,6 +490,22 @@ class RouteCompiler(unittest.TestCase):
                                 (ops['SILHOUETTE'],2|0x4000),(ops['SILHOUETTE'],6|0x8000),(ops['WAIT'],10)])
         self.assertEqual(deferred,[])
 
+    def test_the_red_noise_takes_its_people_off_the_pictures_after_it(self):
+        events=[]
+        def cmd(token,*args):
+            events.append(dict(event=dict(op='control',token=token,arguments=[dict(value=v) for v in args],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+        def text():
+            events.append(dict(event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+        # On a black screen: a person, the noise ($1D; the person once more, which the source rejects),
+        # its end ($00), then the next picture. The person is never freed, but the source shows it no more.
+        cmd(0x1028,122);cmd(0x102B,127,59);cmd(0x103A,29);text();cmd(0x1025)
+        cmd(0x102B,127,59);cmd(0x103A,29);text();cmd(0x1025)
+        cmd(0x1028,127);cmd(0x103A,0);cmd(0x1027,122,10);text()
+        sil=dict(resources=[dict(sfc_id=59,allocation_slots=2,steps=[dict(md_id=7,duration=2)])])
+        pages,_,_,_,_=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=10,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+        self.assertEqual([p['scene']['silhouettes'] for p in pages],[[],[],[]])
+        self.assertEqual(pages[0]['scene']['noise'],1)
+
     def test_speed_80_changes_are_blinds_timed_by_their_kind(self):
         events=[]
         def cmd(token,*args):

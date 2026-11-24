@@ -146,6 +146,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     blades_open = False                 # $14: the next background opens with the blades
     morph = MORPH_FULL                  # $103F: the step the next backgrounds fade in to
     noise_scenes = 0                    # PORT_NOISE scenes so far
+    noise_people = []                   # raw IDs the red noise took (hidden after it; noise_end)
     collapses = 0                       # PORT_COLLAPSE people so far
     fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
     fade_luma_max = {e['md_id']: e.get('source_fade_luma_max', fade_max[e['md_id']]) for e in backgrounds['resources']}
@@ -375,7 +376,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     glyph_frames = 1
     title = False   # the hidden block collects a new chapter title
     def compile_event(index, item):
-        nonlocal blades_open, morph, noise_scenes, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title
+        nonlocal blades_open, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -606,12 +607,22 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x103A and effect == NOISE:
             flush()
             people = [sil_map[raw]['steps'][-1]['md_id'] for raw in pending_sil] if black else list(active_controls.values())
+            noise_people = list(pending_sil) if black else list(active_controls)
             noise_scenes += 1
             scene['noise'] = noise_scenes
             emit('PORT_NOISE', noise_scenes)
             for md_id in people: emit('PORT_NOISE_SIL', md_id)
         elif token == 0x103A and effect == 0 and scene['noise']:
             flush(); emit('PORT_NOISE', 0); scene['noise'] = 0
+            # The source's noise takes its people: they stay loaded (their graphics blocks, a later
+            # free) but are not seen on the pictures after it (MesenCE, the stabbing's two noises;
+            # the MD drew them on the next picture).
+            for raw in noise_people:
+                if raw in pending_sil: pending_sil.remove(raw)
+                active_controls.pop(raw, None)
+                sil_tints.pop(raw, None)
+            noise_people = []
+            if unsynced(): sync_silhouettes()
         elif token == 0x103A and effect == WAVE:
             # The picture waves sideways ($03:913D) until $103A 0; the text goes on.
             flush(); emit('PORT_WAVE', 1); scene['wave'] = 1
@@ -785,7 +796,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
              'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
              'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
              'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'glyph_frames', 'title',
-             'next_tint', 'sil_tints')
+             'next_tint', 'sil_tints', 'noise_people')
 
     def snapshot():
         return deepcopy(dict(blades_open=blades_open, morph=morph, current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
@@ -796,18 +807,18 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                              screen_runs=screen_runs, hidden=hidden, fresh=fresh, quote=quote, suppress=suppress,
                              skip_line_feed=skip_line_feed, unwaited=unwaited, skip_clear_wait=skip_clear_wait,
                              skip_echo=skip_echo, glyph_frames=glyph_frames, title=title,
-                             next_tint=next_tint, sil_tints=sil_tints))
+                             next_tint=next_tint, sil_tints=sil_tints, noise_people=noise_people))
 
     def restore(state):
         nonlocal blades_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
-            skip_echo, glyph_frames, title, next_tint, sil_tints
+            skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people
         state = deepcopy(state)
         (blades_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
-         skip_echo, glyph_frames, title, next_tint, sil_tints) = (state[name] for name in STATE)
+         skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people) = (state[name] for name in STATE)
 
     def same(a, b):
         # The route's code after the merge must fit both ways. The run counts of the fade timing
