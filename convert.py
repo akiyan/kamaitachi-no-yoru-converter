@@ -55,7 +55,7 @@ import msx_save  # noqa: E402
 TARGETS = ('md', 'gg', 'msx')
 
 
-def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=None, title_art=None, title=True,
+def convert(rom, music, output, target='md', jobs=2, background_art=None, title_art=None, title=True,
             midi2vgm=DEFAULT_CONVERTER, download_cache=None):
     if target not in TARGETS:
         raise ValueError(f'Unsupported target: {target}')
@@ -70,7 +70,7 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
     if target == 'gg':
         return convert_gg(source, output, report, download_cache)
     if target == 'msx':
-        return convert_msx(source, output, report, demo, download_cache)
+        return convert_msx(source, output, report, download_cache)
     try:
         if music is None:
             # Fetch the mapped fan-made MIDI files and convert them with ROM drums.
@@ -147,7 +147,7 @@ def convert_gg(source, output, report, download_cache=None):
     return report
 
 
-def convert_msx(source, output, report, demo=False, download_cache=None):
+def convert_msx(source, output, report, download_cache=None):
     """The MSX2 ROM: the fixed route's text in the source's layout on SCREEN5 over its pictures
     with their fades, the mapped songs on MSX-MUSIC and the PSG, the effects on the PSG and the bookmarks
     in the FM-PAC's SRAM (docs/msx.md)."""
@@ -162,8 +162,8 @@ def convert_msx(source, output, report, demo=False, download_cache=None):
         commands = msx_music.commands(tokens, music)
         sfx = msx_sfx.build(source, output / 'assets/sfx', tokens)
         pages = msx_save.pages(tokens, origins, route['events'], records, commands)
-        streams, defines, text = msx_text.build(output / 'assets/text', tokens, glyphs, names, demo,
-                                                records, commands, pages, msx_sfx.commands(tokens, sfx))
+        streams, defines, text = msx_text.build(output / 'assets/text', tokens, glyphs, names, records,
+                                                commands, pages, msx_sfx.commands(tokens, sfx))
         streams['pictures'] = pictures
         streams['pages'] = msx_save.table(pages, text['page_positions'])
         defines.update(PAGE_COUNT=len(pages), PAGE_RECORD=msx_save.RECORD,
@@ -203,7 +203,6 @@ if __name__ == '__main__':
     p.add_argument('--midi2vgm', type=Path, default=DEFAULT_CONVERTER,
                    help='midi2vgm scripts/genvgm.py (default: the pinned revision, data/audio/early-solution-music.json)')
     p.add_argument('--download-cache', type=Path, help='reuse downloaded MIDI archives (default: OUTPUT/music/downloads)')
-    p.add_argument('--demo', action='store_true', help='MSX: let the text go on by itself, for recordings')
     p.add_argument('--jobs', type=int, default=2)
     p.add_argument('--background-art', type=Path, help='Optional user-provided tuned background directory')
     p.add_argument('--title-art', type=Path, help='Optional user-created artwork replacing the converted title')
@@ -211,7 +210,7 @@ if __name__ == '__main__':
     a = p.parse_args()
     if a.jobs < 1: p.error('--jobs must be positive')
     if a.title_art and a.no_title: p.error('--title-art cannot be combined with --no-title')
-    result = convert(a.rom.resolve(), a.music.resolve() if a.music else None, a.output.resolve(), a.target, a.demo,
-                     a.jobs, a.background_art, a.title_art, not a.no_title, a.midi2vgm.resolve() if a.midi2vgm else None,
+    result = convert(a.rom.resolve(), a.music.resolve() if a.music else None, a.output.resolve(), a.target, a.jobs,
+                     a.background_art, a.title_art, not a.no_title, a.midi2vgm.resolve() if a.midi2vgm else None,
                      a.download_cache.resolve() if a.download_cache else None)
     print(json.dumps(result['result'], indent=2))

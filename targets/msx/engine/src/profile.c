@@ -10,7 +10,8 @@
  * bookmark with a record asks where to read from; "erase the bookmark" asks first, then the bookmark
  * screen comes again. "Change the names" does nothing yet (the name entry is left out). The text
  * goes, the pension and the song fade out and the story begins (profile_resume: from the bookmark's
- * page). AUTO (TEXT_AUTO): every screen takes its first item after TEXT_AUTO_FRAMES. */
+ * page). The screens go on only by the buttons; profile_waits counts the times one begins to wait
+ * for them, for the scripts that press them in runs and recordings. */
 #include "layout.h"
 #include "bank.h"
 #include "music.h"
@@ -20,6 +21,7 @@
 #include "vdp.h"
 
 unsigned char profile_resume;
+unsigned char profile_waits;
 
 #if PROFILE
 
@@ -45,7 +47,6 @@ unsigned char msx_stick(void);
 unsigned char msx_cancel(void);
 
 static unsigned char held;
-static unsigned int auto_at;
 
 static unsigned int now(void)
 {
@@ -67,16 +68,9 @@ static void tick(void)
     until(now() + 1);
 }
 
-/* Buttons that went down since the last call (AUTO: DECIDE once auto_at comes). */
+/* Buttons that went down since the last call. */
 static unsigned char input(void)
 {
-#if TEXT_AUTO
-    if ((int)(now() - auto_at) >= 0) {
-        auto_at = now() + 0x7FFF;
-        return DECIDE;
-    }
-    return 0;
-#else
     unsigned char b = 0, stick = msx_stick(), pressed;
     if (msx_trigger())
         b |= DECIDE;
@@ -89,7 +83,6 @@ static unsigned char input(void)
     pressed = b & ~held;
     held = b;
     return pressed;
-#endif
 }
 
 static void load(unsigned char picture, unsigned char page)
@@ -162,8 +155,8 @@ static unsigned char menu(unsigned char kind, unsigned char item, unsigned int *
 {
     unsigned char on = 1, p;
     unsigned int next = now() + PROFILE_BLINK_FRAMES;
-    auto_at = now() + TEXT_AUTO_FRAMES;
     select_item(kind, item, 1);
+    profile_waits++;
     for (;;) {
         tick();
         if ((int)(now() - next) >= 0) {
@@ -209,7 +202,7 @@ static unsigned int bookmarks(unsigned int show_at)
     until(show_at);
     vdp_show_page(1);
     palette(PROFILE_PALETTE_BOOKMARKS);
-    auto_at = now() + TEXT_AUTO_FRAMES;
+    profile_waits++;
     for (;;) {
         tick();
         p = input();

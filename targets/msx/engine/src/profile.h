@@ -6,5 +6,7 @@
 void profile_run(void);
 /* 1 when the story goes on from the bookmark's page, 0 from its start. */
 extern unsigned char profile_resume;
+/* Counts the screens' waits for a button (the bookmarks, every menu). */
+extern unsigned char profile_waits;
 
 #endif

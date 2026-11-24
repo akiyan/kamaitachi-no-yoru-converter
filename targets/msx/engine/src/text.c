@@ -255,17 +255,8 @@ static void name(unsigned char n)
         glyph(*c++);
 }
 
-static unsigned char pressed(void)
-{
-#if TEXT_AUTO
-    return 0;
-#else
-    return msx_trigger();
-#endif
-}
-
-/* Wait for a button (AUTO: `auto_frames` frames) with the cursor glyph at source (x, y). */
-static void wait_button(unsigned int cursor, unsigned int x, unsigned int y, unsigned int auto_frames)
+/* Wait for a button (pressed after it was up) with the cursor glyph at source (x, y). */
+static void wait_button(unsigned int cursor, unsigned int x, unsigned int y)
 {
     unsigned char on = 1, blink = 16, before = 1;
     load_glyph(cursor);
@@ -283,18 +274,11 @@ static void wait_button(unsigned int cursor, unsigned int x, unsigned int y, uns
             on = !on;
             blink = TEXT_BLINK;
         }
-#if TEXT_AUTO
-        (void)before;
-        if (!--auto_frames)
-            break;
-#else
-        (void)auto_frames;
-        if (pressed()) {
+        if (msx_trigger()) {
             if (!before)
                 break;
         } else
             before = 0;
-#endif
     }
     if (on) {
         load_glyph(cursor);
@@ -315,10 +299,10 @@ static void wait_op(unsigned char flags)
             x = X0;
             y += PITCH;
         }
-        wait_button(TEXT_CURSOR_PAGE, x, y, TEXT_AUTO_FRAMES);
+        wait_button(TEXT_CURSOR_PAGE, x, y);
     } else {
         x = (flags & WAIT_CHOICE) && pen_x == X0 ? LABEL_X : pen_x;
-        wait_button(TEXT_CURSOR_ARROW, x, pen_y, TEXT_AUTO_FRAMES);
+        wait_button(TEXT_CURSOR_ARROW, x, pen_y);
     }
 }
 
@@ -394,7 +378,7 @@ static void choice(void)
         data_bank(bank);
         pc = back_pc;
     }
-    wait_button(TEXT_CURSOR_ARROW, CURSOR_X, tops[selected], TEXT_CHOICE_FRAMES);
+    wait_button(TEXT_CURSOR_ARROW, CURSOR_X, tops[selected]);
     clear_page();                   /* the source clears the page once a choice is made */
 }
 
