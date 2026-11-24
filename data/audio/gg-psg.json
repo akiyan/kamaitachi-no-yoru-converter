@@ -24,6 +24,7 @@
     "28": {"tone0": "1+11:decay=soft:vib", "tone1": "5+6:decay=pluck", "tone2": "7:decay=sustain:oct=+2"},
     "29": {"tone0": "1+2:decay=soft:vib", "tone1": "4:decay=pluck", "tone2": "6:decay=sustain:oct=+1"},
     "42": {"tone0": "1+4+7:decay=soft", "tone1": "2+5+8:decay=soft", "tone2": "3+6+9:decay=soft", "noise": "drums"},
-    "101": {"tone0": "1:decay=pluck", "tone1": "2:decay=sustain"}
+    "101": {"tone0": "1:decay=pluck", "tone1": "2:decay=sustain"},
+    "104": {"tone0": "1:decay=sustain:oct=+2"}
   }
 }
