@@ -63,6 +63,13 @@ def edited(midi, entry):
     return bytes(data)
 
 
+def extra_songs(table):
+    """The table's songs beside "songs": jingles, songs started at a selector, and the parts of the
+    songs that the source plays in parts ("sections")."""
+    parts = [section[part] for section in table.get('sections', []) for part in ('intro', 'theme')]
+    return [*table.get('jingles', {}).values(), *table.get('selections', []), *parts]
+
+
 def render_drums(rom, drums, directory):
     """Write <GM note>.wav for each mapped drum from the ROM's sample table."""
     from render_sample import render_sample, write_wave
@@ -91,7 +98,7 @@ def prepare(output, converter=DEFAULT_CONVERTER, mapping=MAPPING, cache=None, fe
         raise ValueError(f'midi2vgm is missing: {converter} (git clone {table["converter"]["repository"]})')
     tracks = []
     songs = dict(table['songs'])
-    for extra in [*table.get('jingles', {}).values(), *table.get('selections', [])]:
+    for extra in extra_songs(table):
         if str(extra['song']) in songs:
             raise ValueError(f'Song number {extra["song"]} is mapped twice')
         songs[str(extra['song'])] = extra

@@ -153,7 +153,7 @@
   "limitations": [
     "MIDI arrangements differ from original instrumentation",
     "logical 62 uses the full suspicion arrangement instead of an isolated stem",
-    "logical 27 selector timing is not yet reproduced"
+    "logical 27 switches to its theme at the MIDI music box's pass ends (36.75 s apart), the source at its own (36.08 s apart)"
   ],
   "songs": {
     "1": {
@@ -402,6 +402,37 @@
     }
   ],
   "selections_notes": "A song started with $1048 [control, logical]: the control sets a selector of the ROM driver, which starts inside the song. Song numbers are 100 + the whole song. 7 with control 1 ($05 01): the source's recording plays the MIDI's notes from tick 4800 (a bar, 18.47 s) on, its first 16 notes alike (2026-11-23; the ROM driver's render of selector 1 also matches the recording, 0.945 against 0.62 for selector 0). The song then loops from there.",
+  "sections": [
+    {
+      "logical": 27,
+      "control": 1,
+      "first_seconds": 35.8125,
+      "period_seconds": 36.75,
+      "intro": {
+        "song": 142,
+        "title": "すてきな宝物（オルゴールの前奏）",
+        "version": "1.14",
+        "archive": "https://kamamidi.otogirisou.com/kama38-114.lzh",
+        "archive_sha256": "9414c0583418bfb71f702ae9c28724010c7caf4eae7d3f3d13e9597a0c40f644",
+        "member": "kama38-sutekina(MusicboxOnly)-1.14.mid",
+        "midi_sha256": "f9894807fe1e78ee49b9b3a8c5873ebf900dd2f7eaf85e11f3eea3d695845314",
+        "start_tick": 1980,
+        "edited_sha256": "942f3da4fdd27a6862d74969d978ac0c0912baf410540678b833896ae7dc7c08"
+      },
+      "theme": {
+        "song": 143,
+        "title": "すてきな宝物（前奏の終わりから）",
+        "version": "1.14",
+        "archive": "https://kamamidi.otogirisou.com/kama38-114.lzh",
+        "archive_sha256": "9414c0583418bfb71f702ae9c28724010c7caf4eae7d3f3d13e9597a0c40f644",
+        "member": "kama38-sutekina(Full)-1.14.mid",
+        "midi_sha256": "6aaf8d7a9a93fdaf6da03813d650d407ab885dd8163e4f44289aaf2662858193",
+        "start_tick": 13440,
+        "edited_sha256": "01055be37f2d8e6257caca61dc99a9b914357db5ecc1dd0177e4d62c6ba191e9"
+      }
+    }
+  ],
+  "sections_notes": "A song the source plays in parts: its intro repeats until a $1047 [control, logical] selector, and the next part starts where the intro's pass ends (the MD only; bgm keeps the whole song for the other consoles). 27 (すてきな宝物, the main route's ending): the ROM driver repeats the music box every 36.08 s and goes on to the theme at 33.05 s, 69.13 s... after the start when control 1 came before (the control comes about 12 s in). The site's archive has the music box alone (MusicboxOnly) and the whole song (Full), the same music box pass of 11,760 ticks (36.75 s at 80 BPM) in both. The MD plays MusicboxOnly from its first note (tick 1980), and after the control switches at the next end of a pass's last note (11,460 ticks into a pass, before 300 ticks of rest; first_seconds, then every period_seconds) to Full from the same place of its first pass (tick 13440), where the strings come in 840 ticks later as in Full. MusicboxOnly holds nine passes; a later control waits as on the source.",
   "screens": {
     "profile": 2
   },

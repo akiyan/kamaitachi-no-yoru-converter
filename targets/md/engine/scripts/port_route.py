@@ -179,6 +179,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     song_marker_reads = {}
     # $1048 [control, sound] starts a song at the selector that the control sets (music table "selections").
     selections = {(e['control'], e['logical']): e['song'] for e in (audio or {}).get('selections', [])}
+    # A song played in parts (music table "sections"): its intro first, then $1047 [control, logical] goes
+    # on to the next part where a pass of the intro ends.
+    sections = {e['logical']: (index, e) for index, e in enumerate((audio or {}).get('sections', []))}
     sound_effects = {e["logical_id"]: e for e in (audio or {}).get("sfx", [])}
     effects_by_id = {effect['md_id']: effect for effect in sound_effects.values()}
     active_ambience = None
@@ -714,7 +717,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if token in (0x1041, 0x1043, 0x1048):
                 if scene['ambience_layer'] != 0xFFFF:
                     raise ValueError('Layered ambience requires the music PCM slot to be free')
-                song = selections[(event['arguments'][0]['value'], raw_id)] if token == 0x1048 else music[raw_id]
+                song = selections[(event['arguments'][0]['value'], raw_id)] if token == 0x1048 else \
+                    sections[raw_id][1]['intro']['song'] if raw_id in sections else music[raw_id]
                 scene['bgm'] = song; scene['bgm_level'] = 128; active_sound = raw_id
                 song_marker_reads[raw_id] = 0
                 emit('BGM', scene['bgm'])
@@ -722,6 +726,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             elif active_sound == raw_id:
                 emit('BGMSTOP' if token == 0x1042 else 'BGMFADEOUT_FRAMES', 0 if token == 0x1042 else music_fade_frames(event['arguments'][0]['value'], audio['tempo'][str(raw_id)]))
                 scene['bgm'] = 0xFFFF; active_sound = None
+        elif (token == 0x1047 and event['arguments'][1]['value'] in sections and active_sound == event['arguments'][1]['value']
+              and event['arguments'][0]['value'] == sections[active_sound][1]['control']):
+            index, section = sections[active_sound]
+            flush(); emit('PORT_BGM_SECTION', index)
+            scene['bgm'] = section['theme']['song']    # a resume plays the next part from its start
         elif audio and token == 0x1047 and event['arguments'][1]['value'] in music and str(event['arguments'][0]['value']) in audio.get('volume_controls', {}):
             flush()
             raw_id = event['arguments'][1]['value']

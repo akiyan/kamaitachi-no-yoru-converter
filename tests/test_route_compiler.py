@@ -190,6 +190,24 @@ class RouteCompiler(unittest.TestCase):
         ops=[names[op] for op in program[::2]]
         self.assertLess(ops.index('PORT_COUNT_ENDING'),ops.index('PORT_CREDITS'))
 
+    def test_song_in_parts_plays_its_intro_then_switches(self):
+        events=[]
+        for i,(token,args) in enumerate([(0x1041,[27]),(0x1047,[2,27]),(0x1047,[1,27])]):
+            events.append(dict(node='fixture',event=dict(op='control',token=token,
+                arguments=[dict(value=a) for a in args],source_ready_cursor=dict(bank=1,address=0x8000+2*i,bit_buffer=1))))
+            events.append(dict(node='fixture',event=dict(op='text',glyph_codes=[1],text='x',
+                source_ready_cursor=dict(bank=1,address=0x8001+2*i,bit_buffer=1))))
+        section=dict(logical=27,control=1,first_seconds=35.8125,period_seconds=36.75,intro=dict(song=142),theme=dict(song=143))
+        audio=dict(bgm={'27':42},tempo={'27':80},volume_controls={},sections=[section])
+        pages,deferred,program,_,_chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+            compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        pairs=list(zip(program[::2],program[1::2]))
+        self.assertEqual([arg for op,arg in pairs if op==compile_port.OPS['BGM']],[142])
+        self.assertEqual([arg for op,arg in pairs if op==compile_port.OPS['PORT_BGM_SECTION']],[0])
+        # A resume after the control plays the next part.
+        self.assertEqual([p['scene']['bgm'] for p in pages],[142,143])
+        self.assertEqual([d['token'] for d in deferred],[0x1047])      # another control is not the section's
+
     def test_song_marker_waits_for_the_song_time(self):
         events=[]
         for i,(token,args) in enumerate([(0x1041,[21]),(0x1046,[21]),(0x1046,[21]),(0x1046,[21])]):
