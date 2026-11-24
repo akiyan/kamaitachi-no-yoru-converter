@@ -5,6 +5,7 @@
 #include "bank.h"
 #include "front.h"
 #include "music.h"
+#include "snow.h"
 #include "profile.h"
 #include "save.h"
 #include "text.h"
@@ -27,6 +28,7 @@ void vblank(void)
 {
     frames++;
     music_frame();
+    snow_vblank();
 }
 
 static const unsigned char black[16 * 3];

@@ -61,8 +61,11 @@ void vdp_palette(const unsigned char *rgb, unsigned char count)
     }
 }
 
+volatile unsigned char vdp_busy;    /* streaming to or from VRAM: the frame interrupt leaves the VDP */
+
 void vdp_write(unsigned long address, const unsigned char *src, unsigned int count)
 {
+    vdp_busy = 1;
     __asm__("di");
     VDP_CTRL = (unsigned char)(address >> 14) & 7;
     VDP_CTRL = 0x80 | 14;
@@ -71,6 +74,7 @@ void vdp_write(unsigned long address, const unsigned char *src, unsigned int cou
     __asm__("ei");
     while (count--)
         VDP_DATA = *src++;
+    vdp_busy = 0;
 }
 
 extern const unsigned char *vdp_out_src;
@@ -79,6 +83,7 @@ void vdp_out(void);
 
 void vdp_fast_write(unsigned long address, const unsigned char *src, unsigned int count)
 {
+    vdp_busy = 1;
     __asm__("di");
     VDP_CTRL = (unsigned char)(address >> 14) & 7;
     VDP_CTRL = 0x80 | 14;
@@ -88,6 +93,7 @@ void vdp_fast_write(unsigned long address, const unsigned char *src, unsigned in
     vdp_out_src = src;
     vdp_out_count = count;
     vdp_out();
+    vdp_busy = 0;
 }
 
 void vdp_palette_entry(unsigned char entry, unsigned char rb, unsigned char g)

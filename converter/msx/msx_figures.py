@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/gg')]
 import gg_scene  # noqa: E402
 import msx_picture  # noqa: E402
+import msx_snow  # noqa: E402
 
 BANK = 0x4000
 NONE = 0xFFFF
@@ -47,9 +48,9 @@ CHROMA = 3
 
 
 def plan(tokens, source, rom):
-    """gg_scene.plan for the route: (states, per 'bg' / 'bg_out' / 'figure' / 'effect' token its command)."""
-    states, commands, _ = gg_scene.plan(tokens, source, rom)
-    return states, commands
+    """gg_scene.plan for the route: (states, per 'bg' / 'bg_out' / 'figure' / 'effect' token its command,
+    the pictures shown while it snows)."""
+    return gg_scene.plan(tokens, source, rom)
 
 
 def blinds(tokens, origins, events, rom):
@@ -122,17 +123,21 @@ def inks(pixels, colors):
     return out[:INKS]
 
 
-def fit_picture(bare_image, burned_images, masks):
-    """A picture and its states with figures: (indices (212, 256), its 13 entries, burn map (16))."""
+def fit_picture(bare_image, burned_images, masks, snow=False):
+    """A picture and its states with figures: (indices (212, 256), its 13 entries, burn map (16), its first
+    figure ink (13: none)). A picture shown while it snows keeps its last entry for the snow's colour."""
+    last = msx_picture.PICTURE_COLORS - (1 if snow else 0)
     if not burned_images:
-        indices, colors = msx_picture.fit(bare_image)
-        return indices, colors, list(range(16))
-    indices, colors = msx_picture.fit(bare_image, FIGURE_PICTURE_COLORS)
+        indices, colors = msx_picture.fit(bare_image, last)
+        return indices, with_snow(colors, snow), list(range(16)), msx_picture.PICTURE_COLORS
+    count = last - INKS
+    indices, colors = msx_picture.fit(bare_image, count)
     crops = [np.asarray(image.convert('RGB'))[msx_picture.CROP_TOP:msx_picture.CROP_TOP + msx_picture.HEIGHT]
              for image in burned_images]
     under = np.concatenate([crop[covered] for crop, covered in zip(crops, masks)])
     colors = colors + inks(under, colors)
-    colors += [(0, 0, 0)] * (msx_picture.PICTURE_COLORS - len(colors))
+    colors += [(0, 0, 0)] * (last - len(colors))
+    colors = with_snow(colors, snow)
     candidates = list(range(msx_picture.PICTURE_COLORS)) + [BLACK]
     palette = [eight_bit(colors[c]) for c in range(msx_picture.PICTURE_COLORS)] + [eight_bit((0, 0, 0))]
     votes = np.zeros((16, len(candidates)), dtype=np.int64)
@@ -140,10 +145,17 @@ def fit_picture(bare_image, burned_images, masks):
         matched = nearest(crop[covered], np.array(palette))
         np.add.at(votes, (indices[covered], matched), 1)
     burn = list(range(16))
-    for entry in range(FIGURE_PICTURE_COLORS):
+    for entry in range(count):
         if votes[entry].any():
             burn[entry] = candidates[int(votes[entry].argmax())]
-    return indices, colors, burn
+    return indices, colors, burn, count
+
+
+def with_snow(colors, snow):
+    """The entries with the snow's colour last when it snows (msx_snow.SNOW_COLOR, as 3-bit levels)."""
+    if not snow:
+        return colors
+    return colors + [tuple(msx_picture.level(v * 255 // 31) for v in msx_snow.SNOW_COLOR)]
 
 
 def columns(covered):
@@ -193,13 +205,13 @@ def stream(records):
 
 
 def build(source, rom, tokens, pictures_used, blind=None):
-    """The route's figures: dict(pictures={picture: (indices, 13 entries, burn map)}, data=figures.bin,
+    """The route's figures: dict(pictures={picture: (indices, 13 entries, burn map, first ink)}, data=figures.bin,
     commands=per 'bg' / 'bg_out' / 'figure' / 'effect' token dict(steps=[(change or NONE, frames to stay,
     frames to a blind's first step or None (blind: blinds()))],
     state=the state of the picture in VRAM after it, None before the first) (a 'bg''s first step: the
     change its picture loads with),
     full={state: its change from no figures}, states, covered={state: its mask}, report)."""
-    states, commands = plan(tokens, source, rom)
+    states, commands, snowy = plan(tokens, source, rom)
     found = gg_scene.resources(source)
     sets = gg_scene.figure_sets(source)
     with_figures = [n for n, state in enumerate(states) if figures_of(state)]
@@ -209,7 +221,7 @@ def build(source, rom, tokens, pictures_used, blind=None):
         own = [n for n in with_figures if states[n][0] == picture]
         pictures[picture] = fit_picture(gg_scene.source_image(source, found[picture]),
                                         [gg_scene.render(source, found, sets, states[n], rom) for n in own],
-                                        [covered[n] for n in own])
+                                        [covered[n] for n in own], picture in snowy)
     packed = {n: columns(covered[n]) for n in with_figures}
     numbers, records = {}, []
 

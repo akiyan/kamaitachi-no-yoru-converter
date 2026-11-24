@@ -26,6 +26,7 @@
 #include "profile.h"
 #include "save.h"
 #include "scene.h"
+#include "snow.h"
 #include "text.h"
 #include "vdp.h"
 
@@ -52,7 +53,8 @@
 #define NO_GLYPH 0xFFFF
 
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
-       MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN };
+       MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
+       SNOW, SNOW_STOP };
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
 #define GLYPH 0x80
 #define WAIT_LINE 1
@@ -489,6 +491,9 @@ static void resume(void)
         scene_picture(page[19], 0x80 | 127, page[21] | (page[22] << 8));
     if (page[19] != 0xFF && (page[23] & 1))
         scene_gray();
+    if (page[23] & 2)
+        snow_start(page[23] >> 2 & 1);
+    data_bank(bank);
     if (page[20] != 0xFF)
         music_play(page[20], 0);
     text_resumed = 1;
@@ -560,6 +565,13 @@ void text_run(void)
         }
         case FLASH:
             scene_flash();
+            break;
+        case SNOW:
+            snow_start(byte());
+            data_bank(bank);
+            break;
+        case SNOW_STOP:
+            snow_stop();
             break;
         case GRAY:
             scene_gray();

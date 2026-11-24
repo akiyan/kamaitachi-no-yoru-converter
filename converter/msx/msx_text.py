@@ -44,6 +44,7 @@ crosses a bank, NEXT_BANK moves to the next):
   GRAY                               $103A $01: the picture in gray until the next picture
   DARKEN frames, after (2 bytes)     $103A $22 / $45: the screen, text too, to black over the frames, from
                                      `after` frames after the last input (the source's, measured)
+  SNOW forest / SNOW_STOP            $103A $08 (0) / $09 (1): snow (msx_snow); $00 stops it
   END
 Picture effects are left out at this stage. A fade's speed is the source's
 argument (0-127); a sync fade holds the text until it ends.
@@ -76,7 +77,10 @@ OPTION_GAP = 30                     # frames between alternatives (the source's)
 BLINK = 15
 
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
- MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN) = range(26)
+ MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
+ SNOW, SNOW_STOP) = range(28)
+EFFECT_SNOW = {0x08: 0, 0x09: 1}        # the pension's, the forest's
+EFFECT_STOP = 0x00
 EFFECT_FLASH, EFFECT_GRAY = 0x11, 0x01
 EFFECT_DARKEN = {0x22: 42, 0x45: 112}   # frames to black (data/config/background-transition-timing.json)
 TIMING = Path(__file__).resolve().parents[2] / 'data/config/background-transition-timing.json'
@@ -274,6 +278,10 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
             elif token[1] in EFFECT_DARKEN:
                 after = min((delays or {}).get(index, 0), 0xFFFF)
                 emit(DARKEN, EFFECT_DARKEN[token[1]], after >> 8, after & 0xFF)
+            elif token[1] in EFFECT_SNOW:
+                emit(SNOW, EFFECT_SNOW[token[1]])
+            elif token[1] == EFFECT_STOP:
+                emit(SNOW_STOP)
         elif kind == 'audio':
             command = next(music) if music is not None else None
             if command and command[0] == 'play':
