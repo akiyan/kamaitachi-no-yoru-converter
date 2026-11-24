@@ -3258,6 +3258,21 @@ static void portRedScreen(u16 delay)
     SYS_setHIntCallback(NULL);
     VDP_setVerticalScroll(BG_B, 0);
 }
+
+// A resume on the red screen: the effect's end, one red (every colour of the last step is the same).
+static void portRedRestore(void)
+{
+    memset(gRedPal, 0, sizeof(gRedPal));
+    PAL_setColors(1, &gRedPal[0][1], 12, DMA_QUEUE);
+    PAL_setColors(32, gRedPal[2], 32, DMA_QUEUE);
+    gRedScreen = TRUE;
+    gScreenBlack = FALSE;
+    bgLoaded = FALSE;
+    VDP_fillTileMapRect(BG_B, TILE_ATTR_FULL(PAL1, FALSE, FALSE, FALSE, TILE_SYSTEM_INDEX + PORT_BLOOD_BACKDROP),
+                        0, 0, 32, 32);
+    VDP_setVerticalScroll(BG_B, 0);
+    bloodColors(31);
+}
 #endif
 
 #ifdef PORT_BLADES
@@ -4822,12 +4837,26 @@ static void portRestoreScene(u16 page)
 #ifdef PORT_MORPHS
     gMorphNext = (u8)resume->morph;
 #endif
-    setBackgroundInstant(resume->bg);
-    bgLoaded = TRUE;
-    gScreenBlack = FALSE;
-    for (u16 i = 0; i < resume->sil_count; i++)
-        burnSilhouette(resume->sil[i] | (i ? SIL_ADD_FLAG : 0));
-    if (resume->palette_mode) portApplyLuma(); else gPortLuma = FALSE;
+#ifdef NVL_OP_PORT_RED
+    if (resume->red) { portRedRestore(); gPortLuma = FALSE; }
+    else
+#endif
+    {
+        if (resume->black)
+        {
+            // The page's text is on black (a fade-out, a blank or a closing effect before it): the
+            // picture waits under black for the next picture command, as when playing through.
+            loadBackgroundTilesHidden(resume->bg);
+            gFadeActive = FALSE;
+            if (!gBgDisplayPaused) setTextReservedColors();
+        }
+        else setBackgroundInstant(resume->bg);
+        bgLoaded = TRUE;
+        gScreenBlack = resume->black != 0;
+        for (u16 i = 0; i < resume->sil_count; i++)
+            burnSilhouette(resume->sil[i] | (i ? SIL_ADD_FLAG : 0));
+        if (resume->palette_mode && !resume->black) portApplyLuma(); else gPortLuma = resume->palette_mode != 0;
+    }
     if (resume->text_y != 0xFFFF) NVL_setNextTextY(resume->text_y);
     if (resume->snow) snowStart(resume->snow);
 #ifdef PORT_WAVES

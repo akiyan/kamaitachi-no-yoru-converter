@@ -184,6 +184,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             raise ValueError('Stale silhouette allocation metadata: rebuild source assets')
     sil_map = {e['sfc_id']: e for e in (silhouettes or {}).get('resources', [])}
     pending_sil, black, active_controls = [], False, {}
+    # The program position of an asynchronous fade-out ($102A) that the next text runs under: a resume
+    # there shows the picture and runs the fade again, as the source still shows it fading.
+    fade_resume = None
     overlay_fade_max = 0
     picture_effect = None
     palette_full = False
@@ -192,7 +195,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # the picture change with them (PORT_SIL_COLOR); the picture has one conversion.
     next_tint, sil_tints = None, {}
     pages, deferred, program, pcs = [], [], [], []
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0)
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, black=0, red=0)
     # The hidden $1024 blocks hold the chapter titles that the source shows on
     # the bookmarks; pages after the n-th title belong to chapter n.
     chapters = []
@@ -229,20 +232,24 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return page_key, None
 
     def flush():
-        nonlocal text, runs, sources, fresh
+        nonlocal text, runs, sources, fresh, fade_resume
         if sources and runs:
             if runs:
                 screen_runs.extend(deepcopy(runs))
+                # Text after a fade-out ($1028/$102A, a blank or a closing effect) is on black: a
+                # resume there loads the picture under black, as the next picture command expects.
+                scene['black'] = int(black and not scene['red'] and fade_resume is None)
                 page_key, shown = place_page(sources[0]['cursor'], dict(runs=runs, scene=scene, continuation=not fresh))
                 if shown is not None:
                     emit('TEXT' if fresh else 'TEXTCONT', shown)
                 else:
-                    pcs.append(len(program))
+                    pcs.append(len(program) if fade_resume is None else fade_resume)
                     page_keys[page_key] = len(pages)
                     pages.append(dict(key=list(page_key), text=text, runs=runs,
                                       source=sources, scene=deepcopy(scene), continuation=not fresh))
                     emit('TEXT' if fresh else 'TEXTCONT', len(pages)-1)
                 fresh = False
+                fade_resume = None
                 scene["text_y"] = 0xFFFF
         text, runs, sources = '', [], []
 
@@ -382,7 +389,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     glyph_frames = 1
     title = False   # the hidden block collects a new chapter title
     def compile_event(index, item):
-        nonlocal blades_open, iris_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title
+        nonlocal blades_open, iris_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, fade_resume, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -503,7 +510,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 palette_full = True
             elif effect == 0:
                 if picture_effect == 48:
-                    flush(); input_delay(event); emit('PORT_BLANK'); black = True
+                    flush(); input_delay(event); emit('PORT_BLANK'); black = True; fade_resume = None
                 picture_effect = None
             # Overlay driver $03:DDF8 selects palette rows 0 and 8 as well as
             # the BG rows. The retained row-0 colors reach component 27;
@@ -547,6 +554,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 if not 0 <= latency < 0x8000: raise ValueError('Invalid background load latency')
                 emit('PORT_BG_LATENCY', latency)
             scene['palette_mode'] = 0
+            scene['red'] = 0
             palette_full = False
             raw_bg = event['arguments'][1]['value']
             scene['bg'] = mapping[raw_bg]
@@ -570,12 +578,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             for raw in pending_sil: active_controls[raw] = sil_map[raw]['steps'][0]['md_id']
             if pending_sil: sync_silhouettes()
             input_delay(event)
-            emit('FADEIN', background_fade_arg(token, event['arguments'][0]['value'], max(fade_max[scene['bg']], overlay_fade_max))); black = False
+            emit('FADEIN', background_fade_arg(token, event['arguments'][0]['value'], max(fade_max[scene['bg']], overlay_fade_max))); black = False; fade_resume = None
             for raw in pending_sil:
                 if len(sil_map[raw]['steps']) > 1: show_sil(raw)
             pending_sil = []
         elif token in (0x1028, 0x102A):
-            flush(); input_delay(event); emit('FADEOUT', background_fade_arg(token, event['arguments'][0]['value'], max(0, (fade_luma_max if scene['palette_mode'] else fade_max)[scene['bg']] - (0 if palette_full else 1)))); black = True
+            flush(); scene['red'] = 0; at = len(program); input_delay(event)
+            emit('FADEOUT', background_fade_arg(token, event['arguments'][0]['value'], max(0, (fade_luma_max if scene['palette_mode'] else fade_max)[scene['bg']] - (0 if palette_full else 1))))
+            fade_resume = at if token == 0x102A and not black else None; black = True
             silhouette_slots[:] = [None]*4
             overlay_fade_max = 0
         elif token in (0x1000, 0x1001, 0x1020, 0x1021):
@@ -590,10 +600,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); scene['text_y'] = event['arguments'][0]['value'] & 0xF8
             emit('PORT_CURY', scene['text_y'])
         elif token == 0x103A and event['arguments'][0]['value'] == 6:
-            flush(); emit('PORT_STRETCH'); black = True
+            flush(); emit('PORT_STRETCH'); black = True; fade_resume = None
         elif token == 0x103A and event['arguments'][0]['value'] == 7:
             # Venetian blinds closing from the bottom ($03:A6E4): the screen ends black.
-            flush(); emit('PORT_SHUTTER'); black = True
+            flush(); emit('PORT_SHUTTER'); black = True; fade_resume = None
         elif token == 0x103A and event['arguments'][0]['value'] == 17:
             flush(); emit('PORT_FLASH')
         elif token == 0x103A and event['arguments'][0]['value'] == 1:
@@ -661,7 +671,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x103A and event['arguments'][0]['value'] == 14:
             # Picture effect $0E: red runs down the black screen and fills it, and the text waits.
             # The argument: frames from the input to the first red, measured on the source.
-            flush(); emit('PORT_RED', RED_DELAY)
+            flush(); emit('PORT_RED', RED_DELAY); scene['red'] = 1
         elif token == 0x103A and effect == END_GLYPH:
             flush(); emit('PORT_END_GLYPH', 0)
         elif token == 0x103A and effect == BLADES_CLOSE:
@@ -677,7 +687,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             emit('PORT_IRIS', iris_scenes); emit('PORT_IRIS_BG', scene['bg'])
             people = [sil_map[raw]['steps'][-1]['md_id'] for raw in pending_sil] if black else list(active_controls.values())
             for md_id in people: emit('PORT_IRIS_SIL', md_id)
-            black = True
+            black = True; fade_resume = None
         elif token == 0x103A and effect == IRIS_OPEN:
             iris_open = True
         elif token == 0x103A and event['arguments'][0]['value'] in (22, 34, 69):
@@ -686,7 +696,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             value = event['arguments'][0]['value']
             frames = effect_frames.get(str(value))
             flush(); input_delay(event)
-            emit('FADEOUT', 0x2000 | frames if frames else 1 if value == 69 else 0); black = True
+            emit('FADEOUT', 0x2000 | frames if frames else 1 if value == 69 else 0); black = True; fade_resume = None
             silhouette_slots[:] = [None]*4
         elif audio and event.get('arguments') and event['arguments'][-1]['value'] in music and (
                 token in (0x1041, 0x1042, 0x1043, 0x1044) or
@@ -847,8 +857,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         nonlocal blades_open, iris_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
-            skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people
+            skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume
         state = deepcopy(state)
+        fade_resume = None
         (blades_open, iris_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
