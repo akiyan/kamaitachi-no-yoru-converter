@@ -62,5 +62,5 @@ void main(void)
     vdp_palette(palette, 16);
     text_run();
     for (;;)
-        __asm__("halt");
+        text_frame();               /* the staff roll and the last fades go on */
 }

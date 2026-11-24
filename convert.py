@@ -54,6 +54,7 @@ import msx_save  # noqa: E402
 import msx_figures  # noqa: E402
 import msx_snow  # noqa: E402
 import msx_blades  # noqa: E402
+import msx_credits  # noqa: E402
 
 TARGETS = ('md', 'gg', 'msx')
 
@@ -179,6 +180,8 @@ def convert_msx(source, output, report, download_cache=None):
         defines.update(msx_snow.defines())
         streams['blades'] = msx_blades.build()
         defines.update(msx_blades.defines())
+        streams['credits'], credits_defines, report['credits'] = msx_credits.build(source)
+        defines.update(credits_defines)
         streams['pages'] = msx_save.table(pages, text['page_positions'])
         defines.update(PAGE_COUNT=len(pages), PAGE_RECORD=msx_save.RECORD)
         streams['music'] = (output / 'assets/music/music.bin').read_bytes()

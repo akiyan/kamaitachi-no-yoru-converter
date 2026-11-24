@@ -20,6 +20,7 @@
 #include "bank.h"
 #include "scene.h"
 #include "snow.h"
+#include "credits.h"
 #include "text.h"
 #include "vdp.h"
 
@@ -156,6 +157,7 @@ void scene_frame(void)
     unsigned int done;
     curtain_frame();
     blades_frame();
+    credits_frame();
     if (flash_frame())
         return;
     if (!fade_active)

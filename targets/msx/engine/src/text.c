@@ -27,6 +27,7 @@
 #include "save.h"
 #include "scene.h"
 #include "snow.h"
+#include "credits.h"
 #include "text.h"
 #include "vdp.h"
 
@@ -54,7 +55,7 @@
 
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
        MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
-       SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN };
+       SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS };
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
 #define GLYPH 0x80
 #define WAIT_LINE 1
@@ -591,6 +592,9 @@ void text_run(void)
         }
         case BLADES_OPEN:
             scene_blades_open();
+            break;
+        case CREDITS:
+            credits_start();
             break;
         case CURTAINS_STOP: {
             unsigned int after = byte() << 8;

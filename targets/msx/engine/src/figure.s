@@ -24,6 +24,7 @@
         .globl  _fig_continue
         .globl  _fig_budget
         .globl  _fig_left
+        .globl  _fig_layer
         .globl  _data_bank_now
         .globl  _text_bottom
 
@@ -50,6 +51,7 @@ fig_y:          .ds 1
 _fig_left:                              ; the change's entries still to make (0: done)
 rows_left:      .ds 2
 _fig_budget:    .ds 1                   ; entries to make before returning (0: all)
+_fig_layer:     .ds 1                   ; the rows are the text layer's (page 2; the staff roll), not the picture's
 explicit:       .ds 1
 text_row:       .ds 128
 
@@ -215,7 +217,7 @@ apply_row:
         ld      b, #0
         jr      z, 5$
         ldir
-5$:     call    fig_write
+5$:     call    write_row
         ld      a, (_fig_bank)
         call    set_bank
         ld      hl, (_fig_at)
@@ -225,7 +227,7 @@ apply_row:
         ld      de, #_fig_buf
         ldir
         ld      (_fig_at), hl
-        call    fig_write
+        call    write_row
         ld      a, (_fig_bank)
         call    set_bank
         ld      hl, (_fig_at)
@@ -360,6 +362,67 @@ burn_column:
 6$:     inc     de
         pop     hl
         djnz    burn_column
+        ret
+
+;; An explicit row: the picture's (fig_write) or, while _fig_layer, the text layer's (layer_write).
+write_row:
+        ld      a, (_fig_layer)
+        or      a
+        jp      z, fig_write
+
+;; fig_count bytes of _fig_buf as the text layer's: into row fig_y from byte fig_x0 of page 2, and over
+;; the picture of page 1 into page 0.
+layer_write:
+        di
+        ld      a, #2
+        call    write_address
+        ld      a, (fig_count)
+        ld      b, a
+        ld      hl, #_fig_buf
+        ld      c, #VDP_DATA
+        otir
+        ei
+        di
+        ld      a, #1
+        call    read_address
+        ld      a, (fig_count)
+        ld      b, a
+        ld      hl, #text_row
+        ld      c, #VDP_DATA
+        inir
+        ei
+        ; text_row[i] = v ^ ((v ^ t) & table[t]), v the picture's byte, t the layer's
+        ld      a, (fig_count)
+        ld      b, a
+        ld      hl, #_fig_buf
+        ld      de, #text_row
+1$:     ld      a, (hl)                 ; t
+        or      a
+        jr      z, 2$
+        push    hl
+        ld      l, a
+        ld      h, #TEXT
+        ld      c, (hl)
+        ld      a, (de)                 ; v
+        xor     l
+        and     c
+        ld      c, a
+        ld      a, (de)
+        xor     c
+        ld      (de), a
+        pop     hl
+2$:     inc     hl
+        inc     de
+        djnz    1$
+        di
+        xor     a
+        call    write_address
+        ld      a, (fig_count)
+        ld      b, a
+        ld      hl, #text_row
+        ld      c, #VDP_DATA
+        otir
+        ei
         ret
 
 ;; fig_count bytes of _fig_buf to row fig_y from byte fig_x0 of page 1 and, when _fig_page0, of page 0
