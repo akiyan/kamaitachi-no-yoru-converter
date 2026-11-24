@@ -2,6 +2,7 @@
    command registers through $9B (indirect, R#17). The BIOS frame interrupt reads S#0, so
    status reads of S#2 run with interrupts off and select S#0 again before they end. */
 #include "vdp.h"
+#include "music.h"
 
 __sfr __at 0x98 VDP_DATA;
 __sfr __at 0x99 VDP_CTRL;
@@ -72,8 +73,11 @@ void vdp_write(unsigned long address, const unsigned char *src, unsigned int cou
     VDP_CTRL = (unsigned char)address;
     VDP_CTRL = 0x40 | ((unsigned char)(address >> 8) & 0x3F);
     __asm__("ei");
-    while (count--)
+    while (count--) {
         VDP_DATA = *src++;
+        if (!((unsigned char)count))
+            music_pump();           /* every 256 bytes: long writes (pictures) keep the MIDI going */
+    }
 }
 
 void vdp_read(unsigned long address, unsigned char *dst, unsigned int count)

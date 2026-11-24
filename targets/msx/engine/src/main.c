@@ -2,6 +2,8 @@
    route's text (text.c) over its pictures (scene.c). Page 0 is shown, page 1 holds the
    picture, page 2 the text; all start black. */
 #include "layout.h"
+#include "bank.h"
+#include "music.h"
 #include "text.h"
 #include "vdp.h"
 
@@ -10,9 +12,18 @@ volatile unsigned char ready;       /* 1 once the screen is set up (read by the 
 
 static const unsigned char palette[16 * 3] = PALETTE;
 
+volatile unsigned char data_bank_now;
+
+void data_bank(unsigned char bank)
+{
+    data_bank_now = bank;
+    *(volatile unsigned char *)0x7000 = bank;
+}
+
 void vblank(void)
 {
     frames++;
+    music_frame();
 }
 
 void main(void)
@@ -22,6 +33,7 @@ void main(void)
     vdp_hmmv(0, 0, 256, 768, 0);    /* pages 0, 1 and 2 */
     vdp_wait();
     vdp_display(1);
+    music_init();
     ready = 1;
     text_run();
     for (;;)
