@@ -72,10 +72,13 @@ ELLIPSIS = 0x6EA                # … ends an alternative cut to one line
 # Picture effects ($103A) the runtime shows: the camera flash ($11), the luma transform ($01) and the
 # effects that end black, as a fade of the whole screen over the frames the source's effect runs
 # (decoder docs/scenario_presentation_runtime_v000.md): the fast and slow brightness fades ($22, $45),
-# the shutter of lines from the bottom ($07) and the vertical stretch ($06) when no picture is shown
-# (with one: STRETCH, gg_scene.EFFECT_STRETCH). The blades ($1E closes, $14 opens the next picture), $0C's iris, $1D's red noise,
-# $0E's blood and $4B's end glyph: gg_scene.
-EFFECT_DARKEN = {0x22: 46, 0x45: 121, 0x06: 151, 0x07: 240}
+# and the vertical stretch ($06) and the shutter of lines from the bottom ($07) when no picture is shown
+# (with one: STRETCH, gg_scene.EFFECT_STRETCH / EFFECT_SHUTTER). The blades ($1E closes, $14 opens the
+# next picture) and the round iris ($0C, $0D) as BLADES, $1D's red noise, $0E's blood and $4B's end
+# glyph: gg_scene.
+EFFECT_DARKEN = {0x22: 46, 0x45: 121, 0x06: 151, 0x07: 358}
+SHUTTER = 0x80                  # STRETCH n | SHUTTER: the shutter's table, not the stretch's
+BLADES_OPEN, BLADES_IRIS = 1, 2                 # BLADES' argument: the next picture opens; the iris's order
 EFFECT_FLASH, EFFECT_GRAY = 0x11, 0x01
 # The curtains ($30: the runtime steps through the 9 states of their cels from the first), the snow
 # ($08 at the pension, $09 in the forest) and the end of both ($00; after the curtains the source
@@ -173,7 +176,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
     FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
-    CURTAINS first state (2 bytes); SNOW kind; STILL; BLADES 0 (close) or 1 (the next PICTURE opens).
+    CURTAINS first state (2 bytes); SNOW kind; STILL; BLADES 0 (the blades close) or 1 (the next PICTURE
+    opens with them), | 2 for the round iris's.
     A choice is CHOICE count, selected; for every
     alternative OPTION and its label's glyph index (2 bytes), then its glyphs, names and line feeds;
     then CHOOSE. music: one command per 'audio' token, gg_music.commands() or gg_sfx.commands() (MUSIC
@@ -191,7 +195,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
     (route_text.Way.merge) ends its own tokens with JUMP bank from TEXT_BANK, address (2 bytes): the
     route's code from the token it rejoins at. TOP line: the page starts at that line (a 'top' token as
     with_tops() gives it). STRETCH n: $06 stretches the picture shown, the n-th of
-    gg_scene.stretch_states() (its lines from STRETCH_BANK + n), then the screen is black. INPUT_DELAY frames
+    gg_scene.stretch_states() (its lines from STRETCH_BANK + n), then the screen is black; n | SHUTTER:
+    $07 closes it from the bottom. INPUT_DELAY frames
     (2 bytes) before a PICTURE or FADE_OUT: its fade starts no earlier than that many frames after the input
     that ended the last wait (the source's, input_delays()). MORPH map + 1 | snow << 7 before the PICTURE of a
     'bg' token loaded under a 'morph' step below MORPH_FULL: the picture's colors go through morphs[map]'s step
@@ -298,12 +303,14 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
                     emit(FLASH)
                 elif token[1] == EFFECT_GRAY:
                     emit(GRAY)
-                elif token[1] == gg_scene.EFFECT_STRETCH and command and 'stretch' in command:
-                    emit(STRETCH, stretches.index(command['stretch']))
+                elif token[1] in (gg_scene.EFFECT_STRETCH, gg_scene.EFFECT_SHUTTER) and command and 'stretch' in command:
+                    emit(STRETCH, stretches.index(command['stretch']) | (token[1] == gg_scene.EFFECT_SHUTTER) * SHUTTER)
                 elif token[1] in EFFECT_DARKEN:
                     emit(DARKEN, EFFECT_DARKEN[token[1]])
                 elif token[1] in (gg_scene.EFFECT_BLADES_CLOSE, gg_scene.EFFECT_BLADES_OPEN):
                     emit(BLADES, int(token[1] == gg_scene.EFFECT_BLADES_OPEN))
+                elif token[1] in (gg_scene.EFFECT_IRIS, gg_scene.EFFECT_IRIS_OPEN):
+                    emit(BLADES, BLADES_IRIS | (token[1] == gg_scene.EFFECT_IRIS_OPEN) * BLADES_OPEN)
                 elif token[1] in (gg_scene.EFFECT_RED_NOISE, gg_scene.EFFECT_BLOOD) and command and command['steps']:
                     (state, stay), rest = command['steps'][0], command['steps'][1:]
                     emit(PICTURE, state >> 8, state & 0xFF, command['load'], 122, command['maximum'] | 0x80)
@@ -312,8 +319,6 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
                 elif token[1] == gg_scene.EFFECT_END_GLYPH and command and command['steps']:
                     for state, stay in command['steps']:
                         emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))
-                elif token[1] == gg_scene.EFFECT_IRIS and command and 'maximum' in command:
-                    emit(FADE_OUT, 122, command['maximum'] | 0x80)
             elif kind == 'delay':
                 emit(DELAY, token[1])
             elif kind == 'credits':
