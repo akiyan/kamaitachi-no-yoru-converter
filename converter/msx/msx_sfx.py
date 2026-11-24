@@ -537,6 +537,10 @@ def music_offset(settings):
     """dB the MSX's songs play below the source's (music_balance, moved by any change of headroom since
     it was measured)."""
     balance = settings['music_balance']
+    revision = json.loads(gg_sfx.MUSIC.read_text())['converter']['revision']
+    if balance.get('revision') != revision:
+        raise ValueError(f'data/audio/msx-sfx.json music_balance was measured with midi2vgm {balance.get("revision")}, '
+                         f'the pin is {revision}: measure it again (ops scripts/msx_song_levels.py --apply balance)')
     headroom = json.loads(OPLL_OPTIONS.read_text()).get('headroom_steps', 0)
     return balance['offset_db'] - 3 * (headroom - balance['headroom_steps'])
 

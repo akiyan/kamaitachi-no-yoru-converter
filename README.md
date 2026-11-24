@@ -24,7 +24,7 @@ FM音源へ変換し、ドラムはSFC ROMの打楽器サンプルを使いま�
   512 byteのコピーヘッダ付きも受け付けます。
 - Python 3.10以上と `numpy`、`Pillow`
 - `ffmpeg`（効果音のリサンプリング）
-- [midi2vgm](https://github.com/akiyan/midi2vgm) のcheckout（既定の置き場は `vendor/midi2vgm`）
+- [midi2vgm](https://github.com/akiyan/midi2vgm) のcheckout（`vendor/midi2vgm`。変換は対応表で固定したrevisionを、その履歴から取り出して使う。[docs/music.md](docs/music.md#midi2vgm)）
 - メガドライブのビルド環境: m68k-elf toolchain（marsdev）、Java（SGDKのrescomp）、
   SGDK 2.11（`targets/md/engine/scripts/setup-sgdk-linux.sh` が `targets/md/engine/vendor/sgdk` へ用意）
 - MIDIを取得するためのネットワーク接続（取得したアーカイブは再利用できます）

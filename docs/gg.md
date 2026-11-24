@@ -12,7 +12,7 @@ python3 convert.py /path/to/original.smc out/gg-001 --target gg
 ```
 
 必要なもの: Python（`numpy`）、FFmpeg、SDCC（Z80。`sdcc`、`sdasz80`。Ubuntuでは `apt-get install sdcc`）、
-[midi2vgm](https://github.com/akiyan/midi2vgm) のcheckout（`vendor/midi2vgm`）、MIDIを取得するためのネットワーク接続
+[midi2vgm](https://github.com/akiyan/midi2vgm) のcheckout（`vendor/midi2vgm`。固定したrevisionを取り出して使う）、MIDIを取得するためのネットワーク接続
 （`--download-cache DIR` で取得したアーカイブを再利用できる）。SGDKは使いません。
 
 ## 機種の制約と割り切り

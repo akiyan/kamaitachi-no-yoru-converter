@@ -21,7 +21,9 @@ SFC版『かまいたちの夜』のROMから他機種向けROMを作る変換�
   [かまいたちの夜MIDIの部屋](https://kamamidi.otogirisou.com/) のアーカイブを取得して
   SHA-256で照合する。表にないMIDIを探して使う処理を加えない。
 - MIDIのドラムはROMの打楽器サンプルから作り、midi2vgmの `--drum-samples` で渡す。
-  midi2vgmは `vendor/midi2vgm` のcheckoutを使い、検証したrevisionを対応表に記録する。
+  midi2vgmは、対応表の `converter.revision` に固定したrevisionを使う（2026-11-24のユーザー指示。
+  `converter/common/midi2vgm.py` が `vendor/midi2vgm` の履歴から `vendor/midi2vgm-pinned/<revision>/` に取り出す）。
+  曲の音量などはそのrevisionの出力に合わせて調整してあるので、revisionを動かしたら測り直して調整し直す。
 - 対象は早期解決ルート（美樹本を見破り追加の犠牲者が出ない結末）を完走するROM。
   田中は犯人が使う名で、美樹本と同一人物。固定ルートから外れて戻る分岐を、ルート定義の `branches` で
   一つずつ加える（2026-11-22から、序盤の部屋の場面。[docs/route.md](docs/route.md)）。

@@ -32,7 +32,7 @@ unsigned char fm_find(void);
 void opll_write(void);
 extern unsigned char opll_reg, opll_value;
 
-struct song { unsigned char bank; unsigned int address; };
+struct song { unsigned char bank; unsigned int address; unsigned char atten; };   /* atten: the song's steps */
 static const struct song songs[MUSIC_COUNT] = MUSIC_SONGS;
 static const unsigned char atten[129] = MUSIC_ATTEN;
 
@@ -319,7 +319,9 @@ void music_frame(void)
             }
         }
     }
-    offset = atten[(level >> 8) > FULL ? FULL : level >> 8];
+    offset = atten[(level >> 8) > FULL ? FULL : level >> 8] + songs[song_number].atten;
+    if (offset > 15)
+        offset = 15;
     if (playing) {
         if (offset != old_offset)
             write_volumes();

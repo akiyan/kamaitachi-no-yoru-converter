@@ -15,7 +15,8 @@
   },
   "converter": {
     "repository": "https://github.com/akiyan/midi2vgm",
-    "revision": "31decfeec48707076b738041f9ce52435f843a64",
+    "revision": "26d418c785a19e0537ab31ba764537d5469a1127",
+    "revision_notes": "Pinned (2026-11-24, the user's request): every build runs midi2vgm at this revision (converter/common/midi2vgm.py), whatever vendor/midi2vgm's HEAD is, because the songs' levels and parts are set for its output. Moving it means measuring and setting the levels again (docs/msx.md). 26d418c only adds genopll.py to 31decfe, the Mega Drive's and Game Gear's tested revision, so their songs stay the same.",
     "flags": [
       "--pcm-drums",
       "--atten=6"

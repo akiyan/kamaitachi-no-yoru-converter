@@ -193,7 +193,8 @@ if __name__ == '__main__':
     p.add_argument('output', type=Path)
     p.add_argument('--target', choices=TARGETS, default='md')
     p.add_argument('--music', type=Path, help='already prepared music (default: fetch and convert the mapped MIDI)')
-    p.add_argument('--midi2vgm', type=Path, default=DEFAULT_CONVERTER, help='midi2vgm scripts/genvgm.py')
+    p.add_argument('--midi2vgm', type=Path, default=DEFAULT_CONVERTER,
+                   help='midi2vgm scripts/genvgm.py (default: the pinned revision, data/audio/early-solution-music.json)')
     p.add_argument('--download-cache', type=Path, help='reuse downloaded MIDI archives (default: OUTPUT/music/downloads)')
     p.add_argument('--demo', action='store_true', help='MSX: let the text go on by itself, for recordings')
     p.add_argument('--jobs', type=int, default=2)
@@ -204,6 +205,6 @@ if __name__ == '__main__':
     if a.jobs < 1: p.error('--jobs must be positive')
     if a.title_art and a.no_title: p.error('--title-art cannot be combined with --no-title')
     result = convert(a.rom.resolve(), a.music.resolve() if a.music else None, a.output.resolve(), a.target, a.demo,
-                     a.jobs, a.background_art, a.title_art, not a.no_title, a.midi2vgm.resolve(),
+                     a.jobs, a.background_art, a.title_art, not a.no_title, a.midi2vgm.resolve() if a.midi2vgm else None,
                      a.download_cache.resolve() if a.download_cache else None)
     print(json.dumps(result['result'], indent=2))

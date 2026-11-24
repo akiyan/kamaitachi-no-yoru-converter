@@ -16,9 +16,11 @@ write that leaves its register as it was is left out. Stream (music.c plays one 
 
 The song commands of the route (start, fade, volume, stop) are the Game Gear's
 (gg_music.commands, the same table and the ROM's volume controls). The runtime lowers every
-volume register by MUSIC_ATTEN[level] steps of 3 dB (the OPLL's and the PSG's step); the table
-includes data/audio/msx-opll.json's headroom_steps, so a song at full level stays that much below
-the chips' loudest, for effects and PCM to sound over it.
+volume register by MUSIC_ATTEN[level] plus the song's own steps of 3 dB (the OPLL's and the PSG's
+step; MUSIC_SONGS): data/audio/msx-opll.json's headroom_steps, so the songs stay below the chips'
+loudest for effects and PCM to sound over them, less the song's `levels` steps, which bring each song
+to the source's loudness against the others (measured in openMSX with ops scripts/msx_song_levels.py,
+for the pinned midi2vgm: `levels_measured`).
 """
 import hashlib
 import json
@@ -28,14 +30,14 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / 'converter/md'), str(ROOT / 'converter/gg')]
+sys.path[:0] = [str(ROOT / 'converter/md'), str(ROOT / 'converter/gg'), str(ROOT / 'converter/common')]
 import build_route_sfx  # noqa: E402
+import midi2vgm  # noqa: E402
 import gg_music  # noqa: E402
 import prepare_music  # noqa: E402
 
 MAPPING = ROOT / 'data/audio/early-solution-music.json'
 OPTIONS = ROOT / 'data/audio/msx-opll.json'
-GENOPLL = ROOT / 'vendor/midi2vgm/scripts/genopll.py'
 FPS = 3579545 / (228 * 262)         # MSX (NTSC) frames a second
 VGM_RATE = 44100
 BANK = 0x4000
@@ -131,18 +133,28 @@ def attenuation_table():
     return [15] + [min(15, round(-20 * math.log10(level / 128) / 3)) for level in range(1, 129)]
 
 
-def converter_revision(script=GENOPLL):
-    try:
-        return subprocess.run(['git', '-C', str(script.parent), 'rev-parse', 'HEAD'], check=True,
-                              capture_output=True, text=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return None
+def song_attenuation(song, options):
+    """(steps of 3 dB the runtime lowers the song by, steps of its level that do not fit): headroom_steps
+    less the song's level, at least 0."""
+    steps = options.get('headroom_steps', 0) - options.get('levels', {}).get(str(song), 0)
+    return min(15, max(0, steps)), max(0, -steps)
 
 
-def build(output, rom, cache=None, genopll=GENOPLL):
+def check_levels(options, revision):
+    """The levels were measured with the pinned midi2vgm (another one may make the songs louder or
+    softer)."""
+    measured = options.get('levels_measured', {}).get('revision')
+    if options.get('levels') and measured != revision:
+        raise ValueError(f'data/audio/msx-opll.json levels were measured with midi2vgm {measured}, the pin is '
+                         f'{revision}: measure them again (ops scripts/msx_song_levels.py --apply)')
+
+
+def build(output, rom, cache=None, genopll=None):
     """Fetch the songs into output/midi, convert them and write music.bin and music.json."""
     table = json.loads(MAPPING.read_text())
     options = json.loads(OPTIONS.read_text())
+    check_levels(options, table['converter']['revision'])
+    genopll = genopll or midi2vgm.script('genopll.py')
     midi = output / 'midi'
     prepare_music.prepare(midi, cache=cache, fetch_only=True)
     order = sorted(table['songs'], key=int)
@@ -161,15 +173,18 @@ def build(output, rom, cache=None, genopll=GENOPLL):
         writes, end = vgm_writes(vgm.read_bytes())
         items = groups(writes, end)
         songs.append(items)
+        attenuation, short = song_attenuation(song, options)
         report.append(dict(song=int(song), title=titles[song], options=args, frames=frame_of(end),
                            bytes=sum(len(i) for i in items), parts=log.strip().splitlines()[1:],
+                           level_steps=options.get('levels', {}).get(song, 0), attenuation=attenuation,
+                           **(dict(level_short_steps=short) if short else {}),
                            vgm_sha256=hashlib.sha256(vgm.read_bytes()).hexdigest()))
     data, starts = pack(songs)
     for row, (bank, offset) in zip(report, starts):
         row.update(bank=bank, offset=offset)
     (output / 'music.bin').write_bytes(data)
     result = dict(format='kamaitachi-msx-music', version=1, songs=report, bytes=len(data),
-                  genopll_revision=converter_revision(genopll), expected_revision=options['converter']['revision'],
+                  genopll_revision=midi2vgm.revision_of(genopll), expected_revision=table['converter']['revision'],
                   bgm={k: order.index(str(v)) for k, v in table['bgm'].items()},
                   screens={k: order.index(str(v)) for k, v in table['screens'].items()}, selections=selected,
                   tempo=table['tempo'], controls=build_route_sfx.volume_controls(rom))
@@ -187,8 +202,8 @@ def commands(tokens, report):
 
 
 def defines(report):
-    """layout.h values: each song's bank (from MUSIC_BANK) and address, and the volume table."""
-    songs = ','.join(f'{{{s["bank"]},{0x8000 + s["offset"]}}}' for s in report['songs'])
-    headroom = json.loads(OPTIONS.read_text()).get('headroom_steps', 0)
+    """layout.h values: each song's bank (from MUSIC_BANK), address and steps of attenuation, and the
+    volume table."""
+    songs = ','.join(f'{{{s["bank"]},{0x8000 + s["offset"]},{s.get("attenuation", 0)}}}' for s in report['songs'])
     return dict(MUSIC_SONGS='{' + songs + '}', MUSIC_COUNT=len(report['songs']),
-                MUSIC_ATTEN='{' + ','.join(str(min(15, a + headroom)) for a in attenuation_table()) + '}')
+                MUSIC_ATTEN='{' + ','.join(str(a) for a in attenuation_table()) + '}')

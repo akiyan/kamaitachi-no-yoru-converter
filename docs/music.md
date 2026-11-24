@@ -25,7 +25,7 @@ MIDIは [かまいたちの夜MIDIの部屋](https://kamamidi.otogirisou.com/) �
 - `screens`: 本編の外の画面で鳴らす曲。`profile` は名前の確認と名前入力の画面
 - `tempo`: 原典の場面に合わせるテンポの補正
 - `jingles`: 効果音の命令で鳴る短い曲。原典の効果音の論理IDごとに、アーカイブ、MIDIの修正、変換オプション
-- `converter`: midi2vgmのリポジトリ、検証したrevision、変換オプション
+- `converter`: midi2vgmのリポジトリ、固定したrevision、変換オプション
 - `drums`: GMドラムのノート番号ごとの、ROMのサンプル番号と音程
 
 取得したアーカイブや収録ファイルのハッシュが表と異なる場合、変換は停止します。
@@ -40,9 +40,19 @@ python3 converter/md/prepare_music.py out/music --rom /path/to/original.smc --ca
 
 ## midi2vgm
 
-[akiyan/midi2vgm](https://github.com/akiyan/midi2vgm) を `vendor/midi2vgm` にcheckoutして使います。
-対応表の `converter.revision` と異なるrevisionでは警告を出します。`music/manifest.json` に、
-使ったrevision、各曲のMIDIとVGMのSHA-256、変換オプションを記録します。
+[akiyan/midi2vgm](https://github.com/akiyan/midi2vgm) は、対応表の `converter.revision` に固定したrevisionで使います
+（2026-11-24のユーザー指示）。曲のパートや音量の調整（MSXの曲ごとの音量、効果音とBGMの釣り合いなど）は、
+そのrevisionの出力に合わせたものだからです。
+
+- `converter/common/midi2vgm.py` が、`vendor/midi2vgm` の履歴からそのrevisionを `git archive` で
+  `vendor/midi2vgm-pinned/<revision>/` に取り出し、MD・GG・MSXの変換はそこのスクリプトを動かします。
+  `vendor/midi2vgm` のHEADがどこにあっても、変換の結果は変わりません。履歴にないrevisionは取得し、checkoutがなければcloneします。
+- 今の固定は26d418c（MSXの `genopll.py` を加えた版）です。MD・GG用の31decfeとの違いは `genopll.py` の追加だけで、
+  2026-11-24にMD（24曲）とGG（23曲）のVGMが固定前と同じバイト列になることを確かめました。
+- revisionを動かすときは、曲の音量を測り直します（MSXは `data/audio/msx-opll.json` の `levels` と
+  `data/audio/msx-sfx.json` の `music_balance`。測ったrevisionが固定と違うと、変換は止まります）。
+- `--midi2vgm`（MDの `genvgm.py`）で別のスクリプトを渡すと、そのcheckoutのHEADを記録し、固定と違えば警告します。
+- `music/manifest.json` に、使ったrevision、各曲のMIDIとVGMのSHA-256、変換オプションを記録します。
 
 ## ドラム
 
