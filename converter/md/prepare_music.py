@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'decoder/tools')]
 import lha  # noqa: E402
 import midi2vgm  # noqa: E402
+import rom_song  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from midi_start import start_at  # noqa: E402
 
@@ -94,6 +95,27 @@ def prepare(output, converter=DEFAULT_CONVERTER, mapping=MAPPING, cache=None, fe
         if str(extra['song']) in songs:
             raise ValueError(f'Song number {extra["song"]} is mapped twice')
         songs[str(extra['song'])] = extra
+    for song in table.get('rom_songs', {}):
+        if song in songs:
+            raise ValueError(f'Song number {song} is mapped twice')
+    for song, entry in sorted(table.get('rom_songs', {}).items(), key=lambda item: int(item[0])):
+        # A song the source starts as an effect, converted from the ROM's own sequence (rom_song.py).
+        if fetch_only:
+            continue
+        if rom is None:
+            raise ValueError('The SFC ROM is required to convert the songs of rom_songs')
+        identity = f'{int(song):02d}'
+        source = output / f'{identity}.mid'
+        source.write_bytes(rom_song.convert(rom, entry))
+        options = flags + entry.get('flags', [])
+        vgm = output / f'{identity}.vgm'
+        subprocess.run([sys.executable, str(Path(converter).resolve()), str(source.resolve()), str(vgm.resolve()),
+                        *options], check=True, stdout=subprocess.DEVNULL)
+        if not vgm.read_bytes().startswith(b'Vgm '):
+            raise ValueError(f'midi2vgm did not produce VGM for ROM song {song}')
+        tracks.append(dict(id=identity, title=entry['title'], rom_logical=entry['logical'],
+                           midi_sha256=sha256(source.read_bytes()), vgm_sha256=sha256(vgm.read_bytes()),
+                           flags=[flag.split('=')[0] if flag.startswith('--drum-samples') else flag for flag in options]))
     for song, entry in sorted(songs.items(), key=lambda item: int(item[0])):
         archive = fetch(entry['archive'], cache)
         if sha256(archive) != entry['archive_sha256']:
