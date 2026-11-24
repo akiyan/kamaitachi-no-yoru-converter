@@ -430,6 +430,11 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         lines += [f'#define PORT_SNOW_LIGHT_FRAMES {LIGHT_FRAMES}',
                   f'#define PORT_SNOW_HEAVY_FRAMES {HEAVY_FRAMES}',
                   f'#define PORT_SNOW_HEAVY_FRAME_BYTES {HEAVY_FRAME_BYTES}']
+        flakes = json.loads(Path(backgrounds).read_text()).get('snow_flakes') if backgrounds else None
+        if flakes:
+            # The source's snow sprites (snow_flake_tables.py): shapes, choice and wander lists.
+            import snow_flake_tables
+            lines += snow_flake_tables.header_lines(flakes)
     if audio_config:
         jingles = audio_config.get('jingles', {})
         tracks = sorted(set(audio_config['bgm'].values()) | set(audio_config.get('screens', {}).values())

@@ -17,6 +17,7 @@ import red_noise  # noqa: E402
 import end_glyph  # noqa: E402
 import blood_fall  # noqa: E402
 import iris  # noqa: E402
+import snow_flakes  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import background_lens  # noqa: E402
 
@@ -727,7 +728,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
         end_glyph=end_glyph.extract(rom) if any(end_glyph.used(events) for events in route_paths(route)) else None,
         blood_fall=blood_fall.extract(rom, decode)
         if any(blood_fall.used(events) for events in route_paths(route)) else None,
-        iris=iris.extract(rom) if any(iris.used(events) for events in route_paths(route)) else None),
+        iris=iris.extract(rom) if any(iris.used(events) for events in route_paths(route)) else None,
+        snow_flakes=snow_flakes.extract(rom) if any(snow_flakes.used(events) for events in route_paths(route)) else None),
         indent=2)+'\n')
 
 
