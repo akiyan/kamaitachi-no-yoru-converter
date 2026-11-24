@@ -52,6 +52,13 @@
     "149": {
       "swell": false,
       "note": "The ski lift at the start, a machine: its loop repeats the steady period the Mega Drive measured; a swell would sound like it speeding up and slowing down."
+    },
+    "12": {
+      "loop_frames": [
+        2,
+        6824
+      ],
+      "note": "Its melody turns every 3,411 frames (56.9 s) and its ostinato every 1.7 s; both line up after 6,822 frames (113.8 s), the turn kept here. A third voice does not recur within 8 minutes (traced) and starts over with each turn."
     }
   }
 }
