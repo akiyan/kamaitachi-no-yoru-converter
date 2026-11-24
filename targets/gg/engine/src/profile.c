@@ -808,8 +808,9 @@ static void set_mode(unsigned char m)
     arrows();
 }
 
-/* The source's menu sound (SFX_MENU) plays as the name changes: a glyph typed, one taken back, the name cleared,
- * and as a name that is not empty ends. Moving the cursor is silent. */
+/* The source's menu sounds play as the name changes and as a name that is not empty ends: the decision
+ * (SFX_MENU_DECIDE) for a glyph typed and the end, the switch (SFX_MENU_SWITCH) for one taken back and the
+ * name cleared. Moving the cursor is silent. */
 static unsigned char name_empty(void)
 {
     unsigned char k;
@@ -820,7 +821,7 @@ static unsigned char name_empty(void)
 
 static void put_glyph(unsigned int glyph)
 {
-    sound_play(SFX_MENU);
+    sound_play(SFX_MENU_DECIDE);
     entry_name[place] = glyph;
     draw_place(place);
     if (place + 1 < NAME_MAX) place++;
@@ -828,7 +829,7 @@ static void put_glyph(unsigned int glyph)
 
 static void backspace(void)
 {
-    if (entry_name[place] != END || place > 0) sound_play(SFX_MENU);
+    if (entry_name[place] != END || place > 0) sound_play(SFX_MENU_SWITCH);
     if (entry_name[place] == END && place > 0) place--;
     entry_name[place] = END;
     draw_place(place);
@@ -996,7 +997,7 @@ static unsigned int edit_name(unsigned char who, unsigned int shown)
         if (culprit && bare_place != place && change_next == change_count) bare_tiles();
         if (!e) continue;
         end = e & START;
-        if (end && !name_empty()) sound_play(SFX_MENU);
+        if (end && !name_empty()) sound_play(SFX_MENU_DECIDE);
         if (end && !culprit) break;
         old_row = row;
         old_column = column;
@@ -1022,10 +1023,10 @@ static unsigned int edit_name(unsigned char who, unsigned int shown)
                 if (side == BUTTON_SPACE) put_glyph(ENTRY_SPACE);
                 else if (side == BUTTON_BACK) backspace();
                 else if (side == BUTTON_CLEAR) {
-                    if (!name_empty()) sound_play(SFX_MENU);
+                    if (!name_empty()) sound_play(SFX_MENU_SWITCH);
                     clear_name();
                 } else {
-                    if (!name_empty()) sound_play(SFX_MENU);
+                    if (!name_empty()) sound_play(SFX_MENU_DECIDE);
                     if (culprit) end = 1;
                     else break;
                 }
@@ -1197,15 +1198,15 @@ void profile_run(unsigned int bookmarks)
         /* Button 1, button 2 or Start. Like the source, the frame the button went down counts. */
         if (profile_pressed & (ONE | TWO | START)) {
             chosen = power_on_frame();
-            sound_play(SFX_MENU);
+            sound_play(SFX_MENU_DECIDE);
             break;
         }
-        /* The source's menu sound as the bookmark changes and as it is chosen (above). */
+        /* The source's switch sound as the bookmark changes (its decision as one is chosen, above). */
         if ((profile_pressed & UP) && selected) {
-            sound_play(SFX_MENU);
+            sound_play(SFX_MENU_SWITCH);
             show(BOOKMARK_0 + --selected);
         } else if ((profile_pressed & DOWN) && selected < 2) {
-            sound_play(SFX_MENU);
+            sound_play(SFX_MENU_SWITCH);
             show(BOOKMARK_0 + ++selected);
         }
         tick();
