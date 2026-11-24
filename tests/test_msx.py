@@ -199,6 +199,9 @@ class SceneTest(unittest.TestCase):
         at = msx_scene.LEVELS_AT
         self.assertEqual(data[at:at + 3], bytes([31, 0, 0]))
         self.assertEqual(data[at + 39], 31)
+        dark = msx_scene.record(bytes(128 * 212), [(1, 1, 1)] * 16, maximum=24)
+        self.assertEqual(dark[at + 39], 24)                 # the source palette's largest: the fades' length
+        self.assertEqual(dark[msx_scene.FITTED_AT], 4)      # the picture's own largest (3-bit 1)
 
     def test_pictures_in_order_of_first_use(self):
         tokens = [('bg', 5, 122, True), ('bg', 2, 122, True), ('bg', 5, 122, True)]
@@ -278,6 +281,14 @@ class SceneTest(unittest.TestCase):
         tokens = [('figure', 1, True), ('figure', 1, False), ('figure', 2, False)]
         events = [{'event': {'token': 0x1031}}, {'event': {'token': 0x102C}}, {'event': {'token': 0x102B}}]
         self.assertEqual(msx_figures.blinds(tokens, [0, 1, 2], events, b''), {1: 2, 2: 2})
+
+    def test_credits_page_rows_take_the_shadow(self):
+        import msx_credits
+        ink = np.zeros((212, 256), dtype=bool)
+        ink[40:64, 30:40] = True
+        page = msx_credits.layer(ink)
+        self.assertEqual(msx_credits.rows(page), (40, 65))            # the shadow's row below
+        self.assertEqual(msx_credits.rows(np.zeros((212, 256), dtype=np.uint8)), (0, 0))
 
     def test_changes_list_their_rows_by_blind_step(self):
         before = np.zeros((212, 32), dtype=np.uint8)
@@ -620,7 +631,7 @@ class RomTest(unittest.TestCase):
             streams['blades'] = msx_blades.build()
             defines.update(msx_blades.defines())
             streams['credits'] = msx_figures.stream([bytes(2)])
-            defines.update(CREDITS_PAGES=1, CREDITS_FRAMES='{0}')
+            defines.update(CREDITS_PAGES=1, CREDITS_FRAMES='{0}', CREDITS_BOX='{0,0}')
             defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
             defines['FIVE_TO_THREE'] = msx_scene.five_to_three()
             streams['music'] = msx_music.pack([[bytes([0x0E, 0x20, msx_music.WAIT | 1])]])[0]

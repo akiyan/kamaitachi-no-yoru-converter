@@ -76,6 +76,7 @@ void recolor_table(void);
 
 volatile unsigned int text_waits;   /* waits and choices with their screen complete */
 unsigned char text_bottom;          /* the rows above it may have text (page 2); 0 after a clear */
+unsigned char text_top;             /* and from this one (0; the staff roll's page: its first row) */
 unsigned int text_input_at;         /* the frame of the press that ended the last wait or choice */
 volatile unsigned char text_done;
 volatile unsigned char text_resumed;    /* 1 when the text went on from a bookmark */
@@ -103,9 +104,33 @@ void text_frame(void)
 
 #define frame text_frame
 
+/* The program's own time, the source's: the frame its SYNC and WAIT_FRAMES run to. It starts at every press
+   and goes on by what the source takes (a glyph's frames, a blind's, a fade's, a picture's loading as the
+   source's), not by what the MSX takes over it (its loading beyond that, a glyph drawn late under the snow,
+   a slow figure), so that time is made up at the next SYNC or WAIT_FRAMES rather than adding up (the staff
+   roll's run of 15 pictures). */
+static unsigned int due;
+
+static unsigned int now(void)
+{
+    unsigned int n;
+    __asm__("di");
+    n = frames;
+    __asm__("ei");
+    return n;
+}
+
 static void wait_frames(unsigned int n)
 {
+    due += n;
     while (n--)
+        frame();
+}
+
+static void wait_due(unsigned int n)
+{
+    due += n;
+    while ((int)(now() - due) < 0)
         frame();
 }
 
@@ -258,12 +283,12 @@ static void flush(unsigned char new_line_first)
 
 static void clear_page(void)
 {
-    unsigned char rows = text_bottom;
-    scene_clear(rows);
-    if (rows)
-        vdp_hmmv(0, TEXT_PAGE_Y, 256, rows, 0);
+    unsigned char top = text_top, bottom = text_bottom;
+    scene_clear(top, bottom);
+    if (top < bottom)
+        vdp_hmmv(0, TEXT_PAGE_Y + top, 256, bottom - top, 0);
     vdp_wait();
-    text_bottom = 0;
+    text_top = text_bottom = 0;
     home();
 }
 
@@ -295,7 +320,7 @@ static void wait_button(unsigned int cursor, unsigned int x, unsigned int y)
         }
         if (msx_trigger()) {
             if (!before) {
-                text_input_at = frames;
+                text_input_at = due = now();
                 break;
             }
         } else
@@ -428,7 +453,7 @@ static void choose(unsigned char count, unsigned char selected)
         }
         if (msx_trigger()) {
             if (!before && cursor == selected) {
-                text_input_at = frames;
+                text_input_at = due = now();
                 break;
             }
             before = 1;
@@ -514,8 +539,10 @@ void text_run(void)
     data_bank(bank);
     indent = X0;
     home();
+    due = now();
     for (;;) {
         unsigned char op;
+        unsigned int started;
         op_peek();
         op = byte();
         if (op & GLYPH) {
@@ -543,7 +570,7 @@ void text_run(void)
             pen_y = byte();
             break;
         case SYNC:
-            wait_frames(byte() * 10U);
+            wait_due(byte() * 10U);
             break;
         case DELAY:
             delay = byte();
@@ -558,7 +585,9 @@ void text_run(void)
             unsigned char record = byte(), speed = byte();
             unsigned int change = byte();
             change |= byte() << 8;
+            started = now();
             scene_picture(record, speed, change);
+            due += now() - started - scene_load_frames;
             data_bank(bank);
             break;
         }
@@ -583,13 +612,16 @@ void text_run(void)
             scene_curtains();
             break;
         case STRETCH:
+            started = now();
             scene_stretch();
+            due += now() - started;
             data_bank(bank);
             break;
         case BLADES_CLOSE: {
             unsigned int after = byte() << 8;
             after |= byte();
             scene_blades_close(after);
+            due = now();                    /* from the press, as the source's */
             data_bank(bank);
             break;
         }
@@ -603,6 +635,7 @@ void text_run(void)
             unsigned int after = byte() << 8;
             after |= byte();
             scene_curtains_stop(after);
+            due = now();
             data_bank(bank);
             break;
         }
@@ -614,6 +647,7 @@ void text_run(void)
             unsigned int after = byte() << 8;
             after |= byte();
             scene_darken(n, after);
+            due = now();
             break;
         }
         case SHOW_BLIND: {
@@ -622,11 +656,14 @@ void text_run(void)
             change |= byte() << 8;
             delay = byte();
             scene_show_blind(change, delay);
+            due += delay + 7 * 3;           /* the source's 8 steps, 3 frames apart */
             data_bank(bank);
             break;
         }
         case FADE_OUT:
+            started = now();
             scene_fade_out(byte());
+            due += now() - started;
             data_bank(bank);
             break;
         case SOUND:
@@ -644,15 +681,17 @@ void text_run(void)
         case WAIT_FRAMES: {
             unsigned int n = byte() << 8;
             n |= byte();
-            wait_frames(n);
+            wait_due(n);
             break;
         }
         case SOUND_WAIT: {
             unsigned char k = byte();
             unsigned int n = byte() << 8;
             n |= byte();
+            started = now();
             while (sound_playing(k, n))
                 frame();
+            due += now() - started;
             break;
         }
         case PAGE: {
