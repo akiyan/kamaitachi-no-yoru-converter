@@ -7,5 +7,7 @@
     "revision": "26d418c785a19e0537ab31ba764537d5469a1127"
   },
   "notes": "Per-song genopll.py options (MIDI channel numbers from 1), keyed by the song number of early-solution-music.json. A song without an entry uses genopll.py's own choice of FM and PSG parts. 2026-11-24: the user approved the direction from the first two songs (3, 7) as converted without options.",
-  "songs": {}
+  "songs": {},
+  "headroom_steps": 2,
+  "headroom_notes": "Every song plays this many OPLL/PSG volume steps (about 3 dB each) below what genopll.py wrote, so that effects and PCM can sound louder than the song (2026-11-24, the user's request)."
 }

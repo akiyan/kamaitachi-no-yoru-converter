@@ -7,7 +7,8 @@ module reads those streams back and writes them for the AY:
 
 - a square's period is the same number (both chips divide 3579545 / 32 = 1789773 / 16);
 - the SN's 2 dB attenuation steps become AY volumes of about 3 dB a step (15 - round(a x 2/3); 15 is off),
-  lowered by data/audio/msx-sfx.json's level_steps (and the noise by noise_steps more);
+  lowered by data/audio/msx-sfx.json's level_steps (and the noise by noise_steps more), per effect when
+  its `sounds` names it (the logical sound ID);
 - the noise goes on one channel the effect does not use for a square (B, A, then C), white, at the AY
   noise period nearest the SN's shift rate (rates 0-2: 16, 31, 31; following square 2: its period, up
   to 31), and the mixer (register 7) turns on that channel's noise and the squares' tones.
@@ -174,7 +175,9 @@ def build(source, output, tokens):
         start = sound['bank'] * BANK + sound['offset']
         loop = sound['loop_bank'] * BANK + sound['loop_offset'] if sound['loop'] is not None else None
         frames, loop_frame = gg_frames(data, start, loop)
-        changes, mask = ay_frames(frames, settings['level_steps'], settings['noise_steps'])
+        own = settings.get('sounds', {}).get(str(sound['logical']), {})
+        changes, mask = ay_frames(frames, own.get('level_steps', settings['level_steps']),
+                                  own.get('noise_steps', settings['noise_steps']))
         streams.append(items(changes, loop_frame if sound['loop'] is not None else None))
         rows.append(dict(sound, msx_channels=mask))
     packed, starts = pack(streams)

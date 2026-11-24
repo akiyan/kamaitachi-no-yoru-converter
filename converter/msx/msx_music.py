@@ -16,7 +16,9 @@ write that leaves its register as it was is left out. Stream (music.c plays one 
 
 The song commands of the route (start, fade, volume, stop) are the Game Gear's
 (gg_music.commands, the same table and the ROM's volume controls). The runtime lowers every
-volume register by MUSIC_ATTEN[level] steps of 3 dB (the OPLL's and the PSG's step).
+volume register by MUSIC_ATTEN[level] steps of 3 dB (the OPLL's and the PSG's step); the table
+includes data/audio/msx-opll.json's headroom_steps, so a song at full level stays that much below
+the chips' loudest, for effects and PCM to sound over it.
 """
 import hashlib
 import json
@@ -187,5 +189,6 @@ def commands(tokens, report):
 def defines(report):
     """layout.h values: each song's bank (from MUSIC_BANK) and address, and the volume table."""
     songs = ','.join(f'{{{s["bank"]},{0x8000 + s["offset"]}}}' for s in report['songs'])
+    headroom = json.loads(OPTIONS.read_text()).get('headroom_steps', 0)
     return dict(MUSIC_SONGS='{' + songs + '}', MUSIC_COUNT=len(report['songs']),
-                MUSIC_ATTEN='{' + ','.join(map(str, attenuation_table())) + '}')
+                MUSIC_ATTEN='{' + ','.join(str(min(15, a + headroom)) for a in attenuation_table()) + '}')
