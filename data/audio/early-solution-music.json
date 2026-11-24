@@ -430,6 +430,12 @@
     "68": 52,
     "70": 55
   },
+  "bgm_markers": {
+    "21": [
+      9568
+    ]
+  },
+  "bgm_markers_notes": "$1046 on a sound played as a song waits for the ROM sequence's marker ($E1) and the song goes on. By logical ID, the frames from the $1041 that starts the sound to each marker, measured on the source (MesenCE, 2026-11-25): 21 at the stabbing route's ending ($08:A512), $1041 21 at frame 331,425 and the next command after the wait ($1043 [30, 75], the wind) at 340,993. The Mega Drive waits until the song has played as long; the n-th $1046 after the song starts waits for the n-th marker.",
   "drums_notes": "GM drum notes used by the mapped MIDI files, rendered from one-shot samples in the SFC sample table with their own envelopes. Pitches are the values the SFC music keys these samples with: kick 3, snare 6, hi-hats 5/14 and tambourine 17 from the route BGM; tom sample 4 follows its semitone tuning (1355 = note 45); side stick and claves have no SFC counterpart in these songs and use the short percussion samples 35 (sequence 29) and 33 (sequences 24/25). The name screens' Introduction also uses scratch push/pull (29/30, claves sample 33 at its pitch and four semitones lower), sticks (31, sample 35 like the side stick) and shaker (82, closed hi-hat sample 5); the source plays a different song there, so these have no SFC counterpart either. せまりくる恐怖 (song 25, 2026-11-23) also uses bongos 60/61 (short percussion sample 35 at two pitches), agogos 67/68 (bell-like sample 48) and wood blocks 76/77 (sample 33): provisional choices by role, not compared with the source's percussion of sound 6 by ear yet.",
   "screens_notes": "The source plays a song on the name check and name entry screens that none of the mapped fan-made MIDI files match (likely one of the site's unmade tracks). Introduction is used instead, as chosen by the user on 2026-11-21.",
   "rom_songs": {

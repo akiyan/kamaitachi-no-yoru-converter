@@ -1145,6 +1145,7 @@ static const u8 *bgmTrackById(u16 id)
 }
 
 static u16 curBgmId = 0xFFFF;
+static u32 portBgmStartedAt;          // vtimer when the current song started (portWaitBgm)
 static void playBgm(u16 id)
 {
     if (id == curBgmId)
@@ -1158,7 +1159,20 @@ static void playBgm(u16 id)
     XGM2_setFMVolume(100);          // フェードアウトで下げた音量を最大へ戻す
     XGM2_setPSGVolume(100);
     XGM2_play(bgmTrackById(id));
+    portBgmStartedAt = vtimer;
 }
+
+#ifdef NVL_OP_PORT_BGM_WAIT
+// $1046 on a song (data/audio/early-solution-music.json "bgm_markers"): the source waits for the
+// sequence's marker while the song goes on. Wait until the song has played as long.
+static void portWaitBgm(u16 frames)
+{
+    while (curBgmId != 0xFFFF && vtimer - portBgmStartedAt < frames)
+    {
+        bgFadeTick(); snowTick(FALSE); doVBlankFrame();
+    }
+}
+#endif
 
 // ---- デバッグ表示（START で ON/OFF） ----
 //   BG_B の最下部 2 行を PAL0 の黒地/白文字タイルへ丸ごと差し替える。
@@ -4226,6 +4240,9 @@ static void execAsyncOp(u16 op, u16 arg)
         case NVL_OP_PORT_SFX_STOP: portStopSfx(arg); break;
         case NVL_OP_PORT_SFX_WAIT: portWaitSfx(arg); break;
 #endif
+#ifdef NVL_OP_PORT_BGM_WAIT
+        case NVL_OP_PORT_BGM_WAIT: portWaitBgm(arg); break;
+#endif
         case NVL_OP_SFX:          playSfx(arg, FALSE); break;
         case NVL_OP_SFX_SYNC:     playSfxSync(arg); break;
         default: break;
@@ -5136,6 +5153,9 @@ int main(bool hardReset)
 #endif
 #ifdef PORT_SFX_COUNT
                 case NVL_OP_PORT_SFX_PLAY: case NVL_OP_PORT_SFX_STOP: case NVL_OP_PORT_SFX_WAIT:
+#endif
+#ifdef NVL_OP_PORT_BGM_WAIT
+                case NVL_OP_PORT_BGM_WAIT:
 #endif
 #ifdef NVL_PORT_SAVE
                 case NVL_OP_PORT_CURY: case NVL_OP_PORT_FLASH: case NVL_OP_PORT_LUMA: case NVL_OP_PORT_BLANK: case NVL_OP_PORT_STRETCH:
