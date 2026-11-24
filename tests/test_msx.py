@@ -18,6 +18,7 @@ import msx_scene  # noqa: E402
 import msx_sfx  # noqa: E402
 import ay_model  # noqa: E402
 import loudness  # noqa: E402
+import msx_video  # noqa: E402
 import route_text  # noqa: E402
 import zlib  # noqa: E402
 import msx_text  # noqa: E402
@@ -312,6 +313,58 @@ def sfx_voice(level, pitch=0x1000, f0=None, noise=False, keyed=False):
 def sfx_frame(*voices, noise_clock=16):
     return dict(voices=list(voices) + [None] * (8 - len(voices)), noise_clock=noise_clock, master=1.0, echo=0.0,
                 peak=1000, power=1e-3)
+
+
+class VideoTest(unittest.TestCase):
+    @staticmethod
+    def picture(*colours):
+        """A picture of vertical stripes of 9-bit codes."""
+        out = np.zeros((msx_video.HEIGHT, msx_video.WIDTH), dtype=np.int64)
+        width = msx_video.WIDTH // len(colours)
+        for k, c in enumerate(colours):
+            out[:, k * width:(k + 1) * width] = c
+        return out
+
+    def test_palette_then_pixels_replay(self):
+        encoder = msx_video.Encoder()
+        first = self.picture(0o700, 0o070)
+        encoder.keyframe(1, np.where(first == 0o700, 1, 2), 40, 0)
+        encoder.frame(40, first)
+        encoder.frame(41, self.picture(0o007, 0o070))           # a palette write only
+        third = self.picture(0o007, 0o070)
+        third[10:20, 100:110] = 0o777                           # a new colour on a free entry
+        encoder.frame(42, third)
+        self.assertEqual(encoder.shown, 1)
+        self.assertEqual([op[0] for op in encoder.frames[41]], [msx_video.PALETTE])
+        self.assertIn(msx_video.WRITE, [op[0] for op in encoder.frames[42]])
+        shown = msx_video.replay(msx_video.pack(encoder.frames), 43)
+        for k in (40, 41, 42):
+            self.assertTrue(np.array_equal(shown[k], encoder.targets[k]))
+
+    def test_copy_and_locked_rows(self):
+        encoder = msx_video.Encoder()
+        encoder.keyframe(0, np.zeros((msx_video.HEIGHT, msx_video.WIDTH), dtype=np.uint8), 40, 0)
+        encoder.load(1, 5, np.full((1, msx_video.WIDTH), 3, dtype=np.uint8), 0, 40)
+        encoder.frame(40, self.picture(0))
+        target = self.picture(0)
+        target[5, 16:48] = 0o123
+        encoder.frame(41, target, copies=[(16, 256 + 5, 16, 5, 32, 1)], locked=[5])
+        self.assertEqual(encoder.vram[0, 5, 16], 3)
+        self.assertEqual(encoder.stats.lossy_pixels, 0)
+        shown = msx_video.replay(msx_video.pack(encoder.frames), 42)
+        self.assertTrue(np.array_equal(shown[41], target))
+
+    def test_classes_merge_the_closest(self):
+        indices = np.zeros((2, 4, msx_video.WIDTH), dtype=np.int64)
+        indices[:, 0] = 1
+        indices[:, 1] = 2
+        indices[:, 2] = 3
+        colors = np.array([[0, 0o700, 0o711, 0o070], [0, 0o700, 0o700, 0o070]])
+        self.assertEqual(len(set(msx_video.classes(indices, colors, keep=16).values())), 4)
+        merged = msx_video.classes(indices, colors, keep=3, merge=True)
+        self.assertEqual(merged[1], merged[2])                  # red and nearly red
+        kept = msx_video.classes(indices, colors, keep=2)
+        self.assertEqual(sum(v is None for v in kept.values()), 2)
 
 
 class SfxTest(unittest.TestCase):

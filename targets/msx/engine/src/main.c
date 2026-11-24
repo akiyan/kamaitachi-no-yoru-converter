@@ -3,6 +3,7 @@
    picture, page 2 the text; all start black. */
 #include "layout.h"
 #include "bank.h"
+#include "front.h"
 #include "music.h"
 #include "text.h"
 #include "vdp.h"
@@ -26,15 +27,25 @@ void vblank(void)
     music_frame();
 }
 
+static const unsigned char black[16 * 3];
+
 void main(void)
 {
     vdp_screen5();
-    vdp_palette(palette, 16);
-    vdp_hmmv(0, 0, 256, 768, 0);    /* pages 0, 1 and 2 */
+    vdp_palette(black, 16);
+    vdp_hmmv(0, 0, 256, 512, 0);    /* pages 0-3 */
+    vdp_hmmv(0, 512, 256, 512, 0);
     vdp_wait();
     vdp_display(1);
     music_init();
     ready = 1;
+#if FRONT
+    front_play();                   /* the logo, the copyright and the title (front.c) */
+    vdp_show_page(0);
+    vdp_hmmv(0, 0, 256, 768, 0);    /* pages 0, 1 and 2 for the story */
+    vdp_wait();
+#endif
+    vdp_palette(palette, 16);
     text_run();
     for (;;)
         __asm__("halt");
