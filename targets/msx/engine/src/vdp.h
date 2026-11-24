@@ -1,0 +1,25 @@
+/* V9958 access for SCREEN5 (GRAPHIC 4): 256x212, 4 bits per pixel, 4 pages of 32 KiB
+   in the 128 KiB VRAM (page n at y = 256 n for the VDP commands). docs/msx.md. */
+#ifndef VDP_H
+#define VDP_H
+
+#define VDP_PAGE_BYTES 0x8000UL
+#define VDP_LINE_BYTES 128
+#define VDP_LINES 212
+
+void vdp_reg(unsigned char reg, unsigned char value);
+void vdp_screen5(void);
+void vdp_display(unsigned char on);
+void vdp_palette(const unsigned char *rgb, unsigned char count);
+/* Write count bytes from src to VRAM address (17 bits). */
+void vdp_write(unsigned long address, const unsigned char *src, unsigned int count);
+void vdp_wait(void);
+/* High-speed byte copy of a rectangle (x and width even). */
+void vdp_hmmm(unsigned int sx, unsigned int sy, unsigned int dx, unsigned int dy,
+              unsigned int nx, unsigned int ny);
+/* Pixel-by-pixel write of a nx x ny rectangle from one byte per pixel, colour 0 left
+   transparent (LMMC with TIMP). */
+void vdp_lmmc_timp(unsigned int dx, unsigned int dy, unsigned int nx, unsigned int ny,
+                   const unsigned char *pixels);
+
+#endif
