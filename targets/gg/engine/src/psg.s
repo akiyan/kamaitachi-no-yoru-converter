@@ -15,7 +15,8 @@
 ; (gg_music.channels), so such a loop is silent through the song's rests too,
 ; until the song stops. Writes of the other layers only update their copy. When
 ; a layer starts or stops, sound_recompute writes the registers of the layers
-; that now have its channels and the loop's again.
+; that now have its channels and the loop's again. While pcm.s plays, it
+; marks square 0's owner as 0xFF; the other channels keep their usual owners.
 ; The song's attenuations add music_fade_atten, the attenuation of the fade
 ; level (music_level, 8.8, 0-128, through music_fade_table); a ramp moves the
 ; level to music_target in music_ramp frames and stops the song at the end
@@ -278,6 +279,9 @@ recompute:
 	ld	a, (released)
 	ld	(recompute_mask), a
 	ld	c, #0
+	ld	a, (_sound_top)
+	inc	a
+	jr	z, 5$			; PCM owns square 0
 1$:	ld	a, (recompute_mask)
 	call	bit_c
 	jr	nc, 5$

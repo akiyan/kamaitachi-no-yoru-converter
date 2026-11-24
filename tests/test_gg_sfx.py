@@ -40,6 +40,39 @@ class TraitsTest(unittest.TestCase):
         self.assertTrue(gg_sfx.sample_traits(smooth.astype(int).tolist(), 0)['noise'])
 
 
+class PcmTest(unittest.TestCase):
+    def test_volume_bytes_keep_the_waveform_polarity_and_end_in_silence(self):
+        samples = np.zeros(1200, dtype=np.int16)
+        samples[400], samples[401] = -16000, 16000
+        encoded = gg_sfx.encode_pcm(samples)
+        self.assertEqual(len(encoded), len(samples))
+        self.assertTrue(all((value & 0xF0) == 0x90 for value in encoded))
+        self.assertEqual((encoded[0], encoded[-1]), (0x9F, 0x9F))
+        self.assertGreater(encoded[400], encoded[402])
+        self.assertLess(encoded[401], encoded[402])
+
+    def test_pcm_keeps_effect_ids_and_does_not_cross_a_bank(self):
+        tokens = [('audio', 0x1041, [5]), ('glyph', 1), ('audio', 0x1041, [6])]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            sounds, voices = root / 'sounds.json', root / 'voices.json'
+            sounds.write_text(json.dumps(dict(sounds=[dict(logical_id=i, loop=False) for i in (5, 6)])))
+            voices.write_text(json.dumps(dict(sounds={'5': {'pcm': True}})))
+            music = root / 'music.json'
+            music.write_text(json.dumps(dict(bgm={})))
+            payload = b'\x9f\x90\x9f'
+            packed = bytes(gg_music.BANK - 1)
+            with mock.patch.object(gg_sfx, 'SOUNDS', sounds), mock.patch.object(gg_sfx, 'VOICES', voices), \
+                    mock.patch.object(gg_sfx, 'MUSIC', music), \
+                    mock.patch.object(gg_sfx, 'render_pcm', return_value=payload), \
+                    mock.patch.object(gg_sfx, 'traces', return_value={(6,): [frame(voice(3000, f0=500))]}), \
+                    mock.patch.object(gg_sfx, 'pack', return_value=(packed, [(0, 0, 0, 0)])):
+                report = gg_sfx.build(root, root / 'out', tokens)
+            self.assertEqual([row['logical'] for row in report['sounds']], [5, 6])
+            self.assertEqual((root / 'out/sfx.bin').read_bytes()[gg_music.BANK:], payload)
+            self.assertEqual(gg_sfx.defines(report)['SFX_SOUNDS'].split('},')[0], '{{1,32768,0,3,128')
+
+
 class PsgTest(unittest.TestCase):
     def test_tone_and_noise_channels(self):
         frames = [frame(voice(4000, 0x1000, 440.0, keyed=True), voice(2000, noise=True, keyed=True), noise_clock=16),

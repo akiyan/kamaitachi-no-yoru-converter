@@ -2,6 +2,15 @@
 #ifndef SOUND_H
 #define SOUND_H
 
+typedef struct {
+    unsigned char bank;
+    unsigned int address;
+    unsigned char loop_bank;
+    unsigned int loop;             /* PCM: sample count */
+    unsigned char mask;             /* 0x80: PCM */
+} Effect;
+extern const Effect sound_effects[]; /* slot 1 must map bank 1 */
+
 void sound_frame(void);         /* psg.s, from the frame interrupt */
 void music_play(unsigned char song, unsigned int fade_in);
 void music_fade(unsigned char target, unsigned int frames, unsigned char stop);

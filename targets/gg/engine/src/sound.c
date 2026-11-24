@@ -18,14 +18,7 @@ enum { L_WAIT, L_BANK, L_PTR, L_LOOP_BANK = 4, L_LOOP_PTR, L_MASK = 7, L_TONE, L
 const unsigned char music_fade_table[129] = MUSIC_FADE;
 static const unsigned int songs[MUSIC_COUNT][2] = MUSIC_SONGS;
 static const unsigned char song_channels[MUSIC_COUNT] = MUSIC_CHANNELS;
-typedef struct {                                /* 7 bytes: the table is in bank 0 */
-    unsigned char bank;
-    unsigned int address;
-    unsigned char loop_bank;
-    unsigned int loop;
-    unsigned char mask;
-} Effect;
-static const Effect effects[SFX_COUNT] = SFX_SOUNDS;
+#define SLOT1 (*(volatile unsigned char *)0xFFFE)
 static unsigned char layer_effect[3] = {0xFF, 0xFF, 0xFF};      /* the effect on layers 1 and 2 */
 
 extern unsigned char sound_layers[3 * LAYER];
@@ -35,6 +28,7 @@ extern unsigned char music_target, music_end;
 void music_volumes(void);
 void music_silence(void);
 void sound_recompute(unsigned char mask);
+void pcm_play(unsigned char bank, unsigned int address, unsigned int count) __sdcccall(0);
 
 /* Moves the level to target (0-128) in frames frames (at least 1); stop: stop the song then. */
 static void ramp(unsigned char target, unsigned int frames, unsigned char stop)
@@ -97,22 +91,32 @@ void music_stop(void)
 /* Starts an effect from its beginning in the next frame, on its layer. */
 void sound_play(unsigned char effect)
 {
-    const Effect *e = &effects[effect];
-    unsigned char which = e->loop_bank ? 1 : 2;
-    unsigned char *layer = sound_layers + which * LAYER;
-    unsigned char before;
+    const Effect *e = &sound_effects[effect];
+    unsigned char saved = SLOT1, which, *layer, before;
     __asm__("di");
+    SLOT1 = 1;
+    which = e->loop_bank ? 1 : 2;
+    layer = sound_layers + which * LAYER;
     before = layer[L_WAIT] ? layer[L_MASK] : 0;
+    if (e->mask == 0x80) {
+        layer[L_WAIT] = 0;
+        sound_recompute(before);
+        pcm_play(SFX_BANK + e->bank, e->address, e->loop);
+        SLOT1 = saved;
+        __asm__("ei");
+        return;
+    }
     start(layer, SFX_BANK + e->bank, e->address, e->loop_bank ? SFX_BANK + e->loop_bank - 1 : 0, e->loop, e->mask);
     layer_effect[which] = effect;
     sound_recompute(before | e->mask);
+    SLOT1 = saved;
     __asm__("ei");
 }
 
 /* Stops the effect if it plays; its channels go back to the layers below. */
 void sound_stop(unsigned char effect)
 {
-    unsigned char which = effects[effect].loop_bank ? 1 : 2;
+    unsigned char which = layer_effect[1] == effect ? 1 : 2;
     unsigned char *layer = sound_layers + which * LAYER;
     __asm__("di");
     if (layer_effect[which] == effect && layer[L_WAIT]) {
@@ -125,7 +129,7 @@ void sound_stop(unsigned char effect)
 /* Whether the effect still plays and has played fewer than frames frames. */
 unsigned char sound_playing(unsigned char effect, unsigned int frames)
 {
-    unsigned char which = effects[effect].loop_bank ? 1 : 2;
+    unsigned char which = layer_effect[1] == effect ? 1 : 2;
     const unsigned char *layer = sound_layers + which * LAYER;
     unsigned char playing;
     __asm__("di");

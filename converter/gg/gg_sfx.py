@@ -17,6 +17,9 @@ together are traced together and play as one effect (plays()). The level sets th
 frame of all effects. Echo, pitch modulation and the envelopes' shapes within a
 frame are not reproduced.
 
+Selected one-shots (pcm in data/audio/gg-sfx.json) instead use S-DSP output
+resampled to PCM_RATE and packed as PSG volume writes (pcm.s).
+
 The streams use gg_music's format; a looping effect goes back to its loop
 start (the Mega Drive's loop windows, data/audio/early-solution-sfx.json; for the
 songs the source starts as effects, the turn measured on its driver, `loop_frames`
@@ -30,6 +33,7 @@ import hashlib
 import json
 import math
 import os
+import subprocess
 from pathlib import Path
 import sys
 
@@ -47,6 +51,8 @@ DSP_RATE = render_route_sfx.DSP_RATE
 FRAME = DSP_RATE / gg_music.FPS         # DSP samples a Game Gear frame (534.7)
 OUTPUT_RATE = render_route_sfx.OUTPUT_RATE
 PSG_CLOCK = 3579545
+PCM_RATE = round(PSG_CLOCK / 447)        # the sample loop in pcm.s (before any VBlank IRQ)
+PCM_MASK = 0x80                         # effect table tag, not a channel mask
 MAX_SECONDS = 12.0
 TRACE_VERSION = 1                       # change when trace() records something else
 FLOOR = 24.0                            # voice level (mean |output|) below which a voice is silent
@@ -510,6 +516,49 @@ def loop_window(sound):
     return 0, round(sound.get('loop_seconds', LOOP_SECONDS) * OUTPUT_RATE)
 
 
+def encode_pcm(samples):
+    """Map mono 16-bit PCM to square 0's logarithmic volume ladder."""
+    signal = samples.astype(float)
+    peak = np.max(np.abs(signal), initial=0)
+    if peak == 0:
+        raise ValueError('Silent PSG PCM effect')
+    levels = 10.0 ** (-np.arange(16) / 10)
+    levels[-1] = 0
+    # Centre on a hardware level so the quiet parts do not alternate between steps.
+    bias = levels[3]
+    fade = min(len(signal) // 2, round(.025 * PCM_RATE))
+    envelope = np.ones(len(signal))
+    if fade:
+        envelope[:fade] = np.linspace(0, 1, fade)
+        envelope[-fade:] = envelope[:fade][::-1]
+    target = (bias + signal * (.46 / peak)) * envelope
+    boundaries = (levels[:-1] + levels[1:]) / 2
+    attenuation = 15 - np.searchsorted(boundaries[::-1], target)
+    return (0x90 | attenuation.astype(np.uint8)).tobytes()
+
+
+def render_pcm(source, logical):
+    rom = (source / 'original.smc').read_bytes()
+    sequence, control = render_route_sfx.sound_descriptor(rom, logical)
+    samples = render_route_sfx.render_sound(source / 'tools', rom, sequence, control)
+    raw = subprocess.run(
+        ['ffmpeg', '-v', 'error', '-f', 's16le', '-ar', str(OUTPUT_RATE), '-ac', '2', '-i', '-',
+         '-ar', str(PCM_RATE), '-ac', '1', '-f', 's16le', '-'],
+        input=samples.astype('<i2', copy=False).tobytes(), capture_output=True, check=True).stdout
+    return encode_pcm(np.frombuffer(raw, dtype='<i2'))
+
+
+def append_pcm(data, pcm):
+    """Keep each sample in one slot-2 bank during cycle-timed playback."""
+    if not 0 < len(pcm) <= gg_music.BANK:
+        raise ValueError(f'PSG PCM effect must fit in one bank ({len(pcm)} bytes)')
+    if len(data) % gg_music.BANK + len(pcm) > gg_music.BANK:
+        data += bytes(-len(data) % gg_music.BANK)
+    bank, offset = divmod(len(data), gg_music.BANK)
+    data += pcm
+    return bank, offset
+
+
 def build(source, output, tokens, jobs=None, others=()):
     """Trace the effects of the route and of the other ways' tokens (route_text.ways), write sfx.bin
     (gg_music's stream format) and sfx.json. The route's come first and alone set the reference of the
@@ -533,13 +582,25 @@ def build(source, output, tokens, jobs=None, others=()):
                  and not voices.get(name(key), {}).get('omit')
                  for control, rule in sorted(sounds[key[0]].get('controls', {}).items())
                  if rule.get('loop') is False and not rule.get('stop') and 'render_delay_cycles' in rule]
-    found = traces(source, keys + [switch for _, switch, _ in switching], jobs, lengths)
+    pcm_keys = {key for key in keys if voices.get(name(key), {}).get('pcm')}
+    found = traces(source, [key for key in keys if key not in pcm_keys]
+                   + [switch for _, switch, _ in switching], jobs, lengths)
     # (Over the first MAX_SECONDS of each, as before the songs' longer traces.)
     head = round(MAX_SECONDS * gg_music.FPS)
-    reference = float(np.percentile([amplitude(f, v) for key in played for f in found[key][:head] for v in f['voices']
-                                     if amplitude(f, v) >= FLOOR], 99.5))
-    streams, report, omitted = [], [], {}
+    levels = [amplitude(f, v) for key in played if key not in pcm_keys
+              for f in found[key][:head] for v in f['voices'] if amplitude(f, v) >= FLOOR]
+    reference = float(np.percentile(levels, 99.5)) if levels else FLOOR
+    streams, report, omitted, pcm = [], [], {}, []
     for key in keys:
+        if key in pcm_keys:
+            if len(key) != 1 or sounds[key[0]]['loop']:
+                raise ValueError(f'PSG PCM requires a one-shot effect: {key}')
+            samples = render_pcm(source, key[0])
+            pcm.append((len(report), samples))
+            report.append(dict(logical=key[0], logicals=list(key), frames=math.ceil(len(samples) * gg_music.FPS / PCM_RATE),
+                               loop=None, start_frame=0, channels=1, stops=[], markers=None,
+                               marker_min_frames=None, pcm_samples=len(samples)))
+            continue
         frames = found[key]
         settings = voices.get(name(key), {})
         start = first_sound(frames)
@@ -609,8 +670,13 @@ def build(source, output, tokens, jobs=None, others=()):
                            tones=settings.get('tones', 1), stops=[], markers=None,
                            marker_min_frames=rule.get('marker_min_frames')))
     data, starts = pack(streams)
-    for row, (bank, offset, loop_bank, loop_offset) in zip(report, starts):
+    for row, (bank, offset, loop_bank, loop_offset) in zip(
+            (row for row in report if 'pcm_samples' not in row), starts):
         row.update(bank=bank, offset=offset, loop_bank=loop_bank, loop_offset=loop_offset)
+    data = bytearray(data)
+    for index, samples in pcm:
+        bank, offset = append_pcm(data, samples)
+        report[index].update(bank=bank, offset=offset, loop_bank=0, loop_offset=0)
     output.mkdir(parents=True, exist_ok=True)
     (output / 'sfx.bin').write_bytes(data)
     result = dict(format='kamaitachi-gg-sfx', version=2, reference=reference, bytes=len(data), sounds=report,
@@ -737,9 +803,10 @@ def commands(tokens, report):
 
 def defines(report):
     """layout.h values for sound.c: every effect's bank (from SFX_BANK), address, loop bank + 1 (0: none),
-    loop address and channel mask."""
+    loop address and channel mask. For PCM, the last two fields are the sample count and PCM tag."""
     rows = ','.join(f'{{{s["bank"]},{0x8000 + s["offset"]},{s["loop_bank"] + 1 if s["loop"] is not None else 0},'
-                    f'{0x8000 + s["loop_offset"]},{s["channels"]}}}' for s in report['sounds'])
+                    f'{s.get("pcm_samples", 0x8000 + s["loop_offset"])},'
+                    f'{PCM_MASK if "pcm_samples" in s else s["channels"]}}}' for s in report['sounds'])
     return dict(SFX_SOUNDS='{' + rows + '}', SFX_COUNT=len(report['sounds']))
 
 
