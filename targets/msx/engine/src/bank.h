@@ -1,5 +1,5 @@
-/* The ASCII16 data window (page 2, register $7000). The frame interrupt (music.c) reads the
-   songs through it too and puts back data_bank_now before it returns. */
+/* The ASCII16 data window (page 2, register $7000). data_bank_now mirrors the register (it
+   cannot be read), for code in the frame interrupt that switches banks and puts it back. */
 #ifndef BANK_H
 #define BANK_H
 

@@ -3,7 +3,6 @@
    picture, page 2 the text; all start black. */
 #include "layout.h"
 #include "bank.h"
-#include "music.h"
 #include "text.h"
 #include "vdp.h"
 
@@ -23,7 +22,6 @@ void data_bank(unsigned char bank)
 void vblank(void)
 {
     frames++;
-    music_frame();
 }
 
 void main(void)
@@ -33,7 +31,6 @@ void main(void)
     vdp_hmmv(0, 0, 256, 768, 0);    /* pages 0, 1 and 2 */
     vdp_wait();
     vdp_display(1);
-    music_init();
     ready = 1;
     text_run();
     for (;;)

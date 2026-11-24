@@ -4,7 +4,7 @@
 Targets: the Mega Drive (md), in progress the Game Gear (gg, the power-on
 logo, copyright, title, bookmarks and name check, the route's text, backgrounds, figures and effects, the
 music and sound effects on the PSG and the staff roll so far; docs/gg.md) and, from its
-first stages, the MSX turbo R (msx, the fixed route's text in the source's layout so far; docs/msx.md). Every asset except music is decoded from the SFC ROM.
+first stages, the MSX turbo R (msx, the fixed route's text in the source's layout over its pictures so far; docs/msx.md). Every asset except music is decoded from the SFC ROM.
 Music is arranged from the fan-made MIDI files named in
 data/audio/early-solution-music.json, with PCM drums taken from the SFC ROM
 (on the Game Gear, PSG only with the drums on the noise channel).
@@ -43,7 +43,6 @@ import route_text  # noqa: E402
 import gg_rom  # noqa: E402
 import font_source  # noqa: E402
 import msx_picture  # noqa: E402
-import msx_music  # noqa: E402
 import msx_scene  # noqa: E402
 import msx_text  # noqa: E402
 import msx_rom  # noqa: E402
@@ -66,7 +65,7 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
     if target == 'gg':
         return convert_gg(source, output, report, download_cache)
     if target == 'msx':
-        return convert_msx(source, output, report, demo, download_cache)
+        return convert_msx(source, output, report, demo)
     try:
         if music is None:
             # Fetch the mapped fan-made MIDI files and convert them with ROM drums.
@@ -142,21 +141,17 @@ def convert_gg(source, output, report, download_cache=None):
     return report
 
 
-def convert_msx(source, output, report, demo=False, download_cache=None):
+def convert_msx(source, output, report, demo=False):
     """The MSX turbo R ROM: the fixed route's text in the source's layout on SCREEN5 over its pictures
-    with their fades, and the mapped MIDI songs through MSX-MIDI (docs/msx.md)."""
+    with their fades (docs/msx.md; the MSX-MIDI songs are on the msx-midi branch)."""
     try:
         ways = route_text.load_ways(source, ROOT)
         glyphs = font_source.bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf')
         names = route_text.default_names((source / 'original.smc').read_bytes())
         records, pictures, scene = msx_scene.build(source, output / 'assets/scene', ways[0].tokens)
-        music = msx_music.build(output / 'assets/music', (source / 'original.smc').read_bytes(), cache=download_cache)
         streams, defines, text = msx_text.build(output / 'assets/text', ways[0].tokens, glyphs, names, demo,
-                                                records, msx_music.commands(ways[0].tokens, music))
+                                                records)
         streams['pictures'] = pictures
-        streams['music'] = (output / 'assets/music/music.bin').read_bytes()
-        defines.update(msx_music.defines(music))
-        report['music'] = {k: music[k] for k in ('bytes',)} | {'songs': len(music['songs'])}
         report['text'] = {k: v for k, v in text.items() if k != 'codes'}
         report['scene'] = scene
         defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
