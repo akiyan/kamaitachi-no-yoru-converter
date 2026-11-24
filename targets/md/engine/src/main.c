@@ -4660,6 +4660,10 @@ volatile u16 port_boot_state;
 volatile u16 port_finished;
 volatile u32 port_font_bytes;
 extern const u32 port_compiled_font_bytes;
+#define PORT_DMA_QUEUE 640
+// The heap bytes main() allocates (SGDK's MEM_alloc adds a 2-byte header to each block); read by
+// converter/md/build_rom.py, which checks it against the space between _bend and SGDK's stack.
+const u32 port_heap_need = (PORT_DMA_QUEUE * sizeof(DMAOpInfo) + 2) + (DMA_BUFFER_SIZE_NTSC + 2);
 volatile u16 port_resume_page;
 volatile u16 port_display_page;
 volatile u16 port_save_status;
@@ -4865,7 +4869,13 @@ int main(bool hardReset)
     // A の「段落一気表示」は 1 フレームで段落全グリフを per-glyph に DMA_QUEUE するため、
     // 既定 80 エントリでは溢れてタイル転送が捨てられ、本文がブランクになることがあった
     // （SGDK は満杯時に転送を無視する）。長い段落でも取りこぼさないようキューを広げる。
-    DMA_setMaxQueueSize(640);
+    // The queue and the data buffer are made again together: resizing only the queue left the
+    // default one's 1.3 KB as a hole before the buffer, and the heap after it was too small once
+    // the RAM variables grew (the queue was NULL and the VBlank sent ROM as DMA commands).
+    // build_rom.py checks the heap against port_heap_need.
+    DMA_initEx(PORT_DMA_QUEUE, -1, 0);
+    if (!dmaQueues || !dmaDataBuffer) SYS_die("DMA buffers do not fit in the heap");
+    (void)*(volatile const u32 *)&port_heap_need;     // keeps the build's witness linked
     VDP_setScreenWidth256();        // H32: 256x224 = 32x28 タイル
     VDP_setPlaneSize(32, 32, TRUE); // 32x32 plane。0xD000..0xDFFF を追加 textfb 行に使う
 #ifdef PORT_SOURCE_GLYPHS
