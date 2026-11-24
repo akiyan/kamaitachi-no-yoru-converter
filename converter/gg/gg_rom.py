@@ -23,7 +23,7 @@ ENGINE = ROOT / 'targets/gg/engine'
 BANK = 0x4000
 HEADER = 0x7FF0
 CODE_LIMIT = 0x4000             # slot 1 maps the font banks
-BANKED_SOURCES = ('boot.c', 'profile.c', 'culprit.c', 'blades.c', 'stretch.c')  # code and constants in bank 1 (slot 1); overlay.s puts its code there too
+BANKED_SOURCES = ('boot.c', 'profile.c', 'culprit.c', 'blades.c', 'stretch.c', 'sound_data.c')  # code and constants in bank 1 (slot 1); overlay.s puts its code there too
 SHARED_SOURCES = ROOT / 'targets/md/engine/src'  # culprit.c and culprit.h, shared with the Mega Drive runtime
 BANKED_LIMIT = HEADER
 FIRST_DATA_BANK = 2
@@ -128,11 +128,11 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
                                    + ''.join(f'#define {k} {v}\n' for k, v in defines.items()))
     asm, cc = tool('sdasz80'), tool('sdcc')
     objects = []
-    for source in ('crt0.s', 'player.s', 'upload.s', 'draw.s', 'psg.s', 'overlay.s', 'stretch_line.s'):
+    for source in ('crt0.s', 'player.s', 'upload.s', 'draw.s', 'psg.s', 'pcm.s', 'overlay.s', 'stretch_line.s'):
         target = work / source.replace('.s', '.rel')
         subprocess.run([asm, '-plosgff', '-o', str(target), str(ENGINE / 'src' / source)], check=True)
         objects.append(target)
-    for source in ('main.c', 'boot.c', 'text.c', 'profile.c', 'sound.c', 'culprit.c', 'blades.c', 'stretch.c'):
+    for source in ('main.c', 'boot.c', 'text.c', 'profile.c', 'sound.c', 'sound_data.c', 'culprit.c', 'blades.c', 'stretch.c'):
         target = work / source.replace('.c', '.rel')
         banked = ['--codeseg', 'BANK1', '--constseg', 'BANK1'] if source in BANKED_SOURCES else []
         path = SHARED_SOURCES / source if source == 'culprit.c' else ENGINE / 'src' / source
