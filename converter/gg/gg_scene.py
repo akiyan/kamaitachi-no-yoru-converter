@@ -120,6 +120,14 @@ END_GLYPH_STEPS = ((.2, 18), (.55, 18), (1, 30))        # the part of its dots, 
 # shadow (black) where that is closer.
 EFFECT_LENS = {0x0B: 0, 0x37: 1}
 LENS = 0x10000 | 0x0B                                   # in a state's figures: (LENS, variant)
+# $4C moves the figures to BG2 (nothing shows) and $4E squashes that layer down out of the screen in 112 frames
+# (the source's $03:8701 with its line table $03:A82B; the script waits): in frame n the layer's rows go into
+# the lines from 2n to min(223 + n/2, 255) (collapse_rows()). Here, as the end glyph's, states of the picture:
+# the figures squashed at frames COLLAPSE_STEPS, each shown COLLAPSE_STAY frames (the runtime writes a step's
+# cells within them), then the picture without them.
+EFFECT_COLLAPSE, COLLAPSE = 0x4E, 0x10000 | 0x4E       # COLLAPSE: in a state's figures (with its frame)
+COLLAPSE_FRAMES, COLLAPSE_STAY = 112, 8
+COLLAPSE_STEPS = list(range(COLLAPSE_STAY, COLLAPSE_FRAMES, COLLAPSE_STAY))
 # $103C-$103E give the next figure another color to subtract (route_text 'tint').
 TINT = 0x20000                                          # in a state's figures: (TINT | figure, bgr15)
 # $0C closes a round iris on the picture and $0D opens the next one with it (the source's window of a
@@ -405,6 +413,12 @@ def scenes(tokens, animations, blocks, states=None):
                 for stage, stay in enumerate(BLOOD_STAYS):
                     active[BLOOD_STAGE] = stage
                     steps.append((state(), stay))
+            elif token[1] == EFFECT_COLLAPSE and background is not None and not black:
+                for frame in COLLAPSE_STEPS:
+                    active[COLLAPSE] = frame
+                    steps.append((state(), COLLAPSE_STAY))
+                active = {k: v for k, v in active.items() if k > 0xFFFF and k != COLLAPSE and not k & TINT}
+                steps.append((state(), COLLAPSE_STAY))
             elif token[1] == EFFECT_END_GLYPH and background is not None and not black:
                 for step, (_, stay) in enumerate(END_GLYPH_STEPS):
                     active[END_GLYPH] = step
@@ -531,6 +545,25 @@ def curtain_effect(source):
     return picture_effect_30
 
 
+def collapse_rows(n):
+    """The figures' row every source line shows in frame n of $4E (224 and more: none), as the source's
+    $03:A82B builds the line table: the rows go into the lines from 2n to min(223 + n/2, 255), its error term
+    (223 minus the band, from half of it) taking a row more whenever it passes the band."""
+    top, bottom = 2 * n, min(0xDF + n // 2, 0xFF)
+    rows = [y + 0xE0 for y in range(224)]
+    if bottom < top:
+        raise ValueError('The collapse\'s band turned over')
+    band = bottom - top
+    gain, scroll, error = 0xDF - band, -top, (0xDF - band) // 2
+    for y in range(top, min(bottom, 224)):
+        if y > top:
+            error += gain
+            scroll += error // band
+            error %= band
+        rows[y] = y + scroll
+    return rows
+
+
 def blood(stage):
     """$0E's screen at a stage (224, 256, 3), 5-bit."""
     last = len(BLOOD_STAYS) - 1
@@ -597,10 +630,13 @@ def render(source, found, sets, state, rom=None):
     five = FIVE_OF_8BIT[np.asarray(source_image(source, found[background]).convert('RGB'))[:224]]
     covered = np.zeros(five.shape[:2], dtype=bool)
     for figure, frame in figures:
-        if figure & TINT or figure == LENS:
-            continue                    # the color of the figure it names; the lens (below)
+        if figure & TINT or figure > 0xFFFF:
+            continue                    # the color of the figure it names; a mark (the lens: below)
         entry = next(f for f in sets[figure]['frames'] if f['frame_id'] == frame)
         mask = np.asarray(Image.open(source / entry['output']).convert('RGBA'))[:224, :, 3] > 0
+        if COLLAPSE in marks:
+            rows = collapse_rows(marks[COLLAPSE])
+            mask = np.array([mask[r] if r < 224 else np.zeros(256, dtype=bool) for r in rows])
         color = marks.get(TINT | figure, sets[figure]['silhouette_color_bgr15'])
         new = mask & ~covered               # overlapping figures: the first one's color
         five[new] = np.maximum(five[new] - [color & 31, color >> 5 & 31, color >> 10 & 31], 0)

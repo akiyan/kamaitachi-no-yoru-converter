@@ -165,6 +165,21 @@ class SceneTests(unittest.TestCase):
         lines = gg_scene.shutter_lines(223)
         self.assertEqual(lines[:-1], list(range(video.HEIGHT - 1)))
 
+    def test_collapse(self):
+        # The source's head (row 91) as measured on MesenCE: lines 118, 146, 174, 199, 222 at frames 20-100.
+        heads = [next(y for y, row in enumerate(gg_scene.collapse_rows(n)) if 91 <= row < 224) for n in (20, 40, 60, 80, 100)]
+        self.assertEqual(heads, [119, 147, 175, 199, 223])
+        rows = gg_scene.collapse_rows(20)
+        self.assertEqual((rows[39] >= 224, rows[40]), (True, 0))      # above the band: none; its first line row 0
+        self.assertFalse(any(row < 224 for row in gg_scene.collapse_rows(gg_scene.COLLAPSE_FRAMES)))
+        # The squash's states, then the picture without the figure (the end glyph's way).
+        tokens = [('bg', 3), ('figure', 5, True), ('effect', 0x4C), ('effect', 0x4E)]
+        states, steps, snowy = gg_scene.scenes(tokens, {5: [(0, 2)]}, {5: 1})
+        last = steps[-1]
+        self.assertEqual(len(last), len(gg_scene.COLLAPSE_STEPS) + 1)
+        self.assertEqual(states[last[0][0]][1], ((5, 0), (gg_scene.COLLAPSE, gg_scene.COLLAPSE_STAY)))
+        self.assertEqual(states[last[-1][0]][:2], (3, ()))
+
     def test_records_and_tiles(self):
         slots = np.zeros((video.HEIGHT, video.WIDTH), dtype=np.int64)
         slots[:8, 8:16] = 3                     # cell (0, 1): a tile of color 3

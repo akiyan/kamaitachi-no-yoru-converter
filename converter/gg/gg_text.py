@@ -318,7 +318,7 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
                     emit(PICTURE, state >> 8, state & 0xFF, command['load'], 122, command['maximum'] | 0x80)
                     for state, stay in ([(state, stay)] if stay else []) + rest:
                         emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))
-                elif token[1] == gg_scene.EFFECT_END_GLYPH and command and command['steps']:
+                elif token[1] in (gg_scene.EFFECT_END_GLYPH, gg_scene.EFFECT_COLLAPSE) and command and command['steps']:
                     for state, stay in command['steps']:
                         emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))
             elif kind == 'delay':
