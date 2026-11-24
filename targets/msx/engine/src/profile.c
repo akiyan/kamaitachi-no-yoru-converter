@@ -43,7 +43,6 @@ static const unsigned int item_tables[] = PROFILE_ITEMS;
 static const unsigned char item_counts[] = PROFILE_ITEM_COUNTS;
 
 extern volatile unsigned int frames;
-unsigned char msx_stick(void);
 unsigned char msx_cancel(void);
 
 static unsigned char held;

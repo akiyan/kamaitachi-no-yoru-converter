@@ -275,6 +275,8 @@ class Layout:
         self.font, self.names = font, names
         self.screen = {}
         self.shots = []                         # per wait: (screen copy, cursor (code, x, y))
+        self.chosen = []                        # per choice: the same as it is pressed (the route's alternative)
+        self.chosen_bare = []                   # ... without the arrow (it blinks)
         self.indent = X0
         self.clipped = 0                        # glyphs below the screen (the runtime leaves them out)
         self.home()
@@ -372,11 +374,18 @@ class Layout:
         for label, body in options:
             tops.append(self.y)
             self.option(label, body)
-        self.y = tops[selected]
-        self.option(*options[selected], ink=TEXT_SELECTED)
-        shot = dict(self.screen)
-        stamp(shot, self.font, CURSOR_ARROW, CURSOR_X, tops[selected])
-        self.shots.append((shot, (CURSOR_ARROW, CURSOR_X, tops[selected])))
+        white = dict(self.screen)
+        for k, at in ((0, self.shots), (selected, self.chosen)):
+            # the cursor's alternative in the selected colour with the arrow: on the first as the wait
+            # begins (the source's), on the fixed route's when it is pressed
+            self.screen = dict(white)
+            self.y = tops[k]
+            self.option(*options[k], ink=TEXT_SELECTED)
+            if at is self.chosen:
+                self.chosen_bare.append(dict(self.screen))
+            shot = dict(self.screen)
+            stamp(shot, self.font, CURSOR_ARROW, CURSOR_X, tops[k])
+            at.append((shot, (CURSOR_ARROW, CURSOR_X, tops[k])))
         self.screen = {}                        # the source clears the page once a choice is made
         self.home()
 

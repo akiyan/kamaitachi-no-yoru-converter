@@ -10,5 +10,7 @@ void text_run(void);
 void text_frame(void);
 /* Space or joystick 1 button A held (BIOS GTTRIG; crt0.s). */
 unsigned char msx_trigger(void);
+/* The cursor keys' direction, else joystick 1's (BIOS GTSTCK; crt0.s). */
+unsigned char msx_stick(void);
 
 #endif
