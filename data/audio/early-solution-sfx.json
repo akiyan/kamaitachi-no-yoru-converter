@@ -85,7 +85,22 @@
         "max_cycles": 1,
         "crossfade_frames": 0,
         "preserve_intro": false
-      }
+      },
+      "controls": {
+        "9": {
+          "loop": false,
+          "trim_start_samples": 71296,
+          "switch_period_16": 2949,
+          "switch_points_16": [
+            2949
+          ],
+          "render_delay_cycles": 7168000,
+          "render_deferred_cycles": 0
+        }
+      },
+      "control_evidence": "Selector 9 (the stabbing route's $07:E77C) plays the ending at the next 3.073 s turn: voices 0 and 1 a last chord ten semitones lower (pitches 257 and 260), voice 3 its note, then no more key-ons. Rendered with the control 7.0 s after the start; the ending's key-on comes 71,328 DSP samples later (the PCM starts 1 ms before it). The MD switches at the base PCM's turns (3.0758 s = 2,949/16 frames).",
+      "layer_start_cursor": "$07:E682",
+      "layer_evidence": "The stabbing route starts 36 at $07:E682 and fades 82 in again right after ($07:E6D4): the source plays both until 36's ending. The MD plays 36 on the layer slot (no music plays there), so 82 does not replace it."
     },
     {
       "logical_id": 58,
