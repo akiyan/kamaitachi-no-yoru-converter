@@ -71,7 +71,8 @@ static unsigned char fade_active, fade_in;
 static unsigned int fade_delta, fade_max, fade_step, fade_count;
 
 /* figure.s */
-extern unsigned char fig_map[16], fig_shown, fig_clean, fig_bank, fig_picture, fig_phase, fig_budget, fig_top, fig_end;
+extern unsigned char fig_map[16], fig_shown, fig_clean, fig_back, fig_bank, fig_picture, fig_phase, fig_budget, fig_top,
+    fig_end;
 extern unsigned int fig_left;
 void fig_continue(void);
 extern const unsigned char *fig_at;
@@ -134,12 +135,13 @@ static void flip(void)
 }
 
 /* Make change `change` of the figures (figures.bin) over the loaded picture, into the pages fig_clean and
-   fig_shown name; fig_top and fig_end from it. */
+   fig_shown name (its rows with text laid in the back page first); fig_top and fig_end from it. */
 static void figures_apply(unsigned int change)
 {
     const unsigned char *p;
     fig_top = 0xFF;
     fig_end = 0;
+    fig_back = shown_page ^ 3;
     if (change == SCENE_NO_MASK || shown_record == 0xFF)
         return;
     data_bank(FIGURES_BANK);
@@ -169,6 +171,7 @@ void scene_show(unsigned int change)
     }
     fig_shown = shown_page ^ 3;
     figures_apply(change);
+    vdp_wait();                         /* the text laid over its last row */
     if (fig_end)
         flip();
     /* the page behind: the text rows copied (or shown), the change's rows */
@@ -521,6 +524,7 @@ static void curtain_frame(void)
     before = data_bank_now;             /* the text's program is in the window */
     fig_clean = 1;
     fig_shown = shown_page;             /* in place: the curtains move */
+    fig_back = shown_page ^ 3;
     fig_phase = 0xFF;
     fig_budget = CURTAIN_ROWS;
     fig_top = 0xFF;
@@ -556,6 +560,7 @@ void scene_curtains_stop(unsigned int after)
     fig_budget = 0;
     fig_clean = 1;
     fig_shown = shown_page;
+    fig_back = shown_page ^ 3;
     fig_top = 0xFF;
     fig_end = 0;
     if (fig_left)
