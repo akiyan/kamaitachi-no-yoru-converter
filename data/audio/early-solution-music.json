@@ -308,6 +308,14 @@
       "archive_sha256": "6a685a9d5d6b1f13fdc9574545038cae7d520814ac034b1163946a508ce9c414",
       "member": "kamaex01-nitsukawashikunaikyaku-1.04.mid",
       "midi_sha256": "593bdd9f90382a22b927c2e36a4a398d121452914c2acf9654c350b2b927beb2"
+    },
+    "104": {
+      "title": "戦慄",
+      "version": "1.04",
+      "archive": "https://kamamidi.otogirisou.com/kamaex04-104.lzh",
+      "archive_sha256": "a9a47ae7683873ef7424ff4aa22d945887d94e33c4cfc5c35a4a33459506eef2",
+      "member": "kamaex04-senritsu-1.04.mid",
+      "midi_sha256": "d07f61a67ba47d0d6e73ce36c709f1b4609d91b29f82fe9fb053918ae50d933c"
     }
   },
   "bgm": {
@@ -331,7 +339,8 @@
     "48": 1,
     "51": 20,
     "62": 14,
-    "68": 101
+    "68": 101,
+    "70": 104
   },
   "jingles": {
     "58": {
@@ -402,7 +411,8 @@
     "48": 156,
     "51": 110,
     "62": 60,
-    "68": 52
+    "68": 52,
+    "70": 55
   },
   "drums_notes": "GM drum notes used by the mapped MIDI files, rendered from one-shot samples in the SFC sample table with their own envelopes. Pitches are the values the SFC music keys these samples with: kick 3, snare 6, hi-hats 5/14 and tambourine 17 from the route BGM; tom sample 4 follows its semitone tuning (1355 = note 45); side stick and claves have no SFC counterpart in these songs and use the short percussion samples 35 (sequence 29) and 33 (sequences 24/25). The name screens' Introduction also uses scratch push/pull (29/30, claves sample 33 at its pitch and four semitones lower), sticks (31, sample 35 like the side stick) and shaker (82, closed hi-hat sample 5); the source plays a different song there, so these have no SFC counterpart either. せまりくる恐怖 (song 25, 2026-11-23) also uses bongos 60/61 (short percussion sample 35 at two pitches), agogos 67/68 (bell-like sample 48) and wood blocks 76/77 (sample 33): provisional choices by role, not compared with the source's percussion of sound 6 by ear yet.",
   "screens_notes": "The source plays a song on the name check and name entry screens that none of the mapped fan-made MIDI files match (likely one of the site's unmade tracks). Introduction is used instead, as chosen by the user on 2026-11-21."
