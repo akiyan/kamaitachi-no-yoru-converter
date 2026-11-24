@@ -26,7 +26,7 @@ SFC版『かまいたちの夜』のROMから他機種向けROMを作る変換�
   田中は犯人が使う名で、美樹本と同一人物。固定ルートから外れて戻る分岐を、ルート定義の `branches` で
   一つずつ加える（2026-11-22から、序盤の部屋の場面。[docs/route.md](docs/route.md)）。
 - 機種に依存しない処理は `converter/common/`、機種固有の処理は `converter/<target>/` と
-  `targets/<target>/` に置く。ゲームギアの次にMSX turbo R（FS-A1GT、[docs/msx.md](docs/msx.md)）を作り始めた。
+  `targets/<target>/` に置く。ゲームギアの次にMSX2（MSX-MUSIC前提、[docs/msx.md](docs/msx.md)）を作り始めた。
 
 ## 実行確認
 

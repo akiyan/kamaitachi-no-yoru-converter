@@ -49,6 +49,12 @@ SOURCE_OPEN = {0x6EB, 0x6DB, 0x6ED, 0x6EF}
 SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 RECORD = 32                         # width | class << 6, 0, 14 rows of 2 bytes, padding
 BANK = 0x4000
+# Glyph masks for blit.s: per glyph, for an even and an odd x, a 2-byte bitmap of the rows drawn and per
+# row 9 bytes of (keep, ink, shadow): VRAM byte = (byte & keep) | (ink & colour x 0x11) | shadow.
+MASK_ROW = 9 * 3
+MASK_PARITY = 2 + GLYPH_H * MASK_ROW
+MASK_RECORD = 2 * MASK_PARITY
+MASKS_PER_BANK = BANK // MASK_RECORD
 GLYPHS_PER_BANK = BANK // RECORD
 AUTO_FRAMES = 45                    # AUTO: frames before a button wait goes on by itself
 CHOICE_FRAMES = 135                 # AUTO: frames before a choice goes on
@@ -87,6 +93,52 @@ class Font:
                 out += row.to_bytes(2, 'big')
             out += bytes(RECORD - 2 - 2 * GLYPH_ROWS)
         return bytes(out)
+
+
+def cell_pixels(rows):
+    """The glyph's 16 x 15 cell (rows: its 14 rows of 16 bits): {(x, y): 'ink' | 'shadow'}, the shadow
+    right, down and right-down of the ink where there is none (as stamp())."""
+    ink = {(x, y) for y, row in enumerate(rows) for x in range(16) if row >> (15 - x) & 1}
+    cells = {p: 'ink' for p in ink}
+    for x, y in ink:
+        for dx, dy in ((1, 0), (0, 1), (1, 1)):
+            if x + dx < GLYPH_W and y + dy < GLYPH_H:
+                cells.setdefault((x + dx, y + dy), 'shadow')
+    return cells
+
+
+def glyph_masks(rows):
+    """blit.s's masks of a glyph: for x even, then odd, the rows' bitmap and (keep, ink, shadow) per byte."""
+    cells = cell_pixels(rows)
+    out = bytearray()
+    for parity in (0, 1):
+        bitmap, body = 0, bytearray()
+        for y in range(GLYPH_H):
+            if any((x, y) in cells for x in range(GLYPH_W)):
+                bitmap |= 1 << y
+            for j in range(9):
+                keep, ink, shadow = 0xFF, 0, 0
+                for shift, x in ((4, 2 * j - parity), (0, 2 * j + 1 - parity)):
+                    kind = cells.get((x, y)) if 0 <= x < GLYPH_W else None
+                    if kind:
+                        keep &= ~(0xF << shift) & 0xFF
+                    if kind == 'ink':
+                        ink |= 0xF << shift
+                    elif kind == 'shadow':
+                        shadow |= TEXT_SHADOW << shift
+                body += bytes([keep, ink, shadow])
+        out += bitmap.to_bytes(2, 'little') + body
+    return bytes(out)
+
+
+def masks_data(font):
+    """Every glyph's masks, MASKS_PER_BANK to a bank."""
+    out = bytearray()
+    for k, c in enumerate(font.codes):
+        if k and k % MASKS_PER_BANK == 0:
+            out += bytes(-len(out) % BANK)
+        out += glyph_masks(font.rows[c])
+    return bytes(out)
 
 
 def used_codes(tokens, names):
@@ -330,7 +382,9 @@ def build(output, tokens, glyphs, names, demo=False, pictures=None):
     if layout.clipped:
         raise ValueError(f'{layout.clipped} glyphs fall below the screen')
     data, text = font.data(), program(tokens, font, pictures)
+    masks = masks_data(font)
     (output / 'font.bin').write_bytes(data)
+    (output / 'masks.bin').write_bytes(masks)
     (output / 'text.bin').write_bytes(text)
     names_c = ','.join('{' + ','.join(str(font.index[c]) for c in n) + (',' if n else '') + '0xFFFF}' for n in names)
     report = dict(glyphs=len(font.codes), font_bytes=len(data), text_bytes=len(text),
@@ -341,5 +395,6 @@ def build(output, tokens, glyphs, names, demo=False, pictures=None):
                    TEXT_OPTION_GAP=OPTION_GAP, TEXT_BLINK=BLINK,
                    TEXT_CURSOR_ARROW=font.index[CURSOR_ARROW], TEXT_CURSOR_PAGE=font.index[CURSOR_PAGE],
                    TEXT_NAMES='{' + names_c + '}', TEXT_NAME_MAX=max(len(n) for n in names) + 1,
-                   GLYPHS_PER_BANK=GLYPHS_PER_BANK, CROP_TOP=CROP_TOP)
-    return {'font': data, 'text': text}, defines, report
+                   GLYPHS_PER_BANK=GLYPHS_PER_BANK, CROP_TOP=CROP_TOP, MASK_PARITY=MASK_PARITY,
+                   MASK_RECORD=MASK_RECORD, MASKS_PER_BANK=MASKS_PER_BANK)
+    return {'font': data, 'text': text, 'masks': masks}, defines, report

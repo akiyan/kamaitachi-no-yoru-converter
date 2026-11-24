@@ -1,4 +1,4 @@
-/* MSX turbo R runtime (docs/msx.md): SCREEN5 with the text's palette entries, then the
+/* MSX2 runtime (docs/msx.md): SCREEN5 with the text's palette entries, then the
    route's text (text.c) over its pictures (scene.c). Page 0 is shown, page 1 holds the
    picture, page 2 the text; all start black. */
 #include "layout.h"

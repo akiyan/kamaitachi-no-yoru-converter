@@ -125,6 +125,24 @@ class TextTest(unittest.TestCase):
         code, x, y = shots[0][1]
         self.assertEqual((code, x, y), (msx_text.CURSOR_PAGE, 13 + 12, 13))
 
+    def test_glyph_masks_for_even_and_odd_x(self):
+        rows = [0] * 14
+        rows[0] = 0x8000                                    # one ink pixel at (0, 0)
+        masks = msx_text.glyph_masks(rows)
+        self.assertEqual(len(masks), msx_text.MASK_RECORD)
+        even, odd = masks[:msx_text.MASK_PARITY], masks[msx_text.MASK_PARITY:]
+        self.assertEqual(even[:2], bytes([0b11, 0]))        # rows 0 and 1 drawn
+        # even x: byte 0 has the ink (high nibble) and the shadow (low)
+        self.assertEqual(even[2:5], bytes([0x00, 0xF0, 0x0E]))
+        self.assertEqual(even[5:8], bytes([0xFF, 0, 0]))
+        # row 1: the shadow under the ink and right-down of it
+        row1 = 2 + msx_text.MASK_ROW
+        self.assertEqual(even[row1:row1 + 3], bytes([0x00, 0, 0xEE]))
+        # odd x: the ink in byte 0's low nibble, the shadow in byte 1's high
+        self.assertEqual(odd[2:8], bytes([0xF0, 0x0F, 0x00, 0x0F, 0x00, 0xE0]))
+        data = msx_text.masks_data(msx_text.Font({1: (10, [0, 0] + rows)}, {1}))
+        self.assertEqual(data, masks)
+
     def test_stamp_draws_ink_and_shadow(self):
         screen = {}
         font = self.font([('glyph', 1)])

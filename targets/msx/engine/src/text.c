@@ -57,8 +57,8 @@ extern volatile unsigned int frames;
 
 /* blit.s */
 extern unsigned int blit_addr;
-extern unsigned char blit_rows, blit_n, blit_odd, blit_ink, blit_page;
-extern unsigned char blit_masks[];
+extern unsigned char blit_n, blit_ink, blit_page;
+extern const unsigned char *blit_src;
 void glyph_blit(void);
 
 volatile unsigned int text_waits;   /* waits and choices with their screen complete */
@@ -78,7 +78,6 @@ static unsigned char drawing = 1;   /* 0 while the selected alternative is laid 
 
 static unsigned char glyph_width;
 static unsigned char glyph_class;
-static unsigned int glyph_rows[ROWS];
 
 void text_frame(void)
 {
@@ -112,17 +111,14 @@ static unsigned char op_peek(void)
     return *pc;
 }
 
-/* Copy glyph `index` from the font banks into glyph_*. */
+/* Read glyph `index`'s width and layout class from the font banks into glyph_*. */
 static void load_glyph(unsigned int index)
 {
     const unsigned char *record;
-    unsigned char k;
     data_bank(FONT_BANK + index / GLYPHS_PER_BANK);
     record = (const unsigned char *)(DATA_WINDOW + (index % GLYPHS_PER_BANK) * RECORD);
     glyph_width = record[0] & 0x3F;
     glyph_class = record[0] >> 6;
-    for (k = 0; k < ROWS; k++)
-        glyph_rows[k] = record[2 + 2 * k] << 8 | record[3 + 2 * k];
     data_bank(bank);
 }
 
@@ -132,35 +128,26 @@ static unsigned char width_of(unsigned int index)
     return glyph_width;
 }
 
-/* Draw the loaded glyph at source (x, y): ink where its bits are, the shadow right, down and
-   right-down of them where there is no ink; every other pixel stays as it is. blit.s reads each
-   of the 15 rows from VRAM page 0, changes it and writes it back (8 or 9 bytes). */
-static void draw_loaded(unsigned int x, unsigned int y, unsigned char colour)
+/* Draw glyph `index` at source (x, y): ink where its bits are, the shadow right, down and right-down of
+   them where there is no ink; every other pixel stays as it is. blit.s does it in VRAM page 2 from the
+   glyph's masks (msx_text.glyph_masks), then the box goes over page 0 with LMMM and TIMP. */
+static void draw_glyph(unsigned int index, unsigned int x, unsigned int y, unsigned char colour)
 {
-    unsigned char row, n;
-    unsigned int prev = 0;
-    unsigned char *m = blit_masks;
+    unsigned char n;
     if (y + 16 > BOTTOM || x >= 256)
         return;
     n = (x & 1) ? 9 : 8;
     if ((x >> 1) + n > 128)
         n = 128 - (x >> 1);
-    for (row = 0; row < CELL_H; row++) {
-        unsigned int bits = row < ROWS ? glyph_rows[row] : 0;
-        unsigned int shade = ((bits >> 1) | prev | (prev >> 1)) & ~bits;
-        prev = bits;
-        *m++ = bits >> 8;
-        *m++ = bits;
-        *m++ = shade >> 8;
-        *m++ = shade;
-    }
+    data_bank(MASKS_BANK + index / MASKS_PER_BANK);
+    blit_src = (const unsigned char *)(DATA_WINDOW + (index % MASKS_PER_BANK) * MASK_RECORD
+                                       + ((x & 1) ? MASK_PARITY : 0));
     blit_addr = (y - CROP_TOP) * 128U + (x >> 1);
-    blit_rows = CELL_H;
     blit_n = n;
-    blit_odd = x & 1;
     blit_ink = colour;
     blit_page = 4;                  /* page 2 */
     glyph_blit();
+    data_bank(bank);
     vdp_lmmm_op(x, TEXT_PAGE_Y + y - CROP_TOP, x, y - CROP_TOP, x + CELL_W > 256 ? 256 - x : CELL_W, CELL_H,
                 VDP_TIMP);
 }
@@ -183,7 +170,7 @@ static void put(unsigned int index)
 {
     load_glyph(index);
     if (drawing)
-        draw_loaded(pen_x, pen_y, ink);
+        draw_glyph(index, pen_x, pen_y, ink);
     pen_x += glyph_width + GAP;
     end_x = pen_x;
     end_y = pen_y;
@@ -277,7 +264,7 @@ static void wait_button(unsigned int cursor, unsigned int x, unsigned int y, uns
 {
     unsigned char on = 1, blink = 16, before = 1;
     load_glyph(cursor);
-    draw_loaded(x, y, INK);
+    draw_glyph(cursor, x, y, INK);
     vdp_wait();
     text_waits++;
     for (;;) {
@@ -286,10 +273,8 @@ static void wait_button(unsigned int cursor, unsigned int x, unsigned int y, uns
             load_glyph(cursor);
             if (on)
                 erase(x, y);
-            else {
-                load_glyph(cursor);
-                draw_loaded(x, y, INK);
-            }
+            else
+                draw_glyph(cursor, x, y, INK);
             on = !on;
             blink = TEXT_BLINK;
         }

@@ -43,9 +43,6 @@ void vdp_screen5(void)
     vdp_reg(10, 0x00);
     vdp_reg(14, 0x00);
     vdp_reg(23, 0x00);  /* no vertical scroll */
-    vdp_reg(25, 0x00);  /* V9958: no YJK, no horizontal scroll mask */
-    vdp_reg(26, 0x00);
-    vdp_reg(27, 0x00);
 }
 
 void vdp_display(unsigned char on)

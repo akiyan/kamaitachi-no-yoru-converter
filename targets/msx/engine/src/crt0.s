@@ -1,9 +1,8 @@
-;; MSX turbo R start-up for an ASCII16 MegaROM (docs/msx.md).
+;; MSX2 start-up for an ASCII16 MegaROM (docs/msx.md).
 ;;
 ;; The BIOS finds the "AB" header at $4000 and calls INIT with page 1 on the
 ;; cartridge, page 0 on the main ROM, pages 2-3 on RAM. INIT:
-;; - refuses machines older than turbo R (the runtime is built for the R800),
-;; - switches to the R800 in ROM mode (CHGCPU),
+;; - refuses MSX1 machines (SCREEN5 needs the V9938),
 ;; - selects the cartridge's slot for page 2 too (ENASLT), so the data window
 ;;   ($8000-$BFFF, ASCII16 register $7000) reads the ROM,
 ;; - maps bank 0 to page 1 and bank 1 to page 2,
@@ -21,7 +20,6 @@
         .globl  s__DATA
         .globl  l__DATA
 
-CHGCPU  = 0x0180
 RSLREG  = 0x0138
 ENASLT  = 0x0024
 MSXVER  = 0x002D
@@ -50,10 +48,8 @@ init:
         di
         ld      sp, #0xF380             ; below the system work area
         ld      a, (MSXVER)
-        cp      #3
-        jr      c, unsupported          ; 3 = turbo R
-        ld      a, #0x81                ; R800 ROM mode, update the LED
-        call    CHGCPU
+        or      a
+        jr      z, unsupported          ; MSX1: no V9938
 
         ;; Slot ID of page 1 (the cartridge): F000SSPP
         call    RSLREG

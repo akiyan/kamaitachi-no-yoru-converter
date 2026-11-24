@@ -4,7 +4,7 @@
 Targets: the Mega Drive (md), in progress the Game Gear (gg, the power-on
 logo, copyright, title, bookmarks and name check, the route's text, backgrounds, figures and effects, the
 music and sound effects on the PSG and the staff roll so far; docs/gg.md) and, from its
-first stages, the MSX turbo R (msx, the fixed route's text in the source's layout over its pictures so far; docs/msx.md). Every asset except music is decoded from the SFC ROM.
+first stages, the MSX2 (msx, the fixed route's text in the source's layout over its pictures so far; docs/msx.md). Every asset except music is decoded from the SFC ROM.
 Music is arranged from the fan-made MIDI files named in
 data/audio/early-solution-music.json, with PCM drums taken from the SFC ROM
 (on the Game Gear, PSG only with the drums on the noise channel).
@@ -142,7 +142,7 @@ def convert_gg(source, output, report, download_cache=None):
 
 
 def convert_msx(source, output, report, demo=False):
-    """The MSX turbo R ROM: the fixed route's text in the source's layout on SCREEN5 over its pictures
+    """The MSX2 ROM: the fixed route's text in the source's layout on SCREEN5 over its pictures
     with their fades (docs/msx.md; the MSX-MIDI songs are on the msx-midi branch)."""
     try:
         ways = route_text.load_ways(source, ROOT)
