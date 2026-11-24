@@ -93,11 +93,14 @@ def header(rom):
 
 
 def text_defines(text):
-    """layout.h values of the text (gg_text.json): default names and the cursors as glyph indices."""
+    """layout.h values of the text (gg_text.json): default names and the cursors as glyph indices, the
+    morph steps' maps (gg_text.morph_maps)."""
     names = ','.join('{' + ','.join(str(v) for v in n + [0xFFFF]) + '}' for n in text['names'])
     arrow, page = text['cursors']
+    maps = text.get('morph_maps') or [list(range(32))]     # (one map: C has no empty arrays)
     return {'TEXT_NAMES': '{' + names + '}', 'TEXT_CURSOR_ARROW': arrow, 'TEXT_CURSOR_PAGE': page,
-            'TEXT_ELLIPSIS': text['ellipsis']}
+            'TEXT_ELLIPSIS': text['ellipsis'], 'TEXT_MORPH_COUNT': len(maps),
+            'TEXT_MORPH_MAPS': '{' + ','.join('{' + ','.join(map(str, m)) + '}' for m in maps) + '}'}
 
 
 def boot_defines(boot):

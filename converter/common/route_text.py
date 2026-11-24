@@ -33,6 +33,8 @@ docs/runtime.md):
 - ('tint', bgr15): the next figure loaded is subtracted in this color ($103C blue, $103D green, $103E red
   set the override $1613; given at $103E, the last of the three everywhere).
 - ('effect', n): picture effect n ($103A; decoder docs/scenario_presentation_runtime_v000.md).
+- ('morph', n): the pictures loaded after it fade in to step n of 31 of their colors ($103F, the
+  source's morph $01:D1A5 from black; 30 from the start of the story).
 - ('audio', token, arguments): a sound command $1040-$1048 (play, stop, fades, waits and volume
   controls of songs and sound effects; $1048 plays with the control named first) with its argument
   values; the logical sound ID is the last.
@@ -72,6 +74,7 @@ BG_IN, BG_OUT, BG_IN_ASYNC, BG_OUT_ASYNC = 0x1027, 0x1028, 0x1029, 0x102A
 FIGURE_FIRST, FIGURE_LAST = 0x102B, 0x1036
 EFFECT = 0x103A
 TINTS = {0x103C: 10, 0x103D: 5, 0x103E: 0}              # the shift of each override's component
+MORPH = 0x103F
 AUDIO_FIRST, AUDIO_LAST = 0x1040, 0x1048
 SERVICE, SERVICE_CREDITS, SERVICE_CULPRIT = 0x103B, 0x01, 0x04
 NAME_CHECKS = {0x20: 0, 0x21: 1, 0x22: 2}       # services that check an entered name, and their list
@@ -243,6 +246,8 @@ def tokens(route, punctuation, origins=None):
                 out.append(('tint', tint))
         elif token == EFFECT:
             out.append(('effect', event['arguments'][0]['value']))
+        elif token == MORPH:
+            out.append(('morph', event['arguments'][0]['value'] & 31))
         elif AUDIO_FIRST <= token <= AUDIO_LAST:
             out.append(('audio', token, [a['value'] for a in event['arguments']]))
         elif token == SERVICE and event['arguments'] and event['arguments'][0]['value'] == SERVICE_CREDITS:

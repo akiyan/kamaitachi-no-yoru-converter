@@ -62,7 +62,7 @@ __sfr __at 0x7E vcount_port;
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
        OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT, OP_HELD,
-       OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES, OP_JUMP, OP_TOP, OP_STRETCH, OP_INPUT_DELAY };
+       OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES, OP_JUMP, OP_TOP, OP_STRETCH, OP_INPUT_DELAY, OP_MORPH };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -134,6 +134,9 @@ static unsigned char black = 1;                 /* the background colors are bla
 static unsigned char fade_active, fade_in, cram_due;
 static unsigned char text_dark;                 /* the text's colors are black (after DARKEN, until a picture) */
 static const unsigned char text_levels[9] = SCENE_TEXT_LEVELS;  /* 5-bit levels of slots 13, 14, 15 */
+/* $103F below the story's step: a 5-bit level's level at each step used (gg_text.morph_maps). */
+static const unsigned char morph_maps[TEXT_MORPH_COUNT][32] = TEXT_MORPH_MAPS;
+static unsigned char morph_next;                /* OP_MORPH for the next picture: map + 1 | snow << 7; 0: none */
 
 /* The curtains ($30): the 9 states of their cels from curtain_first (left blank/first/second x right). */
 static const unsigned char curtain_script[2 * SCENE_CURTAIN_STEPS] = SCENE_CURTAIN_SCRIPT;
@@ -658,6 +661,22 @@ static void finish_fade(void)
     while (fade_active || blade_pos != CELLS) frame();
 }
 
+/* The picture's colors at the step of OP_MORPH `morph` (the source's $103F, from black); the snow's color
+ * stays (the source's snow is an overlay added on top). */
+static void morph_colors(unsigned char morph)
+{
+    const unsigned char *map = morph_maps[(morph & 0x7F) - 1];
+    unsigned char s, *level = pic_levels;
+    for (s = 0; s < 32; s++, level += 3) {
+        if ((s & 15) >= 13 || ((morph & 0x80) && s == SCENE_SNOW_SLOT)) continue;
+        level[0] = map[level[0]];
+        level[1] = map[level[1]];
+        level[2] = map[level[2]];
+        pic_cram[s * 2] = nearest[level[0]] | (nearest[level[1]] << 4);
+        pic_cram[s * 2 + 1] = nearest[level[2]];
+    }
+}
+
 /* Load a picture (its colors black) and fade it in after `load` frames, as the source. */
 static void picture(unsigned int index, unsigned char load, unsigned char speed, unsigned char arg)
 {
@@ -676,6 +695,10 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
     memcpy(pic_levels, record + 64, sizeof(pic_levels));
     memcpy(pic_cells, record + 160, sizeof(pic_cells));
     tiles_bank = TILES_BANK + record[SCENE_POOL];
+    if (morph_next) {
+        morph_colors(morph_next);
+        morph_next = 0;
+    }
     if (blade_next) {
         /* The blades open it from SCENE_BLADE_OPEN_LEAD frames on (once its colors came): every cell
          * black until they pass it (blades_frame). */
@@ -973,7 +996,7 @@ static unsigned char peek(void)
 static unsigned char skip_size(unsigned char op)
 {
     if (op == OP_SYNC || op == OP_DELAY || op == OP_DARKEN || op == OP_SNOW || op == OP_SOUND || op == OP_SOUND_STOP
-        || op == OP_BLADES || op == OP_TOP || op == OP_STRETCH) return 2;
+        || op == OP_BLADES || op == OP_TOP || op == OP_STRETCH || op == OP_MORPH) return 2;
     if (op == OP_PICTURE) return 6;
     if (op == OP_FADE_OUT || op == OP_CURTAINS || op == OP_INPUT_DELAY || op == OP_CULPRIT) return 3;
     if (op == OP_SHOW || op == OP_MUSIC || op == OP_SOUND_WAIT) return 4;
@@ -1574,6 +1597,9 @@ void text_run(void)
         case OP_INPUT_DELAY:
             input_delay = next_byte() << 8;
             input_delay |= next_byte();
+            break;
+        case OP_MORPH:
+            morph_next = next_byte();
             break;
         case OP_TOP:
             /* A page the source writes below its picture: from this line (gg_text.tops). */

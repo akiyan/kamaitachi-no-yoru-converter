@@ -181,6 +181,20 @@ class LayoutTests(unittest.TestCase):
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]], scene=scene)
         self.assertEqual(report['pictures'], [None, 4, 4])
 
+    def test_morph_before_dim_pictures(self):
+        self.assertEqual(route_text.tokens(dict(events=[control(0x103F, 23)]), PUNCT), [('morph', 23)])
+        tokens = [('morph', 23), ('bg', 7, 122, True, '$06:8146'), ('wait',),
+                  ('morph', gg_text.MORPH_FULL), ('bg', 8, 122, True, '$06:8146'), ('wait',)]
+        scene = [dict(steps=[(3, 0)], maximum=19, load=14), dict(steps=[(5, 0)], maximum=19, load=14)]
+        data = gg_text.program(tokens, self.font, scene, morphs=[12, 23], snowy={7})
+        # The second step of the list; the snow's color stays on 7, which snows. (The first picture's fade
+        # waits for the input before it: INPUT_DELAY.)
+        self.assertEqual(data[0], gg_text.INPUT_DELAY)
+        self.assertEqual(list(data[3:]), [gg_text.MORPH, 2 | 0x80, gg_text.PICTURE, 0, 3, 14, 122, 19 | 0x80,
+                                      gg_text.WAIT, gg_text.PICTURE, 0, 5, 14, 122, 19 | 0x80, gg_text.WAIT,
+                                      gg_text.END])
+        self.assertEqual(gg_text.morph_steps([route_text.Way(tokens=tokens)]), [23])
+
     def test_pages_the_source_starts_lower(self):
         self.assertEqual(route_text.tokens(dict(events=[control(0x101A, 175), text(1)]), PUNCT),
                          [('top', 168), ('glyph', 1)])
