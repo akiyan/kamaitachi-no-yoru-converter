@@ -43,6 +43,7 @@ RIGHT = 0xE5
 LEFT = 0xE6
 BOTH = 0xE7
 TEXT = 0xE8
+PHASES = 8                              ; a change's table: per phase its entries' offset and count (msx_figures)
 
         .area   _DATA
 _fig_map:       .ds 16                  ; the picture's burn map: entry -> entry
@@ -147,18 +148,41 @@ mapped:
 
 ;; void fig_apply(void): the change at _fig_at in bank _fig_bank over the picture whose record starts at
 ;; bank _fig_picture (into _fig_clean, and _fig_shown unless $FF), its rows y % 8 == _fig_phase only unless
-;; that is 0xFF.
+;; that is 0xFF (the change's table gives where they are: msx_figures.by_phase).
 ;; The data window is left on one of the two banks.
 _fig_apply:
         call    wait_command            ; the back page's copy (scene.c) may run into these rows
         ld      a, (_fig_bank)
         call    set_bank
         ld      hl, (_fig_at)
-        ld      e, (hl)                 ; the entries: 2 bytes
+        ld      a, (_fig_phase)
+        cp      #0xFF
+        jr      z, 1$
+        push    hl                      ; a blind's step: the phase's entries (msx_figures.by_phase)
+        add     a, a
+        add     a, a
+        add     a, #2
+        ld      e, a
+        ld      d, #0
+        add     hl, de                  ; its offset and count in the table
+        ld      e, (hl)
         inc     hl
         ld      d, (hl)
         inc     hl
-        ld      a, d
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        pop     hl
+        add     hl, de
+        ld      e, c
+        ld      d, b
+        jr      2$
+1$:     ld      e, (hl)                 ; all the entries: 2 bytes, then past the table
+        inc     hl
+        ld      d, (hl)
+        ld      bc, #PHASES * 4 + 1
+        add     hl, bc
+2$:     ld      a, d
         or      e
         ret     z
         ld      (rows_left), de
@@ -182,32 +206,7 @@ apply_row:
         ld      a, (hl)
         inc     hl
         ld      (fig_y), a
-        ld      c, a
-        ld      a, (_fig_phase)
-        cp      #0xFF
-        jr      z, 1$
-        xor     c
-        and     #7
-        jr      z, 1$
-        ld      a, (hl)                 ; another step's row: past it (its bits, its bytes or its fill)
-        inc     hl
-        ld      c, (hl)
-        inc     hl
-        ld      b, #0
-        rlca
-        jr      nc, 2$
-        rlca
-        jr      nc, 3$
-        ld      c, #1                   ; a fill: one byte
-        jr      2$
-3$:     sla     c
-        rl      b
-        sla     c
-        rl      b
-2$:     add     hl, bc
-        jp      next_row
-1$:     push    hl                      ; the rows made: _fig_top, _fig_end
-        ld      a, c
+        push    hl                      ; the rows made: _fig_top, _fig_end
         ld      hl, #_fig_top
         cp      (hl)
         jr      nc, 7$

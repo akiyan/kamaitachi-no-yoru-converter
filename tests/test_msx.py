@@ -279,6 +279,26 @@ class SceneTest(unittest.TestCase):
         events = [{'event': {'token': 0x1031}}, {'event': {'token': 0x102C}}, {'event': {'token': 0x102B}}]
         self.assertEqual(msx_figures.blinds(tokens, [0, 1, 2], events, b''), {1: 2, 2: 2})
 
+    def test_changes_list_their_rows_by_blind_step(self):
+        before = np.zeros((212, 32), dtype=np.uint8)
+        after = before.copy()
+        after[9, 2:4] = 0xF0                    # step 1
+        after[16, 5] = 0x0F                     # step 0
+        record = msx_figures.change_record(before, after)
+        fill = bytes([17, 3 | msx_figures.EXPLICIT | msx_figures.FILL, 4, 0x55])    # step 1
+        record = (3).to_bytes(2, 'little') + record[2:] + fill
+        phased = msx_figures.by_phase(record)
+        table = [(int.from_bytes(phased[2 + 4 * k:4 + 4 * k], 'little'),
+                  int.from_bytes(phased[4 + 4 * k:6 + 4 * k], 'little')) for k in range(msx_figures.PHASES)]
+        first = 2 + msx_figures.PHASES * msx_figures.PHASE_ENTRY
+        self.assertEqual(phased[:2], (3).to_bytes(2, 'little'))
+        self.assertEqual(table[0], (first, 1))
+        self.assertEqual(phased[first:first + 4], bytes([16, 5, 1, 0x0F]))
+        self.assertEqual(table[1], (first + 4, 2))
+        self.assertEqual(phased[first + 4:first + 9], bytes([9, 2, 2, 0xF0, 0xF0]))
+        self.assertEqual(phased[first + 9:], fill)
+        self.assertEqual(table[2], (len(phased), 0))
+
 
 def vgm(commands):
     header = bytearray(0x40)

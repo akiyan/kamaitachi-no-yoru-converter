@@ -21,7 +21,9 @@ of several colours or tinted figures are left to later stages, as are the lens a
 figures.bin: per change 3 bytes of index (its bank from the stream's first, its address in the
 window), then the changes, none across a bank. The program is linear, so every change of the figures it
 makes is known: a change holds only the rows where the masks before and after differ, as the count of
-its entries (2 bytes) and per row: the row (an MSX row), its first 8-pixel column that differs, the columns
+its entries (2 bytes), a table of PHASES x (the offset of the entries whose row's y % 8 is that phase from
+the change's start, their count; 2 bytes each: a blind's step makes those only, by_phase) and per row,
+those of phase 0 first: the row (an MSX row), its first 8-pixel column that differs, the columns
 to its last, and the after mask's bits of those columns (a byte a column, bit 7 the left pixel). The
 runtime takes the picture's own bytes of those columns and burns the after mask's pixels. The figures
 a picture loads with (and a resume finds) are a change from no figures. A state with the flashback lens
@@ -43,6 +45,8 @@ BANK = 0x4000
 NONE = 0xFFFF
 BLIND_STEP_FRAMES = 3                   # the source's blinds: 8 steps, rows y % 8 == step, 3 frames apart
 INDEX_ENTRY = 3
+PHASES = 8                              # a blind's steps (rows y % 8)
+PHASE_ENTRY = 4                         # per phase in a change: its entries' offset, their count (2 bytes each)
 FIGURE_PICTURE_COLORS = 10
 INKS = msx_picture.PICTURE_COLORS - FIGURE_PICTURE_COLORS
 BLACK = msx_picture.TEXT_SHADOW
@@ -255,8 +259,37 @@ def burned(indices, covered, burn):
     return out
 
 
+def entry_bytes(record, at):
+    """The bytes of the entry at `at` of a change: its row, column and count, then its bits, its bytes or
+    its fill."""
+    column, count = record[at + 1], record[at + 2]
+    if column & EXPLICIT:
+        return 4 if column & FILL else 3 + 4 * count
+    return 3 + count
+
+
+def by_phase(record):
+    """A change record (count, entries) with its entries in the order of their rows' y % PHASES (stable),
+    after a table of PHASES x (offset from the change's start, count), 2 bytes each."""
+    count = int.from_bytes(record[:2], 'little')
+    entries, at = [], 2
+    for _ in range(count):
+        size = entry_bytes(record, at)
+        entries.append(bytes(record[at:at + size]))
+        at += size
+    groups = [[e for e in entries if e[0] % PHASES == k] for k in range(PHASES)]
+    table, body, offset = bytearray(), bytearray(), 2 + PHASES * PHASE_ENTRY
+    for group in groups:
+        table += offset.to_bytes(2, 'little') + len(group).to_bytes(2, 'little')
+        for entry in group:
+            body += entry
+            offset += len(entry)
+    return bytes(record[:2]) + bytes(table) + bytes(body)
+
+
 def stream(records):
-    """figures.bin from the change records."""
+    """figures.bin from the change records (by_phase)."""
+    records = [by_phase(record) for record in records]
     first = len(records) * INDEX_ENTRY
     if first > BANK:
         raise ValueError('The index of the changes does not fit a bank')
