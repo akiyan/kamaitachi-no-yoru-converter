@@ -9,6 +9,7 @@
  * result goes to the 3-bit palette. The text's entries 13-15 never fade. One fade at a
  * time: a new one waits for the last to end. */
 #include "layout.h"
+#include "bank.h"
 #include "scene.h"
 #include "text.h"
 #include "vdp.h"
@@ -25,11 +26,6 @@ static unsigned char maximum;
 
 static unsigned char fade_active, fade_in;
 static unsigned int fade_delta, fade_max, fade_step, fade_count;
-
-static void data_bank(unsigned char b)
-{
-    *(volatile unsigned char *)0x7000 = b;
-}
 
 static unsigned char lower(unsigned char level, unsigned char loss)
 {

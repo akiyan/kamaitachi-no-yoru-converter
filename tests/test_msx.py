@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/msx')]
 import font_source  # noqa: E402
 import msx_picture  # noqa: E402
+import msx_music  # noqa: E402
 import msx_rom  # noqa: E402
 import msx_scene  # noqa: E402
 import msx_text  # noqa: E402
@@ -170,6 +171,49 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(msx_text.program(tokens, msx_text.Font({}, set())), bytes([msx_text.END]))
 
 
+def smf(division, *tracks):
+    out = b'MThd' + (6).to_bytes(4, 'big') + (1).to_bytes(2, 'big') + len(tracks).to_bytes(2, 'big') \
+        + division.to_bytes(2, 'big')
+    for events in tracks:
+        body = b''.join(events) + bytes([0, 0xFF, 0x2F, 0])
+        out += b'MTrk' + len(body).to_bytes(4, 'big') + body
+    return out
+
+
+class MusicTest(unittest.TestCase):
+    def test_events_with_the_tempo_map(self):
+        # 480 ticks a quarter; 120 bpm, then 60 bpm from tick 480
+        tempo = [bytes([0, 0xFF, 0x51, 3]) + (500000).to_bytes(3, 'big'),
+                 bytes([0x83, 0x60, 0xFF, 0x51, 3]) + (1000000).to_bytes(3, 'big')]
+        notes = [bytes([0, 0x90, 60, 100]), bytes([0x83, 0x60, 62, 100]),    # running status
+                 bytes([0x83, 0x60, 0x80, 60, 0]), bytes([0, 0xF0, 3, 0x7E, 0x7F, 0xF7])]
+        events = msx_music.frame_events(smf(480, tempo, notes), fps=60)
+        self.assertEqual(events, [(0, bytes([0x90, 60, 100])), (30, bytes([0x90, 62, 100])),
+                                  (90, bytes([0x80, 60, 0])), (90, bytes([0xF0, 0x7E, 0x7F, 0xF7]))])
+
+    def test_groups_start_with_a_status(self):
+        items = msx_music.groups([(0, bytes([0x90, 60, 100])), (0, bytes([0x90, 62, 100])),
+                                  (2, bytes([0x90, 64, 100])), (300, bytes([0x80, 64, 0]))])
+        self.assertEqual(items[0], bytes([0, 5, 0x90, 60, 100, 62, 100]))
+        self.assertEqual(items[1], bytes([2, 3, 0x90, 64, 100]))
+        self.assertEqual(items[2], bytes([msx_music.WAIT_MAX, 0]))      # 298 frames: 253 and 45
+        self.assertEqual(items[3], bytes([298 - msx_music.WAIT_MAX, 3, 0x80, 64, 0]))
+
+    def test_pack_ends_songs_and_keeps_groups_in_a_bank(self):
+        big = bytes([0, 255]) + bytes(255)
+        data, starts = msx_music.pack([[big] * 70, [bytes([0, 0])]])
+        self.assertEqual(starts[0], (0, 0))
+        self.assertEqual(data[63 * 257], msx_music.NEXT_BANK)      # a 64th group would end past the bank
+        self.assertEqual(starts[1][0], 1)
+        self.assertEqual(data[starts[1][0] * msx_music.BANK + starts[1][1] - 1], msx_music.LOOP)
+
+    def test_program_music_ops(self):
+        tokens = [('audio', 0x1041, [0, 1]), ('audio', 0x1040, [3]), ('audio', 0x1044, [16, 1])]
+        commands = [('play', 4, 300), None, ('fade', 0, 90, 1)]
+        code = msx_text.program(tokens, msx_text.Font({}, set()), music=commands)
+        self.assertEqual(code, bytes([msx_text.MUSIC, 4, 1, 44, msx_text.MUSIC_FADE, 0, 0, 90, 1, msx_text.END]))
+
+
 class FontSourceTest(unittest.TestCase):
     def test_bdf(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -212,6 +256,8 @@ class RomTest(unittest.TestCase):
             streams['pictures'] = msx_scene.record(bytes(128 * 212), [(0, 0, 0)] * 16)
             defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
             defines['FIVE_TO_THREE'] = msx_scene.five_to_three()
+            streams['music'] = msx_music.pack([[bytes([0, 3, 0x90, 60, 100])]])[0]
+            defines.update(msx_music.defines(dict(songs=[dict(bank=0, offset=0)])))
             report = msx_rom.build(Path(folder) / 'build', streams, defines)
             rom = (Path(folder) / 'build' / msx_rom.ROM_NAME).read_bytes()
         self.assertEqual(rom[:2], b'AB')
