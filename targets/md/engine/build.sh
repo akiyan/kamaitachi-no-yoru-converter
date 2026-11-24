@@ -106,14 +106,7 @@ if [ -f "${MK}" ]; then
   grep -q -- '-fno-use-linker-plugin' "${MK}" || \
     sed -i '/md\.ld/ s/-m68000 -B/-m68000 -fno-lto -fno-use-linker-plugin -B/' "${MK}"
 fi
-# DEMO=1 で録画用ビルド（起動時から AUTO 送り ON）。-DDEMO を渡し、定義の有無が
-# インクリメンタルビルドに確実に反映されるよう main.c を touch して再コンパイルさせる。
 EXTRA="-std=gnu11 -DPORT_SOURCE_GLYPHS"
-if [ "${DEMO:-0}" = "1" ]; then
-  EXTRA="${EXTRA} -DDEMO"
-  touch src/main.c
-  echo "DEMO build: AUTO 送りを起動時 ON にします"
-fi
 # TFB_SPRITE=1 で textfb をスプライト格子で描画（実験中。既定は BG_A 面描画）。
 if [ "${TFB_SPRITE:-0}" = "1" ]; then
   EXTRA="${EXTRA} -DTFB_SPRITE"

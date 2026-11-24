@@ -90,7 +90,7 @@ def convert(rom, music, output, target='md', demo=False, jobs=2, background_art=
             shutil.copy2(source / 'out/gfx/font' / name, font / name)
         shutil.copy2(ROOT / 'data/routes/ui-glyphs.json', font / 'ui-glyphs.json')
         link(assets, music)
-        report['result'] = build_md(output / 'build', route, assets, demo, jobs,
+        report['result'] = build_md(output / 'build', route, assets, jobs,
                                     title_art=title_art if title else None, title=title)
         report['status'] = 'passed'
     except BaseException as exc:
@@ -179,7 +179,7 @@ if __name__ == '__main__':
     p.add_argument('--music', type=Path, help='already prepared music (default: fetch and convert the mapped MIDI)')
     p.add_argument('--midi2vgm', type=Path, default=DEFAULT_CONVERTER, help='midi2vgm scripts/genvgm.py')
     p.add_argument('--download-cache', type=Path, help='reuse downloaded MIDI archives (default: OUTPUT/music/downloads)')
-    p.add_argument('--demo', action='store_true', help='start in AUTO mode, for recordings')
+    p.add_argument('--demo', action='store_true', help='MSX: let the text go on by itself, for recordings')
     p.add_argument('--jobs', type=int, default=2)
     p.add_argument('--background-art', type=Path, help='Optional user-provided tuned background directory')
     p.add_argument('--title-art', type=Path, help='Optional user-created artwork replacing the converted title')

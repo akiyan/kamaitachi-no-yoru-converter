@@ -63,10 +63,6 @@ static const u16 ICON_PAGE[12] = {
 #define PAUSE_COMMA   8       // 手動ウェイト | の小休止
 #define PAUSE_PERIOD 16       // 。 の休止
 
-// AUTO モード（C ボタンで ON/OFF）。待ち状態で自動送りするまでのフレーム数（60fps）。
-#define AUTO_PARA_FRAMES  45  // 行送り入力待ち（▶）で 0.75 秒
-#define AUTO_PAGE_FRAMES  90  // ページ待ち（📄）で 1.5 秒
-
 static const char *nvlPage;   // 現在表示中の 1 ページ（呼び出し側が NVL_showPage で指定）
 static void (*nvlFastForwardYield)(void);
 static u8 nvlFastForwardFrameBudget = 4;
@@ -76,12 +72,10 @@ static void (*nvlFadeOutHook)(u8 speed);   // [FADEOUT] 到達時に main.c が�
 static u8   nvlState;
 static u16  nvlFrame;
 static u16  nvlSpeed;         // 現在の 1 文字あたりフレーム数（[SLOW]/[/SLOW] で変化）
-static u32  nvlInputAt;       // the frame the last input wait ended (input or AUTO); fades are timed from it
+static u32  nvlInputAt;       // the frame the last input wait ended; fades are timed from it
 static u16  nvlBlink;
 static bool nvlMarkOn;        // カーソル/▼ の点滅状態
-static bool nvlAuto;          // AUTO モード（C で ON/OFF）。待ち状態で自動送り
-static bool nvlAdvanceBlocked;// SFX 再生中など、送り入力/アイコン/AUTO を一時停止
-static u16  nvlAutoTimer;     // 待ち状態に入ってからのフレーム数（自動送り判定）
+static bool nvlAdvanceBlocked;// SFX 再生中など、送り入力/アイコンを一時停止
 
 static const char *nvlPos;    // 現在ページ内の読み取り位置
 static const char *nvlNameReturn; // 名前の展開中なら本文へ戻る位置
@@ -182,22 +176,10 @@ static void showArrow(bool on)  { showMark(ICON_PAGE, nvlCurX + ((nvlCurX > NVL_
 static void showCursor(bool on) { showMark(ICON_ARROW, nvlCurX - 2, nvlCurY, on); }
 #endif
 
-static bool nvlDoubleNextWait;
-static u16 nvlWaitFrames;
-void NVL_doubleNextCursorWait(void) { nvlDoubleNextWait = TRUE; }
-u16 NVL_takeCursorWaitFrames(u16 base)
-{
-    u16 frames = nvlDoubleNextWait ? base * 2 : base;
-    nvlDoubleNextWait = FALSE;
-    return frames;
-}
-
 static void enterWait(void)
 {
-    nvlWaitFrames = NVL_takeCursorWaitFrames(AUTO_PAGE_FRAMES);
     nvlState = ST_WAIT;
     nvlBlink = 0;
-    nvlAutoTimer = 0;          // AUTO 計時リセット
     // ページ送りアイコンは本文の末尾（最後の文字の直後）に置く。
     // 行があふれている（折り返し位置／ぶら下げ済み）なら次行頭へ。下端を超えるなら右余白へ。
     if (nvlPenX + NVL_ADV > NVL_RIGHT || nvlHung)
@@ -224,24 +206,20 @@ static void enterWait(void)
 
 static void enterPara(void)
 {
-    nvlWaitFrames = NVL_takeCursorWaitFrames(AUTO_PARA_FRAMES);
     nvlParaAtEnd = FALSE;
     nvlState = ST_PARA;
     nvlBlink = 0;
-    nvlAutoTimer = 0;          // AUTO 計時リセット
     nvlCurX = nvlPenX;         // 段落区切り直後なので行頭（NVL_X0）
     nvlCurY = nvlLineY;
     if (!nvlAdvanceBlocked)
         showCursor(TRUE);
 }
 
-// 行の途中の [KEYWAIT]: 現在のペン位置に ▶ を点滅させ、ボタン（or AUTO）で続きを表示。
+// 行の途中の [KEYWAIT]: 現在のペン位置に ▶ を点滅させ、ボタンで続きを表示。
 static void enterMidWait(void)
 {
-    nvlWaitFrames = NVL_takeCursorWaitFrames(AUTO_PARA_FRAMES);
     nvlState = ST_MIDWAIT;
     nvlBlink = 0;
-    nvlAutoTimer = 0;
     nvlCurX = nvlPenX;            // 停止位置（現在のペン）に ▶
     nvlCurY = nvlLineY;
     if (!nvlAdvanceBlocked)
@@ -259,11 +237,9 @@ static void resumeMidWait(void)
 
 static void enterEndPara(void)
 {
-    nvlWaitFrames = NVL_takeCursorWaitFrames(AUTO_PARA_FRAMES);
     nvlParaAtEnd = TRUE;
     nvlState = ST_PARA;
     nvlBlink = 0;
-    nvlAutoTimer = 0;
     // 継続ページの末尾。続きは TEXTCONT が次の行（段落送り）から始まるので、▶ も次行頭へ置く
     // （通常の段落区切りと同じ見た目。本文末尾の位置には出さない）。下端に収まらない時だけ末尾へ。
     if (nvlLineY + NVL_PARA_PITCH + 13 <= NVL_BOTTOM)
@@ -283,13 +259,11 @@ static void enterEndPara(void)
 #ifdef PORT_SOURCE_GLYPHS
 // The source page clear $00:AC7F waits with the page cursor at the pen, after
 // the last glyph. A pen at or past x=0xF4 first moves to the next line
-// ($00:AC02), which stays on the bottom row. AUTO keeps the line wait's time.
+// ($00:AC02), which stays on the bottom row.
 static void enterPageWait(void)
 {
-    nvlWaitFrames = NVL_takeCursorWaitFrames(AUTO_PARA_FRAMES);
     nvlState = ST_WAIT;
     nvlBlink = 0;
-    nvlAutoTimer = 0;
     nvlCurX = nvlPenX;
     nvlCurY = nvlLineY;
     if (nvlCurX >= 0xF4)
@@ -589,7 +563,6 @@ void NVL_init(VDPPlane plane, u16 pal, u16 baseTile)
     TFB_init(plane, pal, baseTile);
     nvlState = ST_IDLE;
     nvlSpeed = NVL_SPEED;
-    nvlDoubleNextWait = FALSE;
 }
 
 // 指定した 1 ページの表示（タイプライタ）を開始する。スクリプトインタプリタ（main.c）が
@@ -794,7 +767,6 @@ void NVL_update(void)
                 if (nvlMarkOn)
                     showCursor(FALSE);
                 nvlBlink = 0;
-                nvlAutoTimer = 0;
                 break;
             }
             if (++nvlBlink >= BLINK_FRAMES)
@@ -802,8 +774,6 @@ void NVL_update(void)
                 nvlBlink = 0;
                 showCursor(!nvlMarkOn);
             }
-            if (nvlAuto && ++nvlAutoTimer >= nvlWaitFrames)   // AUTO: 0.75 秒で自動続行
-                resumeMidWait();
             break;
 
         case ST_PARA:
@@ -812,7 +782,6 @@ void NVL_update(void)
                 if (nvlMarkOn)
                     showCursor(FALSE);
                 nvlBlink = 0;
-                nvlAutoTimer = 0;
                 break;
             }
             if (++nvlBlink >= BLINK_FRAMES)
@@ -820,8 +789,6 @@ void NVL_update(void)
                 nvlBlink = 0;
                 showCursor(!nvlMarkOn);
             }
-            if (nvlAuto && ++nvlAutoTimer >= nvlWaitFrames)   // AUTO: 行送り 1 秒で自動送り
-                advancePara();
             break;
 
         case ST_WAIT:
@@ -830,7 +797,6 @@ void NVL_update(void)
                 if (nvlMarkOn)
                     showArrow(FALSE);
                 nvlBlink = 0;
-                nvlAutoTimer = 0;
                 break;
             }
             if (++nvlBlink >= PAGE_BLINK)        // 控えめ＝ゆっくり点滅
@@ -838,8 +804,6 @@ void NVL_update(void)
                 nvlBlink = 0;
                 showArrow(!nvlMarkOn);
             }
-            if (nvlAuto && ++nvlAutoTimer >= nvlWaitFrames)   // AUTO: ページ待ち 2 秒で自動送り
-                advancePage();
             break;
 
         default:
@@ -851,7 +815,7 @@ void NVL_markInput(void) { nvlInputAt = vtimer; }
 void NVL_markInputAt(u32 frame) { nvlInputAt = frame; }
 u32 NVL_inputAt(void) { return nvlInputAt; }
 
-// 段落送り: カーソルを消して次段落のタイプライタを再開（入力 / AUTO 共通）。
+// 段落送り: カーソルを消して次段落のタイプライタを再開。
 static void advancePara(void)
 {
     nvlInputAt = vtimer;
@@ -868,7 +832,7 @@ static void advancePara(void)
     nvlState = ST_TYPING;
 }
 
-// ページ末送り: このページ終了（次は呼び出し側のインタプリタが決める。入力 / AUTO 共通）。
+// ページ末送り: このページ終了（次は呼び出し側のインタプリタが決める）。
 static void advancePage(void)
 {
     nvlInputAt = vtimer;
@@ -876,17 +840,11 @@ static void advancePage(void)
     nvlState = ST_DONE;
 }
 
-// AUTO モード（C ボタン）。ON にすると待ち状態で自動送りする。
-void NVL_toggleAuto(void) { nvlAuto = !nvlAuto; nvlAutoTimer = 0; }
-void NVL_setAuto(bool on)  { nvlAuto = on; nvlAutoTimer = 0; }   // DEMO ビルドの起動時 ON 等
-bool NVL_isAuto(void)     { return nvlAuto; }
-
 void NVL_setAdvanceBlocked(bool blocked)
 {
     if (nvlAdvanceBlocked == blocked)
         return;
     nvlAdvanceBlocked = blocked;
-    nvlAutoTimer = 0;
     nvlBlink = 0;
     if (blocked && nvlMarkOn)
     {
@@ -909,7 +867,7 @@ void NVL_onInput(u16 pressed)
     if (nvlAdvanceBlocked)
         return;
 
-    // 送りは A / B のみ。C は AUTO トグル、START は一時停止、上下はラベルジャンプ（呼び出し側で処理）。
+    // 送りは A / B のみ。START は一時停止、上下はラベルジャンプ（呼び出し側で処理）。
     if (!(pressed & (BUTTON_A | BUTTON_B)))
         return;
 

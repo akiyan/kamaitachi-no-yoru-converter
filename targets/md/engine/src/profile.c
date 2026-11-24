@@ -95,34 +95,8 @@ static u16 joyPrevious;
 static u16 cardTile;
 static bool cardShown;
 
-static bool autoInput;
-static u16 autoFrames;
-enum { PRF_AUTO_FRAMES = 120 };      /* each screen stays this long before the automatic A */
-/* The culprit entry in AUTO types the route's name itself: buttons (0 ends), the first
- * this long after the entry shows, then one every CULPRIT_AUTO_GAP frames. */
-static const u16 *autoKeys;
-static u16 autoDue;
-enum { CULPRIT_AUTO_FIRST = 60, CULPRIT_AUTO_GAP = 16 };
-
-void PRF_setAuto(bool on)
-{
-    autoInput = on;
-    autoFrames = 0;
-}
-
 static u16 pressed(void)
 {
-    if (autoKeys) {
-        if (!*autoKeys || ++autoFrames < autoDue) return 0;
-        autoFrames = 0;
-        autoDue = CULPRIT_AUTO_GAP;
-        return *autoKeys++;
-    }
-    if (autoInput) {
-        if (++autoFrames < PRF_AUTO_FRAMES) return 0;
-        autoFrames = 0;
-        return BUTTON_A;
-    }
     u16 joy = JOY_readJoypad(JOY_1);
     u16 edge = joy & ~joyPrevious;
     joyPrevious = joy;
@@ -798,40 +772,6 @@ static void nameEntry(void)
 static u32 culpritStart;
 static u16 culpritShowFrames, culpritInk, culpritShadow;
 
-/* Buttons that type the first name of the route's branch the grid can type, from the
- * top-left cell, then Start. 0 when there is none. */
-static u16 culpritKeys(u16 *keys, u16 max)
-{
-    u16 person = 0;
-    for (const u16 *p = culpritCheck->names; *p < 0x8000; ) {
-        if (*p == culpritCheck->separator) { person++; p++; continue; }
-        const u16 *name = p;
-        while (*p < 0x8000) p++;
-        u16 length = p++ - name;
-        if (culpritCheck->results[person + 1] != culpritBranch || length > SAVE_NAME_MAX) continue;
-        u16 typed[SAVE_NAME_MAX], cells[SAVE_NAME_MAX];
-        bool typeable = TRUE;
-        for (u16 i = 0; i < SAVE_NAME_MAX; i++) typed[i] = i < length ? name[i] : SAVE_NAME_END;
-        for (u16 i = 0; i < length && typeable; i++) {
-            typeable = FALSE;
-            for (u16 c = 0; c < GRID_ROWS * GRID_COLUMNS && !typeable; c++)
-                if (PRF_HIRAGANA[c] == name[i]) { cells[i] = c; typeable = TRUE; }
-        }
-        if (!typeable || culprit_branch(culpritCheck, typed) != culpritBranch) continue;
-        u16 n = 0;
-        s16 row = 0, column = 0;
-        for (u16 i = 0; i < length; i++) {
-            s16 r = cells[i] / GRID_COLUMNS, c = cells[i] % GRID_COLUMNS;
-            for (; row != r && n + 3 < max; row += row < r ? 1 : -1) keys[n++] = row < r ? BUTTON_DOWN : BUTTON_UP;
-            for (; column != c && n + 3 < max; column += column < c ? 1 : -1) keys[n++] = column < c ? BUTTON_RIGHT : BUTTON_LEFT;
-            keys[n++] = BUTTON_A;
-        }
-        keys[n++] = BUTTON_START;
-        keys[n] = 0;
-        return n;
-    }
-    return 0;
-}
 
 static void setCulpritColors(bool on)
 {
@@ -848,10 +788,9 @@ static void showCulprit(void)
     host->frame();
     while (vtimer - culpritStart < culpritShowFrames) host->frame();
     setCulpritColors(TRUE);
-    autoFrames = 0;
 }
 
-u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, bool autoType, u16 showFrames)
+u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, u16 showFrames)
 {
     host = h;
     culpritStart = vtimer;
@@ -861,10 +800,6 @@ u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, bool autoType
     culpritCheck = &check;
     culpritBranch = branch;
     culpritShow = showCulprit;
-    u16 keys[128];
-    autoKeys = autoType && culpritKeys(keys, 128) ? keys : NULL;
-    autoFrames = 0;
-    autoDue = CULPRIT_AUTO_FIRST;
     culpritInk = PAL_getColor(INK_TEXT);
     culpritShadow = PAL_getColor(TFB_SHADOW_PAL_IDX);
     setCulpritColors(FALSE);
@@ -882,7 +817,6 @@ u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, bool autoType
     VDP_setVerticalScroll(BG_A, 0);
     PAL_setColor(INK_TEXT, culpritInk);
     PAL_setColor(TFB_SHADOW_PAL_IDX, culpritShadow);
-    autoKeys = NULL;
     port_profile_screen = SCREEN_NONE;
     return ended;
 }
@@ -966,9 +900,9 @@ void PRF_run(const PrfHost *h, PrfResult *result)
     PRF_setNames(result->resume ? (const u16 (*)[SAVE_NAME_MAX])result->record.names : NULL);
 }
 
-u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, bool autoType, u16 showFrames)
+u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, u16 showFrames)
 {
-    (void)h; (void)tiles; (void)list; (void)branch; (void)autoType; (void)showFrames;
+    (void)h; (void)tiles; (void)list; (void)branch; (void)showFrames;
     return vtimer;
 }
 

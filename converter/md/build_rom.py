@@ -28,7 +28,7 @@ def source_state():
     return dict(head=git('rev-parse', 'HEAD') or None, status=git('status', '--porcelain=v1'))
 
 
-def build(run, route, assets, demo=False, jobs=2, title_art=None, title=True):
+def build(run, route, assets, jobs=2, title_art=None, title=True):
     """Compile the SGDK engine in a fresh workspace below ``run``."""
     sgdk = ENGINE / 'vendor/sgdk'
     if not (sgdk / 'makefile.gen').is_file():
@@ -47,10 +47,8 @@ def build(run, route, assets, demo=False, jobs=2, title_art=None, title=True):
     path = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get('PATH', '')])
     env = dict(os.environ, PATH=path, TZ='Asia/Tokyo', PORT_IR=str(route.resolve(strict=True)),
                PORT_ASSETS=str(assets.resolve(strict=True)), PORT_TEST_PREFIX='0')
-    for key in ('DEMO', 'TFB_SPRITE', 'PORT_TITLE_ART', 'PORT_NO_TITLE'):
+    for key in ('TFB_SPRITE', 'PORT_TITLE_ART', 'PORT_NO_TITLE'):
         env.pop(key, None)
-    if demo:
-        env.update(DEMO='1')
     if title_art is not None:
         env['PORT_TITLE_ART'] = str(title_art.resolve(strict=True))
     if not title:
@@ -86,7 +84,7 @@ def build(run, route, assets, demo=False, jobs=2, title_art=None, title=True):
         raise RuntimeError('C compilation used a stale resource header')
     return dict(rom=str(rom), bytes=rom.stat().st_size, sha256=hashlib.sha256(rom.read_bytes()).hexdigest(),
                 fixed_bytes=len(linked), fixed_free_bytes=FIXED_BYTES - len(linked), bank_pages=len(pages) // PAGE_BYTES,
-                demo=demo, title=title,
+                title=title,
                 route_sha256=hashlib.sha256(route.read_bytes()).hexdigest(), source=source_state())
 
 
@@ -95,12 +93,11 @@ if __name__ == '__main__':
     parser.add_argument('route', type=Path)
     parser.add_argument('assets', type=Path)
     parser.add_argument('output', type=Path, help='new directory for the build')
-    parser.add_argument('--demo', action='store_true', help='start in AUTO mode for recordings')
     parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--title-art', type=Path)
     parser.add_argument('--no-title', action='store_true')
     args = parser.parse_args()
     if args.output.exists():
         parser.error('Use a new output directory')
-    print(json.dumps(build(args.output, args.route, args.assets, args.demo, args.jobs,
+    print(json.dumps(build(args.output, args.route, args.assets, args.jobs,
                            args.title_art, not args.no_title), indent=2))

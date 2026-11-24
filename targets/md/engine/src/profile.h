@@ -29,16 +29,12 @@ void PRF_setNames(const u16 names[2][SAVE_NAME_MAX]);
 /* The names in effect, as source glyph codes. */
 void PRF_names(u16 names[2][SAVE_NAME_MAX]);
 
-/* AUTO from power-on: each screen answers itself with A after a while
- * (the first bookmark, then "start as is"). */
-void PRF_setAuto(bool on);
-
 /* The culprit's name entry ($103B service 4, docs/profile.md) over a black screen: it shows
  * SHOWFRAMES after the call and returns when the name leads to BRANCH of the source's check
- * with LIST; other names are cleared for another try. AUTOTYPE types the first such name.
+ * with LIST; other names are cleared for another try.
  * TILES: free VRAM for the cursor patterns. */
 /* Returns the frame of the end key that closed the entry: the input the next fade is timed from. */
-u32 PRF_culprit(const PrfHost *host, u16 tiles, u16 list, u16 branch, bool autoType, u16 showFrames);
+u32 PRF_culprit(const PrfHost *host, u16 tiles, u16 list, u16 branch, u16 showFrames);
 
 /* main.c: show a mapper page in the $380000 window (the kanji table is in one). */
 void PRF_selectBank(u8 bank);

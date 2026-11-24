@@ -69,7 +69,7 @@ CPUで本文のRAMへ写してから転送するので、窓からのDMAはあ�
 その前に`$A130FF`へ背景のページ番号を書きます（同じページなら書きません）。
 
 人物のマスクが背景と違うページにあれば焼かず、RAMの`port_bank_miss`を1増やします。
-AUTOでの完走の確認（kamaitachi-opsの`scripts/verify_auto_end.py`）は、これが0であることを確かめます。
+最後までの通しの確認（kamaitachi-opsの`scripts/play_route.py --no-record`）は、これが0であることを確かめます。
 
 ## SRAM
 
