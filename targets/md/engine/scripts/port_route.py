@@ -173,6 +173,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if not 0 <= frames < 0x8000: raise ValueError('Invalid fade timing')
             emit('PORT_INPUT_DELAY', frames)
     music = {int(k): v for k,v in (audio or {}).get('bgm', {}).items()}
+    # $1046 on a song: the frames from its start to each marker (music table "bgm_markers"), and how many
+    # markers the route has read since the song started.
+    song_markers = {int(k): v for k, v in (audio or {}).get('bgm_markers', {}).items()}
+    song_marker_reads = {}
     # $1048 [control, sound] starts a song at the selector that the control sets (music table "selections").
     selections = {(e['control'], e['logical']): e['song'] for e in (audio or {}).get('selections', [])}
     sound_effects = {e["logical_id"]: e for e in (audio or {}).get("sfx", [])}
@@ -708,6 +712,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                     raise ValueError('Layered ambience requires the music PCM slot to be free')
                 song = selections[(event['arguments'][0]['value'], raw_id)] if token == 0x1048 else music[raw_id]
                 scene['bgm'] = song; scene['bgm_level'] = 128; active_sound = raw_id
+                song_marker_reads[raw_id] = 0
                 emit('BGM', scene['bgm'])
                 if token == 0x1043: emit('BGMFADEIN_FRAMES', music_fade_frames(event['arguments'][0]['value'], audio['tempo'][str(raw_id)]))
             elif active_sound == raw_id:
@@ -779,6 +784,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                     scene['ambience'] = 0xFFFF; active_ambience = None
                 if scene['ambience_layer'] == effect['md_id']:
                     scene['ambience_layer'] = 0xFFFF
+        elif (token == 0x1046 and event['arguments'][0]['value'] == active_sound and
+              song_marker_reads.get(active_sound, 0) < len(song_markers.get(active_sound, []))):
+            # The source waits for the song's next marker and the song goes on: wait until the song
+            # has played as long (the frames from its start, measured on the source).
+            frames = song_markers[active_sound][song_marker_reads[active_sound]]
+            if not 0 < frames < 0x10000: raise ValueError('Invalid song marker frames')
+            song_marker_reads[active_sound] += 1
+            flush(); emit('PORT_BGM_WAIT', frames)
         elif token == 0x1046 and event['arguments'][0]['value'] in sound_effects:
             raw_id = event['arguments'][0]['value']
             effect_id = current_effects.get(raw_id, sound_effects[raw_id]['md_id'])

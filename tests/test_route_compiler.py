@@ -179,6 +179,19 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual([d['token'] for d in deferred],[0x1048])      # a selector that no table maps
         self.assertEqual(sum(op==compile_port.OPS['BGMFADEOUT_FRAMES'] for op,_ in pairs),1)
 
+    def test_song_marker_waits_for_the_song_time(self):
+        events=[]
+        for i,(token,args) in enumerate([(0x1041,[21]),(0x1046,[21]),(0x1046,[21]),(0x1046,[21])]):
+            events.append(dict(node='fixture',event=dict(op='control',token=token,
+                arguments=[dict(value=a) for a in args],source_ready_cursor=dict(bank=1,address=0x8000+i,bit_buffer=1))))
+        audio=dict(bgm={'21':28},tempo={'21':80},bgm_markers={'21':[600,1200]})
+        _,deferred,program,_,_chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+            compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        pairs=list(zip(program[::2],program[1::2]))
+        # The n-th read waits for the n-th marker; one past the table waits for nothing.
+        self.assertEqual([arg for op,arg in pairs if op==compile_port.OPS['PORT_BGM_WAIT']],[600,1200])
+        self.assertEqual([d['token'] for d in deferred],[0x1046])
+
     def test_bgm_scalar_control_is_emitted_and_saved(self):
         events=[]
         for i,(token,args) in enumerate([(0x1041,[1]),(0x1047,[33,8]),(0x1047,[33,1])]):
