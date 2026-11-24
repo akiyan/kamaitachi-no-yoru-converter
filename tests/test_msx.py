@@ -290,6 +290,12 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(msx_credits.rows(page), (40, 65))            # the shadow's row below
         self.assertEqual(msx_credits.rows(np.zeros((212, 256), dtype=np.uint8)), (0, 0))
 
+    def test_credits_last_page_stays_where_the_roll_stops(self):
+        import msx_credits
+        roll = dict(first_row_pixels=30, row_pixels=32, stop_pixels=3391)
+        # the line sent in row 100 is 37 pixels past the middle when the roll stops: source y 62, MSX 56
+        self.assertEqual(msx_credits.last_top(roll, 100), 56)
+
     def test_changes_list_their_rows_by_blind_step(self):
         before = np.zeros((212, 32), dtype=np.uint8)
         after = before.copy()
