@@ -431,11 +431,18 @@ static u16 silInk(u16 color, u16 k)
 }
 
 // The picture's palette with the inks of its people. A palette of PAL0 without inks is left as it is.
+// Whether the converter made the picture's inks and table for the colour (build_route_backgrounds:
+// blood and the like): then the inks stay the picture's.
+static bool inksMadeFor(u16 bg, u16 color)
+{
+    for (u16 k = 0; k < BACK_BURN_TABLES; k++) if (back_burn_color[bg][k] == color) return TRUE;
+    return FALSE;
+}
 static const u16 (*bgPaletteInked(u16 bg))[16]
 {
     static u16 inked[BG_PAL_COUNT][16];
     static u16 inkedBg = 0xFFFF, inkedColor;
-    if (gSilColor == SIL_COLOR_DEFAULT || back_nsil[bg] != INK_COUNT) return back_pal[bg];
+    if (gSilColor == SIL_COLOR_DEFAULT || back_nsil[bg] != INK_COUNT || inksMadeFor(bg, gSilColor)) return back_pal[bg];
     if (inkedBg != bg || inkedColor != gSilColor)
     {
         memcpy(inked, back_pal[bg], sizeof(inked));
@@ -3726,6 +3733,7 @@ static void portSetSilColor(u16 color)
     if (color == gSilColor) return;
     gSilColor = color;
     if (gScreenBlack || gFadeActive || !bgLoaded || back_nsil[curBg] != INK_COUNT) return;  // a fade takes it up
+    if (color != SIL_COLOR_DEFAULT && inksMadeFor(curBg, color)) return;   // the picture's own inks
 #ifdef NVL_OP_PORT_RED
     if (gRedScreen) return;
 #endif

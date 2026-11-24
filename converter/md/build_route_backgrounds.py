@@ -38,35 +38,44 @@ SIL_COLOR_BASE = 1255     # BGR15 that the source's people subtract (rom_banks.S
 
 
 def figures_on(route, decode):
-    """{picture: (colours other than the people's, the area the figures cover)} from the figures loaded
-    onto each picture on any way: the inks are chosen from the colours under them (people_inks), and a
-    figure of another colour (the stock that leaves green) gets one (figure_ink)."""
+    """{picture: ({colour other than the people's: the area its figures cover}, the area the people
+    cover)} from the figures loaded onto each picture on any way (loads on a black screen go to the
+    next picture; $103C-$103E colour the next figure): the inks are chosen from the colours under
+    them (people_inks), and each other colour (blood, the stock that leaves green) gets one (figure_ink)."""
     path = decode / 'out/silhouettes/silhouette_manifest_oam_v000.json'
     if not path.exists(): return {}
     sets = {s['control_input']: s for s in json.loads(path.read_text())['sets']}
     loaded = {}
     for events in route_paths(route):
-        current = 1
+        current, black, pending, tint = 1, False, set(), {}
         for item in events:
             e = item['event']; t = e.get('token', 0)
-            if t in (0x1027, 0x1029):
-                current = e['arguments'][1]['value']
+            if t in (0x1028, 0x102A): black = True
+            elif t in (0x1027, 0x1029):
+                current, black = e['arguments'][1]['value'], False
+                loaded.setdefault(current, set()).update(pending)
+                pending = set()
+            elif 0x103C <= t <= 0x103E: tint[t] = min(e['arguments'][0]['value'], 31)
             elif 0x102B <= t <= 0x1036:
                 args = [a['value'] for a in e['arguments']]
                 raw, load = ((args[0] + (t - 0x1031) % 3 * 256, t <= 0x1033) if t >= 0x1031
                              else (args[1] + (t - 0x102B) // 2 * 256, t % 2 == 1))
-                if load and raw in sets: loaded.setdefault(current, set()).add(raw)
+                if load and raw in sets:
+                    color = sets[raw]['silhouette_color_bgr15']
+                    if tint:   # blue, green, red ($103C, $103D, $103E) over the figure's own
+                        for token, shift in ((0x103C, 10), (0x103D, 5), (0x103E, 0)):
+                            if token in tint: color = color & ~(31 << shift) | tint[token] << shift
+                    (pending if black else loaded.setdefault(current, set())).add((raw, color))
+                    tint = {}
     found = {}
-    for picture, raws in loaded.items():
-        colors, area = set(), np.zeros((224, 256), bool)
-        for raw in raws:
-            color = sets[raw]['silhouette_color_bgr15']
-            if color != SIL_COLOR_BASE: colors.add(color); continue
+    for picture, figures in loaded.items():
+        others, people = {}, np.zeros((224, 256), bool)
+        for raw, color in figures:
+            area = people if color == SIL_COLOR_BASE else others.setdefault(color, np.zeros((224, 256), bool))
             for frame in sets[raw]['frames']:
-                try: alpha = np.asarray(Image.open(decode / frame['output']).convert('RGBA'))[:224, :, 3]
+                try: area |= np.asarray(Image.open(decode / frame['output']).convert('RGBA'))[:224, :, 3] != 0
                 except OSError: continue
-                area |= alpha != 0
-        found[picture] = (colors, area)
+        found[picture] = (others, people)
     return found
 
 
@@ -96,7 +105,8 @@ def burn_tables(samples, palette, darken, levels, keys):
     pixels become. The source shows the picture at the $103F step (colours times step/31) and subtracts
     the figure's colour; through the picture's own brightness (darken, DAC levels) like its conversion,
     each pixel takes the nearest candidate as shown at that step (the reserved inks and 0, the black
-    backdrop). samples[g][i]: the source colours of the pixels of line g
+    backdrop), by brightness and colour with the colour weighted (CHROMA: by RGB distance, violet
+    people went grey). samples[g][i]: the source colours of the pixels of line g
     and index i (those under the figures where it is used there), None for an unused index, which takes
     its MD colour. A mean over the pixels went wrong (the hallway door's index also holds brighter wood),
     and so did leaving out the step (the stab's hallway is at 23): 真理 came out dark red where the
@@ -119,11 +129,27 @@ def burn_tables(samples, palette, darken, levels, keys):
                 source = samples[g][i] if samples[g][i] is not None else (md[i] / max(darken, 1e-6))[None]
                 target = np.clip(np.clip(source * scale - sub, 0, None) * darken, 0, 255)
                 if levels == 'dac': target = gen.dac_compensate(target.reshape(1, -1, 3).astype(np.uint8)).reshape(-1, 3).astype(float)
-                nearest = ((target[:, None] - candidates[None]) ** 2).sum(2).argmin(1)
+                nearest = ((ycc(target)[:, None] - ycc(candidates)[None]) ** 2).sum(2).argmin(1)
                 line.append(choices[int(np.bincount(nearest, minlength=len(candidates)).argmax())])
             lines.append(line)
         tables[(color, step)] = lines
     return tables
+
+
+CHROMA = 3.0      # weight of the colour against the brightness in comparing colours (keeps the people violet)
+
+
+def ycc(rgb):
+    """(Y, Cb, Cr) of 8-bit RGB rows, the chroma scaled by CHROMA for colour_distance."""
+    rgb = np.asarray(rgb, dtype=float)
+    y = rgb @ np.array([0.299, 0.587, 0.114])
+    return np.stack([y, (rgb[..., 2] - y) * 0.564 * CHROMA ** 0.5, (rgb[..., 0] - y) * 0.713 * CHROMA ** 0.5], -1)
+
+
+def nearest_md(rgb):
+    """The MD colour (as shown, 8-bit) nearest the colour by colour_distance."""
+    levels = np.array([[DAC[r], DAC[g], DAC[b]] for r in range(8) for g in range(8) for b in range(8)], dtype=float)
+    return tuple(int(v) for v in levels[((ycc(levels) - ycc(rgb)) ** 2).sum(1).argmin()])
 
 
 def morph_levels(step):
@@ -149,14 +175,16 @@ def people_inks(source, darken, count, fallback, area=None):
     for _ in range(12):
         nearest = ((result[:, None] - centres[None]) ** 2).sum(2).argmin(1)
         centres = np.array([result[nearest == k].mean(0) if (nearest == k).any() else centres[k] for k in range(count)])
-    return [tuple(int(round(v)) for v in c) for c in sorted(centres.tolist(), key=sum)]
+    return [nearest_md(c) for c in sorted(centres.tolist(), key=sum)]
 
 
-def figure_ink(source, color):
-    """The median of the picture's colours less the figure's colour (8-bit RGB): the ink it burns to."""
-    pixels = np.asarray(Image.open(source).convert('RGB')).reshape(-1, 3).astype(int)
+def figure_ink(source, color, area=None):
+    """The median of the picture's colours under the figure (area; else all) less the figure's colour,
+    as the nearest MD colour: the ink it burns to."""
+    pixels = np.asarray(Image.open(source).convert('RGB').resize((256, 224), Image.LANCZOS)).reshape(-1, 3).astype(int)
+    if area is not None and area.any(): pixels = pixels[area.reshape(-1)]
     sub = np.array([(color >> 5 * c & 31) * 255 // 31 for c in range(3)])
-    return tuple(int(v) for v in np.median(np.clip(pixels - sub, 0, None), axis=0))
+    return nearest_md(np.median(np.clip(pixels - sub, 0, None), axis=0))
 
 
 def _silhouette_backgrounds(events):
@@ -546,10 +574,10 @@ def build(route_path, decode, output, background_art=None, extra=()):
         if settings['silhouette_colors']:
             # The people's results on this picture take the inks; a figure of another colour on it
             # (the stock) takes the last one.
-            other, area = figures.get(raw_id, (set(), None))
-            other = sorted(other)
+            others, area = figures.get(raw_id, ({}, None))
+            other = sorted(others)[:1]
             sil_colors = people_inks(source, settings['darken'], 3 - bool(other), gen.SIL_PAL3, area)
-            if other: sil_colors.append(figure_ink(source, other[0]))
+            if other: sil_colors.append(figure_ink(source, other[0], others[other[0]]))
         params = dict(version=2, converter_sha256=hashlib.sha256((ENGINE / 'scripts/genback.py').read_bytes()).hexdigest(), source_sha256=source_sha, settings=settings, silhouette_rgb=sil_colors)
         if variants:
             params['variants'] = [hashlib.sha256(path.read_bytes()).hexdigest() for path, _ in variants]
@@ -605,7 +633,10 @@ def build(route_path, decode, output, background_art=None, extra=()):
         if settings['silhouette_colors']:
             try: original = np.asarray(Image.open(source).convert('RGB').resize((256, 224), Image.LANCZOS), dtype=float)
             except OSError: pass                 # (a test's stand-in) the MD colours stand for the source's
-        under = figures.get(raw_id, (set(), None))[1]      # pixels the figures cover: their colours count
+        others_here, under = figures.get(raw_id, ({}, None))   # pixels the figures cover: their colours count
+        if under is not None:
+            under = under.copy()
+            for area in others_here.values(): under |= area
         where = np.zeros((224, 256), dtype=np.int16)        # line * 16 + index of each pixel
         for y in range(224):
             for x in range(256):
@@ -623,7 +654,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
                     mine = where == k
                     if under is not None and (mine & under).any(): mine &= under
                     if mine.any(): samples[k // 16][k % 16] = original[mine]
-            figure = sorted(figures.get(raw_id, (set(), None))[0])[:1]
+            figure = sorted(others_here)[:1]
             keys = [(color, step) for step in sorted(steps.get(raw_id, {0})) for color in [SIL_COLOR_BASE] + figure]
             if len(keys) > BURN_TABLES: raise ValueError(f'Picture {raw_id} needs {len(keys)} burn tables')
             burn = burn_tables(samples, palette, settings['darken'], settings.get('levels', 'linear'), keys)
