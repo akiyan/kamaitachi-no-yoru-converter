@@ -209,13 +209,15 @@ int main(void) {
  before=pcmPlays;vtimer=7050;portServiceSfx();
  assert(portSfxPlaying[1]==2 && pcmPlays==before);
 
- // Restarting the layer resets only the PCM clock. Markers stay relative to
- // the scenario's play command, and a release selects from the new phase.
+ // Restarting the layer (the music's stop silenced it) keeps its timeline: the next segment
+ // keeps its time (3072 samples: frame 28), markers stay relative to the scenario's play
+ // command, and a release selects from the timeline's phase. Starting again from the loop put a
+ // tick of the lounge's clock right after the last one (2026-11-24).
  vtimer=8000;portPlaySfx(7|0x8000);before=pcmPlays;
  serviceDuringWait=true;pcmEnd=0;
  portWaitSfx(7);assert(vtimer==8013 && portSfxMarkerRead[2]==1 && pcmPlays==before+1);
  portRestartLayer();portServiceSfx();
- for (;vtimer<8022;vtimer++) portServiceSfx();
+ for (;vtimer<8028;vtimer++) portServiceSfx();
  assert(pcmPlays==before+1);
  portServiceSfx();
  assert(pcmPlays==before+2 && lastChannel==SOUND_PCM_CH1 && lastData==pcm+512);
@@ -224,6 +226,21 @@ int main(void) {
  assert(lastData==pcm+512 && lastSize==512 && lastChannel==SOUND_PCM_CH2);
  assert(portSfxPlaying[2]==0xffff && lastStopChannel==SOUND_PCM_CH1);
  before=pcmPlays;vtimer+=80;portServiceSfx();assert(pcmPlays==before);
+
+ // A restart inside a segment plays it again from where it has got to (in whole 256-byte
+ // blocks, here from its start), and the segment after it keeps its time (5120: frame 46).
+ serviceDuringWait=false;
+ vtimer=8200;portPlaySfx(7|0x8000);
+ for (;vtimer<8230;vtimer++) portServiceSfx();          // segment 1 began at frame 28
+ before=pcmPlays;
+ portRestartLayer();portServiceSfx();
+ assert(pcmPlays==before+1 && lastData==pcm+512 && lastSize==512 && lastChannel==SOUND_PCM_CH1);
+ for (;vtimer<8246;vtimer++) portServiceSfx();
+ assert(pcmPlays==before+1);
+ portServiceSfx();
+ assert(pcmPlays==before+2 && lastData==pcm+1024 && lastSize==512);
+ portStopSfx(7);assert(portSfxPlaying[2]==0xffff);
+ serviceDuringWait=true;
 
  // The previous channel stops while the replacement play is still pending.
  // Both the queued command and the gap before STATUS publishes count as busy.

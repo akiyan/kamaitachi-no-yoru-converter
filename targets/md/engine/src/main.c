@@ -2601,6 +2601,26 @@ static void portSfxServiceTimeline(const PortSfx *effect, u16 slot)
         port_sfx_failed++;
 }
 
+// The music's stop silenced a segmented layer (portRestartLayer): its timeline goes on, and the
+// segment sounding at the stop plays again from where it has got to. Starting the timeline again
+// from its loop put a tick of the lounge's clock right after the last one (2026-11-24).
+static void portSfxResumeTimeline(const PortSfx *effect, u16 slot)
+{
+    PortSfxTimeline *timeline = &portSfxTimeline[slot];
+    u32 now = vtimer;
+    u32 phase = portSfxTimelineWrap(effect, timeline->phase + (now - timeline->frame) * timeline->step);
+    timeline->phase = phase;
+    timeline->frame = now;
+    u16 first = phase >= effect->loop_offset * SFX_SAMPLE_UNITS ? timeline->firstLoop : 0;
+    u16 next = first;
+    while (next < effect->segment_count && effect->segments[next].start * SFX_SAMPLE_UNITS <= phase) next++;
+    if (next > first) {
+        const PortSfxSegment *last = &effect->segments[next - 1];
+        if (phase < (last->start + last->size) * SFX_SAMPLE_UNITS) next--;   // portSfxServiceTimeline seeks into it
+    }
+    timeline->next = next;
+}
+
 static u16 portSfxReleasePhase(const PortSfx *effect, u16 slot)
 {
     const PortSfx *base = &PORT_SFX[effect->release_parent];
@@ -2611,7 +2631,6 @@ static u16 portSfxReleasePhase(const PortSfx *effect, u16 slot)
         const PortSfxTimeline *timeline = &portSfxTimeline[slot];
         u32 elapsed = (vtimer - timeline->frame) * timeline->step;
         phase = portSfxTimelineWrap(base, timeline->phase + elapsed) / SFX_SAMPLE_UNITS;
-        if (slot == 2 && portSfxLayerRestart) phase = base->loop_offset;
     } else {
         phase = portSfxInitialOffset[slot] + (vtimer - portSfxStartedAt[slot]) * 110UL;
         if (phase >= size) phase = base->loop_offset + (phase - base->loop_offset) % cycle;
@@ -2709,8 +2728,8 @@ static void portPlaySfxNow(u16 id, bool resume)
 }
 
 // A layered ambience plays on the music's PCM channel (slot 2): stopping the music silences it,
-// so it starts again from its loop (the clock of the lounge, whose layer starts while the BGM
-// before it still fades out).
+// so it starts again (the clock of the lounge, whose layer starts while the BGM before it still
+// fades out). A segmented one keeps its timeline (portSfxResumeTimeline), others restart the loop.
 static void portRestartLayer(void)
 {
     u16 id = portSfxPlaying[2];
@@ -2720,8 +2739,8 @@ static void portRestartLayer(void)
     // fade tail, 103): replaying it at each music stop doubled the lounge's clock (2026-11-24).
     if (!effect->loop) { portSfxPlaying[2] = 0xFFFF; return; }
     if (effect->segment_count) {
-        // The BGM fade can finish inside V-Int. Let the foreground reset
-        // the timeline state together with all the other segment updates.
+        // The BGM fade can finish inside V-Int. Let the foreground resume
+        // the timeline together with all the other segment updates.
         portSfxLayerRestart = TRUE;
         return;
     }
@@ -2778,7 +2797,7 @@ static void portServiceSfx(void)
         if (id == 0xFFFF) continue;
         const PortSfx *effect = &PORT_SFX[id];
         if (!effect->segment_count) continue;
-        if (slot == 2 && restart) portSfxResetTimeline(effect, slot, effect->loop_offset);
+        if (slot == 2 && restart) portSfxResumeTimeline(effect, slot);
         portSfxServiceTimeline(effect, slot);
     }
     if (!portSfxReload[1] && !portSfxReload[2]) return;
