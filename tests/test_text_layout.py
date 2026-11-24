@@ -125,20 +125,17 @@ int main(void) {
   assert(cx+13<=256 && cy+13<=224);
   NVL_showSourceSegment("\\x81\\x42",true); NVL_update();
   assert(nvlPause==0); // source punctuation supplies its own input/timed waits
-  // A sound extends exactly one real wait, even across text segments.
-  NVL_setAuto(true); NVL_doubleNextCursorWait();
-  enterMidWait(); assert(nvlWaitFrames==90);
-  for(int i=0;i<89;i++) NVL_update();
-  assert(nvlState==ST_MIDWAIT); NVL_update(); assert(nvlState==ST_TYPING);
-  enterPara(); assert(nvlWaitFrames==45);
-  NVL_doubleNextCursorWait(); enterWait(); assert(nvlWaitFrames==180);
-  NVL_setAdvanceBlocked(true);
+  // Waits go on only by input (there is no AUTO), and not while the advance is blocked.
+  enterMidWait();
+  for(int i=0;i<600;i++) NVL_update();
+  assert(nvlState==ST_MIDWAIT); NVL_onInput(BUTTON_A); assert(nvlState==ST_TYPING);
+  enterPara();
+  for(int i=0;i<600;i++) NVL_update();
+  assert(nvlState==ST_PARA);
+  enterWait(); NVL_setAdvanceBlocked(true);
   for(int i=0;i<200;i++) NVL_update();
-  assert(nvlState==ST_WAIT && nvlAutoTimer==0);
+  assert(nvlState==ST_WAIT);
   NVL_setAdvanceBlocked(false); NVL_onInput(BUTTON_A); assert(nvlState==ST_DONE);
-  assert(NVL_takeCursorWaitFrames(135)==135);
-  NVL_doubleNextCursorWait(); assert(NVL_takeCursorWaitFrames(135)==270);
-  assert(NVL_takeCursorWaitFrames(135)==135);
   const char *options[]={"\\x81\\x41", "\\x81\\x41\\x81\\x41"};
   count=0; clears=0; frame=0;
   NVL_showFixedChoice(options,"",2,1,false,nextFrame);
@@ -186,7 +183,7 @@ int main(void) {
   for(int f=1;f<=3 && count<2;f++){ int before=count; NVL_update(); if(count>before) at[before]=f; }
   assert(at[0]==1 && at[1]==2);
   // A wait that ends by input records the frame; the fades are timed from it.
-  NVL_setAuto(false); vtimer=1234; enterWait(); NVL_onInput(BUTTON_A);
+  vtimer=1234; enterWait(); NVL_onInput(BUTTON_A);
   assert(NVL_inputAt()==1234);
   vtimer=1300; enterPara(); NVL_onInput(BUTTON_A); assert(NVL_inputAt()==1300);
   return 0;

@@ -33,7 +33,6 @@
 //    - タイプライタ中  : 残りを一気に表示（文字送り）
 //    - 段落停止（■点滅）: 次の段落へ
 //    - ページ末（▼点滅）: 次のページへ
-//    - ↑: PAUSE / ↓: AUTO / START: デバッグ表示
 // ---------------------------------------------------------------------------
 
 #define PAL_TEXT  PAL0   // テキスト（白＝index15 / 影＝index14 / 選んだ選択肢＝index13）。背景は index1..12 だけ使う。
@@ -684,7 +683,6 @@ static u16 sourceFadeColor(u16 color)
     return result;
 }
 /* Screen-black state is declared beside the fade state above. */         // FADEOUT 完了で TRUE / 背景表示(FADEIN/CUT)で FALSE。
-                                          // RESTART(AUTO) で二重 FADEOUT のちらつきを避けるのに使う。
 
 #ifdef NVL_OP_PORT_RED
 static bool gRedScreen = FALSE;     // picture effect $0E's red screen is up until the next picture
@@ -832,21 +830,6 @@ static void bgFadeRun(void)
 {
     while (gFadeActive) { bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
 }
-
-#ifdef DEMO
-// いずれかのボタンが押される（立ち上がり）まで待つ。DEMO 末尾ループ点で使う。
-static void waitAnyButton(void)
-{
-    u16 prev = JOY_readJoypad(JOY_1);
-    while (TRUE)
-    {
-        bgFadeTick(); snowTick(FALSE); doVBlankFrame();
-        u16 joy = JOY_readJoypad(JOY_1);
-        if (joy & ~prev) return;
-        prev = joy;
-    }
-}
-#endif
 
 // While the staff roll runs, the source keeps scrolling during a background load.
 // Write a few rows per frame instead (the palette is black meanwhile).
@@ -2399,7 +2382,7 @@ static u16 fadeFrames(u16 speed)
 }
 
 #ifdef PORT_SFX_COUNT
-volatile u16 port_choice_active, port_choice_selected, port_choice_wait_frames;
+volatile u16 port_choice_active, port_choice_selected;
 static u16 gChosen;   // the option taken at the last choice (PORT_ON_CHOICE)
 
 volatile u16 port_sfx_started, port_sfx_failed, port_sfx_last;
@@ -2580,7 +2563,6 @@ static void portPlaySfxNow(u16 id, bool resume)
         }
         port_sfx_last = id;
         port_sfx_started++;
-        if (!effect->transition) NVL_doubleNextCursorWait();
     }
     else port_sfx_failed++;
 }
@@ -2703,7 +2685,7 @@ static bool portSfxPcmBusy(u16 mask)
 }
 
 // SFC marker barriers are not user input waits. Keep servicing the display
-// while rejecting both AUTO and manual advance until a marker or finite end.
+// while rejecting the advance until a marker or finite end.
 volatile u16 port_sfx_wait_active;
 static void portWaitSfx(u16 id)
 {
@@ -4113,7 +4095,7 @@ static void titleSequence(void)
 
     port_title_phase = TITLE_HOLD_PHASE;
     // The source title leaves by itself after this hold; without a demo, the
-    // next screen is the start menu (in AUTO too, where it answers itself).
+    // next screen is the start menu.
     pressed = titleWait(TITLE_HOLD - 1);
 
 leave:
@@ -4426,16 +4408,14 @@ static void introSequence(void)
     VDP_updateSprites(1, DMA_QUEUE);
 
     // 入力待ち（上下左右は無反応。A/B/C/START で進む。名前変更は不可）。▶ は 30f 周期で点滅。
-    // AUTO（DEMO）時は 12 秒(720f)で自動的に本編へ。
     u16 prevJoy = JOY_readJoypad(JOY_1);
-    u16 blink = 0, elapsed = 0; bool curOn = TRUE;
+    u16 blink = 0; bool curOn = TRUE;
     while (TRUE)
     {
         doVBlankFrame();
         u16 joy = JOY_readJoypad(JOY_1);
         u16 pressed = joy & ~prevJoy; prevJoy = joy;
         if (pressed & (BUTTON_A | BUTTON_B | BUTTON_C | BUTTON_START)) break;
-        if (NVL_isAuto() && ++elapsed >= 720) break;
         if (++blink >= NVL_CURSOR_BLINK)
         {
             blink = 0; curOn = !curOn;
@@ -4603,7 +4583,7 @@ static void portCulprit(u16 arg)
     VDP_clearPlane(BG_B, TRUE);
     bgLoaded = FALSE; gBgPreloaded = FALSE; gActiveN = 0;
     // The next fade is timed from the end key (the source: its first step 53 frames later).
-    NVL_markInputAt(PRF_culprit(&host, TILE_USER_INDEX, arg >> 8, arg & 0xFF, NVL_isAuto(), CULPRIT_SHOW_FRAMES));
+    NVL_markInputAt(PRF_culprit(&host, TILE_USER_INDEX, arg >> 8, arg & 0xFF, CULPRIT_SHOW_FRAMES));
 }
 #endif
 
@@ -4613,7 +4593,7 @@ static u16 portBoot(void)
                                  portProfileMusic};
     PrfResult chosen;
 #ifdef PORT_PLAY_TITLE
-    // The bookmark and name screens come after the title, also in AUTO (they answer themselves).
+    // The bookmark and name screens come after the title.
     port_boot_state = 1;
     PRF_run(&host, &chosen);
 #else
@@ -4727,17 +4707,6 @@ int main(bool hardReset)
     NVL_setFastForwardYield(novelFastForwardYield);
     NVL_setBgmFadeHook(novelBgmFadeHook);
     NVL_setFadeOutHook(novelFadeOutHook);
-#ifdef DEMO
-    NVL_setAuto(TRUE);       // 録画用 DEMO ビルドは起動時から AUTO 送り ON
-#endif
-    // AUTO from power-on is a demo: the bookmark and name screens answer themselves
-    // with empty bookmarks, and SRAM is neither read nor written.
-    if (NVL_isAuto())
-    {
-        savegame_disable();
-        PRF_setAuto(TRUE);
-    }
-
 #ifndef TFB_SPRITE
     hideSnowSprites();       // TFB_SPRITE 時は text がスプライト 0..47 を使うので潰さない（雪未併用）
 #endif
@@ -4859,33 +4828,22 @@ int main(bool hardReset)
                         i += waitedFrames(at, turning);
                     }
                     break;
-                case NVL_OP_DEMOWAIT:
-#ifdef DEMO
-                    // DEMO ビルドのみ待つ（録画で末尾の曲を聞かせるため）。通常ビルドでは即スキップ。
-                    for (u16 i = 0; i < arg; i++) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
-#endif
-                    break;
 #ifdef NVL_PORT_SAVE
                 case NVL_OP_PORT_CHOICE:
                 {
                     const PortChoice *choice = &PORT_CHOICES[arg];
                     portSavePage(arg);
                     port_display_page = arg;
-                    // The source's cursor starts on the first option. The MD starts on the first one
-                    // it can play (the route's option where there is no branch); AUTO on the route's.
-                    u16 initial = choice->selected;
-                    if (!NVL_isAuto())
-                        for (u16 k = 0; k < choice->count; k++)
-                            if (choice->movable & (1 << k)) { initial = k; break; }
+                    // The cursor starts on the first option, as on the source, and moves over all of
+                    // them; only the options the MD can play (the route's and those with a branch)
+                    // take the press.
+                    u16 initial = 0;
                     NVL_showFixedChoice(choice->options, choice->intro, choice->count, initial,
                                         restoreChoice, portChoiceRevealFrame);
                     restoreChoice = FALSE;
                     port_choice_active = 1;
                     port_choice_selected = initial;
-                    u16 pj = JOY_readJoypad(JOY_1), elapsed = 0;
-                    u32 choiceLastFrame = vtimer;
-                    u16 limit = NVL_takeCursorWaitFrames(135);
-                    port_choice_wait_frames = limit;
+                    u16 pj = JOY_readJoypad(JOY_1);
                     u16 blink = 0; bool cursorOn = TRUE;   // the source blinks the cursor every 15 frames
                     while (TRUE)
                     {
@@ -4894,19 +4852,14 @@ int main(bool hardReset)
                         if (++blink >= NVL_CURSOR_BLINK) { blink = 0; cursorOn = !cursorOn; NVL_choiceCursorBlink(cursorOn); }
                         u16 j = JOY_readJoypad(JOY_1), pressed = j & ~pj;
                         pj = j;
-                        if (pressed & BUTTON_X) NVL_toggleAuto();
-                        if (pressed & (BUTTON_A | BUTTON_B | BUTTON_C | BUTTON_START)) break;
-                        // Up and down move between the options the MD can play: the route's and
-                        // those with a branch (the others stay as on the fixed route).
-                        if (!NVL_isAuto() && (pressed & (BUTTON_UP | BUTTON_DOWN)))
+                        if ((pressed & (BUTTON_A | BUTTON_B | BUTTON_C | BUTTON_START))
+                            && (choice->movable & (1 << port_choice_selected))) break;
+                        if (pressed & (BUTTON_UP | BUTTON_DOWN))
                         {
-                            s16 step = (pressed & BUTTON_UP) ? -1 : 1;
-                            for (s16 k = (s16)port_choice_selected + step; k >= 0 && k < (s16)choice->count; k += step)
-                                if (choice->movable & (1 << k)) { NVL_selectChoice(k); port_choice_selected = k; blink = 0; cursorOn = TRUE; break; }
+                            s16 k = (s16)port_choice_selected + ((pressed & BUTTON_UP) ? -1 : 1);
+                            if (k >= 0 && k < (s16)choice->count)
+                                { NVL_selectChoice(k); port_choice_selected = k; blink = 0; cursorOn = TRUE; }
                         }
-                        if (NVL_isAuto()) elapsed += vtimer - choiceLastFrame;
-                        choiceLastFrame = vtimer;
-                        if (NVL_isAuto() && elapsed >= limit) break;
                     }
                     NVL_hideChoiceCursor();
                     NVL_markInput();
@@ -4918,14 +4871,11 @@ int main(bool hardReset)
 #endif
                 case NVL_OP_KEYWAIT:
                 {
-                    // ボタン（A/B/C/START）の立ち上がりまで進まない。AUTO/DEMO は約2秒で自動進行。
+                    // ボタン（A/B/C/START）の立ち上がりまで進まない。
                     u16 pj = JOY_readJoypad(JOY_1);
-                    u16 acnt = 0;
-                    u16 waitFrames = NVL_takeCursorWaitFrames(120);
                     while (TRUE)
                     {
                         updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame();
-                        if (NVL_isAuto()) { if (++acnt >= waitFrames) break; continue; }
                         u16 j = JOY_readJoypad(JOY_1);
                         u16 pr = (j & ~pj) & (BUTTON_A | BUTTON_B | BUTTON_C | BUTTON_START);
                         pj = j;
@@ -4992,17 +4942,6 @@ int main(bool hardReset)
                     break;
 #endif
                 case NVL_OP_RESTART:
-                    // AUTO モードでは末尾で BGMFADE SLOW ＆ FADEOUT SLOW する（DEMO 有無に依らず）。
-                    if (NVL_isAuto())
-                    {
-                        XGM2_fadeOutAndStop(fadeFrames(1)); curBgmId = 0xFFFF;   // BGMFADE SLOW
-                        if (gFadeActive && gFadeDir < 0) bgFadeRun();            // 進行中の FADEOUT を完了
-                        else if (!gScreenBlack)                                  // まだ暗転していなければ FADEOUT SLOW
-                            { bgFadeStartOut(curBg, SLOW_FADE_FRAMES); bgFadeRun(); }
-#ifdef DEMO
-                        waitAnyButton();   // ボタン入力が入るまで先頭へ戻らない（録画ループ点）。DEMO 専用。
-#endif
-                    }
                     pc = 0; break;
             }
         }
@@ -5027,7 +4966,6 @@ int main(bool hardReset)
             u16 pressed = joy & ~prevJoy;   // 立ち上がりエッジのみ
             prevJoy = joy;
             updateSfxAdvanceBlock();
-            // AUTO は DEMO ビルド専用（起動時 ON）でプレイ中の切替は無し。
             bool typingBeforeUpdate = !NVL_isFullyTyped();
             bgFadeTick();           // 非同期フェード（":" 連結）をタイプライタと並行して進める
 

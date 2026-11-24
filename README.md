@@ -55,7 +55,7 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 - `--download-cache DIR`: MIDIアーカイブの取得結果を別ディレクトリに置き、次回の変換で再利用する
 - `--music DIR`: 準備済みの音楽ディレクトリ（`converter/md/prepare_music.py` の出力）を使う
 - `--midi2vgm PATH`: `scripts/genvgm.py` の場所を指定する
-- `--demo`: 起動から自動で進めるAUTO版（デモ）を作る。ロゴ、タイトル、しおりと名前の画面を自動で進めて本編をスタッフロールまで流し、SRAMは読み書きしない
+- `--demo`: MSX版だけ。本文の待ちが自動で進む版を作る（MD版・GG版のAUTO版は2026-11-24に廃止。確かめる実行はボタンをスクリプトで押す）
 - `--no-title` / `--title-art DIR`: タイトル演出を省く、または自作画像に差し替える
 - `--target gg`: ゲームギア用ROM（`build/rom.gg`）を作る。SDCC（`sdcc`、`sdasz80`）が必要で、SGDKは使わない。曲はmidi2vgmの `genpsg.py` でPSGにする
 - `--target msx`: MSX turbo R（FS-A1GT）用ROM（`build/rom.rom`、ASCII16）を作る。今は固定ルートの本文を原典の組版で黒い画面に出すまで（[docs/msx.md](docs/msx.md)）

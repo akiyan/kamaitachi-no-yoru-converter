@@ -75,8 +75,6 @@ void NVL_hideChoiceCursor(void);
 void NVL_choiceCursorBlink(bool on);
 /* Move the choice cursor to another option: it is drawn in the choice color, the last one in white. */
 void NVL_selectChoice(u16 index);
-void NVL_doubleNextCursorWait(void);
-u16 NVL_takeCursorWaitFrames(u16 base);
 
 /** ページ末をページ送りではなく行送り待ちにして、送られたら次のスクリプトへ進める。 */
 void NVL_showPageToBeContinued(const char *page);
@@ -107,13 +105,7 @@ bool NVL_isFullyTyped(void);
  *  末尾段落）。":" 連結の末尾コマンド（本文:命令）を「その本文の末尾到達時点」で発火させるのに使う。 */
 bool NVL_isTextRevealed(void);
 
-/** AUTO モード（待ち状態で自動送り）の ON/OFF を切り替える。 */
-void NVL_toggleAuto(void);
-/** AUTO モードを明示的に設定する（DEMO ビルドの起動時 ON 等）。 */
-void NVL_setAuto(bool on);
-/** AUTO モードが ON か。 */
-bool NVL_isAuto(void);
-/* The frame the last input wait ended (input or AUTO); main.c marks choices and key waits. */
+/* The frame the last input wait ended; main.c marks choices and key waits. */
 void NVL_markInput(void);
 void NVL_markInputAt(u32 frame);   // an input taken outside the text (the culprit's name entry)
 u32 NVL_inputAt(void);

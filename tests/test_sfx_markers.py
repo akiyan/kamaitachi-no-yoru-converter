@@ -71,10 +71,9 @@ static unsigned songPlays,lastSong,musicStops,pcmPlays;
 static void playBgm(u16 song) { songPlays++;lastSong=song;curBgmId=song; }
 void XGM2_stop(void) { musicStops++; }
 static u32 vtimer,pcmEnd,pcmCommandAt; static bool blocked, serviceDuringWait;
-static unsigned doubled,lastChannel,pcmStops,lastStopChannel; static bool lastLoop;
+static unsigned lastChannel,pcmStops,lastStopChannel; static bool lastLoop;
 static const void *lastData;
 static unsigned long lastSize;
-void NVL_doubleNextCursorWait(void) { doubled++; }
 void NVL_setAdvanceBlocked(bool b) { blocked=b; }
 void bgFadeTick(void) {} void snowTick(bool x) {}
 static void portServiceSfx(void);
@@ -110,11 +109,11 @@ static void checkSparseCycles(bool pal)
  const u32 step=pal?29624:24797;
  const u32 start=0xfffffff0;
  vtimer=start;
- unsigned plays=pcmPlays, starts=port_sfx_started, waits=doubled, stops=pcmStops;
+ unsigned plays=pcmPlays, starts=port_sfx_started, stops=pcmStops;
  portPlaySfxNow(7, true);
  // Resume skips the intro and replaces the old slot even during initial silence.
  assert(pcmPlays==plays && pcmStops==stops+1 && lastStopChannel==SOUND_PCM_CH3);
- assert(portSfxPlaying[1]==7 && port_sfx_started==starts+1 && doubled==waits+1);
+ assert(portSfxPlaying[1]==7 && port_sfx_started==starts+1);
  u32 cycle=0, offset=1024;
  for (u32 elapsed=1; elapsed<=1600; elapsed++) {
   vtimer=start+elapsed;
@@ -126,7 +125,7 @@ static void checkSparseCycles(bool pal)
    else offset=3072;
   } else assert(pcmPlays==plays);
  }
- assert(port_sfx_started==starts+1 && doubled==waits+1);
+ assert(port_sfx_started==starts+1);
  portStopSfx(7);
  vtimer+=100;
  portServiceSfx();
@@ -148,8 +147,8 @@ int main(void) {
  portWaitSfx(0);assert(vtimer-start==143 && portSfxMarkerRead[0]==1);
  portStopSfx(0);assert(portSfxPlaying[0]==0xffff);
  portPlaySfx(1);assert(lastChannel==SOUND_PCM_CH3 && lastLoop);
- unsigned before=doubled;portPlaySfx(2);
- assert(lastChannel==SOUND_PCM_CH3 && !lastLoop && doubled==before);
+ portPlaySfx(2);
+ assert(lastChannel==SOUND_PCM_CH3 && !lastLoop);
  assert(portSfxPlaying[1]==2);
 
  vtimer=2000;portPlaySfx(1);
@@ -200,7 +199,7 @@ int main(void) {
  isPal=false;
 
  // A sparse segment missed by several frames seeks by whole PCM blocks.
- vtimer=7000;portPlaySfx(7);before=pcmPlays;
+ vtimer=7000;portPlaySfx(7);unsigned before=pcmPlays;
  vtimer=7005;portServiceSfx();
  assert(pcmPlays==before+1 && lastData==pcm+256 && lastSize==256);
  portServiceSfx();assert(pcmPlays==before+1);
