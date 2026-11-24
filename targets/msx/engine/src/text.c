@@ -51,7 +51,8 @@
 #define ROWS 14
 #define CELL_W 16
 #define CELL_H 15
-#define RECORD 32
+#define RECORD 128               /* msx_text.RECORD: width | class, 0, the codes for an even x, for an odd */
+#define CODES_PARITY 62
 #define NO_GLYPH 0xFFFF
 
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
@@ -168,9 +169,9 @@ static unsigned char width_of(unsigned int index)
 }
 
 /* Draw glyph `index` at source (x, y): ink where its bits are, the shadow right, down and right-down of
-   them where there is no ink; every other pixel stays as it is. blit.s does it in VRAM page 2 from the
-   glyph's masks (msx_text.glyph_masks), then the box (`width` columns from x) goes over page 0 with LMMM
-   and TIMP. */
+   them where there is no ink; every other pixel stays as it is. blit.s draws it in VRAM page 2 from its
+   font record's codes for x's parity (msx_text.glyph_codes), then the box (`width` columns from x) goes over
+   the shown page with LMMM and TIMP. */
 static void draw_glyph_box(unsigned int index, unsigned int x, unsigned int y, unsigned char colour,
                            unsigned int width)
 {
@@ -180,9 +181,9 @@ static void draw_glyph_box(unsigned int index, unsigned int x, unsigned int y, u
     n = (x & 1) ? 9 : 8;
     if ((x >> 1) + n > 128)
         n = 128 - (x >> 1);
-    data_bank(MASKS_BANK + index / MASKS_PER_BANK);
-    blit_src = (const unsigned char *)(DATA_WINDOW + (index % MASKS_PER_BANK) * MASK_RECORD
-                                       + ((x & 1) ? MASK_PARITY : 0));
+    data_bank(FONT_BANK + index / GLYPHS_PER_BANK);
+    blit_src = (const unsigned char *)(DATA_WINDOW + (index % GLYPHS_PER_BANK) * RECORD + 2
+                                       + ((x & 1) ? CODES_PARITY : 0));
     blit_addr = (y - CROP_TOP) * 128U + (x >> 1);
     blit_n = n;
     blit_ink = colour;

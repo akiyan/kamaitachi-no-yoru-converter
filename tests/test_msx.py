@@ -88,7 +88,27 @@ class TextTest(unittest.TestCase):
         self.assertEqual(len(data), msx_text.RECORD * len(font.codes))
         k = font.index[0x6E0]
         self.assertEqual(data[k * msx_text.RECORD], 10 | 0 << 6)           # closing class
-        self.assertEqual(data[k * msx_text.RECORD + 2:k * msx_text.RECORD + 4], bytes([0x80, 0]))
+        record = data[k * msx_text.RECORD:(k + 1) * msx_text.RECORD]
+        self.assertEqual(record[2:2 + 2 * msx_text.CODES_PARITY], msx_text.glyph_codes(font.rows[0x6E0]))
+
+    def test_glyph_codes_give_the_masks(self):
+        rows = [0] * 14
+        rows[0], rows[5] = 0x8000, 0x0FF0
+        codes, masks = msx_text.glyph_codes(rows), msx_text.glyph_masks(rows)
+        table = {}
+        for code in range(16):
+            i1, i0, s1, s0 = code >> 3 & 1, code >> 2 & 1, code >> 1 & 1, code & 1
+            table[code] = (0xFF & ~((0xF0 if i1 or s1 else 0) | (0x0F if i0 or s0 else 0)),
+                           (0xF0 if i1 else 0) | (0x0F if i0 else 0), (0xE0 if s1 else 0) | (0x0E if s0 else 0))
+        for parity in (0, 1):
+            c = codes[parity * msx_text.CODES_PARITY:(parity + 1) * msx_text.CODES_PARITY]
+            m = masks[parity * msx_text.MASK_PARITY:(parity + 1) * msx_text.MASK_PARITY]
+            self.assertEqual(c[:2], m[:2])                                 # the rows drawn
+            for y in range(msx_text.GLYPH_H):
+                row = c[2 + 4 * y:6 + 4 * y]
+                for j in range(9):
+                    code = 0 if j == 8 else (row[j // 2] >> (0 if j % 2 else 4)) & 15
+                    self.assertEqual(table[code], tuple(m[2 + 27 * y + 3 * j:5 + 27 * y + 3 * j]))
 
     def test_font_rejects_glyphs_outside_the_box(self):
         with self.assertRaises(ValueError):
@@ -154,8 +174,6 @@ class TextTest(unittest.TestCase):
         self.assertEqual(even[row1:row1 + 3], bytes([0x00, 0, 0xEE]))
         # odd x: the ink in byte 0's low nibble, the shadow in byte 1's high
         self.assertEqual(odd[2:8], bytes([0xF0, 0x0F, 0x00, 0x0F, 0x00, 0xE0]))
-        data = msx_text.masks_data(msx_text.Font({1: (10, [0, 0] + rows)}, {1}))
-        self.assertEqual(data, masks)
 
     def test_stamp_draws_ink_and_shadow(self):
         screen = {}

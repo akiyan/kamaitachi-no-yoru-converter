@@ -72,15 +72,17 @@ CURSOR_ARROW, CURSOR_PAGE = 0x6F4, 0x6E4
 TEXT_SELECTED = 13
 SOURCE_OPEN = {0x6EB, 0x6DB, 0x6ED, 0x6EF}
 SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
-RECORD = 32                         # width | class << 6, 0, 14 rows of 2 bytes, padding
+RECORD = 128                        # width | class << 6, 0, glyph_codes (2 x CODES_PARITY), padding
 BANK = 0x4000
-# Glyph masks for blit.s: per glyph, for an even and an odd x, a 2-byte bitmap of the rows drawn and per
-# row 9 bytes of (keep, ink, shadow): VRAM byte = (byte & keep) | (ink & colour x 0x11) | shadow.
+# Glyph masks: per glyph, for an even and an odd x, a 2-byte bitmap of the rows drawn and per row 9 bytes of
+# (keep, ink, shadow): VRAM byte = (byte & keep) | (ink & colour x 0x11) | shadow. The font holds them as
+# glyph_codes (blit.s makes the bytes from the codes); glyph_masks is the model.
 MASK_ROW = 9 * 3
 MASK_PARITY = 2 + GLYPH_H * MASK_ROW
 MASK_RECORD = 2 * MASK_PARITY
-MASKS_PER_BANK = BANK // MASK_RECORD
 GLYPHS_PER_BANK = BANK // RECORD
+CODES_ROW = 4                       # a row's 8 bytes' codes, 4 bits each
+CODES_PARITY = 2 + GLYPH_H * CODES_ROW
 OPTION_GAP = 30                     # frames between alternatives (the source's)
 BLINK = 15
 
@@ -137,10 +139,8 @@ class Font:
     def data(self):
         out = bytearray()
         for c in self.codes:
-            out += bytes([self.width[c] | layout_class(c) << 6, 0])
-            for row in self.rows[c]:
-                out += row.to_bytes(2, 'big')
-            out += bytes(RECORD - 2 - 2 * GLYPH_ROWS)
+            record = bytes([self.width[c] | layout_class(c) << 6, 0]) + glyph_codes(self.rows[c])
+            out += record + bytes(RECORD - len(record))
         return bytes(out)
 
 
@@ -154,6 +154,30 @@ def cell_pixels(rows):
             if x + dx < GLYPH_W and y + dy < GLYPH_H:
                 cells.setdefault((x + dx, y + dy), 'shadow')
     return cells
+
+
+def glyph_codes(rows):
+    """The font's form of glyph_masks, for an even x then an odd: the 2-byte bitmap of the rows drawn, then per row
+    the codes of its first 8 bytes, 2 a byte (the left's in the high nibble): per byte its left and right
+    pixels' ink, then their shadow (bits 3-0). The ninth byte has nothing (Font: the ink stays left of
+    column 14)."""
+    cells = cell_pixels(rows)
+    out = bytearray()
+    for parity in (0, 1):
+        bitmap, body = 0, bytearray()
+        for y in range(GLYPH_H):
+            codes = []
+            for j in range(9):
+                kinds = [cells.get((x, y)) if 0 <= x < GLYPH_W else None for x in (2 * j - parity, 2 * j + 1 - parity)]
+                codes.append((kinds[0] == 'ink') << 3 | (kinds[1] == 'ink') << 2
+                             | (kinds[0] == 'shadow') << 1 | (kinds[1] == 'shadow'))
+            if codes[8]:
+                raise ValueError('A glyph reaches the ninth byte')
+            if any(codes):
+                bitmap |= 1 << y
+            body += bytes(codes[k] << 4 | codes[k + 1] for k in range(0, 8, 2))
+        out += bitmap.to_bytes(2, 'little') + body
+    return bytes(out)
 
 
 def glyph_masks(rows):
@@ -177,16 +201,6 @@ def glyph_masks(rows):
                         shadow |= TEXT_SHADOW << shift
                 body += bytes([keep, ink, shadow])
         out += bitmap.to_bytes(2, 'little') + body
-    return bytes(out)
-
-
-def masks_data(font):
-    """Every glyph's masks, MASKS_PER_BANK to a bank."""
-    out = bytearray()
-    for k, c in enumerate(font.codes):
-        if k and k % MASKS_PER_BANK == 0:
-            out += bytes(-len(out) % BANK)
-        out += glyph_masks(font.rows[c])
     return bytes(out)
 
 
@@ -523,9 +537,7 @@ def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, 
     positions = []
     marks = {page[0]: n for n, page in enumerate(pages or [])}
     data, text = font.data(), program(tokens, font, pictures, music, marks, positions, sounds, figures, delays)
-    masks = masks_data(font)
     (output / 'font.bin').write_bytes(data)
-    (output / 'masks.bin').write_bytes(masks)
     (output / 'text.bin').write_bytes(text)
     names_c = ','.join('{' + ','.join(str(font.index[c]) for c in n) + (',' if n else '') + '0xFFFF}' for n in names)
     report = dict(glyphs=len(font.codes), font_bytes=len(data), text_bytes=len(text),
@@ -537,6 +549,5 @@ def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, 
                    TEXT_NAMES='{' + names_c + '}', TEXT_NAME_MAX=max(len(n) for n in names) + 1,
                    TEXT_NAME_CODES='{' + ','.join('{' + ','.join(str(c) for c in (list(n) + [0xFFFF] * 6)[:6]) + '}'
                                                   for n in names) + '}',
-                   GLYPHS_PER_BANK=GLYPHS_PER_BANK, CROP_TOP=CROP_TOP, MASK_PARITY=MASK_PARITY,
-                   MASK_RECORD=MASK_RECORD, MASKS_PER_BANK=MASKS_PER_BANK)
-    return {'font': data, 'text': text, 'masks': masks}, defines, report
+                   GLYPHS_PER_BANK=GLYPHS_PER_BANK, CROP_TOP=CROP_TOP)
+    return {'font': data, 'text': text}, defines, report
