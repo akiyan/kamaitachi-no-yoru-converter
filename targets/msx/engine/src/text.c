@@ -52,7 +52,7 @@
 #define NO_GLYPH 0xFFFF
 
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
-       MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND };
+       MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN };
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
 #define GLYPH 0x80
 #define WAIT_LINE 1
@@ -72,6 +72,7 @@ void recolor_table(void);
 
 volatile unsigned int text_waits;   /* waits and choices with their screen complete */
 unsigned char text_bottom;          /* the rows above it may have text (page 2); 0 after a clear */
+unsigned int text_input_at;         /* the frame of the press that ended the last wait or choice */
 volatile unsigned char text_done;
 volatile unsigned char text_resumed;    /* 1 when the text went on from a bookmark */
 
@@ -287,8 +288,10 @@ static void wait_button(unsigned int cursor, unsigned int x, unsigned int y)
             blink = TEXT_BLINK;
         }
         if (msx_trigger()) {
-            if (!before)
+            if (!before) {
+                text_input_at = frames;
                 break;
+            }
         } else
             before = 0;
     }
@@ -418,8 +421,10 @@ static void choose(unsigned char count, unsigned char selected)
             blink = TEXT_BLINK;
         }
         if (msx_trigger()) {
-            if (!before && cursor == selected)
+            if (!before && cursor == selected) {
+                text_input_at = frames;
                 break;
+            }
             before = 1;
         } else
             before = 0;
@@ -482,6 +487,8 @@ static void resume(void)
     pc = (const unsigned char *)(page[17] | page[18] << 8);
     if (page[19] != 0xFF)
         scene_picture(page[19], 0x80 | 127, page[21] | (page[22] << 8));
+    if (page[19] != 0xFF && (page[23] & 1))
+        scene_gray();
     if (page[20] != 0xFF)
         music_play(page[20], 0);
     text_resumed = 1;
@@ -549,6 +556,19 @@ void text_run(void)
             change |= byte() << 8;
             scene_show(change);
             data_bank(bank);
+            break;
+        }
+        case FLASH:
+            scene_flash();
+            break;
+        case GRAY:
+            scene_gray();
+            break;
+        case DARKEN: {
+            unsigned char n = byte();
+            unsigned int after = byte() << 8;
+            after |= byte();
+            scene_darken(n, after);
             break;
         }
         case SHOW_BLIND: {

@@ -28,12 +28,30 @@
 #define LEVELS 13
 #define BLACK_LOSS (32U << 10)
 #define BURN_AT (LEVELS * 3 + 1)     /* in the record's second bank, after the levels and their largest */
+#define INKS_AT (BURN_AT + 16)       /* the first of the figures' inks (LEVELS: none) */
 #define MASK_INDEX 3U                /* bytes of a change's entry in the index */
 #define BLIND_STEP_FRAMES 3
 
 static const unsigned char five_to_three[32] = FIVE_TO_THREE;
+static const unsigned char start_palette[16 * 3] = PALETTE;   /* the text's entries 13-15 */
 static unsigned char levels[LEVELS * 3];
 static unsigned char maximum;
+static unsigned int shown_loss = BLACK_LOSS;  /* the picture's palette now (picture_palette) */
+static unsigned char dark;                    /* a blackout: picture and text black until the next picture */
+static unsigned char inks_from = LEVELS;      /* the picture's first figure ink (LEVELS: none) */
+
+static unsigned char flash_frame(void);
+
+extern volatile unsigned int frames;
+
+static unsigned int frame_now(void)
+{
+    unsigned int n;
+    __asm__("di");
+    n = frames;
+    __asm__("ei");
+    return n;
+}
 
 static unsigned char fade_active, fade_in;
 static unsigned int fade_delta, fade_max, fade_step, fade_count;
@@ -68,16 +86,6 @@ void scene_show(unsigned int change)
     figures_apply(change, 1);
 }
 
-extern volatile unsigned int frames;
-
-static unsigned int frame_now(void)
-{
-    unsigned int n;
-    __asm__("di");
-    n = frames;
-    __asm__("ei");
-    return n;
-}
 
 void scene_show_blind(unsigned int change, unsigned char delay)
 {
@@ -101,8 +109,14 @@ static unsigned char lower(unsigned char level, unsigned char loss)
 static void picture_palette(unsigned int loss)
 {
     unsigned char out[LEVELS * 3], k;
-    unsigned char whole = loss >> 10, eighths = (loss >> 7) & 7;
-    unsigned char red = whole + (eighths >= 2), green = whole + (eighths >= 5);
+    unsigned char whole, eighths, red, green;
+    shown_loss = loss;
+    if (dark)
+        loss = BLACK_LOSS;
+    whole = loss >> 10;
+    eighths = (loss >> 7) & 7;
+    red = whole + (eighths >= 2);
+    green = whole + (eighths >= 5);
     if (loss >= BLACK_LOSS)
         red = green = whole = 31;
     for (k = 0; k < LEVELS * 3; k += 3) {
@@ -130,6 +144,8 @@ static void start_fade(unsigned char in, unsigned char speed)
 void scene_frame(void)
 {
     unsigned int done;
+    if (flash_frame())
+        return;
     if (!fade_active)
         return;
     done = (fade_step + 1) * fade_delta;
@@ -153,6 +169,10 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
     const unsigned char *rest = (const unsigned char *)(DATA_WINDOW + PICTURE_BYTES - BANK_BYTES);
     unsigned char k;
     wait_fade();
+    if (dark) {
+        dark = 0;
+        vdp_palette(start_palette, 16);     /* the text's colours back */
+    }
     picture_palette(BLACK_LOSS);
     data_bank(bank);
     vdp_write(VDP_PAGE_BYTES, (const unsigned char *)DATA_WINDOW, BANK_BYTES);
@@ -163,6 +183,7 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
     maximum = rest[LEVELS * 3];
     for (k = 0; k < 16; k++)
         fig_map[k] = rest[BURN_AT + k];
+    inks_from = rest[INKS_AT];
     fig_tables();
     shown_record = record;
     fig_phase = 0xFF;
@@ -181,4 +202,147 @@ void scene_fade_out(unsigned char speed)
     start_fade(0, speed & 0x7F);
     if (speed & 0x80)
         wait_fade();
+}
+
+/* $11: the source's camera flash, as measured on it (2026-11-24, from the press before it): nothing for
+   FLASH_LEAD frames, the picture to black (brightness 6, 1, 0 of 15, 2 frames each), white for 2 frames,
+   grays falling (26, 24, 12, 8, 4 of 31) with the figures' inks gray less the figure's colour (violet),
+   then the picture from brightness 6 and 10 back. The text keeps its colours and goes on meanwhile (each
+   step in scene_frame). The source also opens the picture in a growing circle during the grays: not yet. */
+#define FLASH_LEAD 18
+#define GRAY_STEP 0x80
+static const unsigned char flash_steps[] = {
+    6, 6, 1, 1, 0, 0, GRAY_STEP | 31, GRAY_STEP | 31, GRAY_STEP | 26, GRAY_STEP | 24, GRAY_STEP | 24,
+    GRAY_STEP | 24, GRAY_STEP | 24, GRAY_STEP | 12, GRAY_STEP | 12, GRAY_STEP | 8, GRAY_STEP | 8, GRAY_STEP | 4,
+    GRAY_STEP | 4, 6, 6, 10
+};
+static unsigned char flashing;
+static unsigned int flash_start;
+static const unsigned char figure_ink[3] = { 7, 7, 1 };     /* $04E7 */
+
+/* The flash's step for the frames since it began (by the frame count: the text may draw for longer
+   than a frame between two calls); the palette is written when the step changes. */
+static unsigned char flash_shown, shadow_changed;
+
+static unsigned char flash_frame(void)
+{
+    unsigned char out[LEVELS * 3], scaled[32], shadow[3], k, step;
+    unsigned int elapsed;
+    if (!flashing)
+        return 0;
+    elapsed = frame_now() - flash_start;
+    if (elapsed < FLASH_LEAD)
+        return 1;
+    elapsed -= FLASH_LEAD;
+    if (elapsed >= sizeof flash_steps) {
+        flashing = 0;
+        picture_palette(shown_loss);
+        if (shadow_changed) {
+            shadow_changed = 0;
+            vdp_palette_entry(14, (start_palette[42] << 4) | start_palette[44], start_palette[43]);
+        }
+        return 0;
+    }
+    if ((unsigned char)elapsed == flash_shown)
+        return 1;
+    flash_shown = (unsigned char)elapsed;
+    step = flash_steps[elapsed];
+    if (step & GRAY_STEP) {
+        unsigned char gray = five_to_three[step & 31], c;
+        for (k = 0; k < inks_from * 3; k++)
+            out[k] = gray;
+        for (c = 0; k < LEVELS * 3; k++, c = c == 2 ? 0 : c + 1) {
+            unsigned char level = step & 31;
+            out[k] = five_to_three[level > figure_ink[c] ? level - figure_ink[c] : 0];
+        }
+        if (inks_from < LEVELS) {
+            /* the figures' black (entry 14, the text's shadow) as their inks meanwhile */
+            for (c = 0; c < 3; c++)
+                shadow[c] = out[inks_from * 3 + c];
+            vdp_palette_entry(14, (shadow[0] << 4) | shadow[2], shadow[1]);
+            shadow_changed = 1;
+        }
+    } else {
+        unsigned char quotient = 0, rest = 0;       /* scaled[v] = v x step / 15, by running sums */
+        if (shadow_changed) {
+            shadow_changed = 0;
+            vdp_palette_entry(14, (start_palette[42] << 4) | start_palette[44], start_palette[43]);
+        }
+        for (k = 0; k < 32; k++) {
+            scaled[k] = five_to_three[quotient];
+            rest += step;
+            while (rest >= 15) {
+                rest -= 15;
+                quotient++;
+            }
+        }
+        for (k = 0; k < LEVELS * 3; k++)
+            out[k] = scaled[levels[k]];
+    }
+    vdp_palette(out, LEVELS);
+    return 1;
+}
+
+void scene_flash(void)
+{
+    wait_fade();
+    flash_start = frame_now();
+    flash_shown = 0xFF;
+    flashing = 1;
+}
+
+/* $01: the picture in gray, its luma, until the next picture. */
+void scene_gray(void)
+{
+    unsigned char k;
+    for (k = 0; k < LEVELS * 3; k += 3) {
+        unsigned char v = (unsigned char)(((unsigned int)levels[k] * 77 + (unsigned int)levels[k + 1] * 150
+                                           + (unsigned int)levels[k + 2] * 29) >> 8);
+        levels[k] = levels[k + 1] = levels[k + 2] = v;
+    }
+    if (!fade_active)
+        picture_palette(shown_loss);
+}
+
+/* $22, $45: the whole screen, the text too, to black over `frames` frames as the source's brightness
+   (every colour times brightness / 15), from `after` frames after the last input on (the source's first
+   step, measured); black until the next picture. Paced by the frame count. */
+void scene_darken(unsigned char frames, unsigned int after)
+{
+    unsigned char out[16 * 3], scaled[32], text5[9], k, shown = 0xFF;
+    unsigned int start, elapsed;
+    wait_fade();
+    for (k = 0; k < 9; k++)
+        text5[k] = (unsigned char)((start_palette[LEVELS * 3 + k] * 31U + 3) / 7);
+    while ((unsigned int)(frame_now() - text_input_at) < after)
+        text_frame();
+    start = frame_now();
+    for (;;) {
+        unsigned char brightness, quotient = 0, rest = 0;
+        elapsed = frame_now() - start + 1;
+        if (elapsed >= frames)
+            break;
+        brightness = 15 - (unsigned char)((15U * elapsed) / frames);
+        if (brightness != shown) {
+            shown = brightness;
+            for (k = 0; k < 32; k++) {      /* scaled[v] = v x brightness / 15, by running sums */
+                scaled[k] = five_to_three[quotient];
+                rest += brightness;
+                while (rest >= 15) {
+                    rest -= 15;
+                    quotient++;
+                }
+            }
+            for (k = 0; k < LEVELS * 3; k++)
+                out[k] = shown_loss >= BLACK_LOSS ? 0 : scaled[levels[k]];
+            for (k = 0; k < 9; k++)
+                out[LEVELS * 3 + k] = scaled[text5[k]];
+            vdp_palette(out, 16);
+        }
+        text_frame();
+    }
+    for (k = 0; k < 16 * 3; k++)
+        out[k] = 0;
+    vdp_palette(out, 16);
+    dark = 1;
 }

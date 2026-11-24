@@ -13,6 +13,11 @@ void scene_show(unsigned int change);
 void scene_show_blind(unsigned int change, unsigned char delay);
 /* Fade the picture out; speed as scene_picture's. */
 void scene_fade_out(unsigned char speed);
+/* $11: a camera flash; $01: the picture in gray until the next one; $22 / $45: the screen, text too,
+   to black over `frames`, from `after` frames after the last input, until the next picture. */
+void scene_flash(void);
+void scene_gray(void);
+void scene_darken(unsigned char frames, unsigned int after);
 /* One frame of the running fade (called once a frame by text_frame). */
 void scene_frame(void);
 
