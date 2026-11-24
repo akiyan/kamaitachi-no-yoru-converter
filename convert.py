@@ -43,6 +43,7 @@ import route_text  # noqa: E402
 import gg_rom  # noqa: E402
 import font_source  # noqa: E402
 import msx_picture  # noqa: E402
+import msx_scene  # noqa: E402
 import msx_text  # noqa: E402
 import msx_rom  # noqa: E402
 
@@ -141,14 +142,20 @@ def convert_gg(source, output, report, download_cache=None):
 
 
 def convert_msx(source, output, report, demo=False):
-    """The MSX turbo R ROM, stage M3: the fixed route's text in the source's layout on SCREEN5 (docs/msx.md)."""
+    """The MSX turbo R ROM: the fixed route's text in the source's layout on SCREEN5 over its pictures
+    with their fades (docs/msx.md)."""
     try:
         ways = route_text.load_ways(source, ROOT)
         glyphs = font_source.bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf')
         names = route_text.default_names((source / 'original.smc').read_bytes())
-        streams, defines, text = msx_text.build(output / 'assets/text', ways[0].tokens, glyphs, names, demo)
+        records, pictures, scene = msx_scene.build(source, output / 'assets/scene', ways[0].tokens)
+        streams, defines, text = msx_text.build(output / 'assets/text', ways[0].tokens, glyphs, names, demo,
+                                                records)
+        streams['pictures'] = pictures
         report['text'] = {k: v for k, v in text.items() if k != 'codes'}
+        report['scene'] = scene
         defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
+        defines['FIVE_TO_THREE'] = msx_scene.five_to_three()
         report['result'] = msx_rom.build(output / 'build', streams, defines=defines)
         report['status'] = 'passed'
     except BaseException as exc:

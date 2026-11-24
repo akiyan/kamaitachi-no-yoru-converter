@@ -1,0 +1,117 @@
+/* MSX runtime: the pictures behind the text and their fades (docs/msx.md, stage M4 in progress).
+ *
+ * A picture (converter/msx/msx_scene.py: bitmap, 13 levels of 5 bits, their largest) goes
+ * to VRAM page 1 with its palette entries black, then to page 0, and the text layer
+ * (page 2) is laid over it again with LMMM and TIMP. Its entries 0-12 then fade like the
+ * source's ($01:D2D8 / $D2EC, as gg_boot.fade_color): every frame the loss grows or
+ * shrinks by floor(32768 / (1 + 6 x (127 - speed))) in 1/1024 levels, each 5-bit level
+ * loses its whole levels (red one more from 2/8 of a level, green from 5/8) and the
+ * result goes to the 3-bit palette. The text's entries 13-15 never fade. One fade at a
+ * time: a new one waits for the last to end. */
+#include "layout.h"
+#include "scene.h"
+#include "text.h"
+#include "vdp.h"
+
+#define DATA_WINDOW 0x8000U
+#define BANK_BYTES 0x4000U
+#define PICTURE_BYTES (128U * VDP_LINES)
+#define LEVELS 13
+#define BLACK_LOSS (32U << 10)
+
+static const unsigned char five_to_three[32] = FIVE_TO_THREE;
+static unsigned char levels[LEVELS * 3];
+static unsigned char maximum;
+
+static unsigned char fade_active, fade_in;
+static unsigned int fade_delta, fade_max, fade_step, fade_count;
+
+static void data_bank(unsigned char b)
+{
+    *(volatile unsigned char *)0x7000 = b;
+}
+
+static unsigned char lower(unsigned char level, unsigned char loss)
+{
+    return level > loss ? level - loss : 0;
+}
+
+/* The picture's entries with `loss` (1/1024 levels) taken off every level. */
+static void picture_palette(unsigned int loss)
+{
+    unsigned char out[LEVELS * 3], k;
+    unsigned char whole = loss >> 10, eighths = (loss >> 7) & 7;
+    unsigned char red = whole + (eighths >= 2), green = whole + (eighths >= 5);
+    if (loss >= BLACK_LOSS)
+        red = green = whole = 31;
+    for (k = 0; k < LEVELS * 3; k += 3) {
+        out[k] = five_to_three[lower(levels[k], red)];
+        out[k + 1] = five_to_three[lower(levels[k + 1], green)];
+        out[k + 2] = five_to_three[lower(levels[k + 2], whole)];
+    }
+    vdp_palette(out, LEVELS);
+}
+
+static void start_fade(unsigned char in, unsigned char speed)
+{
+    fade_in = in;
+    fade_delta = 32768U / (1U + 6U * (127U - speed));
+    if (!fade_delta)
+        fade_delta = 1;
+    fade_max = (unsigned int)maximum << 10;
+    fade_count = in ? fade_max / fade_delta + 1 : (fade_max + fade_delta - 1) / fade_delta;
+    if (!fade_count)
+        fade_count = 1;
+    fade_step = 0;
+    fade_active = 1;
+}
+
+void scene_frame(void)
+{
+    unsigned int done;
+    if (!fade_active)
+        return;
+    done = (fade_step + 1) * fade_delta;
+    if (fade_in)
+        picture_palette(done >= fade_max ? 0 : fade_max - done);
+    else
+        picture_palette(fade_step + 1 >= fade_count ? BLACK_LOSS : done);
+    if (++fade_step >= fade_count)
+        fade_active = 0;
+}
+
+static void wait_fade(void)
+{
+    while (fade_active)
+        text_frame();
+}
+
+void scene_picture(unsigned char record, unsigned char speed)
+{
+    unsigned char bank = PICTURES_BANK + 2 * record;
+    const unsigned char *rest = (const unsigned char *)(DATA_WINDOW + PICTURE_BYTES - BANK_BYTES);
+    unsigned char k;
+    wait_fade();
+    picture_palette(BLACK_LOSS);
+    data_bank(bank);
+    vdp_write(VDP_PAGE_BYTES, (const unsigned char *)DATA_WINDOW, BANK_BYTES);
+    data_bank(bank + 1);
+    vdp_write(VDP_PAGE_BYTES + BANK_BYTES, (const unsigned char *)DATA_WINDOW, PICTURE_BYTES - BANK_BYTES);
+    for (k = 0; k < LEVELS * 3; k++)
+        levels[k] = rest[k];
+    maximum = rest[LEVELS * 3];
+    vdp_hmmm(0, 256, 0, 0, 256, VDP_LINES);                     /* page 1 -> page 0 */
+    vdp_lmmm_op(0, 512, 0, 0, 256, VDP_LINES, VDP_TIMP);        /* the text (page 2) over it */
+    vdp_wait();
+    start_fade(1, speed & 0x7F);
+    if (speed & 0x80)
+        wait_fade();
+}
+
+void scene_fade_out(unsigned char speed)
+{
+    wait_fade();
+    start_fade(0, speed & 0x7F);
+    if (speed & 0x80)
+        wait_fade();
+}

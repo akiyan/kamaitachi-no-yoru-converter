@@ -27,8 +27,11 @@ crosses a bank, NEXT_BANK moves to the next):
   DELAY n                            n frames more after each glyph
   CHOICE count, selected             then per alternative OPTION label (2 bytes) and its GLYPH /
                                      NAME / LF, then CHOOSE
+  PICTURE record, speed | FADE_SYNC  load msx_scene's record and fade it in ($1027 / $1029)
+  FADE_OUT speed | FADE_SYNC         fade the picture out ($1028 / $102A)
   END
-Sounds, pictures and effects are left out at this stage.
+Sounds, figures and effects are left out at this stage. A fade's speed is the source's
+argument (0-127); a sync fade holds the text until it ends.
 """
 import json
 
@@ -52,7 +55,8 @@ CHOICE_FRAMES = 135                 # AUTO: frames before a choice goes on
 OPTION_GAP = 30                     # frames between alternatives (the source's)
 BLINK = 15
 
-(END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE) = range(12)
+(END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT) = range(14)
+FADE_SYNC = 0x80                    # PICTURE / FADE_OUT: wait until the fade ends
 GLYPH = 0x80
 WAIT_LINE, WAIT_PAGE, WAIT_CHOICE = 1, 2, 4
 TEXT_KINDS = ('glyph', 'name', 'lf', 'para', 'wait', 'clear', 'choice')
@@ -109,7 +113,8 @@ def wait_flags(tokens, index):
             | (WAIT_CHOICE if following == 'choice' else 0))
 
 
-def program(tokens, font):
+def program(tokens, font, pictures=None):
+    """pictures: {picture: msx_scene record}; without it the pictures are left out."""
     out = bytearray()
 
     def emit(*values):
@@ -140,6 +145,10 @@ def program(tokens, font):
             emit(SYNC, min(token[1], 255))
         elif kind == 'delay':
             emit(DELAY, token[1])
+        elif kind == 'bg' and pictures is not None:
+            emit(PICTURE, pictures[token[1]], min(token[2], 127) | (FADE_SYNC if token[3] else 0))
+        elif kind == 'bg_out' and pictures is not None:
+            emit(FADE_OUT, min(token[1], 127) | (FADE_SYNC if token[2] else 0))
         elif kind == 'choice':
             emit(CHOICE, len(token[2]), token[1])
             for label, body in token[2]:
@@ -311,15 +320,16 @@ class Layout:
         return self.shots
 
 
-def build(output, tokens, glyphs, names, demo=False):
-    """Write font.bin and text.bin into output; returns (streams, defines, report)."""
+def build(output, tokens, glyphs, names, demo=False, pictures=None):
+    """Write font.bin and text.bin into output; returns (streams, defines, report).
+    pictures: {picture: msx_scene record} for PICTURE."""
     output.mkdir(parents=True, exist_ok=False)
     font = Font(glyphs, used_codes(tokens, names))
     layout = Layout(font, names)
     layout.run(tokens)
     if layout.clipped:
         raise ValueError(f'{layout.clipped} glyphs fall below the screen')
-    data, text = font.data(), program(tokens, font)
+    data, text = font.data(), program(tokens, font, pictures)
     (output / 'font.bin').write_bytes(data)
     (output / 'text.bin').write_bytes(text)
     names_c = ','.join('{' + ','.join(str(font.index[c]) for c in n) + (',' if n else '') + '0xFFFF}' for n in names)
