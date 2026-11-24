@@ -1,7 +1,7 @@
 {
   "format": "kamaitachi-msx-sfx-settings",
   "version": 1,
-  "notes": "Levels of the effects on the MSX's AY-3-8910 (converter/msx/msx_sfx.py), in AY volume steps (about 3 dB): level_steps lowers an effect, noise_steps lowers its noise more; `sounds` overrides them per logical sound ID. 2026-11-24: at 0 / 0 the user found the effects far too loud and too harsh; at 3 / 3 for all, the skiing at the start (199) could not be heard. Now mild for all, more for the car (73) and the engine (149), none for 199.",
+  "notes": "Levels of the effects on the MSX's AY-3-8910 (converter/msx/msx_sfx.py), in AY volume steps (about 3 dB): level_steps lowers an effect, noise_steps lowers its noise more; `sounds` overrides them per logical sound ID. 2026-11-24: at 0 / 0 the user found the effects far too loud and too harsh; at 3 / 3 for all, the skiing at the start (199) could not be heard. Now mild for all, more for the car (73) and the engine (149); 199 three steps down.",
   "level_steps": 1,
   "noise_steps": 1,
   "sounds": {
@@ -16,9 +16,9 @@
       "note": "the engine loop"
     },
     "199": {
-      "level_steps": 0,
-      "noise_steps": 0,
-      "note": "the skiing at the start: quiet already, under the song"
+      "level_steps": 1,
+      "noise_steps": 2,
+      "note": "the skiing at the start: at 0 / 0 (with the song 2 steps down) the user found it startling; at 3 / 3 for all (the song at full) it could not be heard"
     }
   }
 }
