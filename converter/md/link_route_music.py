@@ -12,8 +12,9 @@ def link(assets,music):
     prepared={int(e['id']):e for e in json.loads((music/'manifest.json').read_text())['tracks']}
     destination=assets/'bgm';destination.mkdir(exist_ok=True);entries={}
     # Route music by logical ID, the songs of screens outside the route (name screens), the jingles
-    # and the songs that start at a selector.
-    others = {entry['song'] for entry in [*config.get('jingles', {}).values(), *config.get('selections', [])]}
+    # the songs that start at a selector and the parts of the songs played in parts.
+    others = {entry['song'] for entry in [*config.get('jingles', {}).values(), *config.get('selections', []),
+              *(section[part] for section in config.get('sections', []) for part in ('intro', 'theme'))]}
     for track in sorted(set(config['bgm'].values()) | set(config.get('screens', {}).values()) | others):
         row=prepared[track];name=f'{track:02d}.vgm';source=music/f"{row['id']}.vgm"
         digest=hashlib.sha256(source.read_bytes()).hexdigest()

@@ -101,6 +101,16 @@ class PrepareMusic(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'No note'):
             midi_start.start_at(midi, 0x200)
 
+    def test_the_parts_of_a_song_in_parts_are_prepared_too(self):
+        song = self.table['songs']['7']
+        section = dict(logical=7, control=1, first_seconds=1.0, period_seconds=2.0,
+                       intro=dict(song, song=142), theme=dict(song, song=143))
+        self.table['sections'] = [section]
+        self.assertEqual([s['song'] for s in prepare_music.extra_songs(self.table)], [142, 143])
+        self.mapping.write_text(json.dumps(self.table))
+        tracks = prepare_music.prepare(self.output, self.converter, self.mapping, self.cache)['tracks']
+        self.assertEqual([t['id'] for t in tracks], ['07', '142', '143'])
+
     def jingle(self, edits, edited):
         song = dict(self.table['songs']['7'], song=203, flags=['--no-bass', '--no-loop'], edits=edits,
                     edited_sha256=hashlib.sha256(edited).hexdigest())

@@ -136,6 +136,9 @@ static inline void snowTick(bool force60) { (void)force60; }
 #else
 static void snowTick(bool force60);
 #endif
+#ifdef PORT_BGM_SECTION_COUNT
+static void portBgmSectionTick(void);
+#endif
 
 #if PORT_CURTAIN_BG != 0xFFFF
 // Picture effect $30 ($03:D2D3): the guest-room curtains flap by replacing the
@@ -339,6 +342,9 @@ static void doVBlankFrame(void)
     // XGM2 can wait for the Z80 to accept a command. Send audio after the video DMA
     // so that a busy driver cannot delay a CRAM write into active display.
     portBgmFadeTick();
+#endif
+#ifdef PORT_BGM_SECTION_COUNT
+    portBgmSectionTick();
 #endif
 #ifdef PORT_SFX_COUNT
     portServiceSfx();
@@ -1161,6 +1167,31 @@ static void playBgm(u16 id)
     XGM2_play(bgmTrackById(id));
     portBgmStartedAt = vtimer;
 }
+
+#ifdef PORT_BGM_SECTION_COUNT
+// A song in parts (data/audio/early-solution-music.json "sections"): its intro repeats until
+// $1047 [control, song], and the next part starts where the intro's pass that is playing ends.
+static u16 portBgmSectionSong = 0xFFFF, portBgmSectionFrom;
+static u32 portBgmSectionAt;
+static void portBgmSection(u16 index)
+{
+    const PortBgmSection *section = &port_bgm_sections[index];
+    u32 elapsed = vtimer - portBgmStartedAt, at = section->first;
+    while (at <= elapsed) at += section->period;
+    portBgmSectionSong = section->song;
+    portBgmSectionFrom = curBgmId;
+    portBgmSectionAt = portBgmStartedAt + at;
+}
+static void portBgmSectionTick(void)
+{
+    if (portBgmSectionSong == 0xFFFF) return;
+    if (curBgmId != portBgmSectionFrom) { portBgmSectionSong = 0xFFFF; return; }   // stopped or replaced
+    if ((s32)(vtimer - portBgmSectionAt) < 0) return;
+    u16 song = portBgmSectionSong;
+    portBgmSectionSong = 0xFFFF;
+    playBgm(song);
+}
+#endif
 
 #ifdef NVL_OP_PORT_BGM_WAIT
 // $1046 on a song (data/audio/early-solution-music.json "bgm_markers"): the source waits for the
@@ -4243,6 +4274,9 @@ static void execAsyncOp(u16 op, u16 arg)
 #ifdef NVL_OP_PORT_BGM_WAIT
         case NVL_OP_PORT_BGM_WAIT: portWaitBgm(arg); break;
 #endif
+#ifdef PORT_BGM_SECTION_COUNT
+        case NVL_OP_PORT_BGM_SECTION: portBgmSection(arg); break;
+#endif
         case NVL_OP_SFX:          playSfx(arg, FALSE); break;
         case NVL_OP_SFX_SYNC:     playSfxSync(arg); break;
         default: break;
@@ -4887,6 +4921,9 @@ static void portRestoreScene(u16 page)
 #ifdef PORT_BGM_CASES
     port_bgm_fade_active = 0;
 #endif
+#ifdef PORT_BGM_SECTION_COUNT
+    portBgmSectionSong = 0xFFFF;
+#endif
     if (resume->bgm != 0xFFFF) {
         playBgm(resume->bgm);
 #ifdef PORT_BGM_CASES
@@ -5165,6 +5202,9 @@ int main(bool hardReset)
 #endif
 #ifdef NVL_OP_PORT_BGM_WAIT
                 case NVL_OP_PORT_BGM_WAIT:
+#endif
+#ifdef PORT_BGM_SECTION_COUNT
+                case NVL_OP_PORT_BGM_SECTION:
 #endif
 #ifdef NVL_PORT_SAVE
                 case NVL_OP_PORT_CURY: case NVL_OP_PORT_FLASH: case NVL_OP_PORT_LUMA: case NVL_OP_PORT_BLANK: case NVL_OP_PORT_STRETCH:
