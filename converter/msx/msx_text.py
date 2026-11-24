@@ -40,11 +40,16 @@ crosses a bank, NEXT_BANK moves to the next):
   SHOW change (2 bytes)               change the figures over the picture (msx_figures; $1031-$1036)
   SHOW_BLIND change (2 bytes), frames as a blind: the first of 8 steps (rows y % 8 == step, 3 frames
                                      apart) that many frames later ($102B-$1030, $00:B0BC)
+  FLASH                              $103A $11: the picture from white back to its colours in 16 frames
+  GRAY                               $103A $01: the picture in gray until the next picture
+  DARKEN frames, after (2 bytes)     $103A $22 / $45: the screen, text too, to black over the frames, from
+                                     `after` frames after the last input (the source's, measured)
   END
 Picture effects are left out at this stage. A fade's speed is the source's
 argument (0-127); a sync fade holds the text until it ends.
 """
 import json
+from pathlib import Path
 
 from msx_picture import CROP_TOP, TEXT_INK, TEXT_SHADOW
 
@@ -71,7 +76,25 @@ OPTION_GAP = 30                     # frames between alternatives (the source's)
 BLINK = 15
 
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
- MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND) = range(23)
+ MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN) = range(26)
+EFFECT_FLASH, EFFECT_GRAY = 0x11, 0x01
+EFFECT_DARKEN = {0x22: 42, 0x45: 112}   # frames to black (data/config/background-transition-timing.json)
+TIMING = Path(__file__).resolve().parents[2] / 'data/config/background-transition-timing.json'
+
+
+def effect_delays(tokens, origins, events):
+    """{token index: frames from the last input to the first step} of the picture effects the source
+    was measured on (the timing table's from_input, by the command's cursor, '#n' its n-th run)."""
+    measured = json.loads(TIMING.read_text()).get('from_input', {})
+    runs, out = {}, {}
+    for k, token in enumerate(tokens):
+        if token[0] == 'effect' and token[1] in EFFECT_DARKEN:
+            cursor = events[origins[k]]['event']['source_ready_cursor']['lorom']
+            runs[cursor] = runs.get(cursor, 0) + 1
+            frames = measured.get(cursor if runs[cursor] == 1 else f'{cursor}#{runs[cursor]}')
+            if frames is not None:
+                out[k] = frames
+    return out
 NO_MASK = 0xFFFF
 FADE_SYNC = 0x80                    # PICTURE / FADE_OUT: wait until the fade ends
 GLYPH = 0x80
@@ -176,7 +199,8 @@ def wait_flags(tokens, index):
             | (WAIT_CHOICE if following == 'choice' else 0))
 
 
-def program(tokens, font, pictures=None, music=None, pages=None, positions=None, sounds=None, figures=None):
+def program(tokens, font, pictures=None, music=None, pages=None, positions=None, sounds=None, figures=None,
+            delays=None):
     """pictures: {picture: msx_scene record}; figures: msx_figures' commands (one per 'bg', 'bg_out',
     'figure' and 'effect' token: the changes it makes and the frames after each); music: msx_music.commands() (one per 'audio' token);
     without them the pictures or the songs are left out. pages: {clear token index: page number}
@@ -242,6 +266,14 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
             emit(FADE_OUT, min(token[1], 127) | (FADE_SYNC if token[2] else 0))
         elif kind in ('figure', 'effect') and figures is not None:
             show(next(figures)['steps'])
+        if kind == 'effect' and pictures is not None:
+            if token[1] == EFFECT_FLASH:
+                emit(FLASH)
+            elif token[1] == EFFECT_GRAY:
+                emit(GRAY)
+            elif token[1] in EFFECT_DARKEN:
+                after = min((delays or {}).get(index, 0), 0xFFFF)
+                emit(DARKEN, EFFECT_DARKEN[token[1]], after >> 8, after & 0xFF)
         elif kind == 'audio':
             command = next(music) if music is not None else None
             if command and command[0] == 'play':
@@ -438,7 +470,8 @@ class Layout:
         return self.shots
 
 
-def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, sounds=None, figures=None):
+def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, sounds=None, figures=None,
+          delays=None):
     """Write font.bin and text.bin into output; returns (streams, defines, report).
     pictures: {picture: msx_scene record} for PICTURE; music: msx_music.commands() for MUSIC;
     pages: msx_save.pages() for PAGE (the report's 'page_positions')."""
@@ -450,7 +483,7 @@ def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, 
         raise ValueError(f'{layout.clipped} glyphs fall below the screen')
     positions = []
     marks = {page[0]: n for n, page in enumerate(pages or [])}
-    data, text = font.data(), program(tokens, font, pictures, music, marks, positions, sounds, figures)
+    data, text = font.data(), program(tokens, font, pictures, music, marks, positions, sounds, figures, delays)
     masks = masks_data(font)
     (output / 'font.bin').write_bytes(data)
     (output / 'masks.bin').write_bytes(masks)

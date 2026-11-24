@@ -13,7 +13,7 @@ pages.bin: one record per page, RECORD bytes:
   19  1   the picture shown then (msx_scene record), 0xFF for none
   20  1   the song playing then (msx_music song), 0xFF for none
   21  2   the figures shown then (msx_figures: the change from none, little-endian), 0xFFFF for none
-  23  1   0
+  23  1   bit 0: the picture is in gray ($103A $01)
 """
 import struct
 
@@ -32,7 +32,7 @@ def pages(tokens, origins, events, pictures=None, music=None, figures=None, full
     music = list(music) if music is not None else None
     figures = iter(figures) if figures is not None else None
     audio = 0
-    picture, song, mask = None, None, NO_MASK
+    picture, song, mask, gray = None, None, NO_MASK, False
     out, keys = [], set()
     for index, token in enumerate(tokens):
         kind = token[0]
@@ -40,9 +40,11 @@ def pages(tokens, origins, events, pictures=None, music=None, figures=None, full
         if command is not None:
             mask = full.get(command['state'], NO_MASK) if command['state'] is not None else NO_MASK
         if kind == 'bg' and pictures is not None:
-            picture = pictures[token[1]]
+            picture, gray = pictures[token[1]], False
         elif kind == 'bg_out':
             picture = None
+        elif kind == 'effect' and token[1] == 0x01:
+            gray = True
         elif kind == 'audio' and music is not None:
             command = music[audio]
             audio += 1
@@ -61,7 +63,7 @@ def pages(tokens, origins, events, pictures=None, music=None, figures=None, full
         if key in keys:
             continue                    # the same source page again: the first one resumes
         keys.add(key)
-        out.append((index, key, picture, song, mask))     # the program goes on from the clear itself
+        out.append((index, key, picture, song, mask, gray))     # the program goes on from the clear itself
     return out
 
 
@@ -80,9 +82,9 @@ def table(page_list, positions):
     """pages.bin: page_list from pages(), positions[n] = (bank from TEXT_BANK, window address) of page
     n's PAGE instruction."""
     out = bytearray()
-    for (_, key, picture, song, mask), (bank, address) in zip(page_list, positions):
+    for (_, key, picture, song, mask, *gray), (bank, address) in zip(page_list, positions):
         out += struct.pack('>4I', *key)
         out += bytes([bank]) + address.to_bytes(2, 'little')
         out += bytes([NONE if picture is None else picture, NONE if song is None else song])
-        out += mask.to_bytes(2, 'little') + bytes(1)
+        out += mask.to_bytes(2, 'little') + bytes([1 if gray and gray[0] else 0])
     return bytes(out)

@@ -223,6 +223,21 @@ class SceneTest(unittest.TestCase):
                                 figures=[dict(steps=[(0x102, 0, 17)], state=0)])
         self.assertEqual(code, bytes([msx_text.SHOW_BLIND, 2, 1, 17, msx_text.END]))
 
+    def test_program_palette_effects(self):
+        tokens = [('bg', 5, 111, False, '$00:0000'), ('effect', 0x01), ('effect', 0x11), ('effect', 0x22),
+                  ('effect', 0x45), ('effect', 0x08)]
+        code = msx_text.program(tokens, msx_text.Font({}, set()), {5: 3})
+        self.assertEqual(code, bytes([msx_text.PICTURE, 3, 111, 0xFF, 0xFF, msx_text.GRAY, msx_text.FLASH,
+                                      msx_text.DARKEN, 42, 0, 0, msx_text.DARKEN, 112, 0, 0, msx_text.END]))
+        code = msx_text.program(tokens, msx_text.Font({}, set()), {5: 3}, delays={3: 18, 4: 366})
+        self.assertIn(bytes([msx_text.DARKEN, 42, 0, 18, msx_text.DARKEN, 112, 1, 110]), code)
+
+    def test_pages_keep_the_gray(self):
+        tokens = [('bg', 7, 122, True), ('effect', 0x01), ('clear',), ('glyph', 1), ('para',)]
+        pages = msx_save.pages(tokens, [0, 1, 2, 3, 4], [event(5, 0x100 + k) for k in range(5)], {7: 2})
+        self.assertEqual(pages[0][5], True)
+        self.assertEqual(msx_save.table(pages, [(0, 0x8000)])[23], 1)
+
     def test_blinds_are_the_pair_commands(self):
         tokens = [('figure', 1, True), ('figure', 1, False), ('figure', 2, False)]
         events = [{'event': {'token': 0x1031}}, {'event': {'token': 0x102C}}, {'event': {'token': 0x102B}}]
@@ -303,8 +318,8 @@ class SaveTest(unittest.TestCase):
     def test_pages_keys_and_states(self):
         pages = msx_save.pages(self.TOKENS, self.ORIGINS, self.EVENTS, {7: 2}, [('play', 9, 0), ('fade', 0, 30, 1)])
         # the first clear has another clear before any text; the last page repeats the first key
-        self.assertEqual(pages, [(1, (1, 5, 0x104, 0), None, None, msx_save.NO_MASK),
-                                 (6, (1, 5, 0x107, 0), 2, 9, msx_save.NO_MASK)])
+        self.assertEqual(pages, [(1, (1, 5, 0x104, 0), None, None, msx_save.NO_MASK, False),
+                                 (6, (1, 5, 0x107, 0), 2, 9, msx_save.NO_MASK, False)])
 
     def test_pages_keep_the_figures_shown(self):
         # per 'bg' / 'bg_out' token the state after it: the bg ends in state 8, whose change from none is 5

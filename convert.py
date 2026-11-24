@@ -168,7 +168,8 @@ def convert_msx(source, output, report, download_cache=None):
         pages = msx_save.pages(tokens, origins, route['events'], records, commands, figures['commands'],
                                figures['full'])
         streams, defines, text = msx_text.build(output / 'assets/text', tokens, glyphs, names, records,
-                                                commands, pages, msx_sfx.commands(tokens, sfx), figures['commands'])
+                                                commands, pages, msx_sfx.commands(tokens, sfx), figures['commands'],
+                                                msx_text.effect_delays(tokens, origins, route['events']))
         streams['pictures'] = pictures
         streams['figures'] = figures['data']
         streams['pages'] = msx_save.table(pages, text['page_positions'])
