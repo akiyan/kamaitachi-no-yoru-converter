@@ -18,5 +18,7 @@ void music_stop(void);
 void sound_play(unsigned char effect);
 void sound_stop(unsigned char effect);
 unsigned char sound_playing(unsigned char effect, unsigned int frames);
+void sound_switch(const unsigned char *args);   /* sound_data.c (bank 1: map it into slot 1 first) */
+void sound_switch_frame(void);  /* from the text's frame */
 
 #endif

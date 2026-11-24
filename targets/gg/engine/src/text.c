@@ -62,7 +62,8 @@ __sfr __at 0x7E vcount_port;
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
        OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT, OP_HELD,
-       OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES, OP_JUMP, OP_TOP, OP_STRETCH, OP_INPUT_DELAY, OP_MORPH, OP_WAVE };
+       OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES, OP_JUMP, OP_TOP, OP_STRETCH, OP_INPUT_DELAY, OP_MORPH, OP_WAVE,
+       OP_SOUND_SWITCH };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -538,6 +539,7 @@ static void frame(void)
     curtains_frame();
     credits_frame();
     blades_frame();
+    sound_switch_frame();
     queue_dirty();
     fade_frame();
     refresh(0);
@@ -1021,6 +1023,7 @@ static unsigned char skip_size(unsigned char op)
     if (op == OP_FADE_OUT || op == OP_CURTAINS || op == OP_INPUT_DELAY || op == OP_CULPRIT) return 3;
     if (op == OP_SHOW || op == OP_MUSIC || op == OP_SOUND_WAIT) return 4;
     if (op == OP_MUSIC_FADE || op == OP_BRANCH) return 5;
+    if (op == OP_SOUND_SWITCH) return 9;
     if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL || op == OP_CREDITS || op == OP_HELD || op == OP_WAVE) return 1;
     return 0;
 }
@@ -1599,6 +1602,11 @@ void text_run(void)
             break;
         case OP_SOUND_STOP:
             sound_stop(next_byte());
+            break;
+        case OP_SOUND_SWITCH:
+            *(volatile unsigned char *)0xFFFE = 1;
+            sound_switch(text_ptr);
+            text_ptr += 8;
             break;
         case OP_SOUND_WAIT: {
             /* The source waits for the effect's end or its next marker. */

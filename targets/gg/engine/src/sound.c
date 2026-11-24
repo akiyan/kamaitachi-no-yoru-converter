@@ -23,7 +23,9 @@ const unsigned char music_fade_table[129] = MUSIC_FADE;
 static const unsigned int songs[MUSIC_COUNT][2] = MUSIC_SONGS;
 static const unsigned char song_channels[MUSIC_COUNT] = MUSIC_CHANNELS;
 #define SLOT1 (*(volatile unsigned char *)0xFFFE)
-static unsigned char layer_effect[3] = {0xFF, 0xFF, 0xFF};      /* the effect on layers 1 and 2 */
+unsigned char layer_effect[3] = {0xFF, 0xFF, 0xFF};             /* the effect on layers 1 and 2 */
+unsigned char switch_loop = 0xFF, switch_ending;                /* a switch waiting for the loop's turn */
+unsigned int switch_at;                                         /* the loop's frame (elapsed) to switch at */
 
 extern unsigned char sound_layers[3 * LAYER];
 extern int music_step;
@@ -131,14 +133,25 @@ void sound_stop(unsigned char effect)
     __asm__("ei");
 }
 
-/* Whether the effect still plays and has played fewer than frames frames. */
+/* Whether the effect still plays and has played fewer than frames frames (an ending waiting for its
+ * switch plays). */
 unsigned char sound_playing(unsigned char effect, unsigned int frames)
 {
     unsigned char which = layer_effect[1] == effect ? 1 : 2;
     const unsigned char *layer = sound_layers + which * LAYER;
     unsigned char playing;
+    if (effect == switch_ending && switch_loop != 0xFF) return 1;
     __asm__("di");
     playing = layer_effect[which] == effect && layer[L_WAIT] && *(const unsigned int *)(layer + L_ELAPSED) < frames;
     __asm__("ei");
     return playing;
+}
+
+/* The switch sound_switch (sound_data.c) set, once its loop has reached the turn (or stopped). */
+void sound_switch_frame(void)
+{
+    if (switch_loop == 0xFF || sound_playing(switch_loop, switch_at)) return;
+    sound_stop(switch_loop);
+    switch_loop = 0xFF;
+    sound_play(switch_ending);
 }
