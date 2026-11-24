@@ -17,8 +17,8 @@ typedef struct {
     void (*sound)(u16 sound);             /* a PRF_SOUND_* effect, or NULL */
 } PrfHost;
 
-/* The source's sounds on these screens: only the bookmark's (logical sounds $48 and $47). The
- * other menus and the story's choices play none. */
+/* The source's sounds on these screens, the bookmark's and the name entry's (logical sounds $48
+ * and $47). The other menus and the story's choices play none. */
 enum { PRF_SOUND_SWITCH, PRF_SOUND_DECIDE };
 
 typedef struct {

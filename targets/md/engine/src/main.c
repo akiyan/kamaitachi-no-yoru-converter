@@ -4874,7 +4874,7 @@ static void portProfileSound(u16 sound)
 static void portCulpritFrame(void) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
 static void portCulprit(u16 arg)
 {
-    static const PrfHost host = {portCulpritFrame, NULL, NULL, NULL, NULL, NULL, NULL};
+    static const PrfHost host = {portCulpritFrame, NULL, NULL, NULL, NULL, NULL, portProfileSound};
     if (gFadeActive) bgFadeRun();
     shadowAbort();
     // The entry's colors take PAL0 1-3, which the pictures use too: the picture goes, and
