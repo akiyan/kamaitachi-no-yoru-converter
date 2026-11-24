@@ -15,6 +15,8 @@ ENGINE = ROOT / 'targets/md/engine'
 # background pages (targets/md/engine/scripts/rom_banks.py, docs/rom-layout.md).
 FIXED_BYTES = 0x380000
 PAGE_BYTES = 0x80000
+# SGDK's MEMORY_HIGH (memory_base.h): the top of RAM less its 0xA00-byte stack.
+MEMORY_HIGH = 0x1000000 - 0x0A00
 # Generated or machine-local engine paths are never copied into a build workspace.
 EXCLUDES = ['.git', '/vendor', '/out/', '/build/', '/assets/', '/res/*.bin', '/res/port_bgm/',
             '/res/sfx.res', '/src/port_title/', '/src/back_img.*', '/src/effect_img.*', '/src/silhouette_img.*',
@@ -26,6 +28,12 @@ def source_state():
     def git(*args):
         return subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, text=True).stdout.strip()
     return dict(head=git('rev-parse', 'HEAD') or None, status=git('status', '--porcelain=v1'))
+
+
+def heap_bytes(symbols):
+    """SGDK's heap (memory.c MEM_init): from _bend, rounded up to a word, to MEMORY_HIGH less the end mark."""
+    start = (symbols['_bend'] & 0xFFFFFF) + 1 & ~1
+    return MEMORY_HIGH - (start + 2)
 
 
 def build(run, route, assets, jobs=2, title_art=None, title=True):
@@ -82,8 +90,12 @@ def build(run, route, assets, jobs=2, title_art=None, title=True):
     compiled = int.from_bytes(rom.read_bytes()[witness:witness + 4], 'big')
     if compiled != symbols.get('font12_4bpp_size'):
         raise RuntimeError('C compilation used a stale resource header')
+    heap_free = heap_bytes(symbols) - int.from_bytes(rom.read_bytes()[symbols['port_heap_need']:][:4], 'big')
+    if heap_free < 0:
+        raise RuntimeError(f'The RAM variables leave the heap {-heap_free} bytes short of the DMA buffers')
     return dict(rom=str(rom), bytes=rom.stat().st_size, sha256=hashlib.sha256(rom.read_bytes()).hexdigest(),
                 fixed_bytes=len(linked), fixed_free_bytes=FIXED_BYTES - len(linked), bank_pages=len(pages) // PAGE_BYTES,
+                heap_free_bytes=heap_free,
                 title=title,
                 route_sha256=hashlib.sha256(route.read_bytes()).hexdigest(), source=source_state())
 
