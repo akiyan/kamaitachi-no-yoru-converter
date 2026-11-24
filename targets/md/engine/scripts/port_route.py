@@ -44,7 +44,7 @@ def background_fade_arg(token, selector, maximum):
     return 0x4000 | (0x8000 if token in (0x1029, 0x102A) else 0) | maximum << 7 | selector
 
 
-RED_DELAY = 23      # picture effect $0E: frames from the input to its first red (MesenCE)
+RED_DELAY = 22      # picture effect $0E: frames from the input to its first red (MesenCE, 2026-11-24)
 NO_TINT = 0xFFFF    # PORT_SIL_COLOR: the default inks; else the BGR15 color that $103C-$103E subtract
 # Picture effects that subtract the flashback vignette, and their overlay variant
 # (converter/md/build_route_backgrounds.py VIGNETTE_EFFECTS).
