@@ -1,0 +1,12 @@
+/* The route's text (text.c, docs/msx.md). */
+#ifndef TEXT_H
+#define TEXT_H
+
+extern volatile unsigned int text_waits;
+extern volatile unsigned char text_done;
+
+void text_run(void);
+/* Space or joystick 1 button A held (BIOS GTTRIG; crt0.s). */
+unsigned char msx_trigger(void);
+
+#endif

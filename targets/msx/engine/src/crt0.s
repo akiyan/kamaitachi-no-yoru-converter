@@ -7,7 +7,7 @@
 ;; - selects the cartridge's slot for page 2 too (ENASLT), so the data window
 ;;   ($8000-$BFFF, ASCII16 register $7000) reads the ROM,
 ;; - maps bank 0 to page 1 and bank 1 to page 2,
-;; - copies SDCC's initialised data, hooks H.TIMI for the frame count and
+;; - zeroes SDCC's variables, copies its initialised data, hooks H.TIMI for the frame count and
 ;;   calls main() with interrupts on. It never returns to the BIOS.
 ;;
 ;; Bank 0 (page 1) holds the header and all code; it must end below $8000.
@@ -18,6 +18,8 @@
         .globl  l__INITIALIZER
         .globl  s__INITIALIZED
         .globl  s__INITIALIZER
+        .globl  s__DATA
+        .globl  l__DATA
 
 CHGCPU  = 0x0180
 RSLREG  = 0x0138
@@ -83,6 +85,20 @@ init:
         inc     a
         ld      (0x7000), a             ; page 2 <- bank 1 (first data bank)
 
+        ;; zero the variables without an initial value (_DATA), then copy the initialised ones
+        ld      bc, #l__DATA
+        ld      a, b
+        or      a, c
+        jr      z, 3$
+        ld      hl, #s__DATA
+        ld      (hl), #0
+        dec     bc
+        ld      a, b
+        or      a, c
+        jr      z, 3$
+        ld      de, #s__DATA + 1
+        ldir
+3$:
         call    gsinit
 
         ;; H.TIMI: jp _vblank (the BIOS saves the registers before the hook)
@@ -114,4 +130,17 @@ gsinit:
         ldir
 2$:
         .area   _GSFINAL
+        ret
+
+;; unsigned char msx_trigger(void): space or joystick 1 button A held (BIOS GTTRIG)
+        .area   _CODE
+        .globl  _msx_trigger
+GTTRIG  = 0x00D8
+_msx_trigger:
+        xor     a
+        call    GTTRIG
+        or      a
+        ret     nz
+        ld      a, #1
+        call    GTTRIG
         ret

@@ -19,9 +19,9 @@ CODE_START = 0x4000
 CODE_LIMIT = 0x8000                 # page 2 is the data window
 FIRST_DATA_BANK = 1
 ASM_SOURCES = ('crt0.s',)
-C_SOURCES = ('main.c', 'vdp.c')
+C_SOURCES = ('main.c', 'vdp.c', 'text.c')
 ROM_NAME = 'rom.rom'
-WATCHED = {'_frames': 2, '_ready': 1}  # runtime variables the checks read (build.json symbols)
+WATCHED = {'_frames': 2, '_ready': 1, '_text_waits': 2, '_text_done': 1}  # runtime variables the checks read (build.json symbols)
 
 
 def tool(name):

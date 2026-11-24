@@ -58,7 +58,7 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 - `--demo`: 起動から自動で進めるAUTO版（デモ）を作る。ロゴ、タイトル、しおりと名前の画面を自動で進めて本編をスタッフロールまで流し、SRAMは読み書きしない
 - `--no-title` / `--title-art DIR`: タイトル演出を省く、または自作画像に差し替える
 - `--target gg`: ゲームギア用ROM（`build/rom.gg`）を作る。SDCC（`sdcc`、`sdasz80`）が必要で、SGDKは使わない。曲はmidi2vgmの `genpsg.py` でPSGにする
-- `--target msx`: MSX turbo R（FS-A1GT）用ROM（`build/rom.rom`、ASCII16）を作る。今は試験の画面だけ（[docs/msx.md](docs/msx.md)）
+- `--target msx`: MSX turbo R（FS-A1GT）用ROM（`build/rom.rom`、ASCII16）を作る。今は固定ルートの本文を原典の組版で黒い画面に出すまで（[docs/msx.md](docs/msx.md)）
 
 生成物はROM由来の内容を含むため、`out/` など管理外の場所に置き、公開しないでください。
 
