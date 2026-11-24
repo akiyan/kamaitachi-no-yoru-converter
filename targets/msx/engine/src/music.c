@@ -5,7 +5,13 @@
  * commands. The volume registers (OPLL $30-$38, PSG 8-10) are kept as the song wrote them and
  * written lowered by MUSIC_ATTEN[level] steps of 3 dB, again whenever the level changes (fades).
  * A new song or a stop first keys every OPLL channel and drum off and silences the PSG.
- * Without MSX-MUSIC (fm_kind 0) the OPLL writes go nowhere and the PSG parts still play. */
+ * Without MSX-MUSIC (fm_kind 0) the OPLL writes go nowhere and the PSG parts still play.
+ *
+ * The sound effects (converter/msx/msx_sfx.py) play on the PSG too, in two layers beside the song: a
+ * looping effect and a one-shot. Each layer keeps the AY registers it wrote; every frame psg_update()
+ * gives each channel to the one-shot when it uses the channel, else to the looping effect, else to the
+ * song, and writes what changed (the mixer's bits per channel, the noise period of the highest layer
+ * whose noise sounds, the song's volumes lowered by the fade). */
 #include "layout.h"
 #include "bank.h"
 #include "music.h"
@@ -18,6 +24,7 @@ __sfr __at 0xA1 PSG_DATA;
 #define WAIT 0x80
 #define NEXT_BANK 0xFE
 #define LOOP 0xFF
+#define SFX_LOOP 0xFD
 #define FULL 128
 
 /* fm.s */
@@ -43,7 +50,23 @@ static unsigned char target, stop_after, offset;
 
 static unsigned char opll_volume[9];             /* $30-$38 as the song wrote them */
 static unsigned char rhythm;                     /* $0E as written */
-static unsigned char psg_volume[3];
+
+/* PSG layers: 0 the song, 1 a looping effect, 2 a one-shot effect */
+#define LAYERS 3
+static unsigned char layer_reg[LAYERS][11];      /* AY registers 0-10 as each layer wrote them */
+static unsigned char layer_mask[LAYERS] = {7, 0, 0};   /* the channels a playing layer uses */
+static unsigned char ay[11];                     /* as written to the AY */
+static unsigned char ay_written;
+
+struct effect { unsigned char bank; unsigned int address; unsigned char loop_bank; unsigned int loop_address;
+                unsigned char channels; };
+static const struct effect effects[SFX_COUNT] = SFX_SOUNDS;
+static unsigned char fx_number[LAYERS], fx_bank[LAYERS], fx_wait[LAYERS];
+static const unsigned char *fx_pos[LAYERS];
+
+#define SFX_QUEUE 8
+static volatile unsigned char sfx_head, sfx_tail;
+static unsigned char sfx_command[SFX_QUEUE], sfx_arg[SFX_QUEUE];
 
 static void opll(unsigned char reg, unsigned char value)
 {
@@ -73,19 +96,44 @@ static void write_opll_volume(unsigned char k)
         opll(0x30 + k, (v & 0xF0) | lower(v & 15));
 }
 
-static void write_psg_volume(unsigned char k)
-{
-    unsigned char v = psg_volume[k], a = v & 15;
-    psg(8 + k, (v & 0x10) | (a > offset ? a - offset : 0));
-}
-
 static void write_volumes(void)
 {
     unsigned char k;
     for (k = 0; k < 9; k++)
         write_opll_volume(k);
-    for (k = 0; k < 3; k++)
-        write_psg_volume(k);
+}
+
+static void ay_set(unsigned char reg, unsigned char value)
+{
+    if (ay_written && ay[reg] == value)
+        return;
+    ay[reg] = value;
+    psg(reg, value);
+}
+
+/* Each channel from its layer; the mixer and the noise period to match. Register 7 of every layer is
+   the AY's: a clear bit turns a channel's tone (bits 0-2) or noise (bits 3-5) on. */
+static void psg_update(void)
+{
+    unsigned char c, mixer = 0xBF, noise_layer = 0;     /* all off; MSX: port B out, port A in */
+    for (c = 0; c < 3; c++) {
+        unsigned char owner = (layer_mask[2] >> c) & 1 ? 2 : (layer_mask[1] >> c) & 1 ? 1 : 0;
+        unsigned char *r = layer_reg[owner], v = r[8 + c];
+        unsigned char bits = (1 << c) | (8 << c);
+        if (!owner) {
+            unsigned char a = v & 15;
+            v = (v & 0x10) | (a > offset ? a - offset : 0);
+        }
+        ay_set(2 * c, r[2 * c]);
+        ay_set(2 * c + 1, r[2 * c + 1]);
+        ay_set(8 + c, v);
+        mixer &= ~(~r[7] & bits);
+        if (!(r[7] & (8 << c)) && owner >= noise_layer)
+            noise_layer = owner;
+    }
+    ay_set(6, layer_reg[noise_layer][6]);
+    ay_set(7, mixer);
+    ay_written = 1;
 }
 
 static void silence(void)
@@ -95,17 +143,16 @@ static void silence(void)
         opll(0x20 + k, 0);
     opll(0x0E, 0);
     rhythm = 0;
-    for (k = 0; k < 3; k++) {
-        psg_volume[k] = 0;
-        psg(8 + k, 0);
-    }
+    for (k = 0; k < 3; k++)
+        layer_reg[0][8 + k] = 0;
+    layer_reg[0][7] = 0x3F;                     /* the song's tones and noise off */
 }
 
 unsigned char music_init(void)
 {
     fm_find();
     silence();
-    psg(7, 0xB8);                               /* tones off the noise; MSX: port B out, port A in */
+    psg_update();
     return fm_kind;
 }
 
@@ -139,11 +186,8 @@ static void play_group(void)
         } else if (b < WAIT) {
             unsigned char v = *pos++;
             b -= PSG;
-            if (b >= 8 && b <= 10) {
-                psg_volume[b - 8] = v;
-                write_psg_volume(b - 8);
-            } else
-                psg(b, b == 7 ? (v & 0x3F) | 0x80 : v);   /* keep the MSX's port directions */
+            if (b <= 10)
+                layer_reg[0][b] = v;                /* the song's PSG layer (psg_update writes it) */
         } else if (b == NEXT_BANK) {
             data_bank(++song_bank);
             pos = (const unsigned char *)DATA_WINDOW;
@@ -156,6 +200,91 @@ static void play_group(void)
             return;
         }
     }
+}
+
+static void fx_start(unsigned char layer, unsigned char k)
+{
+    fx_number[layer] = k;
+    fx_bank[layer] = SFX_BANK + effects[k].bank;
+    fx_pos[layer] = (const unsigned char *)effects[k].address;
+    fx_wait[layer] = 0;
+    layer_mask[layer] = effects[k].channels;
+    layer_reg[layer][7] = 0x3F;                 /* nothing on until the effect says */
+}
+
+static void fx_stop(unsigned char layer)
+{
+    layer_mask[layer] = 0;
+}
+
+/* One frame of an effect layer: its due group (msx_sfx's stream). */
+static void fx_frame(unsigned char layer)
+{
+    if (!layer_mask[layer])
+        return;
+    if (fx_wait[layer]) {
+        fx_wait[layer]--;
+        return;
+    }
+    data_bank(fx_bank[layer]);
+    for (;;) {
+        unsigned char b = *fx_pos[layer]++;
+        if (b < WAIT) {
+            unsigned char v = *fx_pos[layer]++;
+            if (b - PSG <= 10)
+                layer_reg[layer][b - PSG] = v;
+        } else if (b == NEXT_BANK) {
+            data_bank(++fx_bank[layer]);
+            fx_pos[layer] = (const unsigned char *)DATA_WINDOW;
+        } else if (b == SFX_LOOP) {
+            const struct effect *e = &effects[fx_number[layer]];
+            fx_bank[layer] = SFX_BANK + e->loop_bank - 1;
+            data_bank(fx_bank[layer]);
+            fx_pos[layer] = (const unsigned char *)e->loop_address;
+        } else if (b == LOOP) {
+            fx_stop(layer);                     /* a one-shot ends: its channels go back */
+            return;
+        } else {
+            fx_wait[layer] = b - WAIT - 1;
+            return;
+        }
+    }
+}
+
+static void sfx_commands(void)
+{
+    while (sfx_tail != sfx_head) {
+        unsigned char command = sfx_command[sfx_tail], k = sfx_arg[sfx_tail];
+        sfx_tail = (sfx_tail + 1) & (SFX_QUEUE - 1);
+        if (command == 1)
+            fx_start(effects[k].loop_bank ? 1 : 2, k);
+        else {
+            unsigned char layer;
+            for (layer = 1; layer < LAYERS; layer++)
+                if (layer_mask[layer] && fx_number[layer] == k)
+                    fx_stop(layer);
+        }
+    }
+}
+
+void sound_play(unsigned char k)
+{
+    unsigned char next = (sfx_head + 1) & (SFX_QUEUE - 1);
+    if (next == sfx_tail)
+        return;
+    sfx_command[sfx_head] = 1;
+    sfx_arg[sfx_head] = k;
+    sfx_head = next;
+}
+
+void sound_stop(unsigned char k)
+{
+    unsigned char next = (sfx_head + 1) & (SFX_QUEUE - 1);
+    if (next == sfx_tail)
+        return;
+    sfx_command[sfx_head] = 2;
+    sfx_arg[sfx_head] = k;
+    sfx_head = next;
 }
 
 void music_frame(void)
@@ -200,6 +329,10 @@ void music_frame(void)
         }
         wait_frames--;
     }
+    sfx_commands();
+    fx_frame(1);
+    fx_frame(2);
+    psg_update();
     data_bank(before);
 }
 

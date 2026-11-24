@@ -45,6 +45,7 @@ import font_source  # noqa: E402
 import msx_music  # noqa: E402
 import msx_picture  # noqa: E402
 import msx_scene  # noqa: E402
+import msx_sfx  # noqa: E402
 import msx_text  # noqa: E402
 import msx_rom  # noqa: E402
 import msx_save  # noqa: E402
@@ -145,7 +146,8 @@ def convert_gg(source, output, report, download_cache=None):
 
 def convert_msx(source, output, report, demo=False, download_cache=None):
     """The MSX2 ROM: the fixed route's text in the source's layout on SCREEN5 over its pictures
-    with their fades, and the mapped songs on MSX-MUSIC and the PSG (docs/msx.md)."""
+    with their fades, the mapped songs on MSX-MUSIC and the PSG, the effects on the PSG and the bookmarks
+    in the FM-PAC's SRAM (docs/msx.md)."""
     try:
         route = json.loads((source / 'route/route.json').read_text())
         origins = []
@@ -155,15 +157,20 @@ def convert_msx(source, output, report, demo=False, download_cache=None):
         records, pictures, scene = msx_scene.build(source, output / 'assets/scene', tokens)
         music = msx_music.build(output / 'assets/music', (source / 'original.smc').read_bytes(), cache=download_cache)
         commands = msx_music.commands(tokens, music)
+        sfx = msx_sfx.build(source, output / 'assets/sfx', tokens)
         pages = msx_save.pages(tokens, origins, route['events'], records, commands)
         streams, defines, text = msx_text.build(output / 'assets/text', tokens, glyphs, names, demo,
-                                                records, commands, pages)
+                                                records, commands, pages, msx_sfx.commands(tokens, sfx))
         streams['pictures'] = pictures
         streams['pages'] = msx_save.table(pages, text['page_positions'])
         defines.update(PAGE_COUNT=len(pages), PAGE_RECORD=msx_save.RECORD,
                        CRC32_TABLE='{' + ','.join(f'{c:#x}UL' for c in msx_save.crc_table()) + '}')
         streams['music'] = (output / 'assets/music/music.bin').read_bytes()
         defines.update(msx_music.defines(music))
+        streams['sfx'] = (output / 'assets/sfx/sfx.bin').read_bytes()
+        defines.update(msx_sfx.defines(sfx))
+        report['sfx'] = dict(bytes=sfx['bytes'], sounds=len(sfx['sounds']),
+                             skipped=[s['logical'] for s in sfx['sounds'] if s.get('pcm_skipped')])
         report['music'] = dict(bytes=music['bytes'], songs=len(music['songs']), genopll=music['genopll_revision'])
         report['text'] = {k: v for k, v in text.items() if k not in ('codes', 'page_positions')}
         report['pages'] = len(pages)
