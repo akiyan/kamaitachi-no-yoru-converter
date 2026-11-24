@@ -3,9 +3,10 @@
   "version": 2,
   "notes": "The MSX's effects (converter/msx/msx_sfx.py), designed for the AY from the source's traces. 2026-11-24: the first version (the Game Gear's PSG streams moved onto the AY, its levels lowered by hand) was too loud and too rough to the user, and the skiing at the start startled; the user asked for levels balanced like the source's songs and effects, and for the effects themselves heard again and made for the MSX. Each effect's loudest momentary loudness is now the source's plus music_balance. sounds: per effect (gg_sfx.name, ':' and the control of a switched ending), gain_db moves it, family forces its noise's rendering (noise, tone, tone+noise), and tones, partials, clicks and same_pitch replace data/audio/gg-sfx.json's.",
   "music_balance": {
-    "offset_db": -11.77,
-    "headroom_steps": 2,
-    "measured": "2026-11-24, the converter's loudness (BS.1770 integrated, mono as dual mono) of the first 45 s of each of the route's 22 songs: on the source's driver (decoder model) and in openMSX (C-BIOS_MSX2 + FM-PAC_test, the MSX streams' register writes a frame, headroom_steps 2, genopll 26d418c). The median of the songs' differences; they range from -22.2 (song 11) to -5.4 dB (song 20)."
+    "offset_db": -14.82,
+    "headroom_steps": 3,
+    "revision": "26d418c785a19e0537ab31ba764537d5469a1127",
+    "measured": "2026-11-24, ops scripts/msx_song_levels.py: the converter's loudness (BS.1770 integrated, mono as dual mono) of the first 45 s of each of the route's 22 songs on the source's driver (decoder model) and in openMSX (C-BIOS_MSX2 + FM-PAC_test, the MSX streams' register writes a frame, each song lowered as the build does). The median of the songs' differences; they range from -19.6 (song 14) to -12.9 dB (song 14)."
   },
   "margin_db": 2.0,
   "sounds": {}

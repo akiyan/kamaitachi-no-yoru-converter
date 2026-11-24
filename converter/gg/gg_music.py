@@ -30,13 +30,13 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / 'converter/md')]
+sys.path[:0] = [str(ROOT / 'converter/md'), str(ROOT / 'converter/common')]
 import build_route_sfx  # noqa: E402
+import midi2vgm  # noqa: E402
 import prepare_music  # noqa: E402
 
 MAPPING = ROOT / 'data/audio/early-solution-music.json'
 VOICES = ROOT / 'data/audio/gg-psg.json'
-GENPSG = ROOT / 'vendor/midi2vgm/scripts/genpsg.py'
 FPS = 3579545 / 59736           # Game Gear frames a second (228 cycles x 262 lines)
 VGM_RATE = 44100
 BANK = 0x4000
@@ -202,11 +202,12 @@ def fade_table():
     return [15] + [min(15, round(-20 * math.log10(level / 128) / 2)) for level in range(1, 129)]
 
 
-def build(output, rom, cache=None, genpsg=GENPSG):
+def build(output, rom, cache=None, genpsg=None):
     """Fetch the songs into output/midi, convert them and write music.bin and music.json (with the
     ROM's volume controls of the songs)."""
     table = json.loads(MAPPING.read_text())
     voices = json.loads(VOICES.read_text())['songs']
+    genpsg = genpsg or midi2vgm.script('genpsg.py')
     midi = output / 'midi'
     prepare_music.prepare(midi, cache=cache, fetch_only=True)
     order = sorted(table['songs'], key=int)
@@ -237,7 +238,7 @@ def build(output, rom, cache=None, genpsg=GENPSG):
         row.update(bank=bank, offset=offset)
     (output / 'music.bin').write_bytes(data)
     result = dict(format='kamaitachi-gg-music', version=1, songs=report, bytes=len(data),
-                  genpsg_revision=prepare_music.converter_revision(genpsg),
+                  genpsg_revision=midi2vgm.revision_of(genpsg),
                   expected_revision=table['converter']['revision'],
                   bgm={k: order.index(str(v)) for k, v in table['bgm'].items()},
                   screens={k: order.index(str(v)) for k, v in table['screens'].items()}, selections=selected,

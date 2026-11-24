@@ -18,11 +18,12 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'decoder/tools')]
 import lha  # noqa: E402
+import midi2vgm  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from midi_start import start_at  # noqa: E402
 
 MAPPING = ROOT / 'data/audio/early-solution-music.json'
-DEFAULT_CONVERTER = ROOT / 'vendor/midi2vgm/scripts/genvgm.py'
+DEFAULT_CONVERTER = None             # midi2vgm's genvgm.py at the pinned revision (midi2vgm.py)
 LIMIT = 4 * 1024 * 1024
 
 
@@ -61,12 +62,6 @@ def edited(midi, entry):
     return bytes(data)
 
 
-def converter_revision(converter):
-    result = subprocess.run(['git', '-C', str(converter.parent), 'rev-parse', 'HEAD'],
-                            capture_output=True, text=True)
-    return result.stdout.strip() or None
-
-
 def render_drums(rom, drums, directory):
     """Write <GM note>.wav for each mapped drum from the ROM's sample table."""
     from render_sample import render_sample, write_wave
@@ -89,7 +84,9 @@ def prepare(output, converter=DEFAULT_CONVERTER, mapping=MAPPING, cache=None, fe
         drums = render_drums(rom, table['drums'], output / 'drums')
         flags.append(f'{table["converter"]["drum_option"]}={drums.resolve()}')
     cache = cache or output / 'downloads'
-    if not fetch_only and not converter.is_file():
+    if not fetch_only and converter is None:
+        converter = midi2vgm.script('genvgm.py', mapping)
+    if not fetch_only and not Path(converter).is_file():
         raise ValueError(f'midi2vgm is missing: {converter} (git clone {table["converter"]["repository"]})')
     tracks = []
     songs = dict(table['songs'])
@@ -120,7 +117,7 @@ def prepare(output, converter=DEFAULT_CONVERTER, mapping=MAPPING, cache=None, fe
                 raise ValueError(f'midi2vgm did not produce VGM for song {song}')
             row['vgm_sha256'] = sha256(vgm.read_bytes())
         tracks.append(row)
-    revision = None if fetch_only else converter_revision(converter)
+    revision = None if fetch_only else midi2vgm.revision_of(converter)
     manifest = dict(version=1, source=table['source']['url'], converter_revision=revision,
                     expected_converter_revision=table['converter']['revision'], tracks=tracks)
     (output / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
@@ -133,7 +130,8 @@ def prepare(output, converter=DEFAULT_CONVERTER, mapping=MAPPING, cache=None, fe
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--converter', type=Path, default=DEFAULT_CONVERTER, help='midi2vgm scripts/genvgm.py')
+    parser.add_argument('--converter', type=Path, default=DEFAULT_CONVERTER,
+                        help='midi2vgm scripts/genvgm.py (default: the pinned revision)')
     parser.add_argument('--cache', type=Path, help='directory for downloaded archives')
     parser.add_argument('--fetch-only', action='store_true')
     parser.add_argument('--rom', type=Path, help='SFC ROM for the original percussion samples')

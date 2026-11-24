@@ -237,6 +237,19 @@ class MusicTest(unittest.TestCase):
         table = msx_music.attenuation_table()
         self.assertEqual((len(table), table[0], table[128], table[64]), (129, 15, 0, 2))
 
+    def test_song_levels(self):
+        options = dict(headroom_steps=3, levels={'11': 3, '20': -2, '1': 5})
+        self.assertEqual(msx_music.song_attenuation('11', options), (0, 0))
+        self.assertEqual(msx_music.song_attenuation('20', options), (5, 0))
+        self.assertEqual(msx_music.song_attenuation('7', options), (3, 0))
+        self.assertEqual(msx_music.song_attenuation('1', options), (0, 2))     # 2 steps short
+        defines = msx_music.defines(dict(songs=[dict(bank=1, offset=2, attenuation=5)]))
+        self.assertEqual(defines['MUSIC_SONGS'], '{{1,32770,5}}')
+        msx_music.check_levels(dict(levels={'1': 1}, levels_measured=dict(revision='a')), 'a')
+        msx_music.check_levels(dict(levels={}), 'b')
+        with self.assertRaises(ValueError):
+            msx_music.check_levels(dict(levels={'1': 1}, levels_measured=dict(revision='a')), 'b')
+
     def test_program_music_ops(self):
         tokens = [('audio', 0x1041, [0, 1]), ('audio', 0x1040, [3]), ('audio', 0x1044, [16, 1])]
         commands = [('play', 4, 300), None, ('fade', 0, 90, 1)]
