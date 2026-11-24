@@ -563,8 +563,7 @@ class RomTest(unittest.TestCase):
             streams['sfx'] = msx_sfx.pack([msx_sfx.items([{8: 15}], None)])[0]
             defines.update(msx_sfx.defines(dict(sounds=[dict(msx_bank=0, msx_offset=0, msx_loop=None,
                                                              msx_channels=4)])))
-            defines.update(PAGE_COUNT=1, PAGE_RECORD=msx_save.RECORD,
-                           CRC32_TABLE='{' + ','.join(f'{c:#x}UL' for c in msx_save.crc_table()) + '}')
+            defines.update(PAGE_COUNT=1, PAGE_RECORD=msx_save.RECORD)
             report = msx_rom.build(Path(folder) / 'build', streams, defines)
             rom = (Path(folder) / 'build' / msx_rom.ROM_NAME).read_bytes()
         self.assertEqual(rom[:2], b'AB')
