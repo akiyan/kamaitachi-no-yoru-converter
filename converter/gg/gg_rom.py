@@ -20,6 +20,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
+import gg_save
+
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/gg/engine'
 BANK = 0x4000
@@ -114,6 +116,7 @@ def text_defines(text):
     maps = text.get('morph_maps') or [list(range(32))]     # (one map: C has no empty arrays)
     return {'TEXT_NAMES': '{' + names + '}', 'TEXT_CURSOR_ARROW': arrow, 'TEXT_CURSOR_PAGE': page,
             'TEXT_ELLIPSIS': text['ellipsis'], 'TEXT_MORPH_COUNT': len(maps), 'SAVE_PAGES': text.get('save_pages', 0),
+            'SAVE_CODES': text['glyphs'], 'SAVE_CRC_TABLE': gg_save.crc_table(),
             'TEXT_MORPH_MAPS': '{' + ','.join('{' + ','.join(map(str, m)) + '}' for m in maps) + '}'}
 
 
@@ -222,7 +225,9 @@ if __name__ == '__main__':
                'music': ((args.assets / 'music/music.bin').read_bytes(), {}),
                'sfx': ((args.assets / 'sfx/sfx.bin').read_bytes(), {}),
                'credits': ((args.assets / 'credits/credits.bin').read_bytes(), {}),
-               'snow': ((args.assets / 'snow/snow.bin').read_bytes(), {})}
+               'snow': ((args.assets / 'snow/snow.bin').read_bytes(), {}),
+               'save': ((args.assets / 'text/save-pages.bin').read_bytes(), {}),
+               'save_codes': ((args.assets / 'text/save-codes.bin').read_bytes(), {})}
     music = json.loads((args.assets / 'music/music.json').read_text())
     sfx = json.loads((args.assets / 'sfx/sfx.json').read_text())
     credits = json.loads((args.assets / 'credits/credits.json').read_text())

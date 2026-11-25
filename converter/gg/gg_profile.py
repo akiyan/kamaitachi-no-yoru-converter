@@ -41,12 +41,21 @@ import gg_video as video  # noqa: E402
 # clears the text at R+2 too, the name entry shows at R+57 with its prompt for
 # 184 frames; "end" at S shows the next person's at S+9, and after the second one
 # the entry goes at S+5 and the name check's text shows again at S+32.
+# With a bookmark that holds a save, "start" at Q asks where to read from: the text clears at Q+2, the
+# question and its items show at Q+34 and the cursor at Q+35 (it blinks every 16 frames; a move at M shows at
+# M+2, button 2 does nothing). "Go on" at R clears the text at R+2 and fades the pension out as "start" does a
+# frame later (the fade's accumulator from 0 at R+22), and its page shows; "from the beginning" goes on as
+# "start" (measured 2026-11-25 with MesenCE and a bookmark of scripts/sfc_save.py).
 # The culprit's entry in the story (engine service $04 in frame C, MesenCE from a savestate before
 # it) shows at C+40; "end" at E (with a name that takes the route's branch) takes the cursors away
 # at E+2 and the screen to black at E+4, and the story goes on at E+25 (the next picture command).
+# The text of a resumed page starts this long after "go on": its prologue's picture (gg_save) then fades in
+# from R+161, as the source's does on a page that has no picture of its own (measured 2026-11-25).
+RESUME = 127
 FRAMES = dict(bookmarks_after_black=51, cut=4, fade_in=44, text=74, clear=2, fade_out=23, fade_out_frames=96,
               story=329, entry=57, prompt=184, next_person=9, entry_clear=5, check_again=32,
-              culprit=40, culprit_cursors=2, culprit_black=4, culprit_resume=25)
+              culprit=40, culprit_cursors=2, culprit_black=4, culprit_resume=25,
+              where=34, where_cursor=35, resume_fade_out=24, resume=RESUME)
 # Both fades subtract levels from every color (gg_boot.fade_color, as the copyright's). The
 # accumulator of the fade-in is 19,120 at P+44 and falls by fade_delta(122) a frame; the
 # fade-out's rises by fade_delta(100) a frame from 0 at Q+21 (fitted to the source's CGRAM).
@@ -62,12 +71,15 @@ PEOPLE = ('hero', 'heroine')
 CHECK_NAMES = ['start_on', 'start_off', 'rename_on', 'rename_off']
 SCREENS = ['bookmark_0', 'bookmark_1', 'bookmark_2', 'pension'] + CHECK_NAMES + \
     [f'entry_{who}' for who in PEOPLE] + [f'prompt_{who}' for who in PEOPLE] + [f'{name}_named' for name in CHECK_NAMES] + \
-    ['entry_culprit']
+    ['entry_culprit'] + ['continue_on', 'continue_off', 'restart_on', 'restart_off']
 # The name check without the names (the runtime places other names), and with the default ones (shown as they are).
 CHECK_SCREENS = range(4, 8)
 NAMED_SCREENS = range(12, 16)
+WHERE_SCREENS = range(17, 21)           # where to read from: "go on" or "from the beginning" selected, cursor on/off
 LEFT, LINE = 4, 18
 MENU = dict(start=(24, names_layout.CHECK_BOTTOM), rename=(24, names_layout.CHECK_BOTTOM + LINE))
+WHERE_MENU = dict(zip(('continue', 'restart'), MENU.values()))     # where the name check's items are
+WHERE_TOP = names_layout.CHECK_TOP      # the question, on the line of the guest's (the source's row 6)
 CHECK_STRIPS = ('guest', 'guest_suffix', 'companion', 'companion_suffix')
 SPRITE_SLOTS = {1: names_layout.DARK, 2: names_layout.GRAY, 3: names_layout.WHITE}
 
@@ -136,6 +148,21 @@ def name_check(base, strips, cursor, selected, cursor_on):
     return canvas.slots
 
 
+def where(base, strips, cursor, selected, cursor_on):
+    """Slots of the question where to read from, `selected` ('continue' or 'restart') in its color."""
+    canvas = Canvas(base)
+    question = strips['where']
+    ink = np.nonzero(question.any(axis=0))[0]
+    question = question[:, :ink[-1] + 2]
+    canvas.strip(question, max(0, (video.WIDTH - question.shape[1]) // 2), WHERE_TOP)
+    for item, (x, y) in WHERE_MENU.items():
+        canvas.strip(strips[item], x, y, SLOT_SELECTED if item == selected else SLOT_TEXT)
+    if cursor_on:
+        x, y = WHERE_MENU[selected]
+        canvas.strip(cursor, x - 16, y, SLOT_SELECTED)
+    return canvas.slots
+
+
 def entry_screens(base, tiles, glyphs):
     """The name entry's own parts on black (gg_names: the runtime draws the rest there): the name's frame, the
     labels' frames and glyphs, and the person's label at the top left, then the prompt over the table
@@ -194,6 +221,9 @@ def screens(rom, source):
     result += [(names_layout.check_screen(slots, glyphs, strips, names, SLOT_NAME), check_palette)
                for slots, _ in result[CHECK_SCREENS.start:CHECK_SCREENS.stop]]
     result.append((culprit_screen(base, names_layout.ui_tiles(rom), glyphs), check_palette))
+    for selected in ('continue', 'restart'):
+        for on in (True, False):
+            result.append((where(base, strips, cursor, selected, on), check_palette))
     return result, book_words, check_words
 
 
@@ -479,6 +509,8 @@ def defines(report, boot_last_frame):
                PROFILE_DATA=places['entry'][1], PROFILE_CULPRIT=frames['culprit'],
                PROFILE_CULPRIT_CURSORS=frames['culprit_cursors'], PROFILE_CULPRIT_BLACK=frames['culprit_black'],
                PROFILE_CULPRIT_RESUME=frames['culprit_resume'], CULPRIT_SEPARATOR=CULPRIT_SEPARATOR,
+               PROFILE_WHERE=frames['where'], PROFILE_WHERE_CURSOR=frames['where_cursor'],
+               PROFILE_RESUME_FADE_OUT=frames['resume_fade_out'], PROFILE_RESUME=frames['resume'],
                CULPRIT_RESULTS=entry['culprit_results'])
     for name, offset in entry['offsets'].items():
         out[f'PROFILE_DATA_{name.upper()}'] = offset
@@ -506,21 +538,45 @@ def defines(report, boot_last_frame):
     return out
 
 
-def timeline(boot_last_frame, cram_index, choose_after, start_after):
+def timeline(boot_last_frame, cram_index, choose_after, start_after, where_after=None, restart=False):
     """What a build shows on every frame from the title's black frame to the story when a bookmark is
     chosen choose_after frames after the bookmarks show and the name check's "start" pressed start_after
     frames after its text (power-on frames the buttons went down): {frame: (screen index, CRAM index) or
     'black'}. Frames while the runtime still uploads a screen change are left to the check
-    (profile_pending)."""
+    (profile_pending). where_after: the bookmark holds a save, and its question's answer is pressed that long
+    after its cursor shows: "go on", or with `restart` "down" first (where_after // 2 after the cursor) and
+    "from the beginning"."""
     f = FRAMES
     steps = cram_index['check'] - cram_index['fade_in']
     bookmarks = boot_last_frame + f['bookmarks_after_black']
     chosen = bookmarks + choose_after
     text = chosen + f['text']
     start = text + start_after
-    story = start + f['story']
+    marks = dict(bookmarks=bookmarks, chosen=chosen, text=text, start=start)
     out = {}
+    fade_out, story = f['fade_out'], f['story']
+    if where_after is not None:
+        cursor = start + f['where_cursor']
+        decided = cursor + where_after
+        moved = cursor + where_after // 2 if restart else None
+        marks.update(where=start + f['where'], cursor=cursor, decided=decided, moved=moved)
+        for frame in range(start + f['clear'], decided + f['clear']):
+            if frame < start + f['where']:
+                out[frame] = (3, cram_index['check'])
+            elif frame < cursor:
+                out[frame] = (WHERE_SCREENS[1], cram_index['check'])
+            else:
+                since, item = (frame - cursor, 0) if moved is None or frame < moved + 2 else (frame - moved - 2, 1)
+                out[frame] = (WHERE_SCREENS[2 * item + since // BLINK_FRAMES % 2], cram_index['check'])
+        if not restart:
+            fade_out, story = f['resume_fade_out'], f['resume']
+        start = decided
+    story = start + story
+    marks['story'] = story
+    first_frames = dict(out)
     for frame in range(boot_last_frame + 1, story):
+        if frame in first_frames:
+            continue
         if frame < bookmarks:
             out[frame] = 'black'
         elif frame < chosen + f['cut']:
@@ -531,12 +587,12 @@ def timeline(boot_last_frame, cram_index, choose_after, start_after):
             out[frame] = (3, cram_index['fade_in'] + min(frame - chosen - f['fade_in'], steps - 1))
         elif frame == text:
             out[frame] = (3, cram_index['check'])
-        elif frame < start + f['clear']:
+        elif frame < marks['start'] + f['clear']:
             out[frame] = (4 if (frame - text) // BLINK_FRAMES % 2 == 0 else 5, cram_index['check'])
-        elif frame < start + f['fade_out']:
+        elif frame < start + fade_out:
             out[frame] = (3, cram_index['check'])
-        elif frame < start + f['fade_out'] + f['fade_out_frames']:
-            out[frame] = (3, cram_index['fade_out'] + frame - start - f['fade_out'])
+        elif frame < start + fade_out + f['fade_out_frames']:
+            out[frame] = (3, cram_index['fade_out'] + frame - start - fade_out)
         else:
             out[frame] = 'black'
-    return out, dict(bookmarks=bookmarks, chosen=chosen, text=text, start=start, story=story)
+    return out, marks
