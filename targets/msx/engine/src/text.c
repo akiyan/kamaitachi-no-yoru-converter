@@ -534,7 +534,7 @@ static void resume(void)
     if (page[19] != 0xFF && (page[23] & 1))
         scene_gray();
     if (page[23] & 2)
-        snow_start(page[23] >> 2 & 1);
+        snow_start(page[23] >> 2 & 1, 0);
     if (page[23] & 8)
         scene_curtains();
     data_bank(bank);
@@ -622,7 +622,12 @@ void text_run(void)
             scene_flash();
             break;
         case SNOW:
-            snow_start(byte());
+            {
+                unsigned char forest = byte();
+                unsigned int counter = byte();
+                counter |= byte() << 8;
+                snow_start(forest, counter);
+            }
             data_bank(bank);
             break;
         case SNOW_STOP:
@@ -683,6 +688,10 @@ void text_run(void)
                 started = now();
             scene_show_blind(change, started);
             due += delay + 7 * 3;           /* the source's 8 steps, 3 frames apart */
+            if ((int)(now() - due) > 0)
+                due = now();                /* a blind drawn slower than the source's (a large figure): what
+                                               follows keeps its time from its end, later (2026-11-25, the
+                                               user's wish: the kiss's two together went at once) */
             data_bank(bank);
             break;
         }

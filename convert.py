@@ -174,11 +174,11 @@ def convert_msx(source, output, report, download_cache=None):
         streams, defines, text = msx_text.build(output / 'assets/text', tokens, glyphs, names, records,
                                                 commands, pages, msx_sfx.commands(tokens, sfx), figures['commands'],
                                                 msx_text.effect_delays(tokens, origins, route['events']),
-                                                gg_text.input_delays(tokens))
+                                                gg_text.input_delays(tokens), msx_text.snow_starts(tokens, origins, route['events']))
         streams['pictures'] = pictures
         streams['figures'] = figures['data']
         defines.update(figures['defines'])
-        streams['snow'] = msx_snow.build()
+        streams['snow'] = msx_snow.build(rom)
         defines.update(msx_snow.defines())
         streams['particles'] = msx_particles.build(source, rom)
         defines.update(msx_particles.defines())

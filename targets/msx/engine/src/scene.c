@@ -317,6 +317,7 @@ void scene_frame(void)
     curtain_frame();
     blades_frame();
     credits_frame();
+    snow_frame();
     if (flash_frame())
         return;
     if (!fade_active || (int)(frame_now() - fade_ready) < 0)

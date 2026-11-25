@@ -48,7 +48,8 @@ crosses a bank, NEXT_BANK moves to the next):
   GRAY                               $103A $01: the picture in gray until the next picture
   DARKEN frames, after (2 bytes)     $103A $22 / $45: the screen, text too, to black over the frames, from
                                      `after` frames after the last input (the source's, measured)
-  SNOW forest / SNOW_STOP            $103A $08 (0) / $09 (1): snow (msx_snow); $00 stops it
+  SNOW forest, counter (2) / SNOW_STOP  $103A $08 (0) / $09 (1): snow (msx_snow), the forest's wind from
+                                     the counter (snow_wind: the source's $1CEC at its start); $00 stops it
   CURTAINS / CURTAINS_STOP after (2)  $103A $30: the curtains move; $00 after them stops them and blanks the
                                      picture `after` frames after the last input
   STRETCH                            $103A $06: the picture stretched down to black (151 frames)
@@ -103,6 +104,13 @@ EFFECT_STOP = 0x00
 EFFECT_FLASH, EFFECT_GRAY = 0x11, 0x01
 EFFECT_DARKEN = {0x22: 42, 0x45: 112}   # frames to black (data/config/background-transition-timing.json)
 TIMING = Path(__file__).resolve().parents[2] / 'data/config/background-transition-timing.json'
+
+
+def snow_starts(tokens, origins, events):
+    """{token index: the source's wind counter at the start} of the snows (snow_wind.start, by the cursor)."""
+    import snow_wind
+    return {k: snow_wind.start(events[origins[k]]['event']['source_ready_cursor'])
+            for k, token in enumerate(tokens) if token[0] == 'effect' and token[1] in EFFECT_SNOW}
 
 
 def effect_delays(tokens, origins, events):
@@ -246,13 +254,14 @@ def wait_flags(tokens, index):
 
 
 def program(tokens, font, pictures=None, music=None, pages=None, positions=None, sounds=None, figures=None,
-            delays=None, fade_delays=None):
+            delays=None, fade_delays=None, snow_starts=None):
     """pictures: {picture: msx_scene record}; figures: msx_figures' commands (one per 'bg', 'bg_out',
     'figure' and 'effect' token: the changes it makes and the frames after each); music: msx_music.commands() (one per 'audio' token);
     without them the pictures or the songs are left out. pages: {clear token index: page number}
     (msx_save.pages): a PAGE follows that CLEAR, and positions (a list) gets each PAGE's (bank from
     the program's first, window address). delays: effect_delays(); fade_delays: {'bg' / 'bg_out' token
-    index: frames from the last input to the source's first step} (gg_text.input_delays) for INPUT_DELAY."""
+    index: frames from the last input to the source's first step} (gg_text.input_delays) for INPUT_DELAY;
+    snow_starts: {snow 'effect' token index: the wind's counter at its start} (snow_starts())."""
     out = bytearray()
     pages = pages or {}
     music = iter(music) if music is not None else None
@@ -332,7 +341,8 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                 after = min((delays or {}).get(index, 0), 0xFFFF)
                 emit(DARKEN, EFFECT_DARKEN[token[1]], after >> 8, after & 0xFF)
             elif token[1] in EFFECT_SNOW:
-                emit(SNOW, EFFECT_SNOW[token[1]])
+                counter = (snow_starts or {}).get(index, 0)
+                emit(SNOW, EFFECT_SNOW[token[1]], counter & 0xFF, counter >> 8)
             elif token[1] == EFFECT_CURTAINS:
                 emit(CURTAINS)
                 curtains = True
@@ -555,7 +565,7 @@ class Layout:
 
 
 def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, sounds=None, figures=None,
-          delays=None, fade_delays=None):
+          delays=None, fade_delays=None, snow_starts=None):
     """Write font.bin and text.bin into output; returns (streams, defines, report).
     pictures: {picture: msx_scene record} for PICTURE; music: msx_music.commands() for MUSIC;
     pages: msx_save.pages() for PAGE (the report's 'page_positions')."""
@@ -568,7 +578,7 @@ def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, 
     positions = []
     marks = {page[0]: n for n, page in enumerate(pages or [])}
     data, text = font.data(), program(tokens, font, pictures, music, marks, positions, sounds, figures, delays,
-                                              fade_delays)
+                                              fade_delays, snow_starts)
     (output / 'font.bin').write_bytes(data)
     (output / 'text.bin').write_bytes(text)
     names_c = ','.join('{' + ','.join(str(font.index[c]) for c in n) + (',' if n else '') + '0xFFFF}' for n in names)
