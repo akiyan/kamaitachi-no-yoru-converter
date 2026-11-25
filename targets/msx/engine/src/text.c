@@ -95,11 +95,17 @@ static unsigned char delay;
 static unsigned char glyph_width;
 static unsigned char glyph_class;
 
+static unsigned char frame_done;             /* frames' low byte when scene_frame last ran */
+
+/* The scenes' frame (scene_frame) once a frame: at once when a frame has begun since the last ran (the
+   caller was late, such as a glyph drawn while a fade or the snow takes much of the frame), else at the next
+   frame's start. (2026-11-25: it always waited for the next frame, so such a glyph took 2 frames: on the
+   fade-in of wait 35, 36 of its 52 glyphs, 35 frames behind the source at the wait.) */
 void text_frame(void)
 {
-    unsigned char now = (unsigned char)frames;     /* one byte: read in one go */
-    while ((unsigned char)frames == now)
+    while ((unsigned char)frames == frame_done)     /* one byte: read in one go */
         __asm__("halt");
+    frame_done = (unsigned char)frames;
     scene_frame();
 }
 
