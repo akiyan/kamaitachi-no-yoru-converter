@@ -71,6 +71,20 @@ def branch_prefix(route, branch):
     return branch_prefix(route, up) + up['events'][:branch['choice']['index'] + 1]
 
 
+def branch_context(route, branch):
+    """The resume context of a branch's pages (docs/save-format.md), from the source choices and options that
+    lead to it only: the SHA-256 of their cursors and options, its first 4 bytes with the top bit set (the
+    Mega Drive's port_route.branch_context)."""
+    import hashlib
+    way = []
+    while True:
+        way.append(f"{','.join(map(str, branch['choice']['cursor']))}:{branch['option']}")
+        if branch.get('parent') is None:
+            break
+        branch = route['branches'][branch['parent']]
+    return 0x80000000 | int.from_bytes(hashlib.sha256('/'.join(reversed(way)).encode()).digest()[:4], 'big')
+
+
 def route_paths(route):
     """Each way through the route as one event list: the route, then for each branch the route (and
     its parent branches) up to its choice, the branch and, unless it has an ending of its own, the

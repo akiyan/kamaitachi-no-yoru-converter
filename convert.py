@@ -40,6 +40,7 @@ import gg_sfx  # noqa: E402
 import gg_snow  # noqa: E402
 import gg_text  # noqa: E402
 import route_text  # noqa: E402
+import extract_route  # noqa: E402
 import gg_rom  # noqa: E402
 import font_source  # noqa: E402
 import msx_music  # noqa: E402
@@ -183,8 +184,17 @@ def convert_msx(source, output, report, download_cache=None):
                          fade_delays=gg_text.input_delays(way.tokens),
                          snow_starts=msx_text.snow_starts(way.tokens, o, e))
                     for way, steps, (e, o) in zip(ways[1:], figures['commands'][1:], sources[1:])]
+        # the ways' own pages after the route's (a cursor that has a page already: in the way's context)
+        keys, route_pages = {page[1] for page in pages}, pages
+        for branch, (e, o) in zip(branches, sources[1:]):
+            way = branch['way']
+            own = msx_save.pages(way.tokens, o, e, records, branch['music'], branch['figures'], figures['full'],
+                                 way.start, way.merge, extract_route.branch_context(route, route['branches'][way.branch]),
+                                 keys)
+            branch['pages'] = {page[0]: len(pages) + n for n, page in enumerate(own)}
+            pages = pages + own
         streams, defines, text = msx_text.build(output / 'assets/text', tokens, glyphs, names, records,
-                                                commands, pages, msx_sfx.commands(tokens, sfx), figures['commands'][0],
+                                                commands, route_pages, msx_sfx.commands(tokens, sfx), figures['commands'][0],
                                                 msx_text.effect_delays(tokens, origins, events),
                                                 gg_text.input_delays(tokens), msx_text.snow_starts(tokens, origins, events),
                                                 branches)
