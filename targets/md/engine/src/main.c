@@ -49,6 +49,10 @@ static bool shadowSet(bool on);
 static void shadowAbort(void);
 static u16 fadeMaxComp(u16 bg);
 static bool gScreenBlack = FALSE;
+// The source's brightness fades ($103A $22 and $45) darken the whole screen (INIDISP): the text and
+// 「終」 go dark with the picture. They stay at this step (of 15) until a picture or screen sets the
+// text colors again (setTextReservedColors).
+static u16 gTextBright = 15;
 #ifndef PORT_SOURCE_GLYPHS
 static u16 gSnowPalStep = SNOW_PAL_FULL;
 // 不規則加速の状態（通常1x/高速2x をフレーム飛ばしで切替）。遠景+中粒 と 前景(大粒) で位相独立。
@@ -427,6 +431,18 @@ static inline u16 fadeColorToBlack(u16 c, u16 step, u16 frames)
 
 static void setTextReservedColors(void)
 {
+    static const u16 text[3] = {CHOICE_COLOR, RGB24_TO_VDPCOLOR(0x000000), RGB24_TO_VDPCOLOR(0xFFFFFF)};
+    if (gTextBright < 15)
+    {
+        // After a brightness fade: in the VBlank that also takes 「終」 away (endGlyphHide).
+        gTextBright = 15;
+        PAL_setColor(0, RGB24_TO_VDPCOLOR(0x000000));
+        PAL_setColors(PAL_TEXT * 16 + 13, text, 3, DMA_QUEUE);
+#ifndef PORT_SOURCE_GLYPHS
+        setSnowReservedColors();
+#endif
+        return;
+    }
     PAL_setColor(0, RGB24_TO_VDPCOLOR(0x000000));                         // BG_A 透明/背景外
     PAL_setColor((PAL_TEXT * 16) + 13, CHOICE_COLOR);                      // 選んだ選択肢
     PAL_setColor((PAL_TEXT * 16) + 14, RGB24_TO_VDPCOLOR(0x000000));       // textfb 影
@@ -543,6 +559,7 @@ static bool queueHiddenBackgroundPalette(const u16 *colors)
     gBgPendingPalette[13] = CHOICE_COLOR;
     gBgPendingPalette[14] = 0;
     gBgPendingPalette[15] = RGB24_TO_VDPCOLOR(0xFFFFFF);
+    gTextBright = 15;
     return TRUE;
 }
 
@@ -695,6 +712,15 @@ static inline u16 brightnessColor(u16 color)
 {
     return gBrightLevel[(color >> 1) & 7] << 1 | gBrightLevel[(color >> 5) & 7] << 5 | gBrightLevel[(color >> 9) & 7] << 9;
 }
+// A text color at gTextBright. The text and 「終」 have priority: shadow mode does not halve them.
+static u16 textBrightColor(u16 color)
+{
+    if (gTextBright >= 15) return color;
+    u16 result = 0;
+    for (u16 shift = 1; shift <= 9; shift += 4)
+        result |= ((((color >> shift) & 7) * gTextBright + 7) / 15) << shift;
+    return result;
+}
 
 static u16 sourceFadeColor(u16 color)
 {
@@ -757,6 +783,7 @@ static void bgFadeApply(void)
     if (!gSourceFade && gFadeBrightness)
     {
         bright = ((gFadeDir > 0 ? step : fr - step) * 15 + fr / 2) / fr;
+        if (gFadeDir < 0) gTextBright = bright;
         shadow = gFadeStep < gFadeFrames && !gShadowForbid && !gPortLuma && 2 * bright <= 15;
 #ifdef NVL_PORT_SAVE
         if (port_credits) shadow = FALSE;
@@ -781,9 +808,9 @@ static void bgFadeApply(void)
     pal0[0]  = RGB24_TO_VDPCOLOR(0x000000);
     for (u16 k = 0; k < 12; k++)
         pal0[1 + k] = gSourceFade ? FADE_COLOR(palette[0][1 + k]) : OTHER_COLOR(palette[0][1 + k]);
-    pal0[13] = CHOICE_COLOR;
+    pal0[13] = textBrightColor(CHOICE_COLOR);
     pal0[14] = RGB24_TO_VDPCOLOR(0x000000);
-    pal0[15] = RGB24_TO_VDPCOLOR(0xFFFFFF);
+    pal0[15] = textBrightColor(RGB24_TO_VDPCOLOR(0xFFFFFF));
     // 雪（PAL0 index1..5）はフェードの減光段に合わせて上書き（setSnowReservedColors と同色）。
     if (gSnowActive)
     {
@@ -4990,6 +5017,13 @@ static void portCulprit(u16 arg)
 #endif
     VDP_clearPlane(BG_B, TRUE);
     bgLoaded = FALSE; gBgPreloaded = FALSE; gActiveN = 0;
+    if (gTextBright < 15)
+    {
+        // After the brightness fade ($22): the entry takes its ink from CRAM and hides it at once.
+        gTextBright = 15;
+        PAL_setColor(PAL_TEXT * 16 + 13, CHOICE_COLOR);
+        PAL_setColor(PAL_TEXT * 16 + 15, RGB24_TO_VDPCOLOR(0xFFFFFF));
+    }
     // The next fade is timed from the end key (the source: its first step 53 frames later).
     NVL_markInputAt(PRF_culprit(&host, TILE_USER_INDEX, arg >> 8, arg & 0xFF, CULPRIT_SHOW_FRAMES));
 }
@@ -5373,6 +5407,7 @@ int main(bool hardReset)
                     silBlindFinish();
 #endif
                     TFB_release();         // the roll clears BG_A and reuses the text tiles
+                    if (gTextBright < 15) setTextReservedColors();   // the roll's text, after $45
 #ifdef PORT_BLADES
                     bladesStop();          // the roll's tile buffer holds the blades' state
 #endif
