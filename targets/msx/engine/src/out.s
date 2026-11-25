@@ -7,6 +7,10 @@
 ;; _front_rows writes _fr_rows rows of _fr_n bytes from _fr_src (left there after them) to SCREEN5
 ;; rows from _fr_y (256 x page + row) at byte _fr_x: VRAM address y x 128 + x, set a row at a time
 ;; with interrupts off.
+;; _front_copies gives the VDP the stream's copies (op 3: sx/2, sy, dx/2, dy, bytes, rows) from _fr_src
+;; (after the first one's op byte) and the copies right after it, each once the one before ended (S#2's
+;; CE, read with interrupts off as vdp.c's); _fr_src is left at the next op. (2026-11-25: front.c set each
+;; up in C, about 1500 cycles a copy; the logo's slide gives 90 copies a frame.)
 
         .module out
         .globl  _vdp_out
@@ -14,6 +18,7 @@
         .globl  _vdp_out_count
         .globl  _vdp_out_at
         .globl  _front_rows
+        .globl  _front_copies
         .globl  _fr_y
         .globl  _fr_x
         .globl  _fr_n
@@ -22,6 +27,8 @@
 
 VDP_DATA = 0x98
 VDP_CTRL = 0x99
+VDP_INDIRECT = 0x9B
+COPY = 3
 
         .area   _DATA
 _vdp_out_src:   .ds 2
@@ -101,5 +108,68 @@ row:
         dec     a
         ld      (_fr_rows), a
         jr      nz, row
+        ld      (_fr_src), hl
+        ret
+
+_front_copies::
+        ld      hl, (_fr_src)
+copy_wait:
+        di
+        ld      a, #2
+        out     (VDP_CTRL), a
+        ld      a, #0x8F
+        out     (VDP_CTRL), a
+        in      a, (VDP_CTRL)
+        rra                             ; CE
+        ld      a, #0
+        out     (VDP_CTRL), a
+        ld      a, #0x8F
+        out     (VDP_CTRL), a
+        jr      nc, copy_go
+        ei
+        jr      copy_wait
+copy_go:
+        ld      a, #32                  ; R#17: from R#32, auto-increment
+        out     (VDP_CTRL), a
+        ld      a, #0x91
+        out     (VDP_CTRL), a
+        ld      c, #VDP_INDIRECT
+        ld      a, (hl)                 ; SX
+        add     a, a
+        out     (c), a
+        xor     a
+        out     (c), a
+        inc     hl
+        outi                            ; SY
+        outi
+        ld      a, (hl)                 ; DX
+        add     a, a
+        out     (c), a
+        xor     a
+        out     (c), a
+        inc     hl
+        outi                            ; DY
+        outi
+        ld      a, (hl)                 ; NX: 256 at most
+        add     a, a
+        out     (c), a
+        ld      a, #0
+        adc     a, a
+        out     (c), a
+        inc     hl
+        outi                            ; NY
+        xor     a
+        out     (c), a
+        out     (c), a                  ; CLR
+        out     (c), a                  ; ARG
+        ld      a, #0xD0                ; HMMM
+        out     (c), a
+        ei
+        ld      a, (hl)
+        cp      #COPY
+        jr      nz, copy_done
+        inc     hl
+        jr      copy_wait
+copy_done:
         ld      (_fr_src), hl
         ret

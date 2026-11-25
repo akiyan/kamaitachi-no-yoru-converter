@@ -40,6 +40,7 @@ extern unsigned int fr_y;
 extern unsigned char fr_x, fr_n, fr_rows;
 extern const unsigned char *fr_src;
 void front_rows(void);                  /* out.s */
+void front_copies(void);                /* out.s */
 
 static const unsigned char *pos;
 static unsigned char bank;
@@ -118,15 +119,11 @@ void front_play(void)
             front_rows();
             pos = fr_src;
             break;
-        case 3: {
-            unsigned char sx = *pos++;
-            unsigned int sy = word();
-            unsigned char dx = *pos++;
-            unsigned int dy = word();
-            unsigned char nbytes = *pos++, rows = *pos++;
-            vdp_hmmm(2U * sx, sy, 2U * dx, dy, 2U * nbytes, rows);
+        case 3:                             /* with the copies right after it */
+            fr_src = pos;
+            front_copies();
+            pos = fr_src;
             break;
-        }
         case 4:
             /* a page made while another showed (the logo's double-buffered slide, msx_front): shown once the
                VDP has made it and at a frame's start, so that no frame shows it half made or two pictures
