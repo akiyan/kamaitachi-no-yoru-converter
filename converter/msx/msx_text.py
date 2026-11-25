@@ -272,7 +272,8 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
     index: frames from the last input to the source's first step} (gg_text.input_delays) for INPUT_DELAY;
     snow_starts: {snow 'effect' token index: the wind's counter at its start} (snow_starts()).
     branches: the ways that leave the route (route_text.ways()[1:], in that order), each a dict of its `way`
-    and its own whole tokens' music, sounds, figures, delays, fade_delays and snow_starts. Their own tokens
+    and its own whole tokens' music, sounds, figures, delays, fade_delays and snow_starts, and `pages`: its
+    own pages' {clear token index: page number} (numbered on from the route's; positions gets them in turn). Their own tokens
     follow the route's END, each to an END or, when the way rejoins the route (Way.merge), to JUMP bank,
     address: the route's code from the token it rejoins at. The choice a way leaves from has, after CHOOSE,
     BRANCH alternative, bank (from the program's first), address (2 bytes) for each way leaving there, and
@@ -316,6 +317,7 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
         sounds = iter(sounds) if sounds is not None else None
         figures = iter(figures) if figures is not None else None
         curtains = False
+        marks = pages if number == 0 else branches[number - 1].get('pages') or {}
 
         def input_delay(index):
             if index in (fade_delays or {}):
@@ -356,8 +358,8 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                 emit(WAIT, wait_flags(tokens, index))
             elif kind == 'clear':
                 emit(CLEAR)
-                if number == 0 and index in pages:
-                    emit(PAGE, pages[index] & 0xFF, pages[index] >> 8)
+                if index in marks:
+                    emit(PAGE, marks[index] & 0xFF, marks[index] >> 8)
                     at = len(out) - 3
                     if positions is not None:
                         positions.append((at // BANK, 0x8000 + at % BANK))

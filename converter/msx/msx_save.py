@@ -4,7 +4,10 @@
 A page of the source starts at a page clear; its resume key is the Mega Drive's: context 1 (the
 fixed route), then the source_ready_cursor (bank, address, bit buffer) of the page's first text
 event. The runtime saves the key into bookmark 1 (FM-PAC SRAM, format 2) when the page starts, and
-a resume finds the page by its key, so a rebuilt ROM goes on at the same page.
+a resume finds the page by its key, so a rebuilt ROM goes on at the same page. A way that leaves the
+route (route_text.ways) has pages of its own, after the route's: a page whose cursor has a page already
+(the route's, or a way's before it) takes the way's context instead (extract_route.branch_context, as
+the Mega Drive's), and is left out when that has one too (the ways of one choice share their start).
 
 pages.bin: one record per page, RECORD bytes:
   0   16  the key: four big-endian u32 (context, bank, address, bit buffer)
@@ -19,27 +22,35 @@ pages.bin: one record per page, RECORD bytes:
 import struct
 
 RECORD = 24
+BANK = 0x4000
+PER_BANK = BANK // RECORD           # no record across a bank (the runtime's PAGES_PER_BANK)
 NONE = 0xFF
 NO_MASK = 0xFFFF
 ROUTE_CONTEXT = 1
 TEXT = ('glyph', 'name')
 
 
-def pages(tokens, origins, events, pictures=None, music=None, figures=None, full=None):
+def pages(tokens, origins, events, pictures=None, music=None, figures=None, full=None, start=0, end=None,
+          context=ROUTE_CONTEXT, keys=None):
     """[(clear token index, key, picture record or None, song or None, figures)] of the pages that show
     text. A clear followed by another clear before any text starts no page of its own. figures:
     msx_figures' commands (one per 'bg', 'bg_out', 'figure' and 'effect' token) and full its changes
-    from no figures per state: a page's figures are the change of its state."""
+    from no figures per state: a page's figures are the change of its state.
+    For a way that leaves the route: its whole tokens, origins and events, its own pages only (the clears
+    from token `start` up to `end`: Way.start, Way.merge), `context` its branch's and keys the set of the
+    keys of the pages before it (extended)."""
     music = list(music) if music is not None else None
     figures = iter(figures) if figures is not None else None
     audio = 0
     picture, song, mask, gray, snow, curtains = None, None, NO_MASK, False, None, False
-    out, keys = [], set()
+    out, keys = [], set() if keys is None else keys
     for index, token in enumerate(tokens):
         kind = token[0]
         command = next(figures) if figures is not None and kind in ('bg', 'bg_out', 'figure', 'effect') else None
         if command is not None:
             mask = full.get(command['state'], NO_MASK) if command['state'] is not None else NO_MASK
+        if command is not None and command.get('picture') is not None and pictures is not None:
+            picture, gray = pictures[command['picture']], False     # an effect's own picture (the red noise, the blood)
         if kind == 'bg' and pictures is not None:
             picture, gray = pictures[token[1]], False
         elif kind == 'bg_out':
@@ -59,7 +70,7 @@ def pages(tokens, origins, events, pictures=None, music=None, figures=None, full
                 song = command[1]
             elif command and command[0] == 'fade' and command[3]:
                 song = None
-        if kind != 'clear':
+        if kind != 'clear' or index < start or (end is not None and index >= end):
             continue
         following = next((k for k in range(index + 1, len(tokens)) if tokens[k][0] in TEXT + ('clear',)), None)
         if following is None or tokens[following][0] == 'clear':
@@ -67,6 +78,8 @@ def pages(tokens, origins, events, pictures=None, music=None, figures=None, full
         first_text = next(k for k in range(index + 1, len(tokens)) if tokens[k][0] == 'glyph')
         cursor = events[origins[first_text]]['event']['source_ready_cursor']
         key = (ROUTE_CONTEXT, cursor['bank'], cursor['address'], cursor['bit_buffer'])
+        if key in keys:
+            key = (context, *key[1:])   # a way's page at a cursor that has one: in its own context
         if key in keys:
             continue                    # the same source page again: the first one resumes
         keys.add(key)
@@ -87,9 +100,13 @@ def crc_table():
 
 def table(page_list, positions):
     """pages.bin: page_list from pages(), positions[n] = (bank from TEXT_BANK, window address) of page
-    n's PAGE instruction."""
+    n's PAGE instruction. PER_BANK records a bank, the rest of each bank empty."""
+    if len(page_list) != len(positions):
+        raise ValueError(f'{len(page_list)} pages and {len(positions)} PAGE instructions')
     out = bytearray()
-    for (_, key, picture, song, mask, *more), (bank, address) in zip(page_list, positions):
+    for n, ((_, key, picture, song, mask, *more), (bank, address)) in enumerate(zip(page_list, positions)):
+        if n and n % PER_BANK == 0:
+            out += bytes(-len(out) % BANK)
         gray, snow, curtains = (more + [False, None, False])[:3]
         out += struct.pack('>4I', *key)
         out += bytes([bank]) + address.to_bytes(2, 'little')

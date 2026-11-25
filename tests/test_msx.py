@@ -628,6 +628,43 @@ class SaveTest(unittest.TestCase):
         self.assertEqual(data[:16], bytes([0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 1, 4, 0, 0, 0, 2]))
         self.assertEqual(data[16:24], bytes([0, 0x23, 0x81, msx_save.NONE, 9, 2, 1, 0]))
 
+    def test_a_ways_own_pages_take_its_context_where_the_cursor_has_a_page(self):
+        keys = set()
+        route = msx_save.pages(self.TOKENS, self.ORIGINS, self.EVENTS, keys=keys)
+        self.assertEqual(keys, {page[1] for page in route})
+        # a way that leaves after token 5: its own clears are from token 6 on; the first shows the route's
+        # cursor again (in the way's context), the second a cursor of its own; one before its start is not its
+        tokens = self.TOKENS[:6] + [('clear',), ('glyph', 2), ('clear',), ('glyph', 1), ('clear',), ('glyph', 2)]
+        origins = self.ORIGINS[:6] + [6, 7, 8, 12, 10, 7]
+        events = self.EVENTS[:12] + [event(8, 0x200)]
+        own = msx_save.pages(tokens, origins, events, start=6, context=0x80000005, keys=keys)
+        self.assertEqual([(page[0], page[1]) for page in own],
+                         [(6, (0x80000005, 5, 0x107, 0)), (8, (1, 8, 0x200, 0))])
+        # the same cursor a third time has both keys: no page
+        self.assertEqual(len(keys), 4)
+        self.assertEqual(msx_save.pages(tokens, origins, events, start=6, end=8, context=0x80000005, keys=set())[0][1],
+                         (1, 5, 0x107, 0))
+
+    def test_table_keeps_records_in_a_bank(self):
+        count = msx_save.PER_BANK + 2
+        data = msx_save.table([(1, (1, 5, n, 0), None, None, 0xFFFF) for n in range(count)], [(0, 0x8000)] * count)
+        self.assertEqual(len(data), msx_save.BANK + 2 * msx_save.RECORD)
+        self.assertEqual(data[msx_save.BANK + 8:msx_save.BANK + 12], msx_save.PER_BANK.to_bytes(4, 'big'))
+        with self.assertRaises(ValueError):
+            msx_save.table([(1, (1, 5, 0, 0), None, None, 0xFFFF)], [])
+
+    def test_program_marks_a_ways_pages(self):
+        import route_text
+        choice = ('choice', 0, [(1, []), (1, [])])
+        route = [('clear',), ('glyph', 1), choice, ('clear',), ('glyph', 1)]
+        way = route_text.Way(route[:3] + [('clear',), ('glyph', 2)], 0, 3, 1, 0)
+        positions = []
+        code = msx_text.program(route, TextTest().font(route), pages={0: 0, 3: 1}, positions=positions,
+                                branches=[dict(way=way, pages={3: 2})])
+        self.assertEqual(len(positions), 3)
+        for n, (bank, address) in enumerate(positions):
+            self.assertEqual(code[address - 0x8000:address - 0x8000 + 3], bytes([msx_text.PAGE, n, 0]))
+
     def test_crc_table_is_zlibs(self):
         table = msx_save.crc_table()
         crc = 0xFFFFFFFF

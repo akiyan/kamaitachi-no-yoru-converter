@@ -115,7 +115,7 @@ unsigned int save_resume_page(void)
 {
     unsigned char slot, best = 0xFF, k;
     unsigned long best_sequence = 0;
-    unsigned char key[16], page[PAGE_RECORD];
+    unsigned char key[16];
     unsigned int n;
     if (fm_kind != 2)
         return SAVE_NONE;
@@ -133,12 +133,23 @@ unsigned int save_resume_page(void)
     sequence = best_sequence;
     if (best == 0xFF)
         return SAVE_NONE;
-    for (n = 0; n < PAGE_COUNT; n++) {
-        save_page_record(n, page);
-        for (k = 0; k < 16 && page[k] == key[k]; k++)
-            ;
-        if (k == 16)
-            return n;
+    {
+        /* the table's keys in the window, from their last byte (the first ones are the same for most pages) */
+        unsigned int bank = PAGES_BANK, left = PAGES_PER_BANK;
+        const unsigned char *p = (const unsigned char *)DATA_WINDOW;
+        data_bank(bank);
+        for (n = 0; n < PAGE_COUNT; n++) {
+            for (k = 16; k && p[k - 1] == key[k - 1]; k--)
+                ;
+            if (!k)
+                return n;
+            p += PAGE_RECORD;
+            if (!--left) {
+                data_bank(++bank);
+                p = (const unsigned char *)DATA_WINDOW;
+                left = PAGES_PER_BANK;
+            }
+        }
     }
     return SAVE_NONE;
 }
