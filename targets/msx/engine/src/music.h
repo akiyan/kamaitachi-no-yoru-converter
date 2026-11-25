@@ -8,9 +8,11 @@ unsigned char music_init(void);
 void music_play(unsigned char song, unsigned int frames);
 /* Take the song's volume to `level` (0-128) over `frames`; stop it there when `stop`. */
 void music_fade(unsigned char level, unsigned int frames, unsigned char stop);
-/* Start effect k (msx_sfx) on its layer; stop it. Taken by the next frame interrupt. */
-void sound_play(unsigned char k);
-void sound_stop(unsigned char k);
+/* Effect k (msx_sfx): 1 start it on its layer, 2 stop it, 3 start it from silence to full over `frames`, 4 take
+   it to silence over `frames` and stop it ($1043 / $1044). Taken by the next frame interrupt. */
+void sound_command(unsigned char command, unsigned char k, unsigned int frames);
+#define sound_play(k) sound_command(1, (k), 0)
+#define sound_stop(k) sound_command(2, (k), 0)
 /* 1 while fewer than `frames` frames have passed since effect k started, unless another started on its layer
    since ($1046: its end or its next marker, gg_sfx.commands; the source's marker may come after its last sound). */
 unsigned char sound_playing(unsigned char k, unsigned int frames);

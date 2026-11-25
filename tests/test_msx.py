@@ -575,6 +575,17 @@ class ProfileTest(unittest.TestCase):
 
 
 class SfxTest(unittest.TestCase):
+    def test_fades_of_effects_last_as_the_source(self):
+        from unittest import mock
+        tokens = [('audio', 0x1043, [20, 74]), ('glyph', 1), ('audio', 0x1044, [127, 74]), ('audio', 0x1041, [76]),
+                  ('audio', 0x1044, [10, 76])]
+        report = dict(sounds=[dict(tempo=100), dict(tempo=60)])
+        given = [('sound', 0), ('sound_stop', 0), ('sound', 1), None]
+        with mock.patch.object(msx_sfx.gg_sfx, 'commands', return_value=given):
+            out = msx_sfx.commands(tokens, report)
+        # 4096 / 20 steps at 80 a second; rate 127: 8 steps
+        self.assertEqual(out, [('sound_fade_in', 0, 154), ('sound_fade_out', 0, 6), ('sound', 1), None])
+
     def test_ay_model_levels(self):
         square = ay_model.render([{0: 254, 7: 0x3E, 8: 15}] * 30)[4410:]
         self.assertAlmostEqual(10 * np.log10((square ** 2).mean()), -17.9, delta=0.2)

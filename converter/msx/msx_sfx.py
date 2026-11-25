@@ -48,7 +48,9 @@ SETTINGS = ROOT / 'data/audio/msx-sfx.json'
 OPLL_OPTIONS = ROOT / 'data/audio/msx-opll.json'
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/gg'), str(ROOT / 'converter/msx')]
 import ay_model  # noqa: E402
+import gg_music  # noqa: E402
 import gg_sfx  # noqa: E402
+import render_route_sfx  # noqa: E402
 import loudness  # noqa: E402
 
 BANK = 0x4000
@@ -609,8 +611,9 @@ def build(source, output, tokens):
                          msx_offset_steps=round(offset, 2), source_loudness=round(source_level, 2),
                          msx_target=round(target, 2), msx_loudness=round(level, 2)))
     packed, starts = pack(streams)
+    rom = (source / 'original.smc').read_bytes()
     for row, (start, loop) in zip(rows, starts):
-        row.update(msx_bank=start[0], msx_offset=start[1], msx_loop=loop)
+        row.update(msx_bank=start[0], msx_offset=start[1], msx_loop=loop, tempo=tempo(source, rom, row['logical']))
     (output / 'sfx.bin').write_bytes(packed)
     report = dict(gg, sounds=rows, bytes=len(packed), format='kamaitachi-msx-sfx', version=2, settings=settings,
                   music_offset_db=offset_db)
@@ -618,10 +621,35 @@ def build(source, output, tokens):
     return report
 
 
+def tempo(source, rom, logical):
+    """The tempo byte of a logical sound's sequence record ($01:BBCB, the decoder's decode_seq): its
+    fades' steps come 0.8 x tempo a second."""
+    tools = source / 'tools'
+    if str(tools) not in sys.path:
+        sys.path.insert(0, str(tools))
+    import decode_seq
+    sequence, _ = render_route_sfx.sound_descriptor(rom, logical)
+    return decode_seq.read_record(rom, sequence)[0][0]
+
+
 def commands(tokens, report):
     """gg_sfx.commands(): ('sound', k), ('sound_stop', k), ('sound_switch', loop, ending),
-    ('sound_wait', k, frames), ('pause', frames) or None, one per 'audio' token."""
-    return gg_sfx.commands(tokens, report)
+    ('sound_wait', k, frames), ('pause', frames) or None, one per 'audio' token; a start that fades in
+    ($1043 rate) as ('sound_fade_in', k, frames) and a stop that fades out ($1044 rate) as
+    ('sound_fade_out', k, frames), as long as the source's fade (from volume 0 to full or back:
+    gg_music.fade_frames of the rate and the effect's tempo). The Game Gear starts and stops them at once:
+    an effect that fades in sounded up to 2 s early (2026-11-25)."""
+    out = gg_sfx.commands(tokens, report)
+    audio = [token for token in tokens if token[0] == 'audio']
+    for n, (token, command) in enumerate(zip(audio, out)):
+        if not command or len(token[2]) < 2 or not 1 <= token[2][0] <= 127:
+            continue
+        k = command[1]
+        if token[1] == 0x1043 and command[0] == 'sound':
+            out[n] = ('sound_fade_in', k, gg_music.fade_frames(token[2][0], report['sounds'][k]['tempo']))
+        elif token[1] == 0x1044 and command[0] == 'sound_stop':
+            out[n] = ('sound_fade_out', k, gg_music.fade_frames(token[2][0], report['sounds'][k]['tempo']))
+    return out
 
 
 def defines(report):

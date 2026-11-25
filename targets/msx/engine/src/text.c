@@ -57,7 +57,8 @@
 
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
        MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
-       SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT };
+       SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
+       SOUND_FADE_IN, SOUND_FADE_OUT };
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
 #define GLYPH 0x80
 #define WAIT_LINE 1
@@ -685,6 +686,14 @@ void text_run(void)
             unsigned char loop = byte();
             sound_stop(loop);
             sound_play(byte());
+            break;
+        }
+        case SOUND_FADE_IN:
+        case SOUND_FADE_OUT: {
+            unsigned char k = byte();
+            unsigned int n = byte() << 8;
+            n |= byte();
+            sound_command(op == SOUND_FADE_IN ? 3 : 4, k, n);
             break;
         }
         case WAIT_FRAMES: {

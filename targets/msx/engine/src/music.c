@@ -12,7 +12,8 @@
  * looping effect and a one-shot. Each layer keeps the AY registers it wrote; every frame psg_update()
  * gives each channel to the one-shot when it uses the channel, else to the looping effect, else to the
  * song, and writes what changed (the mixer's bits per channel, the noise period of the highest layer
- * whose noise sounds, the song's volumes lowered by the fade). */
+ * whose noise sounds, the volumes lowered by the song's fade or the effect's). An effect can fade in from
+ * silence or out to it and stop ($1043 / $1044, as the source's scalar: MUSIC_ATTEN of a level 0-128). */
 #include "layout.h"
 #include "bank.h"
 #include "music.h"
@@ -67,10 +68,14 @@ static unsigned char fx_number[LAYERS], fx_bank[LAYERS], fx_wait[LAYERS];
    may come after the last sound); none started: 0xFFFF */
 static unsigned int fx_elapsed[LAYERS] = {0xFFFF, 0xFFFF, 0xFFFF};
 static const unsigned char *fx_pos[LAYERS];
+static unsigned int fx_level[LAYERS], fx_fade[LAYERS];  /* 8.8 of 0-128; frames of its fade left */
+static int fx_step[LAYERS];
+static unsigned char fx_atten[LAYERS], fx_stop_after[LAYERS];
 
 #define SFX_QUEUE 8
 static volatile unsigned char sfx_head, sfx_tail;
-static unsigned char sfx_command[SFX_QUEUE], sfx_arg[SFX_QUEUE];
+static unsigned char sfx_command[SFX_QUEUE], sfx_arg[SFX_QUEUE];   /* 1 start, 2 stop, 3 fade in, 4 fade out */
+static unsigned int sfx_frames[SFX_QUEUE];
 
 static void opll(unsigned char reg, unsigned char value)
 {
@@ -124,9 +129,9 @@ static void psg_update(void)
         unsigned char owner = (layer_mask[2] >> c) & 1 ? 2 : (layer_mask[1] >> c) & 1 ? 1 : 0;
         unsigned char *r = layer_reg[owner], v = r[8 + c];
         unsigned char bits = (1 << c) | (8 << c);
-        if (!owner) {
-            unsigned char a = v & 15;
-            v = (v & 0x10) | (a > offset ? a - offset : 0);
+        {
+            unsigned char a = v & 15, lower_by = owner ? fx_atten[owner] : offset;
+            v = (v & 0x10) | (a > lower_by ? a - lower_by : 0);
         }
         ay_set(2 * c, r[2 * c]);
         ay_set(2 * c + 1, r[2 * c + 1]);
@@ -220,6 +225,9 @@ static void fx_start(unsigned char layer, unsigned char k)
     fx_pos[layer] = (const unsigned char *)effects[k].address;
     fx_wait[layer] = 0;
     fx_elapsed[layer] = 0;
+    fx_level[layer] = FULL << 8;
+    fx_fade[layer] = 0;
+    fx_atten[layer] = 0;
     layer_mask[layer] = effects[k].channels;
     layer_reg[layer][7] = 0x3F;                 /* nothing on until the effect says */
 }
@@ -236,6 +244,14 @@ static void fx_frame(unsigned char layer)
         fx_elapsed[layer]++;
     if (!layer_mask[layer])
         return;
+    if (fx_fade[layer]) {
+        fx_level[layer] += fx_step[layer];
+        if (!--fx_fade[layer] && fx_stop_after[layer]) {
+            fx_stop(layer);
+            return;
+        }
+        fx_atten[layer] = atten[fx_level[layer] >> 8 > FULL ? FULL : fx_level[layer] >> 8];
+    }
     if (fx_wait[layer]) {
         fx_wait[layer]--;
         return;
@@ -268,36 +284,41 @@ static void fx_frame(unsigned char layer)
 static void sfx_commands(void)
 {
     while (sfx_tail != sfx_head) {
-        unsigned char command = sfx_command[sfx_tail], k = sfx_arg[sfx_tail];
+        unsigned char command = sfx_command[sfx_tail], k = sfx_arg[sfx_tail], layer;
+        unsigned int frames = sfx_frames[sfx_tail];
         sfx_tail = (sfx_tail + 1) & (SFX_QUEUE - 1);
-        if (command == 1)
-            fx_start(effects[k].loop_bank ? 1 : 2, k);
-        else {
-            unsigned char layer;
+        if (command & 1) {                      /* a start, from silence if it fades in */
+            layer = effects[k].loop_bank ? 1 : 2;
+            fx_start(layer, k);
+            if (command == 3) {
+                fx_level[layer] = 0;
+                fx_atten[layer] = atten[0];
+                fx_step[layer] = (FULL << 8) / frames;
+                fx_fade[layer] = frames;
+                fx_stop_after[layer] = 0;
+            }
+        } else
             for (layer = 1; layer < LAYERS; layer++)
-                if (layer_mask[layer] && fx_number[layer] == k)
-                    fx_stop(layer);
-        }
+                if (layer_mask[layer] && fx_number[layer] == k) {
+                    if (command == 2)
+                        fx_stop(layer);
+                    else {                      /* to silence, then stop */
+                        fx_step[layer] = -(int)(fx_level[layer] / frames);
+                        fx_fade[layer] = frames;
+                        fx_stop_after[layer] = 1;
+                    }
+                }
     }
 }
 
-void sound_play(unsigned char k)
+void sound_command(unsigned char command, unsigned char k, unsigned int frames)
 {
     unsigned char next = (sfx_head + 1) & (SFX_QUEUE - 1);
     if (next == sfx_tail)
         return;
-    sfx_command[sfx_head] = 1;
+    sfx_command[sfx_head] = command;
     sfx_arg[sfx_head] = k;
-    sfx_head = next;
-}
-
-void sound_stop(unsigned char k)
-{
-    unsigned char next = (sfx_head + 1) & (SFX_QUEUE - 1);
-    if (next == sfx_tail)
-        return;
-    sfx_command[sfx_head] = 2;
-    sfx_arg[sfx_head] = k;
+    sfx_frames[sfx_head] = frames ? frames : 1;
     sfx_head = next;
 }
 
