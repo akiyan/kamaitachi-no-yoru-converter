@@ -5,8 +5,27 @@
 	.globl	_snow_end
 	.globl	_snow_bank
 	.globl	_snow_at
+	.globl	_snow_wind
+	.globl	_wind_first
+	.globl	_wind_end
+	.globl	_wind_bank
+	.globl	_wind_at
+	.globl	_wind_count
+	.globl	_wind_near_x
+	.globl	_wind_near_y
+	.globl	_wind_far_x
+	.globl	_wind_far_y
 SNOW_RECORD = 192		; gg_snow's RECORD and, high byte, the end of a bank's records
 SNOW_RECORDS_END = 0xBF
+FOREST_RECORD = 128		; gg_snow's FOREST_RECORD and, high byte, the end of a bank's records
+FOREST_RECORDS_END = 0xC0
+FOREST_Y0 = 0x8000 + 258	; gg_snow's Y0_AT in the forest's first bank
+FOREST_LAYER = 32		; gg_snow's LAYER
+FOREST_WIDTH = 168		; gg_snow's WIDTH and HEIGHT: the rings
+FOREST_HEIGHT = 160
+FOREST_X = 40			; gg_snow's WINDOW_X - 8: VDP X of the ring's 0
+FOREST_Y = 7			; gg_snow's WINDOW_Y - SPRITE_HEIGHT - 1: the table's Y of the ring's 0
+FOREST_LATE = 0xD0		; from this line on the forest's tables are not written (they take about 42 of the 70)
 	.area	_DATA
 _draw_src::	.ds	2		; glyph rows: 14 big-endian 16-bit rows
 _draw_dst::	.ds	2		; ink bitmap byte of the first row (20 bytes a line)
@@ -613,6 +632,9 @@ _mark_changes::
 ; with interrupts off (the interrupt itself writes register 8). Uses AF, BC,
 ; DE, HL.
 _snow_vblank::
+	ld	a, (_snow_wind)
+	or	a
+	jp	nz, snow_forest
 	ld	a, (_snow_first)
 	or	a
 	ret	z
@@ -657,6 +679,145 @@ _snow_vblank::
 	jp	nz, 4$
 	pop	af
 	ld	(0xFFFF), a
+	ret
+
+; The forest (text.c snow_wind): the source's wind counter ($1CEC, snow_wind.py) goes on by 2, and its
+; table's word ($1CEC >> 5) & $FE in the forest's first bank gives the steps of the far layer (the wind
+; before, $1CEA) and the next word those of the near (the wind now, $1CE8), on the rings. Early in the
+; VBlank the sprites' Y go to $3F00 (y0 and the layer's offset on the ring) and their X with the pattern
+; to $3F80 (the frame's record of their wander and the layer's offset), about 9,000 cycles; later only the
+; places move on.
+snow_forest:
+	ld	hl, (_wind_count)
+	inc	hl
+	inc	hl
+	ld	(_wind_count), hl
+	ld	a, l
+	and	#0xE0
+	rlca
+	rlca
+	rlca
+	ld	b, a
+	ld	a, h
+	add	a, a
+	add	a, a
+	add	a, a
+	or	b
+	and	#0xFE
+	ld	l, a
+	ld	h, #0x80
+	ld	a, (0xFFFF)
+	push	af
+	ld	a, (_snow_wind)
+	ld	(0xFFFF), a
+	ld	c, #FOREST_WIDTH
+	ld	a, (_wind_far_x)
+	call	ring_add
+	ld	(_wind_far_x), a
+	ld	c, #FOREST_HEIGHT
+	ld	a, (_wind_far_y)
+	call	ring_add
+	ld	(_wind_far_y), a
+	ld	c, #FOREST_WIDTH
+	ld	a, (_wind_near_x)
+	call	ring_add
+	ld	(_wind_near_x), a
+	ld	c, #FOREST_HEIGHT
+	ld	a, (_wind_near_y)
+	call	ring_add
+	ld	(_wind_near_y), a
+	in	a, (0x7E)		; the line
+	cp	#0xC0
+	jr	c, 5$			; not the VBlank any more
+	cp	#FOREST_LATE
+	jr	nc, 5$			; too late in it
+	xor	a
+	out	(0xBF), a
+	ld	a, #0x7F
+	out	(0xBF), a
+	ld	c, #0xBE
+	ld	hl, #FOREST_Y0
+	ld	a, (_wind_near_y)
+	call	forest_y
+	ld	a, (_wind_far_y)
+	call	forest_y
+	ld	a, (_wind_bank)
+	ld	(0xFFFF), a
+	ld	a, #0x80
+	out	(0xBF), a
+	ld	a, #0x7F
+	out	(0xBF), a
+	ld	hl, (_wind_at)
+	ld	a, (_wind_near_x)
+	call	forest_x
+	ld	a, (_wind_far_x)
+	call	forest_x
+5$:	ld	hl, (_wind_at)		; the next frame's record
+	ld	de, #FOREST_RECORD
+	add	hl, de
+	ld	a, h
+	cp	#FOREST_RECORDS_END
+	jr	c, 7$
+	ld	hl, #0x8000
+	ld	a, (_wind_bank)
+	inc	a
+	ld	b, a
+	ld	a, (_wind_end)
+	cp	b
+	ld	a, b
+	jr	nz, 6$
+	ld	a, (_wind_first)
+6$:	ld	(_wind_bank), a
+7$:	ld	(_wind_at), hl
+	pop	af
+	ld	(0xFFFF), a
+	ret
+
+; A = (A + (HL)) mod C, for both below C; HL + 1.
+ring_add:
+	add	a, (hl)
+	inc	hl
+	jr	c, 1$
+	cp	c
+	ret	c
+1$:	sub	c
+	ret
+
+; A layer's FOREST_LAYER Y from HL (y0 on the ring) moved by A on it, to the VDP (port C). HL past them.
+forest_y:
+	neg
+	add	a, #FOREST_HEIGHT	; D: the y0 from which they wrap
+	ld	d, a
+	ld	b, #FOREST_LAYER
+1$:	ld	a, (hl)
+	inc	hl
+	sub	d
+	jr	c, 2$
+	add	a, #FOREST_Y		; wrapped: y0 + offset - HEIGHT
+	out	(c), a
+	djnz	1$
+	ret
+2$:	add	a, #FOREST_Y + FOREST_HEIGHT
+	out	(c), a
+	djnz	1$
+	ret
+
+; A layer's FOREST_LAYER pairs of X (on the ring) moved by A and pattern from HL to the VDP (port C).
+forest_x:
+	neg
+	add	a, #FOREST_WIDTH	; D: the X from which they wrap
+	ld	d, a
+	ld	b, #FOREST_LAYER
+1$:	ld	a, (hl)
+	inc	hl
+	sub	d
+	jr	c, 2$
+	add	a, #FOREST_X
+	jr	3$
+2$:	add	a, #FOREST_X + FOREST_WIDTH
+3$:	out	(c), a
+	outi
+	jr	nz, 1$
 	ret
 
 	.area	_DATA
