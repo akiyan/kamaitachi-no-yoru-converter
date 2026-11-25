@@ -166,6 +166,8 @@ class Encoder:
         self.frames = []            # per frame: its operations
         self.queue = []             # loads: (first frame, deadline, page, row, indices, operation)
         self.displays = {}          # frame -> page shown from then
+        self.deferred = {}          # frame -> palette writes of a picture made in a hidden page, with its showing
+        self.coming = {}            # frame -> that picture
         self.targets = []           # per frame: the intended picture
         self.stats = Stats()
 
@@ -196,24 +198,43 @@ class Encoder:
         return (bytes([COPY, sx // 2]) + sy.to_bytes(2, 'little') + bytes([dx // 2]) + dy.to_bytes(2, 'little')
                 + bytes([nx // 2, ny]))
 
-    def frame(self, n, picture, copies=(), extra=(), locked=(), block_rows=BLOCK_ROWS):
+    def frame(self, n, picture, copies=(), extra=(), locked=(), block_rows=BLOCK_ROWS, into=None, show_at=None,
+              keep=False):
         """Frame n (in order, from 0): make the shown page equal `picture` (HEIGHT x WIDTH codes).
         Pixels in the `locked` rows only take palette changes (one their entry cannot show stays,
-        counted lossy): rows that copies write again every frame."""
+        counted lossy): rows that copies write again every frame. With `into` (a page not shown) the
+        picture is made there instead and shown from frame show_at (n + 1), its palette writes with
+        the DISPLAY: no frame shows a picture half made (double buffering); frame n still shows the
+        last one. keep: no change (a frame while a page is being made)."""
         if n < len(self.frames):
             raise ValueError('Frames must come in order')
         while len(self.frames) < n:
             self._still(len(self.frames))
-        before = []
+        before, display = [], []
+        showing = self.coming.pop(n, None)          # a picture made in a hidden page shows from now
         if n in self.displays:
             self.shown = self.displays.pop(n)
-            before.insert(0, bytes([DISPLAY, self.shown]))
+            display = [bytes([DISPLAY, self.shown])] + self.deferred.pop(n, [])
         copy_bytes = 0
         for c in copies:
             before.append(self.copy(*c))
             copy_bytes += c[4] // 2 * c[5]
-        self.targets.append(np.asarray(picture))
-        palette_ops, write_ops, lossy = self._diff(np.asarray(picture), locked, block_rows)
+        last = showing if showing is not None else (self.targets[-1] if self.targets else None)
+        if keep:
+            self.targets.append(last)
+            palette_ops, write_ops, lossy = [], [], 0
+        else:
+            drawn = self.shown if into is None else into
+            palette_ops, write_ops, lossy = self._diff(np.asarray(picture), locked, block_rows, drawn)
+            if into is None:
+                self.targets.append(np.asarray(picture))
+            else:
+                at = n + 1 if show_at is None else show_at
+                self.displays[at] = into
+                self.deferred[at] = palette_ops
+                self.coming[at] = self.page_picture(into)     # as made (its lossy pixels counted now)
+                palette_ops = []
+                self.targets.append(last if last is not None else np.asarray(picture))
         written = sum(len(op) for op in write_ops)
         loaded = 0
         while True:
@@ -233,7 +254,12 @@ class Encoder:
         late = [item for item in self.queue if item[0] <= n and n + 1 >= item[1]]
         if late:
             raise ValueError(f'A load for page {late[0][2]} is not done before frame {late[0][1]}')
-        self.frames.append(palette_ops + list(extra) + before + write_ops)
+        # a page shown first (front.c may wait for the VDP and the next blank there), then its colours; the
+        # shown page's writes before copies and loads (a copy waits for the VDP's last one, which put the
+        # writes past the blank: 2026-11-25, page 2 copied for the slide); a hidden page's copies first, so
+        # that the VDP copies while the CPU writes
+        rest = before + write_ops if into is not None else write_ops + before
+        self.frames.append(display + palette_ops + list(extra) + rest)
         st = self.stats
         st.frames += 1
         st.write_bytes += written
@@ -249,12 +275,16 @@ class Encoder:
         return cost
 
     def _still(self, n):
-        """A frame that keeps the shown picture (loads due then still happen)."""
-        self.frame(n, self.shown_picture())
+        """A frame that keeps the shown picture (loads due then still happen); a page shown from it shows."""
+        if any(at > n for at in self.deferred):
+            self.frame(n, None, keep=True)          # a page is being made: the last picture stays
+        else:
+            self.frame(n, self.page_picture(self.displays.get(n, self.shown)))
 
-    def _diff(self, target, locked=(), block_rows=BLOCK_ROWS):
-        """Palette writes and pixel writes that make the shown page equal `target`."""
-        page = self.vram[self.shown, :HEIGHT]
+    def _diff(self, target, locked=(), block_rows=BLOCK_ROWS, drawn=None):
+        """Palette writes and pixel writes that make page `drawn` (the shown one) equal `target`."""
+        drawn = self.shown if drawn is None else drawn
+        page = self.vram[drawn, :HEIGHT]
         palette = list(self.palette)
         keep = {}
         for e in range(16):
@@ -321,7 +351,7 @@ class Encoder:
                     showing[c] = e
                 new_page[pixels] = showing[c]
             moved = new_page != page
-            self.vram[self.shown, :HEIGHT] = new_page
+            self.vram[drawn, :HEIGHT] = new_page
         palette_ops = []
         changed = [e for e in range(16) if palette[e] != self.palette[e]]
         if changed:
@@ -331,10 +361,11 @@ class Encoder:
             palette_ops.append(bytes(op))
             self.stats.palette_writes += len(changed)
         self.palette = palette
-        return palette_ops, self._writes(moved, block_rows) if moved.any() else [], lossy
+        return palette_ops, self._writes(moved, block_rows, drawn) if moved.any() else [], lossy
 
-    def _writes(self, changed, block_rows=BLOCK_ROWS):
-        """WRITE operations covering the changed pixels of the shown page, in blocks."""
+    def _writes(self, changed, block_rows=BLOCK_ROWS, drawn=None):
+        """WRITE operations covering the changed pixels of page `drawn` (the shown one), in blocks."""
+        drawn = self.shown if drawn is None else drawn
         by = -(-HEIGHT // block_rows)
         bx = WIDTH // (2 * BLOCK_BYTES)
         grid = np.zeros((by, bx), dtype=bool)
@@ -352,8 +383,8 @@ class Encoder:
                     gx += 1
                 y, x = gy * block_rows, start * 2 * BLOCK_BYTES
                 rows, nbytes = min(block_rows, HEIGHT - y), (gx - start) * BLOCK_BYTES
-                data = packed(self.vram[self.shown, y:y + rows, x:x + 2 * nbytes])
-                ops.append(bytes([WRITE, x // 2]) + (PAGE_ROWS * self.shown + y).to_bytes(2, 'little')
+                data = packed(self.vram[drawn, y:y + rows, x:x + 2 * nbytes])
+                ops.append(bytes([WRITE, x // 2]) + (PAGE_ROWS * drawn + y).to_bytes(2, 'little')
                            + bytes([nbytes, rows]) + data)
         return ops
 

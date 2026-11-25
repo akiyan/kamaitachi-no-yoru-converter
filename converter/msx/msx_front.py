@@ -96,22 +96,31 @@ def runs(values):
 
 
 def window_pieces(h, x0, x1):
-    """[(source page, source x, destination x, width)] for the screen columns x0..x1-1 of a row that
-    shows BG1 from column h: column c of BG1 is in page 1 (c < 256) or 2 (c >= 256)."""
+    """[(half, source x, destination x, width)] for the screen columns x0..x1-1 of a row that shows BG1
+    from column h: column c of BG1 is in its left half (0, c < 256) or its right (1)."""
     pieces, x = [], x0
     while x < x1:
         c = (h + x) % BG_WIDTH
         width = min(x1 - x, video.WIDTH - c % video.WIDTH)
-        pieces.append((1 if c < video.WIDTH else 2, c % video.WIDTH, x, width))
+        pieces.append((0 if c < video.WIDTH else 1, c % video.WIDTH, x, width))
         x += width
     return pieces
+
+
+SLID_PAGE = 1                           # BG1's slid rows: the left halves from row 0, the right after them
+COPY_ROWS = 3                           # rows of page 3 the VDP copies to page 2 a frame before the slide
+
+
+def slid_row(rows, y, half):
+    """The VDP row (y = 256 x page + row) of half `half` of BG1's slid row for screen row y + TOP."""
+    return video.PAGE_ROWS * SLID_PAGE + half * len(rows) + rows.index(y + TOP)
 
 
 def slide_copies(encoder, page, hofs, rows, target):
     # target: the frame's entries (the classes its source indices belong to), not its colours: a
     # frame that only changes colours needs the palette, not the rows.
     """The slid rows of one frame on `page`: screen row y (MSX row y - TOP) shows BG1 row y + 1 from
-    column hofs[y], which pages 1 (columns 0-255) and 2 (256-511) hold at row y - TOP. Consecutive
+    column hofs[y], which page SLID_PAGE holds (slid_row: its halves, columns 0-255 and 256-511). Consecutive
     rows of one scroll make a group. Every group starts as the frame's writes (row by row, 8 pixels a
     block: a band of flat colour moves only at its edges); groups then go to the VDP (HMMM over the
     columns where they differ), the most saving first, while that lowers the larger of the CPU's and
@@ -142,8 +151,8 @@ def slide_copies(encoder, page, hofs, rows, target):
             continue
         cpu, vdp = cpu - write, vdp + copy
         locked += list(range(first, last + 1))
-        for source, sx, dx, width in pieces:
-            copies.append((sx, source * video.PAGE_ROWS + first, dx, page * video.PAGE_ROWS + first, width,
+        for half, sx, dx, width in pieces:
+            copies.append((sx, slid_row(rows, first, half), dx, page * video.PAGE_ROWS + first, width,
                            last - first + 1))
     return copies, locked
 
@@ -164,7 +173,7 @@ def entry_picture(indices, entry_of, colors):
 def build_logo(encoder, rom, start):
     """Queue the logo's pages for stream frame `start` (its first frame); returns the function that
     encodes its frames (which returns how many). Its first half shows on page 0 and its second on
-    page 3; pages 1 and 2 hold the slid rows."""
+    page 3, its slide made in turns in pages 3 and 2; page 1 holds the slid rows."""
     states, pictures, layers = logo_source(rom)
     indices = np.array([p[TOP:TOP + video.HEIGHT] for p in pictures])
     colors = np.array([to_codes(boot_logo.colors(s['cgram']), s['brightness']) for s in states])
@@ -178,37 +187,63 @@ def build_logo(encoder, rom, start):
     held = max(k for k, s in enumerate(states) if s['hofs']) + 1        # after the slide
     second = classes(indices[held:], colors[held:], keep=SECOND_KEEP, merge=True)
     reference = LOGO_SPLIT + 70
-    encoder.keyframe(3, entry_picture(indices[LOGO_SPLIT], second, full[reference]), start + LOGO_SPLIT, start + 20)
+    base = entry_picture(indices[LOGO_SPLIT], second, full[reference])
+    encoder.keyframe(3, base, start + LOGO_SPLIT, start)
     bg_index, _ = layers[id(states[LOGO_SPLIT]['vram'])]
     rows = slide_rows(states)
-    for page, columns in ((1, slice(0, 256)), (2, slice(256, 512))):
-        bg = np.zeros((video.HEIGHT, video.WIDTH), dtype=np.int64)
-        for y in rows:
-            bg[y - TOP] = bg_index[(y + 1) & 511, columns]
-        part = entry_picture(bg, {**{i: second.get(i) for i in np.unique(bg)}, **second}, full[reference])
-        for first_row, last_row in runs([y - TOP for y in rows]):
-            encoder.load(page, first_row, part[first_row:last_row + 1], start, start + LOGO_SPLIT)
+    bg = np.array([bg_index[(y + 1) & 511, half * 256:half * 256 + 256] for half in (0, 1) for y in rows])
+    encoder.load(SLID_PAGE, 0, entry_picture(bg, {**{i: second.get(i) for i in np.unique(bg)}, **second},
+                                             full[reference]), start, start + LOGO_SPLIT)
     return lambda: encode_logo(encoder, start, states, indices, targets, rows, second, full, reference, fade)
 
 
 def encode_logo(encoder, start, states, indices, targets, rows, second, full, reference, fade):
-    """Encode the logo's frames (after build_logo queued its pages)."""
-    sliding_frames = [k for k, s in enumerate(states) if s['hofs'] and k >= LOGO_SPLIT]
+    """Encode the logo's frames (after build_logo queued its pages). The slide is double-buffered
+    (2026-11-25, the user's wish: rows copied while they showed made the lettering flicker): a later
+    frame's picture is made in the page not shown (3 or 2) and shown at its frame with its colours. A
+    picture that takes longer than a frame to make leaves the next frames out, so that the stream keeps
+    the source's time (the slide shows fewer steps)."""
+    last_slide = max(k for k, s in enumerate(states) if s['hofs'] and k >= LOGO_SPLIT)
     slide_entries = entry_picture(np.arange(256)[None, :], second, full[reference])[0]
-    k = 0
-    while k < len(states):
-        s, target = states[k], targets[k]
-        page = 3 if k >= LOGO_SPLIT else 0
-        sliding = k in sliding_frames
-        copies, locked = (slide_copies(encoder, page, s['hofs'], rows, slide_entries[indices[k]])
-                          if sliding else ([], ()))
-        if k >= fade:
-            locked = range(video.HEIGHT)    # the closing fade: palette writes only
-        cost = encoder.frame(start + k, target, copies, locked=locked, block_rows=1 if sliding else video.BLOCK_ROWS)
-        # A slide frame that takes longer than a frame: the next ones are left out, so that the
-        # stream keeps the source's time (the slide shows fewer steps).
-        step = max(1, int(np.ceil(cost - 0.05))) if sliding else 1
-        k += min(step, max(1, len(states) - k)) if k + step <= sliding_frames[-1] + 1 or not sliding else 1
+
+    def made(k, page):
+        if not states[k]['hofs']:
+            return [], ()
+        return slide_copies(encoder, page, states[k]['hofs'], rows, slide_entries[indices[k]])
+
+    # the first half (page 0): the VDP copies page 3 to page 2 as page 3's rows load (the slide is made in
+    # turns in both), COPY_ROWS rows a frame after the frame's own operations (8 rows a frame kept the VDP
+    # busy past its frames and the logo fell 30 frames behind); the split (page 3)
+    copied = 0
+    for k in range(LOGO_SPLIT - 1):
+        encoder.frame(start + k, targets[k])
+        loaded = min([item[3] for item in encoder.queue if item[2] == 3], default=video.HEIGHT)   # page 3's rows so far
+        if copied < loaded:
+            n = min(COPY_ROWS, loaded - copied)
+            encoder.frames[-1].append(encoder.copy(0, 3 * video.PAGE_ROWS + copied, 0, 2 * video.PAGE_ROWS + copied,
+                                                   video.WIDTH, n))
+            encoder.stats.copy_bytes += video.WIDTH // 2 * n
+            copied += n
+    if copied < video.HEIGHT:
+        raise ValueError(f'Page 2 is not ready for the slide ({copied} rows)')
+    # the split's picture made in page 3 before it shows (page 0 keeps the frame before for a frame), as
+    # the slide's: its writes ran past the frame on the shown page
+    encoder.frame(start + LOGO_SPLIT - 1, targets[LOGO_SPLIT], into=3, show_at=start + LOGO_SPLIT)
+    shown, hidden, slot, step = 3, 2, LOGO_SPLIT, 1
+    k = LOGO_SPLIT
+    while True:
+        nxt = min(k + step, len(states) - 1)
+        copies, locked = made(nxt, hidden)
+        cost = encoder.frame(start + slot, targets[nxt], copies, locked=locked, block_rows=1, into=hidden,
+                             show_at=start + nxt)
+        shown, hidden = hidden, shown
+        slot = k = nxt
+        step = max(1, int(np.ceil(cost - 0.05)))
+        if k > last_slide and shown == 3:
+            break                                       # held, on page 3 (pages 1 and 2 take the title)
+    for k in range(k, len(states)):
+        locked = range(video.HEIGHT) if k >= fade else ()   # the closing fade: palette writes only
+        encoder.frame(start + k, targets[k], locked=locked)
     return len(states)
 
 
