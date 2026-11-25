@@ -24,7 +24,7 @@ CODE_START = 0x4000
 CODE_LOC = 0x4018                   # after the header and its signature
 MAPPER = 'ASCII16-X'                # openMSX's name for it (-romtype)
 MAX_ROM = 8 << 20                   # openMSX's ASCII16-X flash (S29GL064S)
-LAST_STREAMS = ('pictures',)        # at the end: their banks may pass 255 (16-bit in the runtime)
+LAST_STREAMS = ('figures', 'pictures')  # at the end: their banks may pass 255 (16-bit in the runtime)
 CODE_LIMIT = 0x8000                 # page 2 is the data window
 FIRST_DATA_BANK = 1
 ASM_SOURCES = ('crt0.s', 'far.s', 'blit.s', 'fm.s', 'out.s', 'figure.s', 'flakes.s', 'particles_s.s')
@@ -187,7 +187,7 @@ def layout(streams, defines=None):
     for name in stream_order(streams):
         data = streams[name]
         if bank > 255 and name not in LAST_STREAMS:
-            raise ValueError(f'Stream {name} would start at bank {bank}: only the pictures may pass 255')
+            raise ValueError(f'Stream {name} would start at bank {bank}: only the figures and the pictures may pass 255')
         values[f'{name.upper()}_BANK'] = bank
         padded = data + bytes(-len(data) % BANK)
         banks.append(padded)

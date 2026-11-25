@@ -45,7 +45,7 @@ rows_bits:      .ds 2
 buf:            .ds 10
 line:           .ds 128
 
-        .area   _CODE
+        .area   RAMCODE                 ; in RAM (msx_rom.RAM_CODE): bank 0 has no room
 _glyph_blit:
         ld      a, (_blit_ink)
         and     #0x0F

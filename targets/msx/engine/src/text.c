@@ -9,7 +9,8 @@
  *
  * Glyphs go into VRAM page 2 (the text alone, ink 15 or 13, shadow 14, 0 elsewhere) and
  * from there over the shown page (0 or 3, scene.c) with LMMM and TIMP; page 1 holds the picture behind the
- * text, so a cursor goes away with an LMMM of its box, a page clear shows the back page (the picture
+ * text, so a cursor (laid over the shown page alone, draw_cursor) goes away with an LMMM of its box and the
+ * text's over it, a page clear shows the back page (the picture
  * alone, scene_clear) and fills page 2's text rows with 0, and a new picture (scene.c) gets the text laid
  * over it from page 2. One glyph per frame (more after DELAY).
  * A button wait shows the source's cursor, on for 16 frames and then blinking every 15:
@@ -18,8 +19,9 @@
  * choice). A choice shows every alternative, one glyph a frame and OPTION_GAP frames
  * apart, then the cursor on the first, as the source's: that alternative in the selected colour
  * and the arrow at CURSOR_X. Up and down move it (the alternatives recoloured in place);
- * the button goes on from the fixed route's only. Once it is made the page is cleared, as the
- * source does.
+ * the button goes on from the fixed route's and from those a way leaves the route at (BRANCH: the
+ * program goes on at that way's code; a way that rejoins the route ends in a JUMP into the route's).
+ * Once it is made the page is cleared, as the source does.
  * text_waits counts the waits (and choices) once their screen is complete. */
 #include "layout.h"
 #include "bank.h"
@@ -59,8 +61,11 @@
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
        MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
        SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
-       SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY };
+       SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP };
+#define SELECTED_BITS 3             /* of CHOICE's second byte: the route's alternative; above them, bits of
+                                       the alternatives a BRANCH follows for (msx_text.program) */
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
+#define CURSOR_ROW 240              /* a row of page 2 below the screen's: a wait's cursor is made there */
 #define GLYPH 0x80
 #define WAIT_LINE 1
 #define WAIT_PAGE 2
@@ -164,6 +169,15 @@ static unsigned char op_peek(void)
     return *pc;
 }
 
+/* Go on at bank (from the program's first), address (2 bytes) read from `at`. */
+static void jump(const unsigned char *at)
+{
+    unsigned char to = TEXT_BANK + at[0];
+    pc = (const unsigned char *)(at[1] | at[2] << 8);
+    bank = to;
+    data_bank(bank);
+}
+
 /* Read glyph `index`'s width and layout class from the font banks into glyph_*. */
 static void load_glyph(unsigned int index)
 {
@@ -185,39 +199,55 @@ static unsigned char width_of(unsigned int index)
    them where there is no ink; every other pixel stays as it is. blit.s draws it in VRAM page 2 from its
    font record's codes for x's parity (msx_text.glyph_codes), then the box (`width` columns from x) goes over
    the shown page with LMMM and TIMP (and the back page during the camera flash: shutter_glyph). */
-static void draw_glyph_box(unsigned int index, unsigned int x, unsigned int y, unsigned char colour,
-                           unsigned int width)
+static void blit_glyph(unsigned int index, unsigned int x, unsigned int row, unsigned char colour)
 {
-    unsigned char n;
-    if (y + 16 > BOTTOM || x >= 256)
-        return;
-    n = (x & 1) ? 9 : 8;
+    unsigned char n = (x & 1) ? 9 : 8;
     if ((x >> 1) + n > 128)
         n = 128 - (x >> 1);
     data_bank(FONT_BANK + index / GLYPHS_PER_BANK);
     blit_src = (const unsigned char *)(DATA_WINDOW + (index % GLYPHS_PER_BANK) * RECORD + 2
                                        + ((x & 1) ? CODES_PARITY : 0));
-    blit_addr = (y - CROP_TOP) * 128U + (x >> 1);
+    blit_addr = row * 128U + (x >> 1);
     blit_n = n;
     blit_ink = colour;
     blit_page = 4;                  /* page 2 */
-    if (y - CROP_TOP + CELL_H + 1 > text_bottom)
-        text_bottom = y - CROP_TOP + CELL_H + 1;
     glyph_blit();
     data_bank(bank);
+}
+
+static void draw_glyph(unsigned int index, unsigned int x, unsigned int y, unsigned char colour)
+{
+    unsigned int width = CELL_W;
+    if (y + 16 > BOTTOM || x >= 256)
+        return;
+    if (y - CROP_TOP + CELL_H + 1 > text_bottom)
+        text_bottom = y - CROP_TOP + CELL_H + 1;
+    blit_glyph(index, x, y - CROP_TOP, colour);
     if (x + width > 256)
         width = 256 - x;
     vdp_lmmm_op(x, TEXT_PAGE_Y + y - CROP_TOP, x, SHOWN_Y + y - CROP_TOP, width, CELL_H, VDP_TIMP);
     shutter_glyph(x, y - CROP_TOP, width);
 }
 
-static void draw_glyph(unsigned int index, unsigned int x, unsigned int y, unsigned char colour)
+/* A wait's cursor (the loaded glyph `index`) at (x, y): made in page 2 below the screen's rows (CURSOR_ROW) and
+   laid over the shown page alone, its width and the shadow's column only. Page 2's rows keep the text
+   alone, so erase() puts back what the cursor covered: the picture and the text (2026-11-25: the cursor
+   went into the text's rows and was cleared from them, which took the right half of a full stop hanging at
+   the right edge with the arrow over it, and the left of a choice's label). */
+static void draw_cursor(unsigned int index, unsigned int x, unsigned int y)
 {
-    draw_glyph_box(index, x, y, colour, CELL_W);
+    unsigned int nx = glyph_width + 1;
+    if (y + 16 > BOTTOM || x >= 256)
+        return;
+    if (x + nx > 256)
+        nx = 256 - x;
+    vdp_lmmv(x, TEXT_PAGE_Y + CURSOR_ROW, nx, CELL_H, 0);
+    vdp_wait();
+    blit_glyph(index, x, CURSOR_ROW, INK);
+    vdp_lmmm_op(x, TEXT_PAGE_Y + CURSOR_ROW, x, SHOWN_Y + y - CROP_TOP, nx, CELL_H, VDP_TIMP);
 }
 
-/* Put back what is behind the loaded glyph drawn at (x, y): its width and the shadow's column only,
-   so the text right of it (a choice's label right of the cursor) stays. */
+/* Put back what is behind the loaded cursor drawn at (x, y): the picture, then the text of its box. */
 static void erase(unsigned int x, unsigned int y)
 {
     unsigned int nx = glyph_width + 1;
@@ -225,8 +255,8 @@ static void erase(unsigned int x, unsigned int y)
         return;
     if (x + nx > 256)
         nx = 256 - x;
-    vdp_lmmv(x, TEXT_PAGE_Y + y - CROP_TOP, nx, CELL_H, 0);
     vdp_lmmm(x, 256 + y - CROP_TOP, x, SHOWN_Y + y - CROP_TOP, nx, CELL_H);
+    vdp_lmmm_op(x, TEXT_PAGE_Y + y - CROP_TOP, x, SHOWN_Y + y - CROP_TOP, nx, CELL_H, VDP_TIMP);
     vdp_wait();
 }
 
@@ -322,7 +352,7 @@ static void wait_button(unsigned int cursor, unsigned int x, unsigned int y)
 {
     unsigned char on = 1, blink = 16, before = 1;
     load_glyph(cursor);
-    draw_glyph(cursor, x, y, INK);
+    draw_cursor(cursor, x, y);
     vdp_wait();
     text_waits++;
     for (;;) {
@@ -332,7 +362,7 @@ static void wait_button(unsigned int cursor, unsigned int x, unsigned int y)
             if (on)
                 erase(x, y);
             else
-                draw_glyph(cursor, x, y, INK);
+                draw_cursor(cursor, x, y);
             on = !on;
             blink = TEXT_BLINK;
         }
@@ -428,12 +458,11 @@ static void recolor_option(unsigned char k, unsigned char colour)
     }
 }
 
-/* The arrow at an alternative: only its own columns go over page 0 (page 2's label right of it may be of
-   the colour it was drawn in). */
+/* The arrow at an alternative (draw_cursor: only its own columns go over the shown page). */
 static void draw_arrow(unsigned int y)
 {
     load_glyph(TEXT_CURSOR_ARROW);
-    draw_glyph_box(TEXT_CURSOR_ARROW, CURSOR_X, y, INK, glyph_width + 1);
+    draw_cursor(TEXT_CURSOR_ARROW, CURSOR_X, y);
 }
 
 #define STICK_UP 1
@@ -451,9 +480,9 @@ static unsigned char stick(void)
 
 /* The choice's wait: the arrow left of the cursor's label, blinking as wait_button's. Up and down (when they
    go down) move the cursor: the arrow goes, the alternative it leaves is drawn white and the new one in the
-   selected colour, then the arrow shows at it. The button (pressed after it was up) goes on from `selected`,
-   the fixed route's, only. */
-static void choose(unsigned char count, unsigned char selected)
+   selected colour, then the arrow shows at it. The button (pressed after it was up) goes on from the
+   alternatives in `allowed` (a bit each: the fixed route's and those with a branch) only. Returns the one taken. */
+static unsigned char choose(unsigned char count, unsigned char allowed)
 {
     unsigned char cursor = 0, on = 1, blink = 16, before = 1, held = stick(), d;
     draw_arrow(option_top[0]);
@@ -471,7 +500,7 @@ static void choose(unsigned char count, unsigned char selected)
             blink = TEXT_BLINK;
         }
         if (msx_trigger()) {
-            if (!before && cursor == selected) {
+            if (!before && (allowed >> cursor & 1)) {
                 text_input_at = due = now();
                 text_input_known = 1;
                 break;
@@ -500,6 +529,7 @@ static void choose(unsigned char count, unsigned char selected)
         load_glyph(TEXT_CURSOR_ARROW);
         erase(CURSOR_X, option_top[cursor]);
     }
+    return cursor;
 }
 
 static void choice(void)
@@ -521,8 +551,15 @@ static void choice(void)
     op_peek();
     byte();                         /* CHOOSE */
     recolor_option(0, SELECTED);    /* the source's cursor starts on the first */
-    choose(count, selected);
+    k = choose(count, (unsigned char)(selected >> SELECTED_BITS | 1 << (selected & ((1 << SELECTED_BITS) - 1))));
     clear_page();                   /* the source clears the page once a choice is made */
+    while (op_peek() == BRANCH) {   /* the ways that leave here: the one of the alternative taken */
+        if (pc[1] == k) {
+            jump(pc + 2);
+            break;
+        }
+        pc += 5;
+    }
 }
 
 /* Go on from the bookmark's page (save.c) when there is one: its PAGE instruction, with the picture and
@@ -774,6 +811,12 @@ void text_run(void)
             music_fade(level, frames_, byte());
             break;
         }
+        case JUMP:
+            jump(pc);
+            break;
+        case BRANCH:                /* of an alternative not taken (choice() reads its own) */
+            pc += 4;
+            break;
 
         default:
             text_done = 2;          /* unknown op */

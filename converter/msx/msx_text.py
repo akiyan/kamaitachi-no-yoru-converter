@@ -25,8 +25,9 @@ crosses a bank, NEXT_BANK moves to the next):
   TOP y                              the next line starts at source y
   SYNC n                             wait n x 10 frames
   DELAY n                            n frames more after each glyph
-  CHOICE count, selected             then per alternative OPTION label (2 bytes) and its GLYPH /
-                                     NAME / LF, then CHOOSE
+  CHOICE count, selected | branches  then per alternative OPTION label (2 bytes) and its GLYPH /
+                                     NAME / LF, then CHOOSE; branches: bits from SELECTED_BITS of the
+                                     alternatives a BRANCH follows for
   PICTURE record, speed | FADE_SYNC, change (2 bytes)
                                      load msx_scene's record with the figures of the change from none
                                      burned (msx_figures; 0xFFFF none) and fade it in ($1027 / $1029)
@@ -59,6 +60,9 @@ crosses a bank, NEXT_BANK moves to the next):
   INPUT_DELAY n (2 bytes)            the next PICTURE's or FADE_OUT's fade starts no earlier than n frames
                                      after the last input (the source's first step, measured: gg_text.input_delays,
                                      as the GG's and the Mega Drive's); a FADE_OUT on a black screen drops it
+  BRANCH option, bank, address (2)   after CHOOSE: when the cursor took that alternative, the program goes on
+                                     there (a way that leaves the route, route_text.ways; program())
+  JUMP bank, address (2 bytes)       go on there (a way rejoins the route)
   END
 Picture effects are left out at this stage. A fade's speed is the source's
 argument (0-127); a sync fade holds the text until it ends.
@@ -95,9 +99,14 @@ BLINK = 15
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
  MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
  SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
- SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY) = range(38)
+ SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP) = range(40)
+SELECTED_BITS = 3                   # of a CHOICE's second byte; the alternatives with a branch above them
 EFFECT_CURTAINS, EFFECT_STRETCH = 0x30, 0x06
 EFFECT_BLADES_CLOSE, EFFECT_BLADES_OPEN = 0x1E, 0x14
+# Effects of the ways that leave the route which have no runtime of their own yet: the shutter ($07) goes as
+# the stretch, the round iris ($0C closes, $0D opens the next picture) as the blades.
+EFFECT_SHUTTER, EFFECT_IRIS_CLOSE, EFFECT_IRIS_OPEN = 0x07, 0x0C, 0x0D
+EFFECT_PICTURE_SPEED = 122              # the fade of an effect's own picture (the red noise, the blood): the GG's
 BLADE_CLOSE_LEAD = 6                    # frames from $1E to the closing when the source has no measure
 EFFECT_SNOW = {0x08: 0, 0x09: 1}        # the pension's, the forest's
 EFFECT_STOP = 0x00
@@ -254,20 +263,38 @@ def wait_flags(tokens, index):
 
 
 def program(tokens, font, pictures=None, music=None, pages=None, positions=None, sounds=None, figures=None,
-            delays=None, fade_delays=None, snow_starts=None):
+            delays=None, fade_delays=None, snow_starts=None, branches=(), places=None):
     """pictures: {picture: msx_scene record}; figures: msx_figures' commands (one per 'bg', 'bg_out',
     'figure' and 'effect' token: the changes it makes and the frames after each); music: msx_music.commands() (one per 'audio' token);
     without them the pictures or the songs are left out. pages: {clear token index: page number}
     (msx_save.pages): a PAGE follows that CLEAR, and positions (a list) gets each PAGE's (bank from
     the program's first, window address). delays: effect_delays(); fade_delays: {'bg' / 'bg_out' token
     index: frames from the last input to the source's first step} (gg_text.input_delays) for INPUT_DELAY;
-    snow_starts: {snow 'effect' token index: the wind's counter at its start} (snow_starts())."""
+    snow_starts: {snow 'effect' token index: the wind's counter at its start} (snow_starts()).
+    branches: the ways that leave the route (route_text.ways()[1:], in that order), each a dict of its `way`
+    and its own whole tokens' music, sounds, figures, delays, fade_delays and snow_starts. Their own tokens
+    follow the route's END, each to an END or, when the way rejoins the route (Way.merge), to JUMP bank,
+    address: the route's code from the token it rejoins at. The choice a way leaves from has, after CHOOSE,
+    BRANCH alternative, bank (from the program's first), address (2 bytes) for each way leaving there, and
+    those alternatives as bits from SELECTED_BITS of CHOICE's second byte: the button goes on from them too.
+    places: gets per way {its choice's number among the way's choices: ...} (branch_places())."""
     out = bytearray()
     pages = pages or {}
-    music = iter(music) if music is not None else None
-    sounds = iter(sounds) if sounds is not None else None
-    figures = iter(figures) if figures is not None else None
-    curtains = False
+    leaving = {}                        # (way, its choice's token): [(alternative, way leaving there)]
+    for number, branch in enumerate(branches, 1):
+        way = branch['way']
+        if way.option >> 8 - SELECTED_BITS:
+            raise ValueError('An alternative does not fit the choice\'s byte')
+        leaving.setdefault((way.parent, way.start - 1), []).append((way.option, number))
+    jumps = {}                          # way: where its BRANCH has the bank and the address
+    route_at = {}                       # the route's token: where its code starts (for JUMP)
+    starts = {}                         # way: where its own code starts
+
+    def emit(*values):
+        if len(out) % BANK + len(values) + 1 > BANK:
+            out.append(NEXT_BANK)
+            out.extend(bytes(-len(out) % BANK))
+        out.extend(values)
 
     def show(steps):
         for change, frames, *blind in steps:
@@ -278,126 +305,172 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
             if frames:
                 emit(WAIT_FRAMES, frames >> 8, frames & 0xFF)
 
-    def emit(*values):
-        if len(out) % BANK + len(values) + 1 > BANK:
-            out.append(NEXT_BANK)
-            out.extend(bytes(-len(out) % BANK))
-        out.extend(values)
-
-    def input_delay(index):
-        if index in (fade_delays or {}):
-            frames = fade_delays[index]
-            if not 0 <= frames < 0xFFFF:
-                raise ValueError(f'Invalid fade timing at token {index}')
-            emit(INPUT_DELAY, frames >> 8, frames & 0xFF)
-
     def glyph(code):
         index = font.index[code]
         emit(GLYPH | index >> 8, index & 0xFF)
 
-    for index, token in enumerate(tokens):
-        kind = token[0]
-        if kind == 'glyph':
-            glyph(token[1])
-        elif kind == 'name':
-            emit(NAME, token[1])
-        elif kind == 'lf':
-            emit(LF)
-        elif kind in ('para', 'wait'):
-            emit(WAIT, wait_flags(tokens, index))
-        elif kind == 'clear':
-            emit(CLEAR)
-            if index in pages:
-                emit(PAGE, pages[index] & 0xFF, pages[index] >> 8)
-                at = len(out) - 3
-                if positions is not None:
-                    positions.append((at // BANK, 0x8000 + at % BANK))
-        elif kind == 'top':
-            emit(TOP, token[1])
-        elif kind == 'sync':
-            emit(SYNC, min(token[1], 255))
-        elif kind == 'delay':
-            emit(DELAY, token[1])
-        elif kind == 'bg' and pictures is not None:
-            steps = next(figures)['steps'] if figures is not None else [(NO_MASK, 0)]
-            first, frames = steps[0][:2]
-            input_delay(index)
-            emit(PICTURE, pictures[token[1]], min(token[2], 127) | (FADE_SYNC if token[3] else 0),
-                 first & 0xFF, first >> 8)
-            show([(NO_MASK, frames)] + steps[1:])
-        elif kind == 'bg_out' and pictures is not None:
-            if figures is not None:
-                next(figures)
-            input_delay(index)
-            emit(FADE_OUT, min(token[1], 127) | (FADE_SYNC if token[2] else 0))
-        elif kind in ('figure', 'effect') and figures is not None:
-            show(next(figures)['steps'])
-        if kind == 'effect' and pictures is not None:
-            if token[1] == EFFECT_FLASH:
-                emit(FLASH)
-            elif token[1] == EFFECT_GRAY:
-                emit(GRAY)
-            elif token[1] in EFFECT_DARKEN:
-                after = min((delays or {}).get(index, 0), 0xFFFF)
-                emit(DARKEN, EFFECT_DARKEN[token[1]], after >> 8, after & 0xFF)
-            elif token[1] in EFFECT_SNOW:
-                counter = (snow_starts or {}).get(index, 0)
-                emit(SNOW, EFFECT_SNOW[token[1]], counter & 0xFF, counter >> 8)
-            elif token[1] == EFFECT_CURTAINS:
-                emit(CURTAINS)
-                curtains = True
-            elif token[1] == EFFECT_STRETCH:
-                emit(STRETCH)
-            elif token[1] == EFFECT_BLADES_CLOSE:
-                after = min((delays or {}).get(index, BLADE_CLOSE_LEAD), 0xFFFF)
-                emit(BLADES_CLOSE, after >> 8, after & 0xFF)
-            elif token[1] == EFFECT_BLADES_OPEN:
-                emit(BLADES_OPEN)
-            elif token[1] == EFFECT_STOP:
-                emit(SNOW_STOP)
-                if curtains:
-                    after = min((delays or {}).get(index, 0), 0xFFFF)
-                    emit(CURTAINS_STOP, after >> 8, after & 0xFF)
+    def lower(number, tokens, start, music, sounds, figures, delays, fade_delays, snow_starts, merge=None, rejoin=None):
+        """Way `number`'s own tokens (from `start`; the commands are its whole tokens'). One that rejoins the
+        route stops at tokens[merge] and jumps to the route's token `rejoin`."""
+        music = iter(music) if music is not None else None
+        sounds = iter(sounds) if sounds is not None else None
+        figures = iter(figures) if figures is not None else None
+        curtains = False
+
+        def input_delay(index):
+            if index in (fade_delays or {}):
+                frames = fade_delays[index]
+                if not 0 <= frames < 0xFFFF:
+                    raise ValueError(f'Invalid fade timing at token {index}')
+                emit(INPUT_DELAY, frames >> 8, frames & 0xFF)
+
+        for index, token in enumerate(tokens):
+            kind = token[0]
+            if index == merge:
+                at = route_at[rejoin]
+                emit(JUMP, at // BANK, at % BANK & 0xFF, 0x80 | at % BANK >> 8)
+                return
+            if number == 0:
+                route_at[index] = len(out)
+            if index < start:
+                # before its own: the commands of the tokens are taken, the state they leave kept
+                if kind in ('bg', 'bg_out', 'figure', 'effect') and figures is not None:
+                    next(figures)
+                if kind == 'audio':
+                    if music is not None:
+                        next(music)
+                    if sounds is not None:
+                        next(sounds)
+                if kind == 'effect' and token[1] == EFFECT_CURTAINS:
+                    curtains = True
+                elif kind == 'effect' and token[1] == EFFECT_STOP:
                     curtains = False
-        elif kind == 'audio':
-            command = next(music) if music is not None else None
-            if command and command[0] == 'play':
-                emit(MUSIC, command[1], command[2] >> 8, command[2] & 0xFF)
-            elif command and command[0] == 'fade':
-                emit(MUSIC_FADE, command[1], command[2] >> 8, command[2] & 0xFF, command[3])
-            effect = next(sounds) if sounds is not None else None
-            if effect and effect[0] == 'sound':
-                emit(SOUND, effect[1])
-            elif effect and effect[0] == 'sound_stop':
-                emit(SOUND_STOP, effect[1])
-            elif effect and effect[0] == 'sound_switch':
-                emit(SOUND_SWITCH, effect[1], effect[2])
-            elif effect and effect[0] in ('sound_fade_in', 'sound_fade_out'):
-                frames = min(effect[2], 65535)
-                emit(SOUND_FADE_IN if effect[0] == 'sound_fade_in' else SOUND_FADE_OUT, effect[1], frames >> 8,
-                     frames & 0xFF)
-            elif effect and effect[0] == 'sound_wait':
-                frames = min(effect[2], 65535)
-                emit(SOUND_WAIT, effect[1], frames >> 8, frames & 0xFF)
-            elif effect and effect[0] == 'pause':
-                frames = min(effect[1], 65535)
-                emit(WAIT_FRAMES, frames >> 8, frames & 0xFF)
-        elif kind == 'credits' and pictures is not None:
-            emit(CREDITS)
-        elif kind == 'choice':
-            emit(CHOICE, len(token[2]), token[1])
-            for label, body in token[2]:
-                index_ = font.index[label]
-                emit(OPTION, index_ >> 8, index_ & 0xFF)
-                for part in body:
-                    if part[0] == 'glyph':
-                        glyph(part[1])
-                    elif part[0] == 'name':
-                        emit(NAME, part[1])
-                    else:
-                        emit(LF)
-            emit(CHOOSE)
-    emit(END)
+                continue
+            if kind == 'glyph':
+                glyph(token[1])
+            elif kind == 'name':
+                emit(NAME, token[1])
+            elif kind == 'lf':
+                emit(LF)
+            elif kind in ('para', 'wait'):
+                emit(WAIT, wait_flags(tokens, index))
+            elif kind == 'clear':
+                emit(CLEAR)
+                if number == 0 and index in pages:
+                    emit(PAGE, pages[index] & 0xFF, pages[index] >> 8)
+                    at = len(out) - 3
+                    if positions is not None:
+                        positions.append((at // BANK, 0x8000 + at % BANK))
+            elif kind == 'top':
+                emit(TOP, token[1])
+            elif kind == 'sync':
+                emit(SYNC, min(token[1], 255))
+            elif kind == 'delay':
+                emit(DELAY, token[1])
+            elif kind == 'bg' and pictures is not None:
+                steps = next(figures)['steps'] if figures is not None else [(NO_MASK, 0)]
+                first, frames = steps[0][:2]
+                input_delay(index)
+                emit(PICTURE, pictures[token[1]], min(token[2], 127) | (FADE_SYNC if token[3] else 0),
+                     first & 0xFF, first >> 8)
+                show([(NO_MASK, frames)] + steps[1:])
+            elif kind == 'bg_out' and pictures is not None:
+                if figures is not None:
+                    next(figures)
+                input_delay(index)
+                emit(FADE_OUT, min(token[1], 127) | (FADE_SYNC if token[2] else 0))
+            elif kind in ('figure', 'effect') and figures is not None:
+                command = next(figures)
+                if command.get('picture') is not None and pictures is not None and command['steps']:
+                    # an effect's own picture (the red noise, the blood): loaded like a background's, with its
+                    # first state, and faded in at once; its other states follow
+                    first, frames = command['steps'][0][:2]
+                    emit(PICTURE, pictures[command['picture']], EFFECT_PICTURE_SPEED | FADE_SYNC, first & 0xFF, first >> 8)
+                    show([(NO_MASK, frames)] + command['steps'][1:])
+                else:
+                    show(command['steps'])
+            if kind == 'effect' and pictures is not None:
+                if token[1] == EFFECT_FLASH:
+                    emit(FLASH)
+                elif token[1] == EFFECT_GRAY:
+                    emit(GRAY)
+                elif token[1] in EFFECT_DARKEN:
+                    after = min((delays or {}).get(index, 0), 0xFFFF)
+                    emit(DARKEN, EFFECT_DARKEN[token[1]], after >> 8, after & 0xFF)
+                elif token[1] in EFFECT_SNOW:
+                    counter = (snow_starts or {}).get(index, 0)
+                    emit(SNOW, EFFECT_SNOW[token[1]], counter & 0xFF, counter >> 8)
+                elif token[1] == EFFECT_CURTAINS:
+                    emit(CURTAINS)
+                    curtains = True
+                elif token[1] in (EFFECT_STRETCH, EFFECT_SHUTTER):
+                    emit(STRETCH)
+                elif token[1] in (EFFECT_BLADES_CLOSE, EFFECT_IRIS_CLOSE):
+                    after = min((delays or {}).get(index, BLADE_CLOSE_LEAD), 0xFFFF)
+                    emit(BLADES_CLOSE, after >> 8, after & 0xFF)
+                elif token[1] in (EFFECT_BLADES_OPEN, EFFECT_IRIS_OPEN):
+                    emit(BLADES_OPEN)
+                elif token[1] == EFFECT_STOP:
+                    emit(SNOW_STOP)
+                    if curtains:
+                        after = min((delays or {}).get(index, 0), 0xFFFF)
+                        emit(CURTAINS_STOP, after >> 8, after & 0xFF)
+                        curtains = False
+            elif kind == 'audio':
+                command = next(music) if music is not None else None
+                if command and command[0] == 'play':
+                    emit(MUSIC, command[1], command[2] >> 8, command[2] & 0xFF)
+                elif command and command[0] == 'fade':
+                    emit(MUSIC_FADE, command[1], command[2] >> 8, command[2] & 0xFF, command[3])
+                effect = next(sounds) if sounds is not None else None
+                if effect and effect[0] == 'sound':
+                    emit(SOUND, effect[1])
+                elif effect and effect[0] == 'sound_stop':
+                    emit(SOUND_STOP, effect[1])
+                elif effect and effect[0] == 'sound_switch':
+                    emit(SOUND_SWITCH, effect[1], effect[2])
+                elif effect and effect[0] in ('sound_fade_in', 'sound_fade_out'):
+                    frames = min(effect[2], 65535)
+                    emit(SOUND_FADE_IN if effect[0] == 'sound_fade_in' else SOUND_FADE_OUT, effect[1], frames >> 8,
+                         frames & 0xFF)
+                elif effect and effect[0] == 'sound_wait':
+                    frames = min(effect[2], 65535)
+                    emit(SOUND_WAIT, effect[1], frames >> 8, frames & 0xFF)
+                elif effect and effect[0] == 'pause':
+                    frames = min(effect[1], 65535)
+                    emit(WAIT_FRAMES, frames >> 8, frames & 0xFF)
+            elif kind == 'credits' and pictures is not None:
+                emit(CREDITS)
+            elif kind == 'choice':
+                left = leaving.get((number, index), [])
+                emit(CHOICE, len(token[2]), token[1] | sum(1 << SELECTED_BITS + option for option, _ in left))
+                for label, body in token[2]:
+                    index_ = font.index[label]
+                    emit(OPTION, index_ >> 8, index_ & 0xFF)
+                    for part in body:
+                        if part[0] == 'glyph':
+                            glyph(part[1])
+                        elif part[0] == 'name':
+                            emit(NAME, part[1])
+                        else:
+                            emit(LF)
+                emit(CHOOSE)
+                for option, taken in left:
+                    emit(BRANCH, option, 0, 0, 0)
+                    jumps[taken] = len(out) - 3
+        emit(END)
+
+    lower(0, tokens, 0, music, sounds, figures, delays, fade_delays, snow_starts)
+    for number, branch in enumerate(branches, 1):
+        way = branch['way']
+        if number not in jumps:
+            raise ValueError('A branch\'s choice is not in the program before it')
+        at = starts[number] = len(out)          # (a NEXT_BANK there is followed, as anywhere)
+        out[jumps[number]:jumps[number] + 3] = bytes([at // BANK, at % BANK & 0xFF, 0x80 | at % BANK >> 8])
+        lower(number, way.tokens, way.start, branch.get('music'), branch.get('sounds'), branch.get('figures'),
+              branch.get('delays'), branch.get('fade_delays'), branch.get('snow_starts'), way.merge, way.rejoin)
+    if places is not None:
+        places.update(starts)
     if font.index and max(font.index.values()) >= 0x8000:
         raise ValueError('Too many glyphs')
     return bytes(out)
@@ -565,26 +638,36 @@ class Layout:
 
 
 def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, sounds=None, figures=None,
-          delays=None, fade_delays=None, snow_starts=None):
+          delays=None, fade_delays=None, snow_starts=None, branches=()):
     """Write font.bin and text.bin into output; returns (streams, defines, report).
     pictures: {picture: msx_scene record} for PICTURE; music: msx_music.commands() for MUSIC;
-    pages: msx_save.pages() for PAGE (the report's 'page_positions')."""
+    pages: msx_save.pages() for PAGE (the report's 'page_positions'); branches: program()'s (the ways that
+    leave the route; the report's 'branches': per way its parent, the number of its choice among its tokens'
+    choices, the alternative, and where its own code starts)."""
     output.mkdir(parents=True, exist_ok=False)
-    font = Font(glyphs, used_codes(tokens, names))
-    layout = Layout(font, names)
-    layout.run(tokens)
-    if layout.clipped:
-        raise ValueError(f'{layout.clipped} glyphs fall below the screen')
-    positions = []
+    font = Font(glyphs, set().union(used_codes(tokens, names), *(used_codes(b['way'].tokens, names) for b in branches)))
+    for own in [tokens] + [b['way'].tokens[b['way'].start:] for b in branches]:
+        layout = Layout(font, names)
+        layout.run(own)
+        if layout.clipped:
+            raise ValueError(f'{layout.clipped} glyphs fall below the screen')
+    positions, places = [], {}
     marks = {page[0]: n for n, page in enumerate(pages or [])}
     data, text = font.data(), program(tokens, font, pictures, music, marks, positions, sounds, figures, delays,
-                                              fade_delays, snow_starts)
+                                              fade_delays, snow_starts, branches, places)
     (output / 'font.bin').write_bytes(data)
     (output / 'text.bin').write_bytes(text)
     names_c = ','.join('{' + ','.join(str(font.index[c]) for c in n) + (',' if n else '') + '0xFFFF}' for n in names)
     report = dict(glyphs=len(font.codes), font_bytes=len(data), text_bytes=len(text),
                   waits=sum(1 for t in tokens if t[0] in ('para', 'wait')) + sum(1 for t in tokens if t[0] == 'choice'),
-                  codes=font.codes, page_positions=positions)
+                  codes=font.codes, page_positions=positions,
+                  branches=[dict(parent=b['way'].parent, option=b['way'].option, start=b['way'].start,
+                                 choice=sum(1 for t in b['way'].tokens[:b['way'].start] if t[0] == 'choice') - 1,
+                                 merge=b['way'].merge, tokens=len(b['way'].tokens),
+                                 bank=places[n] // BANK, address=0x8000 + places[n] % BANK,
+                                 waits=sum(1 for t in b['way'].tokens[b['way'].start:b['way'].merge]
+                                           if t[0] in ('para', 'wait', 'choice')))
+                            for n, b in enumerate(branches, 1)])
     (output / 'text.json').write_text(json.dumps(report, indent=2) + '\n')
     defines = dict(TEXT_OPTION_GAP=OPTION_GAP, TEXT_BLINK=BLINK,
                    TEXT_CURSOR_ARROW=font.index[CURSOR_ARROW], TEXT_CURSOR_PAGE=font.index[CURSOR_PAGE],

@@ -41,7 +41,7 @@ _fig_clean:     .ds 1                   ; the page of the picture alone (1, or a
 _fig_back:      .ds 1                   ; the back page (0, 3): where a row is laid under the text
 _fig_top:       .ds 1                   ; the first row the changes made (from $FF)
 _fig_end:       .ds 1                   ; and the row after their last (from 0)
-_fig_bank:      .ds 1                   ; the change's bank
+_fig_bank:      .ds 2                   ; the change's bank (the figures may be above bank 255)
 _fig_at:        .ds 2                   ; and its address in the window
 _fig_phase:     .ds 1                   ; only rows y % 8 == phase (a blind's step); 0xFF all
 fig_count:      .ds 1                   ; SCREEN5 bytes of the row's columns
@@ -60,8 +60,8 @@ command:        .ds 15                  ; a VDP command from R#32: SX SY DX DY N
 ;; where they are: msx_figures.by_phase). The data window is left on the change's bank.
 _fig_apply:
         call    wait_command            ; the back page's copy (scene.c) may run into these rows
-        ld      a, (_fig_bank)
-        call    set_bank
+        ld      hl, (_fig_bank)
+        call    set_bank16
         ld      hl, (_fig_at)
         ld      a, (_fig_phase)
         cp      #0xFF
@@ -105,8 +105,8 @@ _fig_continue:
         or      l
         ret     z
         call    wait_command
-        ld      a, (_fig_bank)
-        call    set_bank
+        ld      hl, (_fig_bank)
+        call    set_bank16
         ld      hl, (_fig_at)
         call    apply_row
         jp      wait_command
@@ -173,11 +173,7 @@ next_row:
         ld      (_fig_at), hl
         ret
 
-;; The data window to bank A, or HL (set_bank16), as main.c's data_bank: the low 8 bits to $7000 + the
-;; high 4 x $100 (ASCII16-X).
-set_bank:
-        ld      l, a
-        ld      h, #0
+;; The data window to bank HL, as far.s's data_bank: the low 8 bits to $7000 + the high 4 x $100 (ASCII16-X).
 set_bank16:
         ld      (_data_bank_now), hl
         ld      a, h

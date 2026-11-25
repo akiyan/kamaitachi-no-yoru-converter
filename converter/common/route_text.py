@@ -314,6 +314,26 @@ def ways(route, punctuation):
     return out
 
 
+def way_events(route, way):
+    """The events a way's tokens come from: tokens(dict(events=...)) gives way.tokens, and their origins
+    index these (the route's own for the route)."""
+    if way.branch is None:
+        return route['events']
+    branch = route['branches'][way.branch]
+    events = branch_prefix(route, branch) + branch['events']
+    if branch.get('merge'):
+        events = events + route['events'][branch['merge']['index']:]
+    return events
+
+
+def way_origins(route, way, punctuation):
+    """(way_events(), the event each of the way's tokens comes from)."""
+    events, origins = way_events(route, way), []
+    if tokens(dict(events=events), punctuation, origins) != way.tokens:
+        raise ValueError('A way\'s tokens and its events do not line up')
+    return events, origins
+
+
 def load_ways(source, root):
     """ways() of a prepared source directory."""
     return ways(json.loads((source / 'route/route.json').read_text()), punctuation_glyphs(root))
