@@ -327,11 +327,14 @@ def build(source, rom, tokens, pictures_used, blind=None):
         own = [n for n in with_figures if states[n][0] == picture]
         cels = [n for n in curtained if states[n][0] == picture]
         if cels:
-            # the curtains ($30): the picture fitted with its cels; those states as whole pictures
+            # the curtains ($30): the picture fitted with its cels, its last entry kept for the snow they blow
+            # in (msx_particles); those states as whole pictures
             if own:
                 raise ValueError(f'A picture with curtains and figures: {picture}')
             fitted, colors = fit_together([gg_scene.source_image(source, found[picture])]
-                                          + [gg_scene.render(source, found, sets, states[n], rom) for n in cels])
+                                          + [gg_scene.render(source, found, sets, states[n], rom) for n in cels],
+                                          msx_picture.PICTURE_COLORS - 1)
+            colors = with_snow(colors, True)
             pictures[picture] = (fitted[0], colors, list(range(16)), msx_picture.PICTURE_COLORS)
             images.update(zip(cels, fitted[1:]))
             continue
@@ -409,8 +412,8 @@ def build(source, rom, tokens, pictures_used, blind=None):
 CURTAIN_CELS = {0: 0x01, 1: 0x02, 3: 0x11, 4: 0x12}
 
 
-def fit_together(images):
-    """256 x 224 pictures fitted together to the 13 picture entries (median cut, no dither): (indices of
+def fit_together(images, count=msx_picture.PICTURE_COLORS):
+    """256 x 224 pictures fitted together to `count` picture entries (median cut, no dither): (indices of
     each (212, 256), the entries as 3-bit levels)."""
     from PIL import Image
     crops = [image.convert('RGB').crop((0, msx_picture.CROP_TOP, msx_picture.WIDTH,
@@ -418,7 +421,6 @@ def fit_together(images):
     joined = Image.new('RGB', (msx_picture.WIDTH, msx_picture.HEIGHT * len(crops)))
     for k, crop in enumerate(crops):
         joined.paste(crop, (0, k * msx_picture.HEIGHT))
-    count = msx_picture.PICTURE_COLORS
     fitted = joined.quantize(colors=count, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
     raw = fitted.getpalette()[:3 * count]
     colors = [tuple(msx_picture.level(v) for v in raw[k:k + 3]) for k in range(0, len(raw) - 2, 3)]

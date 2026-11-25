@@ -25,15 +25,15 @@ MAX_ROM = 8 << 20                   # openMSX's ASCII16-X flash (S29GL064S)
 LAST_STREAMS = ('pictures',)        # at the end: their banks may pass 255 (16-bit in the runtime)
 CODE_LIMIT = 0x8000                 # page 2 is the data window
 FIRST_DATA_BANK = 1
-ASM_SOURCES = ('crt0.s', 'blit.s', 'fm.s', 'out.s', 'figure.s', 'flakes.s')
+ASM_SOURCES = ('crt0.s', 'blit.s', 'fm.s', 'out.s', 'figure.s', 'flakes.s', 'particles_s.s')
 C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front.c', 'profile.c', 'snow.c',
-             'credits.c')
-# Code that runs only before the story (the screens before it), rarely (the staff roll) or not from the frame interrupt
-# (the bookmarks) is linked to RAM at RAM_CODE: its bytes go to the stream 'ramcode' (one bank) and main.c copies
+             'credits.c', 'particles.c')
+# Code that runs only before the story (the screens before it), rarely (the staff roll, the curtains' snow) or not from
+# the frame interrupt (the bookmarks) is linked to RAM at RAM_CODE: its bytes go to the stream 'ramcode' (one bank) and main.c copies
 # RAM_CODE_BYTES of it there at power-on, which leaves room in bank 0 (16 KB) for the rest. Its .s files name the
 # area RAMCODE themselves. RAM: the variables from $C000, this code from RAM_CODE up to the tables at $EB00-$EFFF
 # (blit.s, figure.s), the stack below $F380. main.c copies the code before it calls any of it (vdp.c's too).
-RAM_C_SOURCES = ('front.c', 'profile.c', 'credits.c', 'save.c', 'vdp.c')
+RAM_C_SOURCES = ('front.c', 'profile.c', 'credits.c', 'save.c', 'vdp.c', 'particles.c')
 RAM_CODE, RAM_CODE_BYTES = 0xCE00, 0x1D00
 ROM_NAME = 'rom.rom'
 WATCHED = {'_frames': 2, '_ready': 1, '_text_waits': 2, '_text_done': 1, '_fm_kind': 1, '_fm_slot': 1,
