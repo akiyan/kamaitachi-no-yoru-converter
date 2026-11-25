@@ -83,7 +83,6 @@ extern unsigned char fig_shown, fig_clean, fig_back, fig_bank, fig_phase, fig_bu
 extern unsigned int fig_left;
 void fig_continue(void);
 extern const unsigned char *fig_at;
-void fig_tables(void);
 void fig_apply(void);
 
 static unsigned char shown_record = 0xFF;
@@ -92,8 +91,6 @@ unsigned char shown_page;
 extern volatile unsigned char flip_to;      /* main.c: the frame interrupt shows that page */
 static unsigned char dirty_from, dirty_to;  /* the back page's rows to copy from page 1 again */
 static unsigned char closed;                /* the blades closed the shown page (black) */
-static unsigned char composed;              /* the back page holds a screen to show (the staff roll's page) */
-static unsigned char composed_from, composed_to;   /* the shown page's text rows, to copy over after it */
 
 #define BACK_Y ((unsigned int)(shown_page ^ 3) << 8)
 
@@ -113,12 +110,10 @@ static void back_dirty(unsigned char from, unsigned char to)
 }
 
 /* A step of the back page's copy, when the VDP is free (scene_frame). */
-static void back_settle(void);
-
 static void back_step(void)
 {
     unsigned char n;
-    if (composed || dirty_from >= dirty_to || vdp_command_busy())
+    if (dirty_from >= dirty_to || vdp_command_busy())
         return;
     n = dirty_to - dirty_from;
     if (n > CLEAN_ROWS)
@@ -130,7 +125,6 @@ static void back_step(void)
 /* The back page as page 1, now. */
 static void back_clean(void)
 {
-    back_settle();
     if (dirty_from < dirty_to)
         vdp_hmmm(0, PICTURE_Y + dirty_from, 0, BACK_Y + dirty_from, 256, dirty_to - dirty_from);
     dirty_from = dirty_to = 0;
@@ -144,34 +138,6 @@ static void flip(void)
     flip_to = 0x80 | shown_page;
     while (flip_to)
         __asm__("halt");
-}
-
-/* A screen made in the back page (scene_compose) shows from the next frame. */
-static void back_settle(void)
-{
-    if (!composed)
-        return;
-    composed = 0;
-    vdp_wait();
-    flip();
-    back_dirty(composed_from, composed_to);
-}
-
-void scene_compose(unsigned char top, unsigned char bottom)
-{
-    back_clean();
-    composed_from = text_top;
-    composed_to = text_bottom;
-    text_top = top;
-    text_bottom = bottom;
-    if (top < bottom)
-        vdp_lmmm_op(0, TEXT_PAGE_Y + top, 0, BACK_Y + top, 256, bottom - top, VDP_TIMP);
-    composed = 1;
-}
-
-unsigned char scene_composing(void)
-{
-    return composed;
 }
 
 /* Make change `change` of the figures (figures.bin) over the loaded picture, into the pages fig_clean and
@@ -198,7 +164,6 @@ static void figures_apply(unsigned int change)
 void scene_show(unsigned int change)
 {
     unsigned char top, bottom;
-    back_settle();
     top = text_top;
     bottom = text_bottom;
     fig_phase = 0xFF;
@@ -251,7 +216,6 @@ void scene_show_blind(unsigned int change, unsigned char delay)
     for (step = 0; step < 8; step++, at += BLIND_STEP_FRAMES) {
         while ((int)(frame_now() - at) < 0)
             text_frame();
-        back_settle();
         fig_phase = step;
         fig_clean = 1;
         fig_shown = shown_page;
@@ -267,7 +231,6 @@ void scene_show_blind(unsigned int change, unsigned char delay)
 
 void scene_clear(unsigned char top, unsigned char bottom)
 {
-    back_settle();
     if (closed || blades_opening) {
         top = 0;                    /* the page left behind is the blades' */
         bottom = VDP_LINES;
@@ -330,11 +293,7 @@ static void blades_frame(void);
 void scene_frame(void)
 {
     unsigned int done;
-    if (composed) {
-        if (!vdp_command_busy())
-            back_settle();
-    } else
-        back_step();
+    back_step();
     curtain_frame();
     blades_frame();
     credits_frame();
@@ -365,7 +324,6 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
     unsigned long back;
     unsigned char k;
     wait_fade();
-    back_settle();
     top = text_top;
     bottom = text_bottom;
     if (dark) {
@@ -386,7 +344,6 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
     maximum = rest[LEVELS * 3];
     scale = maximum ? ((unsigned int)rest[FITTED_AT] << 8) / maximum : 256;
     inks_from = rest[INKS_AT];
-    fig_tables();
     shown_record = record;
     fig_phase = 0xFF;
     fig_clean = shown_page ^ 3;
@@ -604,7 +561,6 @@ static void curtain_frame(void)
             curtain_step = 0;
         curtain_at += curtain_script[2 * curtain_step] + 1;
     }
-    back_settle();
     before = data_bank_now;             /* the text's program is in the window */
     fig_clean = 1;
     fig_shown = shown_page;             /* in place: the curtains move */
@@ -642,7 +598,6 @@ void scene_curtains_stop(unsigned int after)
     curtains = 0;
     particles_stop();
     fig_budget = 0;
-    back_settle();
     fig_clean = 1;
     fig_shown = shown_page;
     fig_back = shown_page ^ 3;

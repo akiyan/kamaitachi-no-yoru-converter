@@ -24,6 +24,7 @@ import ay_model  # noqa: E402
 import loudness  # noqa: E402
 import msx_video  # noqa: E402
 import msx_profile  # noqa: E402
+import msx_credits  # noqa: E402
 import route_text  # noqa: E402
 import zlib  # noqa: E402
 import msx_text  # noqa: E402
@@ -301,19 +302,42 @@ class SceneTest(unittest.TestCase):
         events = [{'event': {'token': 0x1031}}, {'event': {'token': 0x102C}}, {'event': {'token': 0x102B}}]
         self.assertEqual(msx_figures.blinds(tokens, [0, 1, 2], events, b''), {1: 2, 2: 2})
 
-    def test_credits_page_rows_take_the_shadow(self):
-        import msx_credits
-        ink = np.zeros((212, 256), dtype=bool)
-        ink[40:64, 30:40] = True
-        page = msx_credits.layer(ink)
-        self.assertEqual(msx_credits.rows(page), (40, 65))            # the shadow's row below
-        self.assertEqual(msx_credits.rows(np.zeros((212, 256), dtype=np.uint8)), (0, 0))
+    def test_credits_lines_are_halved_into_sprites(self):
+        image = np.zeros((24, 256), dtype=bool)
+        image[0:4, 40:48] = True                  # dots 20-23 of rows 0 and 1
+        image[0:2, 80:82] = True                  # dot 40: a second sprite (past 20 + 16)
+        image[10, 41] = True                      # one pixel of four: no dot
+        sprites = msx_credits.sprites(image)
+        self.assertEqual([x for x, _ in sprites], [40, 80])
+        first = sprites[0][1]
+        self.assertEqual(len(first), 32)
+        self.assertEqual(first[:3], bytes([0xF0, 0xF0, 0]))     # top left quarter, rows 0-2
+        self.assertEqual(first[8:], bytes(24))                   # bottom left, top right, bottom right
+        self.assertEqual(sprites[1][1][0], 0x80)
+        odd = np.zeros((24, 256), dtype=bool)
+        odd[0:2, 41:43] = True                    # kept whole at the odd phase: x one less
+        self.assertEqual(msx_credits.sprites(odd), [(41, bytes([0x80]) + bytes(31))])
 
-    def test_credits_last_page_stays_where_the_roll_stops(self):
-        import msx_credits
-        roll = dict(first_row_pixels=30, row_pixels=32, stop_pixels=3391)
-        # the line sent in row 100 is 37 pixels past the middle when the roll stops: source y 62, MSX 56
-        self.assertEqual(msx_credits.last_top(roll, 100), 56)
+    def test_credits_pack_rows_lines_and_slow_pixels(self):
+        roll = dict(rows=[0, None, 1], pixel_frames={36: 4, 10: 5}, first_row_pixels=30, row_pixels=32,
+                    stop_pixels=120, start_delay_frames=11, frames_per_pixel=3)
+        lines = [[(8, bytes(range(32)))], [(0, bytes(32)), (100, bytes(32))]]
+        data, defines, most = msx_credits.pack(roll, lines)
+        self.assertEqual(data[:3], bytes([0, 0xFF, 1]))
+        at = defines['CREDITS_LINES_AT']
+        first, second = (int.from_bytes(data[at + 2 * k:at + 2 * k + 2], 'little') for k in range(2))
+        self.assertEqual(data[first:first + 2], bytes([1, 8]))
+        self.assertEqual(data[first + 2:first + 34], bytes(range(32)))
+        self.assertEqual(data[second:second + 3], bytes([2, 0, 100]))
+        slow = defines['CREDITS_SLOW_AT']
+        self.assertEqual(data[slow:slow + 6], bytes([10, 5, 26, 4, 0, 0]))     # steps from the pixel before
+        self.assertEqual(defines['CREDITS_OFFSET'], 247)     # the first row's top at scroll 0
+        self.assertEqual(most, 3)                            # rows 0 and 2 on the screen from 100
+        self.assertEqual(msx_credits.frames_to(roll, 40), 11 + 3 * 40 + 2 + 1)
+        roll['pixel_frames'] = {300: 4}
+        data, defines, _ = msx_credits.pack(roll, lines)
+        slow = defines['CREDITS_SLOW_AT']
+        self.assertEqual(data[slow:slow + 6], bytes([255, 3, 45, 4, 0, 0]))    # a step of the usual between
 
     def test_changes_list_their_rows_by_blind_step(self):
         before = np.zeros((212, 256), dtype=np.uint8)
@@ -694,8 +718,10 @@ class RomTest(unittest.TestCase):
             defines.update(msx_particles.defines())
             streams['blades'] = msx_blades.build()
             defines.update(msx_blades.defines())
-            streams['credits'] = msx_figures.stream([bytes(2)])
-            defines.update(CREDITS_PAGES=1, CREDITS_FRAMES='{0}', CREDITS_BOX='{0,0}')
+            roll = dict(rows=[0], pixel_frames={}, first_row_pixels=30, row_pixels=32, stop_pixels=10,
+                        start_delay_frames=11, frames_per_pixel=3)
+            streams['credits'], credits_defines, _ = msx_credits.pack(roll, [[(0, bytes(32))]])
+            defines.update(credits_defines)
             defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
             defines['FIVE_TO_THREE'] = msx_scene.five_to_three()
             streams['music'] = msx_music.pack([[bytes([0x0E, 0x20, msx_music.WAIT | 1])]])[0]

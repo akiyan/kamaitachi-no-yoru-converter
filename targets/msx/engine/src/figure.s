@@ -9,17 +9,13 @@
 ;; TIMP) and, when _fig_shown is not the back page, copied there (HMMM); a row below straight into
 ;; _fig_shown (HMMM). The CPU goes on with the next run meanwhile. _fig_top and _fig_end grow to the rows
 ;; the changes made since the caller set them (scene.c marks those rows of the back page to be copied
-;; again). While _fig_layer, the runs are the staff roll's text layer (layer_write).
+;; again).
 ;; (2026-11-25: the changes carried the masks' bits, which the CPU burned into the picture's bytes through
 ;; tables: about 280 cycles a byte, 40 frames for the biggest cel of the cat's leap; now 16 a byte.)
-;;
-;; Table (256 bytes, free RAM above the code in RAM and below the stack; blit.s has $EB00):
-;;   $EF00 per byte of page 2, $F0 / $0F / $FF where its left / right pixel is text
+
 
         .module figure
-        .globl  _fig_tables
         .globl  _fig_apply
-        .globl  _fig_buf
         .globl  _fig_shown
         .globl  _fig_clean
         .globl  _fig_top
@@ -31,18 +27,15 @@
         .globl  _fig_continue
         .globl  _fig_budget
         .globl  _fig_left
-        .globl  _fig_layer
         .globl  _data_bank_now
         .globl  _text_bottom
         .globl  _text_top
 
 VDP_DATA = 0x98
 VDP_CTRL = 0x99
-TEXT = 0xEF
 PHASES = 8                              ; a change's table: per phase its entries' offset and count (msx_figures)
 
         .area   _DATA
-_fig_buf:       .ds 128
 _fig_shown:     .ds 1                   ; the page with the text over the picture (0, 3), or $FF: none
 _fig_clean:     .ds 1                   ; the page of the picture alone (1, or a back page)
 _fig_back:      .ds 1                   ; the back page (0, 3): where a row is laid under the text
@@ -57,31 +50,10 @@ fig_y:          .ds 1
 _fig_left:                              ; the change's entries still to make (0: done)
 rows_left:      .ds 2
 _fig_budget:    .ds 1                   ; entries to make before returning (0: all)
-_fig_layer:     .ds 1                   ; the rows are the text layer's (page 2; the staff roll), not the picture's
 explicit:       .ds 1
-text_row:       .ds 128
 command:        .ds 15                  ; a VDP command from R#32: SX SY DX DY NX NY (2 bytes each), CLR ARG CMD
 
         .area   _CODE
-
-;; void fig_tables(void): the text table.
-_fig_tables:
-        ld      hl, #TEXT * 256
-4$:     ld      c, #0
-        ld      a, l
-        and     #0xF0
-        jr      z, 5$
-        ld      c, #0xF0
-5$:     ld      a, l
-        and     #0x0F
-        jr      z, 6$
-        ld      a, c
-        or      #0x0F
-        ld      c, a
-6$:     ld      (hl), c
-        inc     l
-        jr      nz, 4$
-        ret
 
 ;; void fig_apply(void): the change (or the part of it) at _fig_at in bank _fig_bank (into _fig_clean, and
 ;; _fig_shown unless $FF), its rows y % 8 == _fig_phase only unless that is 0xFF (the change's table gives
@@ -165,9 +137,6 @@ apply_row:
         add     a, a
         add     a, a
         ld      (fig_count), a
-        ld      a, (_fig_layer)
-        or      a
-        jr      nz, layer_row
         ld      a, (_fig_clean)         ; into the picture's page, straight from the window
         di
         call    write_address
@@ -186,35 +155,6 @@ apply_row:
         push    hl
         call    propagate
         pop     hl
-        jr      next_row
-layer_row:                              ; the text layer's (the staff roll): into _fig_buf for layer_write
-        ld      a, (explicit)
-        and     #0x40
-        jr      nz, 4$
-        ld      a, (fig_count)
-        ld      c, a
-        ld      b, #0
-        ld      de, #_fig_buf
-        ldir
-        jr      5$
-4$:     ld      a, (hl)                 ; a fill
-        inc     hl
-        push    hl
-        ld      hl, #_fig_buf
-        ld      (hl), a
-        ld      de, #_fig_buf + 1
-        ld      a, (fig_count)
-        dec     a
-        jr      z, 6$
-        ld      c, a
-        ld      b, #0
-        ldir
-6$:     pop     hl
-5$:     ld      (_fig_at), hl
-        call    layer_write
-        ld      a, (_fig_bank)
-        call    set_bank
-        ld      hl, (_fig_at)
 next_row:
         ex      de, hl
         ld      hl, (rows_left)
@@ -247,64 +187,6 @@ set_bank16:
         ld      a, l
         ld      l, #0
         ld      (hl), a
-        ret
-
-;; fig_count bytes of _fig_buf as the text layer's: into row fig_y from byte fig_x0 of page 2, and over
-;; the picture of page 1 into page _fig_shown unless that is $FF.
-layer_write:
-        di
-        ld      a, #2
-        call    write_address
-        ld      a, (fig_count)
-        ld      b, a
-        ld      hl, #_fig_buf
-        ld      c, #VDP_DATA
-        otir
-        ei
-        ld      a, (_fig_shown)
-        cp      #0xFF
-        ret     z                       ; page 2 only (the staff roll lays it in the back page)
-        di
-        ld      a, #1
-        call    read_address
-        ld      a, (fig_count)
-        ld      b, a
-        ld      hl, #text_row
-        ld      c, #VDP_DATA
-        inir
-        ei
-        ; text_row[i] = v ^ ((v ^ t) & table[t]), v the picture's byte, t the layer's
-        ld      a, (fig_count)
-        ld      b, a
-        ld      hl, #_fig_buf
-        ld      de, #text_row
-1$:     ld      a, (hl)                 ; t
-        or      a
-        jr      z, 2$
-        push    hl
-        ld      l, a
-        ld      h, #TEXT
-        ld      c, (hl)
-        ld      a, (de)                 ; v
-        xor     l
-        and     c
-        ld      c, a
-        ld      a, (de)
-        xor     c
-        ld      (de), a
-        pop     hl
-2$:     inc     hl
-        inc     de
-        djnz    1$
-        di
-        ld      a, (_fig_shown)
-        call    write_address
-        ld      a, (fig_count)
-        ld      b, a
-        ld      hl, #text_row
-        ld      c, #VDP_DATA
-        otir
-        ei
         ret
 
 ;; The run just written (row fig_y, fig_count bytes from byte fig_x0) from page _fig_clean into page
@@ -428,10 +310,7 @@ wait_command:
         jr      c, wait_command
         ret
 
-;; The VRAM address of row fig_y, byte fig_x0, of page A (0-3) to read or write. Interrupts off.
-read_address:
-        ld      e, #0x00
-        jr      set_address
+;; The VRAM address of row fig_y, byte fig_x0, of page A (0-3) to write. Interrupts off.
 write_address:
         ld      e, #0x40
 set_address:

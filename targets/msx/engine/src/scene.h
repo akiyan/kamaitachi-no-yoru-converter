@@ -40,10 +40,5 @@ extern unsigned char shown_page;
 /* The page is cleared (text.c): the back page, the picture alone, shows from the next frame; the page
    left behind gets its text rows (top to bottom) copied over from the picture again. */
 void scene_clear(unsigned char top, unsigned char bottom);
-/* Page 2's rows top to bottom (the text's rows from now on) laid over the picture in the back page, which
-   shows once the VDP has done (the staff roll's page: the page before stays until then); scene_composing
-   is 1 meanwhile. */
-void scene_compose(unsigned char top, unsigned char bottom);
-unsigned char scene_composing(void);
 
 #endif

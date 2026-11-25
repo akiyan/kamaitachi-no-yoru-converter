@@ -2,9 +2,15 @@
 ;;
 ;; void snow_vblank(void): while _snow_on, the scene's drift (its wind, 1/256 pixel a frame) moves a base
 ;; shared by all sprites, and each sprite is drawn at its own place from the base plus the sway table's
-;; offset at its phase (which steps a frame); the 32 sprites' attributes (y, x, pattern) go to VRAM $7600.
-;; Not while the main program streams to VRAM (_vdp_busy: the address it set must stay); the sprites
-;; still move. While _snow_hidden (the picture is black) the first sprite's y is 216, which ends the table.
+;; offset at its phase (which steps a frame); the sprites' attributes (y, x, pattern) go to VRAM $7600.
+;; Not while the main program writes VRAM (_vdp_busy: the address it set must stay; the sprites still
+;; move), unless it streams with vdp_out (_vdp_resumable): then between its blocks, and its next address
+;; (_vdp_out_at) is set again after. While _snow_hidden (the picture is black) the snow's first sprite's y is 216, which ends
+;; the table.
+;;
+;; The staff roll (credits.c) shares the table: while _roll_on its sprites are the first _sprites_first of
+;; _sprite_attributes (it writes them with interrupts off), and the snow takes the rest (32 less those; the
+;; ones past them do not show). Without the snow the roll's table ends after its sprites.
 
         .module flakes
         .globl  _snow_vblank
@@ -15,6 +21,11 @@
         .globl  _snow_wind
         .globl  _snow_base
         .globl  _vdp_busy
+        .globl  _vdp_resumable
+        .globl  _vdp_out_at
+        .globl  _sprite_attributes
+        .globl  _sprites_first
+        .globl  _roll_on
 
 VDP_DATA = 0x98
 VDP_CTRL = 0x99
@@ -31,13 +42,15 @@ _snow_sway:     .ds SWAY * 2            ; signed x, y offsets in pixels
 _snow_wind:     .ds 4                   ; x, y: 1/256 pixel a frame
 _snow_base:     .ds 4                   ; x, y: 8.8 pixels
 left:           .ds 1
-attributes:     .ds SPRITES * 4
+_sprite_attributes: .ds SPRITES * 4
+_sprites_first: .ds 1                   ; the roll's sprites, before the snow's
+_roll_on:       .ds 1
 
         .area   _CODE
 _snow_vblank:
         ld      a, (_snow_on)
         or      a
-        ret     z
+        jp      z, roll_only
         ld      hl, (_snow_base)        ; the drift
         ld      de, (_snow_wind)
         add     hl, de
@@ -46,10 +59,19 @@ _snow_vblank:
         ld      de, (_snow_wind + 2)
         add     hl, de
         ld      (_snow_base + 2), hl
-        ld      a, #SPRITES
+        ld      a, (_sprites_first)
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, #0
+        ld      hl, #_sprite_attributes
+        add     hl, de
+        ex      de, hl                  ; DE: the snow's first sprite
+        ld      a, (_sprites_first)
+        neg
+        add     a, #SPRITES
         ld      (left), a
         ld      hl, #_snow_state
-        ld      de, #attributes
 sprite:
         ld      a, (hl)                 ; phase + 1
         inc     a
@@ -96,15 +118,31 @@ sprite:
         ld      (left), a
         jr      nz, sprite
 
-        ld      a, (_vdp_busy)
-        or      a
-        ret     nz
         ld      a, (_snow_hidden)
         or      a
-        jr      z, 3$
-        ld      a, #END_Y
-        ld      (attributes), a
-3$:     ld      a, #1                   ; VRAM $7600: A16-A14 = 001
+        jr      z, upload
+        jr      end_table
+roll_only:
+        ld      a, (_roll_on)
+        or      a
+        ret     z
+end_table:                              ; the table ends at the snow's first sprite
+        ld      a, (_sprites_first)
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      d, #0
+        ld      hl, #_sprite_attributes
+        add     hl, de
+        ld      (hl), #END_Y
+upload:
+        ld      a, (_vdp_busy)
+        or      a
+        jr      z, 7$
+        ld      a, (_vdp_resumable)
+        or      a
+        ret     z
+7$:     ld      a, #1                   ; VRAM $7600: A16-A14 = 001
         out     (VDP_CTRL), a
         ld      a, #0x8E
         out     (VDP_CTRL), a
@@ -112,7 +150,30 @@ sprite:
         out     (VDP_CTRL), a
         ld      a, #0x40 | 0x36
         out     (VDP_CTRL), a
-        ld      hl, #attributes
+        ld      hl, #_sprite_attributes
         ld      bc, #(SPRITES * 4) * 256 + VDP_DATA
         otir
+        ld      a, (_vdp_busy)
+        or      a
+        ret     z
+        ld      hl, (_vdp_out_at + 1)   ; the stream's next address again: H bit 0 = A16, L = A15-A8
+        ld      a, l
+        rlca
+        rlca
+        and     #3
+        ld      b, a
+        ld      a, h
+        add     a, a
+        add     a, a
+        or      b
+        and     #7
+        out     (VDP_CTRL), a           ; R#14: A16-A14
+        ld      a, #0x8E
+        out     (VDP_CTRL), a
+        ld      a, (_vdp_out_at)
+        out     (VDP_CTRL), a           ; A7-A0
+        ld      a, l
+        and     #0x3F
+        or      #0x40
+        out     (VDP_CTRL), a           ; A13-A8, write
         ret
