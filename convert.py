@@ -207,7 +207,7 @@ def convert_msx(source, output, report, download_cache=None):
         defines.update(msx_snow.defines())
         streams['particles'] = msx_particles.build(source, rom)
         defines.update(msx_particles.defines())
-        streams['blades'] = msx_blades.build()
+        streams['blades'] = msx_blades.build(rom)
         streams['shutter'] = msx_shutter.build()
         defines.update(msx_shutter.defines())
         defines.update(msx_blades.defines())
