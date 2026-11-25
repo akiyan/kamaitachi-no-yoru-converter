@@ -364,25 +364,31 @@ class Encoder:
         return np.asarray(self.palette)[self.vram[page, :HEIGHT]]
 
 
-def pack(frames):
-    """The stream's bytes from per-frame operations (frame k runs k frames after the start)."""
-    items, last = [], 0
+def pack(frames, marks=None):
+    """The stream's bytes from per-frame operations (frame k runs k frames after the start). marks: a dict
+    whose keys are frames with operations; it gets each one's offset in the stream (its first operation)."""
+    items, last, firsts = [], 0, {}
     for k, ops in enumerate(frames):
         if not ops:
             continue
         items += split_wait(k - last)
+        firsts[len(items)] = k
         items += ops
         last = k
     items += split_wait(len(frames) - last)
     items.append(bytes([END]))
     data = bytearray()
-    for item in items:
+    for n, item in enumerate(items):
         if len(item) + 1 > BANK:
             raise ValueError('A stream operation does not fit a bank')
         if len(data) % BANK + len(item) + 1 > BANK:
             data.append(NEXT_BANK)
             data += bytes(-len(data) % BANK)
+        if marks is not None and firsts.get(n) in marks:
+            marks[firsts[n]] = len(data)
         data += item
+    if marks is not None and None in marks.values():
+        raise ValueError(f'No operations at frames {[k for k, v in marks.items() if v is None]}')
     return bytes(data)
 
 

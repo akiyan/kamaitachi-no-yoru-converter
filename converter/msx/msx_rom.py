@@ -31,10 +31,11 @@ C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front
 # Code that runs only before the story (the screens before it), rarely (the staff roll, the curtains' snow) or not from
 # the frame interrupt (the bookmarks) is linked to RAM at RAM_CODE: its bytes go to the stream 'ramcode' (one bank) and main.c copies
 # RAM_CODE_BYTES of it there at power-on, which leaves room in bank 0 (16 KB) for the rest. Its .s files name the
-# area RAMCODE themselves. RAM: the variables from $C000, this code from RAM_CODE up to the table at $EB00
-# (blit.s), the stack below $F380. main.c copies the code before it calls any of it (vdp.c's too).
+# area RAMCODE themselves. RAM: the variables from $C000, this code from RAM_CODE up to the table at $EF00
+# (blit.s), the stack below $F380 (896 bytes; docs/msx.md has the depth a whole route takes).
+# main.c copies the code before it calls any of it (vdp.c's too).
 RAM_C_SOURCES = ('front.c', 'profile.c', 'credits.c', 'save.c', 'vdp.c', 'particles.c', 'snow.c')
-RAM_CODE, RAM_CODE_BYTES = 0xCD00, 0x1E00
+RAM_CODE, RAM_CODE_BYTES = 0xCD00, 0x2200
 ROM_NAME = 'rom.rom'
 WATCHED = {'_frames': 2, '_ready': 1, '_text_waits': 2, '_text_done': 1, '_fm_kind': 1, '_fm_slot': 1,
            '_save_count': 2, '_text_resumed': 1, '_profile_waits': 1}  # runtime variables the checks read (build.json symbols)
@@ -66,7 +67,7 @@ def read_ihx(path):
 
 def ram_code(image):
     """The bytes linked to RAM at RAM_CODE (RAM_CODE_BYTES at most), and their count."""
-    used = [a for a in image if RAM_CODE <= a < RAM_CODE + 0x2000]
+    used = [a for a in image if RAM_CODE <= a < 0x10000]
     if used and max(used) >= RAM_CODE + RAM_CODE_BYTES:
         raise ValueError(f'The code in RAM takes {max(used) + 1 - RAM_CODE} bytes, more than {RAM_CODE_BYTES}')
     out = bytearray(RAM_CODE_BYTES)

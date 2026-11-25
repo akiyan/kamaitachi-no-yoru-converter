@@ -42,6 +42,7 @@ static const unsigned char atten[129] = MUSIC_ATTEN;
 static volatile unsigned char request;          /* 1 play, 2 fade */
 static unsigned char request_song, request_level, request_stop;
 static unsigned int request_frames;
+static unsigned int request_after;              /* frame interrupts before a fade request is taken */
 
 static unsigned char playing, song_bank, wait_frames, song_number;
 static const unsigned char *pos;
@@ -336,7 +337,10 @@ void music_frame(void)
 {
     unsigned int before = data_bank_now;
     unsigned char old_offset = offset;
-    if (request == 1) {
+    unsigned char waiting = request == 2 && request_after;     /* a later fade: not yet */
+    if (waiting) {
+        request_after--;
+    } else if (request == 1) {
         silence();
         song_number = request_song;
         song_bank = MUSIC_BANK + songs[song_number].bank;
@@ -354,7 +358,8 @@ void music_frame(void)
             silence();
         }
     }
-    request = 0;
+    if (!waiting)
+        request = 0;
     if (fade_left) {
         level += step;
         if (!--fade_left) {
@@ -389,6 +394,7 @@ void music_play(unsigned char song, unsigned int frames)
     __asm__("di");
     request_song = song;
     request_frames = frames;
+    request_after = 0;
     request = 1;
     __asm__("ei");
 }
@@ -399,6 +405,15 @@ void music_fade(unsigned char level_, unsigned int frames, unsigned char stop)
     request_level = level_;
     request_frames = frames;
     request_stop = stop;
+    request_after = 0;
     request = 2;
+    __asm__("ei");
+}
+
+void music_fade_later(unsigned char level_, unsigned int frames, unsigned char stop, unsigned int after)
+{
+    music_fade(level_, frames, stop);
+    __asm__("di");
+    request_after = after;
     __asm__("ei");
 }

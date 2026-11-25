@@ -9,8 +9,8 @@
 void scene_picture(unsigned char record, unsigned char speed, unsigned int change);
 /* Make a change of the figures over the picture (msx_figures). */
 void scene_show(unsigned int change);
-/* The same as the source's blind: its first step `delay` frames later. */
-void scene_show_blind(unsigned int change, unsigned char delay);
+/* The same as the source's blind: its first step at frame `at`. */
+void scene_show_blind(unsigned int change, unsigned int at);
 /* Fade the picture out; speed as scene_picture's. */
 void scene_fade_out(unsigned char speed);
 /* The next fade (scene_picture's, scene_fade_out's) starts no earlier than this many frames after the

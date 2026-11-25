@@ -217,9 +217,8 @@ void scene_show(unsigned int change)
 }
 
 /* The source's blind, in the shown page: its 8 steps add to it. */
-void scene_show_blind(unsigned int change, unsigned char delay)
+void scene_show_blind(unsigned int change, unsigned int at)
 {
-    unsigned int at = frame_now() + delay;
     unsigned char step, top = 0xFF, end = 0;
     for (step = 0; step < 8; step++, at += BLIND_STEP_FRAMES) {
         while ((int)(frame_now() - at) < 0)
@@ -295,7 +294,8 @@ static void start_fade(unsigned char in, unsigned char speed)
     /* a step here shows from the frame after its own */
     fade_ready = frame_now();
     scene_fade_held = 0;
-    if (scene_input_delay != SCENE_NO_DELAY && (int)(text_input_at + scene_input_delay - FADE_LEAD - fade_ready) > 0) {
+    if (text_input_known && scene_input_delay != SCENE_NO_DELAY
+        && (int)(text_input_at + scene_input_delay - FADE_LEAD - fade_ready) > 0) {
         fade_ready = text_input_at + scene_input_delay - FADE_LEAD;
         scene_fade_held = 1;
     }

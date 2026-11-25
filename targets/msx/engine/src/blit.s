@@ -28,7 +28,7 @@ VDP_CTRL = 0x99
 ROWS = 15
 CODES = 0xF000                          ; 16 x (keep, add) for the glyph's colour: free RAM below the stack
 CODES_PAGE = 0xF0
-RECOLOR = 0xEB00                        ; 256-byte table: free RAM above the code in RAM, below the stack
+RECOLOR = 0xEF00                        ; 256-byte table: free RAM above the code in RAM, below the stack
 
         .area   _DATA
 _blit_addr:     .ds 2
