@@ -16,8 +16,10 @@ their size, as text over the pictures (the text's ink, color 15 with its shadow)
   and its emptiest columns dropped (up to a tenth), and is split at its widest
   gap when that is not enough ("株式会社 チュンソフト").
 - A page shows when the first line of it would reach the middle of the source's
-  screen (the scroll's frame: START + 3 x pixel) and stays until the next; the
-  last ("制作・著作") stays, as the source's last two lines.
+  screen (the scroll's frame: START + 3 x pixel, plus the source's slower pixels,
+  staff_roll's pixel_frames: the picture loads and the last scene's snow hold its
+  roll up) and stays until the next; the last ("制作・著作") stays, as the source's
+  last two lines.
 
 transitions() gives, from each page to the next, the cells whose ink or shadow
 changes, with the cell's 8 ink bytes (text.c writes them and rewrites the cell).
@@ -126,9 +128,11 @@ def sections(roll):
 
 
 def page_frame(roll, row):
-    """Frame from the roll's start at which the line sent in `row` reaches the source's center."""
+    """Frame from the roll's start at which the line sent in `row` reaches the source's center (with the
+    source's slower pixels, roll['pixel_frames']: frames from the pixel before)."""
     pixel = roll['first_row_pixels'] + roll['row_pixels'] * row + SCREEN_MIDDLE
-    return roll['start_delay_frames'] + roll['frames_per_pixel'] * pixel
+    slow = sum(frames - roll['frames_per_pixel'] for at, frames in roll.get('pixel_frames', {}).items() if at <= pixel)
+    return roll['start_delay_frames'] + roll['frames_per_pixel'] * pixel + slow
 
 
 def pages(roll):
@@ -202,6 +206,7 @@ def pack(changes_list):
 
 def build(source, output):
     roll = staff_roll.decode((source / 'original.smc').read_bytes())
+    roll['pixel_frames'] = {int(k): v for k, v in json.loads(staff_roll.TIMING.read_text())['pixel_frames'].items()}
     shown = pages(roll)
     data, places = pack(transitions([ink for _, ink in shown]))
     output.mkdir(parents=True, exist_ok=True)

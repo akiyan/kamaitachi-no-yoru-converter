@@ -168,7 +168,7 @@ unsigned char snow_bank;                        /* ... the bank and */
 unsigned int snow_at;                           /* ... the record of the frame */
 static unsigned char snow_due;
 static unsigned char display_on = DISPLAY_ON;   /* register 1 while the display is on */
-static unsigned int fade_ready, fade_delta, fade_maximum, fade_step, fade_count;
+static unsigned int fade_ready, fade_delta, fade_maximum, fade_step, fade_count, fade_first;
 /* The frame the last wait ended (a button, a choice, the culprit's entry), and the next fade's
  * first step from it on the source (OP_INPUT_DELAY; 0xFFFF: none): no fade starts earlier. */
 unsigned int text_input_at;                     /* also set by profile.c (its last press) */
@@ -299,6 +299,11 @@ static void fade_frame(void)
     /* A picture fades in once its cells are all written (with text on screen they are written during the
      * display, slower while the text is drawn): before that, its colors would show cells not yet written. */
     if (fade_in && !fade_step && text_stale) return;
+    /* A step a frame from the first: a frame that takes longer (cells written beside the staff roll's
+     * pages) skips steps rather than lengthening the fade. */
+    if (!fade_step) fade_first = vblank_count;
+    fade_step = vblank_count - fade_first;
+    if (fade_step >= fade_count) fade_step = fade_count - 1;
     done = (fade_step + 1) * fade_delta;
     if (fade_in) {
         loss = done >= fade_maximum ? 0 : fade_maximum - done;
@@ -539,10 +544,9 @@ static void frame(void)
     curtains_frame();
     credits_frame();
     blades_frame();
-    sound_switch_frame();
-    if (section_song != 0xFF) {
+    if ((switch_loop & section_song) != 0xFF) {
         *(volatile unsigned char *)0xFFFE = 1;
-        music_section_frame();
+        sound_tasks();
     }
     queue_dirty();
     fade_frame();
@@ -1018,19 +1022,18 @@ static unsigned char peek(void)
     }
 }
 
-/* The bytes of the ops that change no text, with the op. */
+/* The bytes of the ops that change no text, with the op, by op up to OP_MUSIC_SECTION (0: an op that
+ * changes the text, or a glyph). A table: slot 0 is nearly full. */
+static const unsigned char skip_sizes[] = {
+    0, 0, 0, 0, 0, 2, 0, 0, 6, 3,       /* END LF PARA WAIT CLEAR SYNC NAME NEXT_BANK PICTURE FADE_OUT */
+    4, 1, 1, 2, 3, 2, 1, 0, 0, 0,       /* SHOW FLASH GRAY DARKEN CURTAINS SNOW STILL CHOICE OPTION CHOOSE */
+    4, 5, 2, 2, 4, 1, 3, 1, 5, 2,       /* MUSIC MUSIC_FADE SOUND SOUND_STOP SOUND_WAIT CREDITS CULPRIT HELD BRANCH DELAY */
+    0, 2, 0, 2, 2, 3, 2, 1, 9, 6        /* LINE BLADES JUMP TOP STRETCH INPUT_DELAY MORPH WAVE SOUND_SWITCH MUSIC_SECTION */
+};
+
 static unsigned char skip_size(unsigned char op)
 {
-    if (op == OP_SYNC || op == OP_DELAY || op == OP_DARKEN || op == OP_SNOW || op == OP_SOUND || op == OP_SOUND_STOP
-        || op == OP_BLADES || op == OP_TOP || op == OP_STRETCH || op == OP_MORPH) return 2;
-    if (op == OP_PICTURE) return 6;
-    if (op == OP_FADE_OUT || op == OP_CURTAINS || op == OP_INPUT_DELAY || op == OP_CULPRIT) return 3;
-    if (op == OP_SHOW || op == OP_MUSIC || op == OP_SOUND_WAIT) return 4;
-    if (op == OP_MUSIC_FADE || op == OP_BRANCH) return 5;
-    if (op == OP_SOUND_SWITCH) return 9;
-    if (op == OP_MUSIC_SECTION) return 6;
-    if (op == OP_FLASH || op == OP_GRAY || op == OP_STILL || op == OP_CREDITS || op == OP_HELD || op == OP_WAVE) return 1;
-    return 0;
+    return op <= OP_MUSIC_SECTION ? skip_sizes[op] : 0;
 }
 
 /* An alternative (text_ptr past its OP_OPTION): the label at LABEL_X, the text from OPTION_X up to the
@@ -1518,12 +1521,12 @@ void text_run(void)
             flush(1);
             clear_screen();
             break;
-        case OP_SYNC:
-            for (k = next_byte(); k; k--) {
-                unsigned char f;
-                for (f = 0; f < 10; f++) frame();
-            }
+        case OP_SYNC: {
+            /* Tens of frames, counted in VBlanks: a slow frame() does not lengthen it. */
+            unsigned int until = vblank_count + next_byte() * 10;
+            while ((int)(vblank_count - until) < 0) frame();
             break;
+        }
         case OP_NAME:
             name(next_byte(), 1);
             break;

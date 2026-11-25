@@ -147,12 +147,3 @@ unsigned char sound_playing(unsigned char effect, unsigned int frames)
     __asm__("ei");
     return playing;
 }
-
-/* The switch sound_switch (sound_data.c) set, once its loop has reached the turn (or stopped). */
-void sound_switch_frame(void)
-{
-    if (switch_loop == 0xFF || sound_playing(switch_loop, switch_at)) return;
-    sound_stop(switch_loop);
-    switch_loop = 0xFF;
-    sound_play(switch_ending);
-}
