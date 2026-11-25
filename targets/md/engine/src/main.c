@@ -51,8 +51,11 @@ static u16 fadeMaxComp(u16 bg);
 static bool gScreenBlack = FALSE;
 // The source's brightness fades ($103A $22 and $45) darken the whole screen (INIDISP): the text and
 // 「終」 go dark with the picture. They stay at this step (of 15) until a picture or screen sets the
-// text colors again (setTextReservedColors).
+// text colors again (setTextReservedColors). They come back only once the page clear has reached
+// VRAM (gTextRestore, doVBlankFrame): rows still on the screen would show white for a frame.
 static u16 gTextBright = 15;
+static bool gTextRestore;
+static u16 textBrightColor(u16 color);
 #ifndef PORT_SOURCE_GLYPHS
 static u16 gSnowPalStep = SNOW_PAL_FULL;
 // 不規則加速の状態（通常1x/高速2x をフレーム飛ばしで切替）。遠景+中粒 と 前景(大粒) で位相独立。
@@ -305,6 +308,13 @@ static void doVBlankFrame(void)
     curtainTick();
 #endif
     TFB_service();
+    if (gTextRestore && !TFB_isClearing())
+    {
+        static const u16 text[3] = {CHOICE_COLOR, RGB24_TO_VDPCOLOR(0x000000), RGB24_TO_VDPCOLOR(0xFFFFFF)};
+        gTextRestore = FALSE;
+        gTextBright = 15;
+        PAL_setColors(PAL_TEXT * 16 + 13, text, 3, DMA_QUEUE);
+    }
 #ifdef PORT_SOURCE_GLYPHS
     portSnowTick();
 #endif
@@ -434,10 +444,9 @@ static void setTextReservedColors(void)
     static const u16 text[3] = {CHOICE_COLOR, RGB24_TO_VDPCOLOR(0x000000), RGB24_TO_VDPCOLOR(0xFFFFFF)};
     if (gTextBright < 15)
     {
-        // After a brightness fade: in the VBlank that also takes 「終」 away (endGlyphHide).
-        gTextBright = 15;
+        // After a brightness fade: the text colors come back when the clear is done (doVBlankFrame).
+        gTextRestore = TRUE;
         PAL_setColor(0, RGB24_TO_VDPCOLOR(0x000000));
-        PAL_setColors(PAL_TEXT * 16 + 13, text, 3, DMA_QUEUE);
 #ifndef PORT_SOURCE_GLYPHS
         setSnowReservedColors();
 #endif
@@ -556,10 +565,10 @@ static bool queueHiddenBackgroundPalette(const u16 *colors)
     if (colors) memcpy(gBgPendingPalette, colors, 64 * sizeof(u16));
     else memset(gBgPendingPalette, 0, 64 * sizeof(u16));
     gBgPendingPalette[0] = 0;
-    gBgPendingPalette[13] = CHOICE_COLOR;
+    gBgPendingPalette[13] = textBrightColor(CHOICE_COLOR);
     gBgPendingPalette[14] = 0;
-    gBgPendingPalette[15] = RGB24_TO_VDPCOLOR(0xFFFFFF);
-    gTextBright = 15;
+    gBgPendingPalette[15] = textBrightColor(RGB24_TO_VDPCOLOR(0xFFFFFF));
+    if (gTextBright < 15) gTextRestore = TRUE;
     return TRUE;
 }
 
@@ -783,7 +792,7 @@ static void bgFadeApply(void)
     if (!gSourceFade && gFadeBrightness)
     {
         bright = ((gFadeDir > 0 ? step : fr - step) * 15 + fr / 2) / fr;
-        if (gFadeDir < 0) gTextBright = bright;
+        if (gFadeDir < 0) { gTextBright = bright; gTextRestore = FALSE; }
         shadow = gFadeStep < gFadeFrames && !gShadowForbid && !gPortLuma && 2 * bright <= 15;
 #ifdef NVL_PORT_SAVE
         if (port_credits) shadow = FALSE;
@@ -5020,7 +5029,7 @@ static void portCulprit(u16 arg)
     if (gTextBright < 15)
     {
         // After the brightness fade ($22): the entry takes its ink from CRAM and hides it at once.
-        gTextBright = 15;
+        gTextBright = 15; gTextRestore = FALSE;
         PAL_setColor(PAL_TEXT * 16 + 13, CHOICE_COLOR);
         PAL_setColor(PAL_TEXT * 16 + 15, RGB24_TO_VDPCOLOR(0xFFFFFF));
     }
