@@ -1,10 +1,10 @@
-;; MSX2 start-up for an ASCII16 MegaROM (docs/msx.md).
+;; MSX2 start-up for an ASCII16-X MegaROM (docs/msx.md; openMSX knows it by the signature at $4010).
 ;;
 ;; The BIOS finds the "AB" header at $4000 and calls INIT with page 1 on the
 ;; cartridge, page 0 on the main ROM, pages 2-3 on RAM. INIT:
 ;; - refuses MSX1 machines (SCREEN5 needs the V9938),
 ;; - selects the cartridge's slot for page 2 too (ENASLT), so the data window
-;;   ($8000-$BFFF, ASCII16 register $7000) reads the ROM,
+;;   ($8000-$BFFF, ASCII16-X register $7000 + the bank's high 4 bits x $100) reads the ROM,
 ;; - maps bank 0 to page 1 and bank 1 to page 2,
 ;; - zeroes SDCC's variables, copies its initialised data, hooks H.TIMI for the frame count and
 ;;   calls main() with interrupts on. It never returns to the BIOS.
@@ -33,6 +33,7 @@ H_TIMI  = 0xFD9F
         .dw     init
         .dw     0, 0, 0
         .dw     0, 0, 0
+        .ascii  "ASCII16X"              ; the mapper's signature (openMSX RomFactory)
 
         .area   _CODE
         .area   _HOME                   ; SDCC's library code: with the rest of the code in bank 0

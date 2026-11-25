@@ -42,7 +42,7 @@ void credits_start(void)
 
 void credits_frame(void)
 {
-    unsigned char before;
+    unsigned int before;
     const unsigned char *p;
     if (!rolling)
         return;

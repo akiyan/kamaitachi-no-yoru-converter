@@ -17,15 +17,15 @@ volatile unsigned char ready;       /* 1 once the screen is set up (read by the 
 
 static const unsigned char palette[16 * 3] = PALETTE;
 
-volatile unsigned char data_bank_now;
+volatile unsigned int data_bank_now;
 volatile unsigned char flip_to;     /* 0x80 | a page: the frame interrupt shows it (scene.c) */
 
 __sfr __at 0x99 VDP_CTRL;
 
-void data_bank(unsigned char bank)
+void data_bank(unsigned int bank)
 {
     data_bank_now = bank;
-    *(volatile unsigned char *)0x7000 = bank;
+    *(volatile unsigned char *)(0x7000 | (bank & 0x0F00)) = (unsigned char)bank;
 }
 
 void vblank(void)

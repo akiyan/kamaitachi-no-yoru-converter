@@ -56,7 +56,7 @@ _fig_top:       .ds 1                   ; the first row the changes made (from $
 _fig_end:       .ds 1                   ; and the row after their last (from 0)
 _fig_bank:      .ds 1                   ; the change's bank
 _fig_at:        .ds 2                   ; and its address in the window
-_fig_picture:   .ds 1                   ; the picture's first bank
+_fig_picture:   .ds 2                   ; the picture's first bank
 _fig_phase:     .ds 1                   ; only rows y % 8 == phase (a blind's step); 0xFF all
 fig_bits:       .ds 32                  ; the row's bits: a byte per 8-pixel column
 fig_count:      .ds 1                   ; SCREEN5 bytes of the row's columns
@@ -271,10 +271,11 @@ bits_row:
         ld      a, (fig_y)              ; the picture's bank of the row
         rlca
         and     #0x01
-        ld      b, a
-        ld      a, (_fig_picture)
-        add     a, b
-        call    set_bank
+        ld      e, a
+        ld      d, #0
+        ld      hl, (_fig_picture)
+        add     hl, de
+        call    set_bank16
         ld      a, (fig_y)              ; its bytes: $8000 + (row & $7F) x 128 + x0
         and     #0x7F
         srl     a
@@ -314,10 +315,20 @@ next_row:
         ld      (_fig_at), hl
         ret
 
-;; The data window to bank A (as main.c's data_bank).
+;; The data window to bank A, or HL (set_bank16), as main.c's data_bank: the low 8 bits to $7000 + the
+;; high 4 x $100 (ASCII16-X).
 set_bank:
-        ld      (_data_bank_now), a
-        ld      (0x7000), a
+        ld      l, a
+        ld      h, #0
+set_bank16:
+        ld      (_data_bank_now), hl
+        ld      a, h
+        and     #0x0F
+        add     a, #0x70
+        ld      h, a
+        ld      a, l
+        ld      l, #0
+        ld      (hl), a
         ret
 
 ;; fig_count bytes of _fig_buf burned where fig_bits cover their pixels (2 bits a byte, the left
