@@ -316,14 +316,23 @@ class SceneTest(unittest.TestCase):
     def test_snow(self):
         data = msx_snow.build()
         d = msx_snow.defines()
-        self.assertEqual(len(data), d['SNOW_WIND_AT'] + 8)
+        self.assertEqual(len(data), d['SNOW_TABLE_AT'] + 2 * (d['SNOW_ENTRIES'] + 1))
         self.assertLessEqual(len(data), 0x4000)
-        # at most 8 of the 32x32 sprites on a line as they start (they all move together)
-        ys = [data[d['SNOW_INIT'] + 4 * k + 1] for k in range(msx_snow.SPRITES)]
-        self.assertLessEqual(max(sum(1 for y in ys if (line - y) % 256 < 32) for line in range(256)), 8)
+        sprites = [data[d['SNOW_INIT'] + 4 * k:d['SNOW_INIT'] + 4 * k + 4] for k in range(msx_snow.SPRITES)]
+        near = [s[1] for s in sprites if not s[2] & 0x80]
+        far = [s[1] for s in sprites if s[2] & 0x80]
+        self.assertEqual(len(near), 16)
+        # each half moves as one, at most 3 of its 32x32 sprites on a line: the two at most 6, whatever the winds
+        for half in (near, far):
+            self.assertLessEqual(max(sum(1 for y in half if (line - y) % 256 < 32) for line in range(256)), 3)
+        # the first of them in the spread order: both halves, over the screen (the staff roll takes the rest)
+        first = sprites[:6]
+        self.assertEqual(sum(1 for s in first if s[2] & 0x80), 3)
+        self.assertGreater(max(s[1] for s in first) - min(s[1] for s in first), 128)
         tokens = [('effect', 0x08), ('effect', 0x09), ('effect', 0x00)]
-        code = msx_text.program(tokens, msx_text.Font({}, set()), {})
-        self.assertEqual(code, bytes([msx_text.SNOW, 0, msx_text.SNOW, 1, msx_text.SNOW_STOP, msx_text.END]))
+        code = msx_text.program(tokens, msx_text.Font({}, set()), {}, snow_starts={1: 1888})
+        self.assertEqual(code, bytes([msx_text.SNOW, 0, 0, 0, msx_text.SNOW, 1, 1888 & 0xFF, 1888 >> 8,
+                                      msx_text.SNOW_STOP, msx_text.END]))
         # the curtains, and the blank 12 frames after the input when $00 ends them
         tokens = [('effect', 0x30), ('effect', 0x00)]
         code = msx_text.program(tokens, msx_text.Font({}, set()), {}, delays={1: 12})

@@ -1,7 +1,8 @@
 ;; The snow's sprites, moved in the frame interrupt (snow.c; converter/msx/msx_snow.py; docs/msx.md).
 ;;
-;; void snow_vblank(void): while _snow_on, the scene's drift (its wind, 1/256 pixel a frame) moves a base
-;; shared by all sprites, and each sprite is drawn at its own place from the base plus the sway table's
+;; void snow_vblank(void): while _snow_on, the scene's drift (its winds, 1/256 pixel a frame) moves two bases,
+;; the near half's (the wind now) and the far half's (the wind before: snow.c steps the forest's), and each
+;; sprite is drawn at its own place from its half's base (bit 7 of its pattern byte) plus the sway table's
 ;; offset at its phase (which steps a frame); the sprites' attributes (y, x, pattern) go to VRAM $7600.
 ;; Not while the main program writes VRAM (_vdp_busy: the address it set must stay; the sprites still
 ;; move), unless it streams with vdp_out (_vdp_resumable): then between its blocks, and its next address
@@ -39,8 +40,8 @@ _snow_on:       .ds 1
 _snow_hidden:   .ds 1
 _snow_state:    .ds SPRITES * STATE
 _snow_sway:     .ds SWAY * 2            ; signed x, y offsets in pixels
-_snow_wind:     .ds 4                   ; x, y: 1/256 pixel a frame
-_snow_base:     .ds 4                   ; x, y: 8.8 pixels
+_snow_wind:     .ds 8                   ; x, y: 1/256 pixel a frame, the near half's then the far half's
+_snow_base:     .ds 8                   ; x, y: 8.8 pixels, the near half's then the far half's
 left:           .ds 1
 _sprite_attributes: .ds SPRITES * 4
 _sprites_first: .ds 1                   ; the roll's sprites, before the snow's
@@ -59,6 +60,14 @@ _snow_vblank:
         ld      de, (_snow_wind + 2)
         add     hl, de
         ld      (_snow_base + 2), hl
+        ld      hl, (_snow_base + 4)
+        ld      de, (_snow_wind + 4)
+        add     hl, de
+        ld      (_snow_base + 4), hl
+        ld      hl, (_snow_base + 6)
+        ld      de, (_snow_wind + 6)
+        add     hl, de
+        ld      (_snow_base + 6), hl
         ld      a, (_sprites_first)
         add     a, a
         add     a, a
@@ -93,22 +102,34 @@ sprite:
         inc     hl
         add     a, c
         ld      c, a
-        ld      a, (hl)                 ; y + sway y + base y
+        ld      a, (hl)                 ; y + sway y
         inc     hl
         add     a, b
         ld      b, a
-        ld      a, (_snow_base + 3)
+        bit     7, (hl)                 ; its half: the far's base
+        jr      nz, 3$
+        ld      a, (_snow_base + 3)     ; + the near's base y, x
         add     a, b
+        ld      b, a
+        ld      a, (_snow_base + 1)
+        jr      4$
+3$:     ld      a, (_snow_base + 7)
+        add     a, b
+        ld      b, a
+        ld      a, (_snow_base + 5)
+4$:     add     a, c
+        ld      c, a
+        ld      a, b
         cp      #END_Y
         jr      nz, 2$
         inc     a                       ; never the table's end
 2$:     ld      (de), a
         inc     de
-        ld      a, (_snow_base + 1)     ; x + base x
-        add     a, c
+        ld      a, c
         ld      (de), a
         inc     de
         ld      a, (hl)                 ; the pattern
+        and     #0x7F
         inc     hl
         ld      (de), a
         inc     de

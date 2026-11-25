@@ -9,16 +9,29 @@ holds a cluster of flakes (2x2 pixels), so about 220 flakes cover the screen (th
 - The sprites start 8 lines apart (at most 5 on a line) and all fall and drift with the scene's wind
   (a base the frame interrupt moves), so that stays; each sits at its own place from the base, swayed by
   a shared table of offsets (a few pixels) at its own phase.
-- The wind (pixels a frame, the Mega Drive's and the Game Gear's measure of the source): the pension
-  (-1.5, +2), the forest (-5.3, +1.7).
+- The wind (pixels a frame): the pension's the Mega Drive's and the Game Gear's measure of the source,
+  (-1.5, +2); the forest's the source's own table (snow_wind: an entry every 32 frames, swinging from the
+  right to the left and back), the near half of the sprites by the wind now (the source's big flakes) and
+  the far half by the wind before (its fine grains, which turn 32 frames later; 2026-11-25, the user's wish
+  for the snow to turn, "two kinds if it can"). Each half is 16 lines apart, at most 3 on a line, 6 together.
+- The sprites are stored in a spread order: the near and the far one by one, each half in bit-reversed
+  order, so the first n of them are spread over the screen (the staff roll takes sprites from the snow:
+  dropping the last ones emptied a band, 2026-11-25).
 - The flakes are drawn in picture entry SNOW_ENTRY, the snow's colour (5 bits 24, 24, 26), which a
   picture shown while it snows keeps for it, so the snow fades with the picture.
 
-snow.bin (one bank): PATTERNS 16x16 patterns (32 bytes each), then per sprite its x, y, pattern and
-phase, then SWAY signed pairs (x, y offsets in pixels), then per kind its wind (x, y: signed 16-bit in
-1/256 pixel a frame).
+snow.bin (one bank): PATTERNS 16x16 patterns (32 bytes each), then per sprite (in the spread order) its x,
+y, pattern | 0x80 for the far half, and phase, then SWAY signed pairs (x, y offsets in pixels), then per kind
+its wind (x, y: signed 16-bit in 1/256 pixel a frame), then the forest's wind table (snow_wind.table: its
+ENTRIES + 1 items as signed x, y pixels a frame).
 """
+from pathlib import Path
+import sys
+
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
+import snow_wind  # noqa: E402
 
 SPRITES = 32
 PATTERNS = 8
@@ -57,23 +70,37 @@ def sway(rng):
     return [(int(round(a)), int(round(b))) for a, b in zip(x, y)]
 
 
-def build():
-    """snow.bin."""
+def order():
+    """The sprites in the spread order: near and far by turns (even and odd sprites), each half in
+    bit-reversed order of its 16."""
+    flip = [int(f'{j:04b}'[::-1], 2) for j in range(SPRITES // 2)]
+    return [2 * flip[j] + half for j in range(SPRITES // 2) for half in (0, 1)]
+
+
+def build(rom=None):
+    """snow.bin (rom: the source's, for the forest's wind table; without it the table is still)."""
     rng = np.random.default_rng(SEED)
     data = bytearray(patterns(rng))
+    sprites = []
     for k in range(SPRITES):
         x = (k * 73 + int(rng.integers(0, 32))) % 256
         y = (k * 8) % 256
-        data += bytes([x, y, 4 * (k % PATTERNS), int(rng.integers(0, SWAY))])
+        sprites.append([x, y, 4 * (k % PATTERNS) | (k & 1) << 7, int(rng.integers(0, SWAY))])
+    for k in order():
+        data += bytes(sprites[k])
     for dx, dy in sway(rng):
         data += bytes([dx & 0xFF, dy & 0xFF])
     for kind in KINDS:
         wx, wy = (int(round(v * 256)) for v in WIND[kind])
         data += (wx & 0xFFFF).to_bytes(2, 'little') + (wy & 0xFFFF).to_bytes(2, 'little')
+    winds = snow_wind.table(rom) if rom is not None else [(0, 0)] * (snow_wind.ENTRIES + 1)
+    for dx, dy in winds:
+        data += bytes([dx & 0xFF, dy & 0xFF])
     return bytes(data)
 
 
 def defines():
+    wind_at = PATTERNS * 32 + 4 * SPRITES + 2 * SWAY
     return dict(SNOW_SPRITES=SPRITES, SNOW_PATTERN_BYTES=PATTERNS * 32, SNOW_INIT=PATTERNS * 32,
-                SNOW_SWAY_AT=PATTERNS * 32 + 4 * SPRITES, SNOW_SWAY=SWAY,
-                SNOW_WIND_AT=PATTERNS * 32 + 4 * SPRITES + 2 * SWAY)
+                SNOW_SWAY_AT=PATTERNS * 32 + 4 * SPRITES, SNOW_SWAY=SWAY, SNOW_WIND_AT=wind_at,
+                SNOW_TABLE_AT=wind_at + 4 * len(KINDS), SNOW_ENTRIES=snow_wind.ENTRIES, SNOW_STEP=snow_wind.STEP)
