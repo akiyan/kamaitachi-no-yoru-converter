@@ -44,6 +44,7 @@ static unsigned char request_song, request_level, request_stop;
 static unsigned int request_frames;
 static unsigned int request_after;              /* frame interrupts before a fade request is taken */
 
+volatile unsigned int music_elapsed;
 static unsigned char playing, song_bank, wait_frames, song_number;
 static const unsigned char *pos;
 static unsigned int level;                       /* 8.8 */
@@ -336,6 +337,7 @@ unsigned char sound_playing(unsigned char k, unsigned int frames)
 void music_frame(void)
 {
     unsigned int before = data_bank_now;
+    music_elapsed++;
     unsigned char old_offset = offset;
     unsigned char waiting = request == 2 && request_after;     /* a later fade: not yet */
     if (waiting) {
@@ -392,6 +394,7 @@ void music_frame(void)
 void music_play(unsigned char song, unsigned int frames) __banked
 {
     __asm__("di");
+    music_elapsed = 0;
     request_song = song;
     request_frames = frames;
     request_after = 0;

@@ -18,6 +18,8 @@ void sound_command(unsigned char command, unsigned char k, unsigned int frames) 
 /* 1 while fewer than `frames` frames have passed since effect k started, unless another started on its layer
    since ($1046: its end or its next marker, gg_sfx.commands; the source's marker may come after its last sound). */
 unsigned char sound_playing(unsigned char k, unsigned int frames);
+/* Frames since the last music_play (text.c's MUSIC_WAIT: a song's marker). */
+extern volatile unsigned int music_elapsed;
 /* Once a frame, from the frame interrupt. */
 void music_frame(void);
 
