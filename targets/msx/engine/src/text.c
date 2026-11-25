@@ -58,7 +58,7 @@
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
        MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
        SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
-       SOUND_FADE_IN, SOUND_FADE_OUT };
+       SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY };
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
 #define GLYPH 0x80
 #define WAIT_LINE 1
@@ -597,7 +597,10 @@ void text_run(void)
             change |= byte() << 8;
             started = now();
             scene_picture(record, speed, change);
-            due += now() - started - scene_load_frames;
+            if (scene_fade_held && (speed & 0x80))
+                due = now();                /* it ended when the source's did */
+            else
+                due += now() - started - scene_load_frames;
             data_bank(bank);
             break;
         }
@@ -670,11 +673,20 @@ void text_run(void)
             data_bank(bank);
             break;
         }
-        case FADE_OUT:
+        case FADE_OUT: {
+            unsigned char speed = byte();
             started = now();
-            scene_fade_out(byte());
-            due += now() - started;
+            scene_fade_out(speed);
+            if (scene_fade_held && (speed & 0x80))
+                due = now();
+            else
+                due += now() - started;
             data_bank(bank);
+            break;
+        }
+        case INPUT_DELAY:
+            scene_input_delay = byte() << 8;
+            scene_input_delay |= byte();
             break;
         case SOUND:
             sound_play(byte());

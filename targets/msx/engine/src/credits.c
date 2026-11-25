@@ -36,6 +36,7 @@ extern volatile unsigned int frames;
 extern unsigned char sprite_attributes[], sprites_first;  /* flakes.s */
 
 static volatile unsigned int pixel;     /* the scroll the table shows */
+volatile unsigned char credits_rate = CREDITS_FRAMES_PER_PIXEL;
 static volatile unsigned char moving;
 static unsigned int start, due;
 static unsigned char slow[CREDITS_SLOW_BYTES];
@@ -66,9 +67,11 @@ void credits_vblank(void)
         d++;
         if (pixel >= CREDITS_STOP) {
             moving = 0;
+            credits_rate = CREDITS_FRAMES_PER_PIXEL;
             break;
         }
-        due += frames_to(pixel + 1);
+        credits_rate = frames_to(pixel + 1);
+        due += credits_rate;
     }
     if (!d)
         return;
@@ -170,6 +173,7 @@ void credits_start(void)
     start = frames;
     pixel = 0;
     due = CREDITS_DELAY + frames_to(1);
+    credits_rate = CREDITS_FRAMES_PER_PIXEL;
     sprites_first = 0;                  /* none yet: the table ends there unless the snow is on */
     roll_on = 1;
     moving = 1;

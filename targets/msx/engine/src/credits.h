@@ -10,5 +10,8 @@ void credits_frame(void);
 void credits_vblank(void);
 /* 1 from the roll's start (flakes.s). */
 extern unsigned char roll_on;
+/* The frames the roll's pixel now takes on the source (CREDITS_FRAMES_PER_PIXEL, more where its picture
+   loads and its last scene's snow hold its frames up): the source's fades go as slowly there. */
+extern volatile unsigned char credits_rate;
 
 #endif

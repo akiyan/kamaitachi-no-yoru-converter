@@ -37,6 +37,7 @@
 #define PICTURE_BYTES (128U * VDP_LINES)
 #define LEVELS 13
 #define BLACK_LOSS (32U << 10)
+#define FADE_LEAD 1                           /* from the source's first step to the frame the MSX takes it */
 #define BURN_AT (LEVELS * 3 + 1)     /* in the record's second bank, after the levels and their largest (the
                                         converter's: the changes carry the burned bytes) */
 #define INKS_AT (BURN_AT + 16)       /* the first of the figures' inks (LEVELS: none) */
@@ -77,6 +78,13 @@ static unsigned int frame_now(void)
 
 static unsigned char fade_active, fade_in;
 static unsigned int fade_delta, fade_max, fade_step, fade_count;
+static unsigned int fade_ready;               /* the frame of the fade's first step (scene_input_delay) */
+static unsigned char fade_beat;               /* during the staff roll: the source's frames to the next step */
+/* The source's first step of the next fade from the last input (INPUT_DELAY; SCENE_NO_DELAY: none): no
+   fade starts earlier, as the GG's and the Mega Drive's (the ending's 15 pictures went ever earlier than
+   the source's, the last 3.8 s, 2026-11-25: the MSX's loading is quicker than the source's). */
+unsigned int scene_input_delay = SCENE_NO_DELAY;
+unsigned char scene_fade_held;
 
 /* figure.s */
 extern unsigned char fig_shown, fig_clean, fig_back, fig_bank, fig_phase, fig_budget, fig_top, fig_end;
@@ -284,6 +292,15 @@ static void start_fade(unsigned char in, unsigned char speed)
     if (!fade_count)
         fade_count = 1;
     fade_step = 0;
+    /* a step here shows from the frame after its own */
+    fade_ready = frame_now();
+    scene_fade_held = 0;
+    if (scene_input_delay != SCENE_NO_DELAY && (int)(text_input_at + scene_input_delay - FADE_LEAD - fade_ready) > 0) {
+        fade_ready = text_input_at + scene_input_delay - FADE_LEAD;
+        scene_fade_held = 1;
+    }
+    scene_input_delay = SCENE_NO_DELAY;
+    fade_beat = 0;
     fade_active = 1;
 }
 
@@ -299,8 +316,16 @@ void scene_frame(void)
     credits_frame();
     if (flash_frame())
         return;
-    if (!fade_active)
+    if (!fade_active || (int)(frame_now() - fade_ready) < 0)
         return;
+    if (roll_on) {
+        /* the source steps its fades at its own frames: half as often while its last scene's snow starts
+           (its roll's 6 frames a pixel; the snowy night came up in 220 frames, the MSX's in 110) */
+        fade_beat += CREDITS_FRAMES_PER_PIXEL;
+        if (fade_beat < credits_rate)
+            return;
+        fade_beat -= credits_rate;
+    }
     done = (fade_step + 1) * fade_delta;
     if (fade_in)
         picture_palette(done >= fade_max ? 0 : fade_max - done);
@@ -379,6 +404,8 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
 void scene_fade_out(unsigned char speed)
 {
     wait_fade();
+    if (dark || shown_loss >= BLACK_LOSS)
+        scene_input_delay = SCENE_NO_DELAY; /* black already: the source has no step there to measure */
     start_fade(0, speed & 0x7F);
     if (speed & 0x80)
         wait_fade();
