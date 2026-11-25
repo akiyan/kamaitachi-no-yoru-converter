@@ -321,22 +321,20 @@ def build(source, rom, tokens, pictures_used, blind=None):
     sets = gg_scene.figure_sets(source)
     with_figures = [n for n, state in enumerate(states) if figures_of(state)]
     covered = {n: mask(source, sets, states[n]) for n in with_figures}
-    pictures, images = {}, {}
+    pictures, images, curtains = {}, {}, {}
     curtained = [n for n, state in enumerate(states) if state[2] is not None]
     for picture in pictures_used:
         own = [n for n in with_figures if states[n][0] == picture]
         cels = [n for n in curtained if states[n][0] == picture]
         if cels:
-            # the curtains ($30): the picture fitted with its cels, its last entry kept for the snow they blow
-            # in (msx_particles); those states as whole pictures
-            if own:
-                raise ValueError(f'A picture with curtains and figures: {picture}')
-            fitted, colors = fit_together([gg_scene.source_image(source, found[picture])]
-                                          + [gg_scene.render(source, found, sets, states[n], rom) for n in cels],
-                                          msx_picture.PICTURE_COLORS - 1)
-            colors = with_snow(colors, True)
-            pictures[picture] = (fitted[0], colors, list(range(16)), msx_picture.PICTURE_COLORS)
-            images.update(zip(cels, fitted[1:]))
+            # the curtains ($30): a palette animation (curtain_fit), its last entry kept for the snow they blow
+            # in (msx_particles); every state of theirs is the same bitmap
+            if own or len(cels) != 9:
+                raise ValueError(f'A picture with curtains and figures, or not their 9 states: {picture}')
+            indices, colors, sides = curtain_fit([gg_scene.render(source, found, sets, states[n], rom) for n in cels])
+            pictures[picture] = (indices, with_snow(colors, True), list(range(16)), msx_picture.PICTURE_COLORS)
+            images.update({n: indices for n in cels})
+            curtains[picture] = sides
             continue
         pictures[picture] = fit_picture(gg_scene.source_image(source, found[picture]),
                                         [gg_scene.render(source, found, sets, states[n], rom) for n in own],
@@ -382,29 +380,14 @@ def build(source, rom, tokens, pictures_used, blind=None):
             full.setdefault(state, change(None, state))
             shown = state
         out.append(dict(steps=steps, state=shown))   # after a fade-out the figures stay with the picture
-    # the curtains' changes of one side (the two do not meet): [side][from cel][to cel], cels blank, 1, 2
-    curtain = [[[NONE] * 3 for _ in range(3)] for _ in range(2)]
-    if curtained:
-        first = curtained[0]
-        for side in range(2):
-            for a in range(3):
-                for b in range(3):
-                    if a != b:
-                        before, after = (first + 3 * a, first + 3 * b) if side == 0 else (first + a, first + b)
-                        record = explicit_record(images[before], images[after])
-                        if record is not None:
-                            curtain[side][a][b] = add(record)
-                            if curtain[side][a][b] in continued:
-                                raise ValueError('A cel of the curtains over a bank (the runtime makes one part)')
     data = stream(records, continued)
     script = gg_scene.curtain_effect(source).load(rom)['script'] if curtained else []
-    defines = dict(CURTAIN_CHANGES='{' + ','.join(str(v) for side in curtain for row in side for v in row) + '}',
-                   CURTAIN_STEPS=max(1, len(script)),
+    defines = dict(CURTAIN_MOST=max(CURTAIN_SPLIT[1:]), CURTAIN_STEPS=max(1, len(script)),
                    CURTAIN_SCRIPT='{' + ','.join(f'{delay},{CURTAIN_CELS[cel]}' for delay, cel in script or [(0, 0)]) + '}')
     report = dict(states=len(states), figure_states=len(with_figures), changes=len(records), bytes=len(data),
                   pictures_with_figures=sorted({states[n][0] for n in with_figures}))
     return dict(pictures=pictures, data=data, commands=out, full=full, states=states, covered=covered,
-                images=images, defines=defines, report=report)
+                images=images, curtains=curtains, defines=defines, report=report)
 
 
 # The curtains' script ($03:D575) names a side's cel: 0 / 1 the left's, 3 / 4 the right's; as side << 4 | cel
@@ -427,3 +410,74 @@ def fit_together(images, count=msx_picture.PICTURE_COLORS):
     colors += [(0, 0, 0)] * (count - len(colors))
     pixels = np.asarray(fitted, dtype=np.uint8).reshape(len(crops), msx_picture.HEIGHT, msx_picture.WIDTH)
     return list(pixels), colors
+
+
+# The guest room's curtains ($30) as a palette animation: entries for the room, the left curtain and the right
+# curtain (the blown snow's entry after them).
+CURTAIN_SPLIT = (6, 3, 3)
+
+
+def curtain_fit(images, split=CURTAIN_SPLIT, seed=0):
+    """The guest room with its curtains as a palette animation (2026-11-25, the user's wish: their motion over
+    the room's colours). The source's script only swaps each side between its cels 1 and 2 (it starts from the
+    blank for a few frames), so a pixel that differs between a side's two cels takes one of that side's
+    entries, whose colours the runtime swaps with the cel, and every other pixel one of the room's. Each group
+    is fitted by weighted k-means in weighted() space (pairs of colours for a side) and each entry snapped to
+    the 3-bit colour nearest its pixels. images: the 9 state pictures (RGB, 256 x 224; 3 x left cel + right
+    cel, cels blank, 1, 2). Returns (indices (212, 256), the entries' 3-bit colours with both sides at cel 1,
+    [(first entry, [colours at cel 1, colours at cel 2]) for the left side and the right])."""
+    crop = slice(msx_picture.CROP_TOP, msx_picture.CROP_TOP + msx_picture.HEIGHT)
+    rgb = np.stack([np.asarray(image.convert('RGB'))[crop] for image in images]).astype(np.int64)
+    cels = rgb.reshape(3, 3, msx_picture.HEIGHT, msx_picture.WIDTH, 3)[1:, 1:]      # cels 1-2 x 1-2
+    left = (cels != cels[:1]).any(axis=(0, 1, 4)) & (cels == cels[:, :1]).all(axis=(0, 1, 4))
+    right = (cels != cels[:, :1]).any(axis=(0, 1, 4)) & (cels == cels[:1]).all(axis=(0, 1, 4))
+    if ((cels != cels[:1]).any(axis=(0, 1, 4)) & (cels != cels[:, :1]).any(axis=(0, 1, 4))).any():
+        raise ValueError('The curtains overlap')
+    room = ~(left | right)
+    rng = np.random.RandomState(seed)
+    indices = np.zeros((msx_picture.HEIGHT, msx_picture.WIDTH), dtype=np.uint8)
+    groups = [(room, [cels[0, 0]]), (left, [cels[0, 0], cels[1, 0]]), (right, [cels[0, 0], cels[0, 1]])]
+    first, fitted = 0, []
+    for (where, states), k in zip(groups, split):
+        vectors = np.concatenate([s[where] for s in states], axis=1)                # (n, 3 x states)
+        unique, inverse, counts = np.unique(vectors, axis=0, return_inverse=True, return_counts=True)
+        space = np.concatenate([weighted(unique[:, 3 * j:3 * j + 3]) for j in range(len(states))], axis=1)
+        labels = kmeans(space, counts.astype(float), min(k, len(unique)), rng)
+        colours = []
+        for c in range(k):
+            members = labels == c
+            colours.append([snap3(unique[members, 3 * j:3 * j + 3], counts[members]) if members.any()
+                            else (0, 0, 0) for j in range(len(states))])
+        indices[where] = first + labels[inverse.ravel()]
+        fitted.append((first, colours))
+        first += k
+    room_colours = [c[0] for c in fitted[0][1]]
+    sides = [(start, [[c[j] for c in colours] for j in range(2)]) for start, colours in fitted[1:]]
+    return indices, room_colours + sides[0][1][0] + sides[1][1][0], sides
+
+
+def kmeans(points, weights, k, rng, rounds=40):
+    """Labels of `points` (n, d) in k weighted clusters (k-means++ seeding from `rng`, then Lloyd)."""
+    centres = [points[np.argmax(weights)]]
+    for _ in range(1, k):
+        d = ((points[:, None, :] - np.array(centres)[None]) ** 2).sum(-1).min(1) * weights
+        centres.append(points[rng.choice(len(points), p=d / d.sum())] if d.sum() > 0 else points[0])
+    centres = np.array(centres, dtype=float)
+    for _ in range(rounds):
+        labels = ((points[:, None, :] - centres[None]) ** 2).sum(-1).argmin(1)
+        for c in range(k):
+            members = labels == c
+            if members.any():
+                centres[c] = (points[members] * weights[members, None]).sum(0) / weights[members].sum()
+    return ((points[:, None, :] - centres[None]) ** 2).sum(-1).argmin(1)
+
+
+def snap3(rgb8, counts):
+    """The 3-bit colour (levels) nearest by weighted() to the pixels `rgb8` (n, 3) with `counts`: of the
+    levels below and above their mean in each channel."""
+    mean = (rgb8 * counts[:, None]).sum(0) / counts.sum() * 7 / 255
+    low = np.clip(np.floor(mean), 0, 7).astype(int)
+    options = np.array([[low[0] + a, low[1] + b, low[2] + c] for a in (0, 1) for b in (0, 1) for c in (0, 1)])
+    options = np.clip(options, 0, 7)
+    error = counts @ ((weighted(rgb8)[:, None, :] - weighted(eight_bit(options))[None]) ** 2).sum(-1)
+    return tuple(int(v) for v in options[np.argmin(error)])

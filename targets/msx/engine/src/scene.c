@@ -23,6 +23,7 @@
  * (a change from none) in the back page before it shows; a change while it shows goes into page 1 and,
  * under page 2's text, into the back page (shown at once) or into the shown page as the source's blind
  * (8 steps of the rows y % 8 == step, BLIND_STEP_FRAMES apart). */
+#include <string.h>
 #include "layout.h"
 #include "bank.h"
 #include "scene.h"
@@ -52,6 +53,8 @@
 static const unsigned char five_to_three[32] = FIVE_TO_THREE;
 static const unsigned char start_palette[16 * 3] = PALETTE;   /* the text's entries 13-15 */
 static unsigned char levels[LEVELS * 3];
+#define CURTAIN_AT (FITTED_AT + 1)   /* the curtains' entries per side (first, count), then per side and cel their levels */
+static unsigned char curtain_table[4 + 2 * 2 * 3 * CURTAIN_MOST];
 static unsigned char maximum;                 /* the source palette's largest level: the fades run over it */
 static unsigned int scale = 256;              /* the picture's largest over it (8.8): a fade's loss for the picture */
 unsigned int scene_load_frames;               /* the frames the last picture took to load over the source's */
@@ -369,6 +372,7 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
     maximum = rest[LEVELS * 3];
     scale = maximum ? ((unsigned int)rest[FITTED_AT] << 8) / maximum : 256;
     inks_from = rest[INKS_AT];
+    memcpy(curtain_table, rest + CURTAIN_AT, sizeof curtain_table);
     shown_record = record;
     fig_phase = 0xFF;
     fig_clean = shown_page ^ 3;
@@ -555,11 +559,11 @@ void scene_darken(unsigned char frames, unsigned int after)
 }
 
 /* $30: the guest room's curtains, the source's script ($03:D575: frames to wait - 1, a side's cel) by the
-   frame count. A cel change of one side is a change of the figures (msx_figures: the bytes of the rows it
-   alters) made CURTAIN_ROWS entries a frame, so the text goes on; while one is being made the script runs
-   on and the next change goes straight to the side's cel of that moment. */
-#define CURTAIN_ROWS 8
-static const unsigned int curtain_changes[2 * 3 * 3] = CURTAIN_CHANGES;
+   frame count, as a palette animation (msx_figures.curtain_fit; 2026-11-25, the user's wish: until then a cel
+   change wrote the rows it altered, 8 a frame, and a cel took 11 frames where the source's take 4): the
+   pixels a side's cels differ in have that side's entries, and a cel change writes their levels (the
+   picture record's CURTAIN_AT, copied at its loading) and the palette. The picture's own levels are both
+   sides' cel 1, shown for the few frames the source shows its blank. */
 static const unsigned char curtain_script[2 * CURTAIN_STEPS] = CURTAIN_SCRIPT;
 static unsigned char curtains, curtain_step, curtain_shown[2], curtain_target[2];
 static unsigned int curtain_at;
@@ -570,14 +574,12 @@ void scene_curtains(void)
     curtain_step = 0;
     curtain_shown[0] = curtain_shown[1] = curtain_target[0] = curtain_target[1] = 0;
     curtain_at = frame_now() + curtain_script[0] + 1;
-    fig_left = 0;
     particles_start();
 }
 
 static void curtain_frame(void)
 {
-    unsigned int before;
-    unsigned char side;
+    unsigned char side, changed = 0, first, n;
     if (!curtains)
         return;
     particles_frame();
@@ -588,34 +590,17 @@ static void curtain_frame(void)
             curtain_step = 0;
         curtain_at += curtain_script[2 * curtain_step] + 1;
     }
-    before = data_bank_now;             /* the text's program is in the window */
-    fig_clean = 1;
-    fig_shown = shown_page;             /* in place: the curtains move */
-    fig_back = shown_page ^ 3;
-    fig_phase = 0xFF;
-    fig_budget = CURTAIN_ROWS;
-    fig_top = 0xFF;
-    fig_end = 0;
-    if (fig_left)
-        fig_continue();
-    else
-        for (side = 0; side < 2; side++)
-            if (curtain_shown[side] != curtain_target[side]) {
-                unsigned int change = curtain_changes[9 * side + 3 * curtain_shown[side] + curtain_target[side]];
-                curtain_shown[side] = curtain_target[side];
-                if (change != SCENE_NO_MASK) {
-                    const unsigned char *p;
-                    data_bank(FIGURES_BANK);
-                    p = (const unsigned char *)(DATA_WINDOW + MASK_INDEX * change);
-                    fig_bank = FIGURES_BANK + p[0];
-                    fig_at = (const unsigned char *)(p[1] | (p[2] << 8));     /* one part (a cel's side) */
-                    fig_apply();
-                }
-                break;
-            }
-    fig_budget = 0;
-    back_dirty(fig_top, fig_end);
-    data_bank(before);
+    for (side = 0; side < 2; side++)
+        if (curtain_shown[side] != curtain_target[side]) {
+            curtain_shown[side] = curtain_target[side];
+            first = curtain_table[2 * side];
+            n = curtain_table[2 * side + 1];
+            memcpy(levels + 3 * first, curtain_table + 4 + 3 * CURTAIN_MOST * (2 * side + curtain_shown[side] - 1),
+                   3 * n);
+            changed = 1;
+        }
+    if (changed)
+        picture_palette(shown_loss);
 }
 
 /* $00 after the curtains: they stop and, `after` frames after the last input (the source's), the picture
@@ -624,15 +609,6 @@ void scene_curtains_stop(unsigned int after)
 {
     curtains = 0;
     particles_stop();
-    fig_budget = 0;
-    fig_clean = 1;
-    fig_shown = shown_page;
-    fig_back = shown_page ^ 3;
-    fig_top = 0xFF;
-    fig_end = 0;
-    if (fig_left)
-        fig_continue();                 /* the change being made, to its end */
-    back_dirty(fig_top, fig_end);
     while ((unsigned int)(frame_now() - text_input_at) < after)
         text_frame();
     picture_palette(BLACK_LOSS);
