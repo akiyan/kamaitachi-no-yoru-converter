@@ -290,6 +290,19 @@ class SceneTest(unittest.TestCase):
                                 figures=[dict(steps=[(0x102, 0, 17)], state=0)])
         self.assertEqual(code, bytes([msx_text.SHOW_BLIND, 2, 1, 17, msx_text.END]))
 
+    def test_a_figure_changed_at_once_joins_the_blind_after_it(self):
+        indexed = [(10, ('figure', 5, False)), (11, ('figure', 6, False)), (12, ('figure', 7, True)),
+                   (14, ('figure', 8, True)), (15, ('figure', 9, True))]
+        steps = [dict(steps=[(3, 0)]), dict(steps=[(4, 0)]), dict(steps=[(5, 0)]), dict(steps=[(6, 0)]), dict(steps=[])]
+        blind = {11: 2, 14: 9, 15: 9}
+        # 5 goes with 6's blind; 7 has another token before the next blind; 8 is a blind itself; the blind after
+        # it shows nothing
+        self.assertEqual([msx_figures.joins_blind(indexed, steps, blind, k) for k in range(5)],
+                         [True, False, False, False, False])
+        # an animation's cels (frames between them) stay their own
+        steps[0] = dict(steps=[(3, 4), (7, 0)])
+        self.assertFalse(msx_figures.joins_blind(indexed, steps, blind, 0))
+
     def test_states_drawn_whole(self):
         import gg_scene
         plain = (5, ((9, 0), (gg_scene.LENS, 1)), None)

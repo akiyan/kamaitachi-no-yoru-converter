@@ -23,6 +23,7 @@
  * program goes on at that way's code; a way that rejoins the route ends in a JUMP into the route's).
  * Once it is made the page is cleared, as the source does.
  * text_waits counts the waits (and choices) once their screen is complete. */
+#include <string.h>
 #include "layout.h"
 #include "bank.h"
 #include "music.h"
@@ -85,6 +86,8 @@ void recolor_table(void);
 volatile unsigned int text_waits;   /* waits and choices with their screen complete */
 unsigned char text_bottom;          /* the rows above it may have text (page 2); 0 after a clear */
 unsigned char text_top;             /* and from this one (0; the staff roll's page: its first row) */
+unsigned char text_right[VDP_LINES]; /* per row the SCREEN5 byte after its text (0: none), for figure.s: a figure's
+                                        change needs the text laid over it only left of that */
 unsigned int text_input_at;         /* the frame of the press that ended the last wait or choice */
 unsigned char text_input_known;     /* 1 once there was one (the story's "start" counts; a resume has none yet) */
 volatile unsigned char text_done;
@@ -227,6 +230,13 @@ static void draw_glyph(unsigned int index, unsigned int x, unsigned int y, unsig
         return;
     if (y - CROP_TOP + CELL_H + 1 > text_bottom)
         text_bottom = y - CROP_TOP + CELL_H + 1;
+    {
+        unsigned char *row = text_right + (y - CROP_TOP), k;
+        unsigned char right = x + CELL_W >= 256 ? 128 : (unsigned char)((x + CELL_W + 1) >> 1);
+        for (k = CELL_H + 1; k; k--, row++)
+            if (*row < right)
+                *row = right;
+    }
     blit_glyph(index, x, y - CROP_TOP, colour);
     if (x + width > 256)
         width = 256 - x;
@@ -337,8 +347,10 @@ static void clear_page(void)
     unsigned char top = text_top, bottom = text_bottom;
     unsigned int started = now();
     scene_clear(top, bottom);
-    if (top < bottom)
+    if (top < bottom) {
         vdp_hmmv(0, TEXT_PAGE_Y + top, 256, bottom - top, 0);
+        memset(text_right + top, 0, bottom - top);
+    }
     vdp_wait();
     text_top = text_bottom = 0;
     home();

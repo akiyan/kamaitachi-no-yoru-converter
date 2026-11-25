@@ -344,6 +344,17 @@ def stream(records, continued=()):
     return bytes(index + body)
 
 
+def joins_blind(indexed, steps_of, blind, place):
+    """Whether the command at `place` is a figure changed at once (one state, no frames, no blind) whose very
+    next token is a figure changed as a blind: build() leaves it to that blind. indexed: [(token index,
+    token)] of the commands; steps_of: gg_scene's per command; blind: blinds()."""
+    index, token = indexed[place]
+    steps = steps_of[place].get('steps', [])
+    return (token[0] == 'figure' and index not in blind and len(steps) == 1 and not steps[0][1]
+            and place + 1 < len(indexed) and indexed[place + 1][0] == index + 1 and index + 1 in blind
+            and bool(steps_of[place + 1].get('steps')))
+
+
 def build(source, rom, ways, pictures_used, blinds=None):
     """The figures of the ways (ways: the token lists of route_text.ways(), the route's first; a single token
     list is the route alone): dict(pictures={picture: (indices, 13 entries, burn map, first ink)},
@@ -429,9 +440,17 @@ def build(source, rom, ways, pictures_used, blinds=None):
     for tokens, steps_of, blind in zip(ways, commands, blinds):
         own, shown = [], None
         indexed = [(n, t) for n, t in enumerate(tokens) if t[0] in ('bg', 'bg_out', 'figure', 'effect')]
-        for (index, token), command in zip(indexed, steps_of):
+        for place, ((index, token), command) in enumerate(zip(indexed, steps_of)):
             steps = []
             loads = token[0] == 'bg'
+            # A figure changed at once and, by the very next command, another as a blind (an animation of two
+            # figures, each cel: one off at once, one off as a blind, the next two on likewise): one change,
+            # the blind's. The source's first takes no time; the MSX's took 16 to 24 frames each, 160 over the
+            # eight of the stabbing (2026-11-26, the whole-route comparison). Its timing over its look: the
+            # first figure goes with the blind too.
+            if shown is not None and joins_blind(indexed, steps_of, blind, place):
+                own.append(dict(steps=[], state=shown, joined=True))
+                continue
             entry = {}
             if token[0] == 'effect' and command.get('steps') and states[command['steps'][0][0]][0] in PSEUDO \
                     and (shown is None or states[shown][0] != states[command['steps'][0][0]][0]):
