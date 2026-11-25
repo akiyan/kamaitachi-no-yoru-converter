@@ -10,6 +10,7 @@
 #include "snow.h"
 #include "profile.h"
 #include "save.h"
+#include "scene.h"
 #include "text.h"
 #include "vdp.h"
 
@@ -31,10 +32,17 @@ void vblank(void)
         flip_to = 0;
     }
     frames++;
-    music_frame();
     if (roll_on)                    /* the staff roll's sprites move (before the table goes to VRAM) */
         credits_vblank();
     snow_vblank();
+    if (wave_on) {
+        /* the sway's first band (wave.s); its line interrupts come while the songs' frame runs (interrupts
+           on from here: nothing below writes to the VDP. With them off, the first came 10 to 15 lines late,
+           after the line asked for next, and the bands below it kept the first's shift) */
+        wave_vblank();
+        __asm__("ei");
+    }
+    music_frame();
 }
 
 void main(void)

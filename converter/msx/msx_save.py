@@ -17,7 +17,7 @@ pages.bin: one record per page, RECORD bytes:
   20  1   the song playing then (msx_music song), 0xFF for none
   21  2   the figures shown then (msx_figures: the change from none, little-endian), 0xFFFF for none
   23  1   bit 0: the picture is in gray ($103A $01); bit 1: it snows ($103A $08 / $09), bit 2: the forest's;
-          bit 3: the curtains move ($103A $30)
+          bit 3: the curtains move ($103A $30); bit 4: the picture sways ($103A $2A)
   24  1   the picture's MORPH (msx_text: the map + 1 | its snow's bit; 0 none): it was loaded under $103F
   25  7   0
 """
@@ -46,7 +46,7 @@ def pages(tokens, origins, events, pictures=None, music=None, figures=None, full
     figures = iter(figures) if figures is not None else None
     audio = 0
     picture, song, mask, gray, snow, curtains = None, None, NO_MASK, False, None, False
-    step, morph = MORPH_FULL, 0
+    step, morph, wave = MORPH_FULL, 0, False
     out, keys = [], set() if keys is None else keys
     for index, token in enumerate(tokens):
         kind = token[0]
@@ -69,8 +69,10 @@ def pages(tokens, origins, events, pictures=None, music=None, figures=None, full
             snow = token[1]
         elif kind == 'effect' and token[1] == 0x30:
             curtains = True
+        elif kind == 'effect' and token[1] == 0x2A:
+            wave = True
         elif kind == 'effect' and token[1] == 0x00:
-            snow, curtains = None, False
+            snow, curtains, wave = None, False, False
         elif kind == 'audio' and music is not None:
             command = music[audio]
             audio += 1
@@ -91,7 +93,7 @@ def pages(tokens, origins, events, pictures=None, music=None, figures=None, full
         if key in keys:
             continue                    # the same source page again: the first one resumes
         keys.add(key)
-        out.append((index, key, picture, song, mask, gray, snow, curtains, morph))     # the program goes on from the clear itself
+        out.append((index, key, picture, song, mask, gray, snow, curtains, morph, wave))     # the program goes on from the clear itself
     return out
 
 
@@ -143,10 +145,10 @@ def table(page_list, positions):
     for n, ((_, key, picture, song, mask, *more), (bank, address)) in enumerate(zip(page_list, positions)):
         if n and n % PER_BANK == 0:
             out += bytes(-len(out) % BANK)
-        gray, snow, curtains, morph = (more + [False, None, False, 0])[:4]
+        gray, snow, curtains, morph, wave = (more + [False, None, False, 0, False])[:5]
         out += struct.pack('>4I', *key)
         out += bytes([bank]) + address.to_bytes(2, 'little')
         out += bytes([NONE if picture is None else picture, NONE if song is None else song])
-        flags = (1 if gray else 0) | (2 if snow else 0) | (4 if snow == 0x09 else 0) | (8 if curtains else 0)
+        flags = (1 if gray else 0) | (2 if snow else 0) | (4 if snow == 0x09 else 0) | (8 if curtains else 0) | (16 if wave else 0)
         out += mask.to_bytes(2, 'little') + bytes([flags, morph]) + bytes(RECORD - 25)
     return bytes(out)

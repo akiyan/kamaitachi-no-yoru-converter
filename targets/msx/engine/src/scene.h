@@ -16,6 +16,11 @@ void scene_fade_out(unsigned char speed);
 /* The next fade (scene_picture's, scene_fade_out's) starts no earlier than this many frames after the
    last input (text_input_at): the source's, measured. scene_fade_held: the last fade waited for it. */
 #define SCENE_NO_DELAY 0xFFFFU
+/* $2A: the picture (the whole screen) sways until scene_wave_stop ($00). wave_on: for the frame interrupt. */
+void scene_wave(void);
+void scene_wave_stop(void);
+extern unsigned char wave_on;
+void wave_vblank(void);
 extern unsigned int scene_input_delay;
 /* MORPH's argument for the next picture loaded (msx_text: a map of $103F + 1, | 0x80 its snow's entry kept); 0 none. */
 extern unsigned char scene_morph;

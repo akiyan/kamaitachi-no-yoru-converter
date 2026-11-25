@@ -17,6 +17,7 @@ import msx_figures  # noqa: E402
 import msx_snow  # noqa: E402
 import msx_particles  # noqa: E402
 import msx_blades  # noqa: E402
+import msx_wave  # noqa: E402
 import msx_save  # noqa: E402
 import msx_scene  # noqa: E402
 import msx_sfx  # noqa: E402
@@ -458,11 +459,37 @@ class SceneTest(unittest.TestCase):
                                   msx_text.PICTURE, 3, 111, 0xFF, 0xFF, msx_text.CLEAR]) + g + bytes([msx_text.END]))
         pages = msx_save.pages(tokens, [0] * 10, [event(5, 0x100)] * 2 + [event(5, 0x100), event(5, 0x101)] + [event(5, 0x102)] * 6,
                                {5: 3, 6: 4}, morphs=[12, 20], snowy={6})
-        self.assertEqual([page[-1] for page in pages], [2])
+        self.assertEqual([page[-2] for page in pages], [2])
         data = msx_save.table(pages, [(0, 0x8000)])
         self.assertEqual((len(data), data[24]), (msx_save.RECORD, 2))
         self.assertEqual(msx_save.morph_arg(12, 6, [12, 20], {6}), 0x81)
         self.assertEqual(msx_save.morph_arg(30, 6, [12, 20], {6}), 0)
+
+    def test_wave(self):
+        import re
+        # a sine of +-32767: the largest amplitude's page reaches MAX either way, the smallest stays within 1
+        rom = bytearray(0x300000)
+        at = (msx_wave.SINE >> 16) * 0x8000 + (msx_wave.SINE & 0x7FFF)
+        for i in range(128):
+            rom[at + 2 * i:at + 2 * i + 2] = round(32767 * np.sin(2 * np.pi * i / 128)).to_bytes(2, 'little', signed=True)
+        data = msx_wave.build(bytes(rom))
+        self.assertEqual(len(data), 128 * len(msx_wave.AMPLITUDES))
+        last = [v if v < 8 else v - 16 for v in data[-128:]]
+        self.assertEqual((max(last), min(last)), (msx_wave.MAX - 1, -msx_wave.MAX))    # floor, as the source's
+        self.assertEqual(last[0], 0)
+        self.assertLessEqual(max(v if v < 8 else 16 - v for v in data[:128]), 1)
+        # wave.s has the band's numbers as constants
+        text = (msx_rom.ENGINE / 'src/wave.s').read_text()
+        constants = {name: int(value) for name, value in re.findall(r'^(BAND|FIRST|STEP) = (\d+)', text, re.M)}
+        defines = msx_wave.defines()
+        self.assertEqual(constants, dict(BAND=defines['WAVE_BAND'], FIRST=defines['WAVE_FIRST'], STEP=defines['WAVE_STEP']))
+        tokens = [('bg', 7, 122, True), ('effect', 0x2A), ('clear',), ('glyph', 1), ('effect', 0x00), ('clear',), ('glyph', 1)]
+        font = msx_text.Font(TextTest.GLYPHS, {1, msx_text.CURSOR_ARROW, msx_text.CURSOR_PAGE})
+        code = msx_text.program(tokens, font, {7: 2})
+        self.assertIn(bytes([msx_text.WAVE, msx_text.CLEAR]), code)
+        pages = msx_save.pages(tokens, list(range(7)), [event(5, 0x100 + k) for k in range(7)], {7: 2})
+        self.assertEqual([page[-1] for page in pages], [True, False])
+        self.assertEqual(msx_save.table(pages, [(0, 0x8000)] * 2)[23], 16)
 
     def test_iris_and_shutter(self):
         # circles around (128, 112) of radius 10 f: a closing iris shows less each frame, an opening one more
@@ -654,8 +681,8 @@ class SaveTest(unittest.TestCase):
     def test_pages_keys_and_states(self):
         pages = msx_save.pages(self.TOKENS, self.ORIGINS, self.EVENTS, {7: 2}, [('play', 9, 0), ('fade', 0, 30, 1)])
         # the first clear has another clear before any text; the last page repeats the first key
-        self.assertEqual(pages, [(1, (1, 5, 0x104, 0), None, None, msx_save.NO_MASK, False, None, False, 0),
-                                 (6, (1, 5, 0x107, 0), 2, 9, msx_save.NO_MASK, False, None, False, 0)])
+        self.assertEqual(pages, [(1, (1, 5, 0x104, 0), None, None, msx_save.NO_MASK, False, None, False, 0, False),
+                                 (6, (1, 5, 0x107, 0), 2, 9, msx_save.NO_MASK, False, None, False, 0, False)])
 
     def test_pages_keep_the_figures_shown(self):
         # per 'bg' / 'bg_out' token the state after it: the bg ends in state 8, whose change from none is 5
@@ -1006,6 +1033,8 @@ class RomTest(unittest.TestCase):
             defines.update(credits_defines)
             defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
             defines['FIVE_TO_THREE'] = msx_scene.five_to_three()
+            streams['wave'] = bytes(128 * len(msx_wave.AMPLITUDES))
+            defines.update(msx_wave.defines())
             defines['MORPH_MAPS'] = '{{' + ','.join(map(str, range(32))) + '}}'
             streams['music'] = msx_music.pack([[bytes([0x0E, 0x20, msx_music.WAIT | 1])]])[0]
             defines.update(msx_music.defines(dict(songs=[dict(bank=0, offset=0)])))
