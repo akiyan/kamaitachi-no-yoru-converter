@@ -29,7 +29,7 @@ CODE_LIMIT = 0x8000                 # page 2 is the data window
 FIRST_DATA_BANK = 1
 ASM_SOURCES = ('crt0.s', 'far.s', 'blit.s', 'fm.s', 'out.s', 'figure.s', 'flakes.s', 'particles_s.s', 'wave.s')
 C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front.c', 'profile.c', 'snow.c',
-             'credits.c', 'particles.c', 'shutter.c', 'stretch.c')
+             'credits.c', 'particles.c', 'shutter.c', 'stretch.c', 'wave_c.c')
 # Code that runs only before the story (the screens before it), rarely (the staff roll, the curtains' snow, the
 # flash's shutter) or not from
 # the frame interrupt (the bookmarks) is linked to RAM at RAM_CODE: its bytes go to the stream 'ramcode' (one bank) and main.c copies
@@ -37,7 +37,7 @@ C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front
 # area RAMCODE themselves. RAM: the variables from $C000, this code from RAM_CODE up to the tables at $F000-$F13F
 # (blit.s), the stack below $F380 (576 bytes; docs/msx.md has the depth a whole route takes).
 # main.c copies the code before it calls any of it (vdp.c's too).
-RAM_C_SOURCES = ('save.c', 'vdp.c', 'snow.c', 'shutter.c')
+RAM_C_SOURCES = ('save.c', 'vdp.c', 'snow.c', 'shutter.c', 'wave_c.c')
 RAM_CODE, RAM_CODE_BYTES = 0xD000, 0x2000
 # The second code bank (2026-11-25: bank 0 had 7 bytes left and RAM 76): these are linked for page 1 as area
 # CODE1 at CODE1_BASE (sdld's banked address: the bank above the 16 bits) and go to the stream 'code1', the
