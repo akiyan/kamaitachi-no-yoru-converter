@@ -40,8 +40,11 @@ import gg_boot  # noqa: E402
 
 TOP = msx_picture.CROP_TOP
 THREE = np.array([(v * 7 + 15) // 31 for v in range(32)])
-TITLE_THREE = THREE.copy()
-TITLE_THREE[[19, 17, 16]] = (5, 3, 3)
+# The title's snow (5-bit grays 16-20, the source's even light gray): 18 and 19 one level lighter than the
+# nearest, so that the lettering's rim (16, 17: the nearest, 4) shows against it. Until 2026-11-25 the rim's
+# 16 and 17 went to 3 in the snow too, which split it into dark and light patches (the user: too dark).
+TITLE_SNOW_THREE = THREE.copy()
+TITLE_SNOW_THREE[[18, 19]] = 5
 PREROLL = 32                        # stream frames before the logo's first (power-on 47): its first load
 LOGO_SPLIT = 118                    # first logo frame of the second half (its BG1 map and colours)
 BG_WIDTH = 512
@@ -276,8 +279,8 @@ def title_colors(source, rom):
     colors = []
     for snow_step, logo_step, brightness, _ in states:
         table = np.zeros(32, dtype=np.int64)
-        table[:16] = [to_codes(bgr(c), brightness, TITLE_THREE) for c in snow_steps[snow_step]]
-        table[16:] = [to_codes(bgr(c), brightness, TITLE_THREE) for c in logo_steps[logo_step]]
+        table[:16] = [to_codes(bgr(c), brightness, TITLE_SNOW_THREE) for c in snow_steps[snow_step]]
+        table[16:] = [to_codes(bgr(c), brightness) for c in logo_steps[logo_step]]
         colors.append(table)
     shown = next(k for k, s in enumerate(states) if s[3])
     return snow, np.where(logo > 0, 16 + logo, snow), colors, shown
