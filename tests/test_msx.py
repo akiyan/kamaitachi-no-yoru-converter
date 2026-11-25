@@ -15,6 +15,7 @@ import msx_music  # noqa: E402
 import msx_rom  # noqa: E402
 import msx_figures  # noqa: E402
 import msx_snow  # noqa: E402
+import msx_particles  # noqa: E402
 import msx_blades  # noqa: E402
 import msx_save  # noqa: E402
 import msx_scene  # noqa: E402
@@ -333,6 +334,13 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(phased[first + 7:first + 14], bytes([9, 2 | explicit, 1, 0x33, 0x33, 0x33, 0x33]))
         self.assertEqual(phased[first + 14:], bytes([17, 3 | fill, 4, 0x11]))
         self.assertEqual(table[2], (len(phased), 0))
+
+    def test_particle_patterns_flip_as_their_attribute(self):
+        pixels = [[0] * 8 for _ in range(8)]
+        pixels[0][0] = pixels[1][1] = 3
+        self.assertEqual(msx_particles.pattern(pixels, 0)[:2], bytes([0x80, 0x40]))
+        self.assertEqual(msx_particles.pattern(pixels, 0x40)[:2], bytes([0x01, 0x02]))
+        self.assertEqual(msx_particles.pattern(pixels, 0x80)[6:], bytes([0x40, 0x80]))
 
     def test_changes_join_near_runs_and_go_on_in_parts(self):
         before = np.zeros((212, 256), dtype=np.uint8)
@@ -686,6 +694,8 @@ class RomTest(unittest.TestCase):
                            CURTAIN_SCRIPT='{0,0}')
             streams['snow'] = msx_snow.build()
             defines.update(msx_snow.defines())
+            streams['particles'] = bytes(msx_particles.defines()['PARTICLE_WORDS_AT']) + (0x8000).to_bytes(2, 'little')
+            defines.update(msx_particles.defines())
             streams['blades'] = msx_blades.build()
             defines.update(msx_blades.defines())
             streams['credits'] = msx_figures.stream([bytes(2)])

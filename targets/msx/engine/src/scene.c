@@ -28,6 +28,7 @@
 #include "scene.h"
 #include "snow.h"
 #include "credits.h"
+#include "particles.h"
 #include "text.h"
 #include "vdp.h"
 
@@ -586,6 +587,7 @@ void scene_curtains(void)
     curtain_shown[0] = curtain_shown[1] = curtain_target[0] = curtain_target[1] = 0;
     curtain_at = frame_now() + curtain_script[0] + 1;
     fig_left = 0;
+    particles_start();
 }
 
 static void curtain_frame(void)
@@ -594,6 +596,7 @@ static void curtain_frame(void)
     unsigned char side;
     if (!curtains)
         return;
+    particles_frame();
     while ((int)(frame_now() - curtain_at) >= 0) {
         unsigned char cel = curtain_script[2 * curtain_step + 1];
         curtain_target[cel >> 4] = cel & 15;
@@ -637,6 +640,7 @@ static void curtain_frame(void)
 void scene_curtains_stop(unsigned int after)
 {
     curtains = 0;
+    particles_stop();
     fig_budget = 0;
     back_settle();
     fig_clean = 1;
