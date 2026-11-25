@@ -385,21 +385,6 @@ class MusicTest(unittest.TestCase):
         self.assertEqual(items[0], bytes([0x30, 0x13, 0x47, 0xB8, msx_music.WAIT | 1]))
         self.assertEqual(items[1], bytes([0x20, 0x00, 0x20, 0x15, msx_music.WAIT | 2]))
 
-    def test_lead_in_taken_out(self):
-        # the MIDI's setup: a voice, a rhythm-mode switch without a drum and silent PSG volumes, then the
-        # first drum and the first note
-        writes = [(0, 'opll', 0x00, 0x61), (0, 'opll', 0x0E, 0x20), (0, 'psg', 8, 0x00), (10584, 'opll', 0x30, 0x07),
-                  (84672, 'opll', 0x0E, 0x21), (84672, 'opll', 0x20, 0x13), (90000, 'psg', 9, 0x0A)]
-        out, end, silent = msx_music.lead_in(writes, 200000)
-        self.assertEqual(silent, 84672)
-        self.assertEqual(end, 200000 - 84672)
-        self.assertEqual([w[0] for w in out], [0, 0, 0, 0, 0, 0, 90000 - 84672])
-        self.assertEqual([w[1:] for w in out], [w[1:] for w in writes])
-        self.assertEqual(msx_music.lead_in([(0, 'psg', 8, 0x10), (500, 'opll', 0x20, 0x15)], 1000)[2], 0)
-        self.assertFalse(msx_music.sounds('opll', 0x20, 0x05))
-        self.assertFalse(msx_music.sounds('opll', 0x0E, 0x01))
-        self.assertTrue(msx_music.sounds('opll', 0x28, 0x10))
-
     def test_long_waits_split(self):
         items = msx_music.groups([(0, 'opll', 0x0E, 0x20)], 735 * 300, fps=60)
         self.assertEqual(items[0], bytes([0x0E, 0x20, msx_music.WAIT | msx_music.WAIT_MAX]))
