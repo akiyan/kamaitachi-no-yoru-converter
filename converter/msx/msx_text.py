@@ -116,7 +116,11 @@ EFFECT_BLADES_CLOSE, EFFECT_BLADES_OPEN = 0x1E, 0x14
 EFFECT_SHUTTER, EFFECT_IRIS_CLOSE, EFFECT_IRIS_OPEN = 0x07, 0x0C, 0x0D
 EFFECT_WAVE = 0x2A                      # the picture sways until $00 (msx_wave)
 IRIS_CLOSE_LEAD = 4                     # frames from $0C to the closing (gg_scene.IRIS_LEAD)
-EFFECT_PICTURE_SPEED = 122              # the fade of an effect's own picture (the red noise, the blood): the GG's
+EFFECT_PICTURE_SPEED = 122              # the fade of an effect's own picture (the blood): the GG's
+# The red noise ($1D) comes slower on the source: the waits after it were 89 to 99 frames early with the
+# blood's fade (the stabbing route's four, 2026-11-26). It starts RED_LOAD frames later (the Game Gear's) and
+# fades at RED_SPEED: about 55 frames longer for its largest level (13).
+RED_NOISE, RED_LOAD, RED_SPEED = 0x100 | 0x1D, 40, 99
 BLADE_CLOSE_LEAD = 6                    # frames from $1E to the closing when the source has no measure
 EFFECT_SNOW = {0x08: 0, 0x09: 1}        # the pension's, the forest's
 EFFECT_STOP = 0x00
@@ -408,7 +412,11 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                     # first state, and faded in at once; its other states follow
                     first, frames = command['steps'][0][:2]
                     morph(command['picture'])
-                    emit(PICTURE, pictures[command['picture']], EFFECT_PICTURE_SPEED | FADE_SYNC, first & 0xFF, first >> 8)
+                    red = command['picture'] == RED_NOISE
+                    if red:
+                        emit(WAIT_FRAMES, RED_LOAD >> 8, RED_LOAD & 0xFF)
+                    emit(PICTURE, pictures[command['picture']], (RED_SPEED if red else EFFECT_PICTURE_SPEED) | FADE_SYNC,
+                         first & 0xFF, first >> 8)
                     show([(NO_MASK, frames)] + command['steps'][1:])
                 else:
                     show(command['steps'])

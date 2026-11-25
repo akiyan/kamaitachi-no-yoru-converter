@@ -309,6 +309,11 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(code, bytes([msx_text.PICTURE, 4, msx_text.EFFECT_PICTURE_SPEED | msx_text.FADE_SYNC, 2, 0,
                                       msx_text.WAIT_FRAMES, 0, 9, msx_text.SHOW, 3, 0, msx_text.WAIT_FRAMES, 0, 9,
                                       msx_text.END]))
+        # the red noise comes later and slower, as the source's
+        code = msx_text.program([('effect', 0x1D)], msx_text.Font({}, set()), {0x11D: 6},
+                                figures=[dict(picture=0x11D, steps=[(2, 0)], state=1)])
+        self.assertEqual(code, bytes([msx_text.WAIT_FRAMES, 0, msx_text.RED_LOAD, msx_text.PICTURE, 6,
+                                      msx_text.RED_SPEED | msx_text.FADE_SYNC, 2, 0, msx_text.END]))
         self.assertEqual(msx_scene.pictures([('bg', 5, 0, 0), ('effect', 0x1D), ('effect', 0x0E), ('effect', 0x1D)]),
                          [5, 0x11D, 0x10E])
 
