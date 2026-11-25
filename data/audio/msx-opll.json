@@ -24,11 +24,11 @@
   },
   "levels_notes": "Steps of 3 dB each song plays louder (negative: softer), so that the songs stand to each other as the source's do (2026-11-24, the user's request): from ops scripts/msx_song_levels.py, which measures the route's songs on the source's driver and in openMSX. They hold for the midi2vgm they were measured with (levels_measured); the build stops when the pin (early-solution-music.json) differs.",
   "levels_measured": {
-    "revision": "26d418c785a19e0537ab31ba764537d5469a1127",
-    "date": "2026-11-24",
+    "revision": "c532ebf4f2277511575a5b07779d018788c0a50b",
+    "date": "2026-11-25",
     "seconds": 45.0,
     "songs": 22,
-    "median_db": -14.77,
+    "median_db": -14.69,
     "script": "ops scripts/msx_song_levels.py"
   }
 }

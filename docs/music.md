@@ -47,8 +47,11 @@ python3 converter/md/prepare_music.py out/music --rom /path/to/original.smc --ca
 - `converter/common/midi2vgm.py` が、`vendor/midi2vgm` の履歴からそのrevisionを `git archive` で
   `vendor/midi2vgm-pinned/<revision>/` に取り出し、MD・GG・MSXの変換はそこのスクリプトを動かします。
   `vendor/midi2vgm` のHEADがどこにあっても、変換の結果は変わりません。履歴にないrevisionは取得し、checkoutがなければcloneします。
-- 今の固定は26d418c（MSXの `genopll.py` を加えた版）です。MD・GG用の31decfeとの違いは `genopll.py` の追加だけで、
-  2026-11-24にMD（24曲）とGG（23曲）のVGMが固定前と同じバイト列になることを確かめました。
+- 今の固定はc532ebf（2026-11-25、ユーザー指示）です。26d418c（MSXの `genopll.py` を加えた版）との違いは、`genopll.py` が
+  `genvgm.py` / `genpsg.py` と同じく曲頭の無音（MIDIの頭のセットアップ用の小節、1.4〜2.9秒）を削るようにしたことだけです
+  （`--keep-lead-in` で従来どおり）。MD・GGのスクリプトは変わらないので、VGMは同じバイト列です。
+  MSXはそれまで変換側（`msx_music.lead_in`）で同じ無音を削っていたので、MSXの曲のストリームとROMも同じバイト列でした。
+  - 26d418c（2026-11-24）：MD・GG用の31decfeに `genopll.py` を加えた版。MD（24曲）とGG（23曲）のVGMが同じバイト列になることを確かめた。
 - revisionを動かすときは、曲の音量を測り直します（MSXは `data/audio/msx-opll.json` の `levels` と
   `data/audio/msx-sfx.json` の `music_balance`。測ったrevisionが固定と違うと、変換は止まります）。
 - `--midi2vgm`（MDの `genvgm.py`）で別のスクリプトを渡すと、そのcheckoutのHEADを記録し、固定と違えば警告します。
