@@ -17,7 +17,10 @@ docs/runtime.md):
   Drive's port_route): ('para',), and that $100E is left out.
 - ('clear',): page clear ($1025). When glyphs were drawn since the last wait (their
   punctuation kept from waiting by $1002 / $1003), the source waits first: ('wait',)
-  comes before it (observed in MesenCE, 4 places on the route).
+  comes before it (observed in MesenCE, 4 places on the route), unless engine service
+  $103B $07 came since the last clear: it sets $15F2.0, which skips that wait (the Mega
+  Drive's port_route; the endings before the staff roll fade to black, $103A $45, and go on
+  without a key).
 - ('top', y): the next page's first line starts at the source's y ($101A, once; the low 3 bits dropped, as
   the Mega Drive's docs/runtime.md). The route has it on the pages of one scene, written below the picture.
 - ('sync', n): n x 10 frames ($1000 SYNCWAIT); $1001 n waits n frames ($00:AC51), to the nearest 10 here.
@@ -76,7 +79,7 @@ EFFECT = 0x103A
 TINTS = {0x103C: 10, 0x103D: 5, 0x103E: 0}              # the shift of each override's component
 MORPH = 0x103F
 AUDIO_FIRST, AUDIO_LAST = 0x1040, 0x1048
-SERVICE, SERVICE_CREDITS, SERVICE_CULPRIT = 0x103B, 0x01, 0x04
+SERVICE, SERVICE_CREDITS, SERVICE_CULPRIT, SERVICE_NO_CLEAR_WAIT = 0x103B, 0x01, 0x04, 0x07
 NAME_CHECKS = {0x20: 0, 0x21: 1, 0x22: 2}       # services that check an entered name, and their list
 SUPPRESS = (0x1002, 0x1003)
 DELAYS = {0x1004: 1, 0x1005: 2, 0x1006: 3, 0x1007: 4}   # frames more a glyph
@@ -156,7 +159,7 @@ def tokens(route, punctuation, origins=None):
     """The route's text tokens in order (see the module docstring). origins: a list that gets, per
     token, the index in route['events'] of the event it came from."""
     out, quote, suppress, hidden, echo, delay = _Traced(), 0, False, False, False, 0
-    tint, skip_line_feed = 0, False
+    tint, skip_line_feed, skip_clear_wait = 0, False, False
     events = route['events']
 
     def wait(index):
@@ -191,9 +194,9 @@ def tokens(route, punctuation, origins=None):
             hidden = True
             continue
         if token == PAGE_CLEAR:
-            if drawn(out):
+            if drawn(out) and not skip_clear_wait:
                 out.append(('wait',))
-            hidden = False
+            hidden = skip_clear_wait = False
             out.append(('clear',))
             continue
         if hidden:
@@ -250,6 +253,8 @@ def tokens(route, punctuation, origins=None):
             out.append(('morph', event['arguments'][0]['value'] & 31))
         elif AUDIO_FIRST <= token <= AUDIO_LAST:
             out.append(('audio', token, [a['value'] for a in event['arguments']]))
+        elif token == SERVICE and event['arguments'] and event['arguments'][0]['value'] == SERVICE_NO_CLEAR_WAIT:
+            skip_clear_wait = True
         elif token == SERVICE and event['arguments'] and event['arguments'][0]['value'] == SERVICE_CREDITS:
             out.append(('credits',))
         elif token == SERVICE and event['arguments'] and event['arguments'][0]['value'] == SERVICE_CULPRIT:

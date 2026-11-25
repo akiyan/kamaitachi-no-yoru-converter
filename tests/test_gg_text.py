@@ -65,6 +65,14 @@ class TokenTests(unittest.TestCase):
             ('wait',), ('clear',), ('glyph', 4),
             ('glyph', PUNCT[0x1061]), ('glyph', PUNCT[0x105A]), ('wait',), ('clear',), ('clear',)])
 
+    def test_service_7_skips_the_clear_wait(self):
+        # The endings before the staff roll: text, a fade to black, $103B $07, then the page clear goes on
+        # without a key. The service holds only until that clear.
+        route = dict(events=[text(1), control(0x1000, 20), control(0x103A, 69), control(0x103B, 7),
+                             control(0x1025), text(2), control(0x1025)])
+        self.assertEqual(route_text.tokens(route, PUNCT), [
+            ('glyph', 1), ('sync', 20), ('effect', 69), ('clear',), ('glyph', 2), ('wait',), ('clear',)])
+
     def test_choices(self):
         preview = [dict(op='text', glyph_codes=[5, 6]), dict(op='control', token=0x1058),   # 。 neither waits
                    dict(op='control', token=0x100E), dict(op='control', token=0x101B),    # nor breaks
