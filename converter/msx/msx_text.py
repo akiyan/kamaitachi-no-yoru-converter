@@ -61,6 +61,7 @@ crosses a bank, NEXT_BANK moves to the next):
   MORPH map + 1 | snow << 7           before the PICTURE of a picture loaded under a $103F step below 30: its
                                      colours go through that step's map of the source's morph from black
                                      (gg_text.morph_maps; the snow's entry not, when it is shown in snow)
+  WAVE                               $103A $2A: the screen sways (msx_wave) until SNOW_STOP ($00)
   CREDITS                            $103B $01: the staff roll starts (msx_credits)
   INPUT_DELAY n (2 bytes)            the next PICTURE's or FADE_OUT's fade starts no earlier than n frames
                                      after the last input (the source's first step, measured: gg_text.input_delays,
@@ -105,13 +106,14 @@ BLINK = 15
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
  MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
  SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
- SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH) = range(44)
+ SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH, WAVE) = range(45)
 SELECTED_BITS = 3                   # of a CHOICE's second byte; the alternatives with a branch above them
 EFFECT_CURTAINS, EFFECT_STRETCH = 0x30, 0x06
 EFFECT_BLADES_CLOSE, EFFECT_BLADES_OPEN = 0x1E, 0x14
 # Effects of the ways that leave the route: the shutter ($07: the blinds, the stretch's runtime) and the round
 # iris ($0C closes, $0D opens the next picture: the blades' runtime with its own tables, msx_blades).
 EFFECT_SHUTTER, EFFECT_IRIS_CLOSE, EFFECT_IRIS_OPEN = 0x07, 0x0C, 0x0D
+EFFECT_WAVE = 0x2A                      # the picture sways until $00 (msx_wave)
 IRIS_CLOSE_LEAD = 4                     # frames from $0C to the closing (gg_scene.IRIS_LEAD)
 EFFECT_PICTURE_SPEED = 122              # the fade of an effect's own picture (the red noise, the blood): the GG's
 BLADE_CLOSE_LEAD = 6                    # frames from $1E to the closing when the source has no measure
@@ -433,6 +435,8 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                     emit(IRIS_CLOSE, after >> 8, after & 0xFF)
                 elif token[1] in (EFFECT_BLADES_OPEN, EFFECT_IRIS_OPEN):
                     emit(BLADES_OPEN if token[1] == EFFECT_BLADES_OPEN else IRIS_OPEN)
+                elif token[1] == EFFECT_WAVE:
+                    emit(WAVE)
                 elif token[1] == EFFECT_STOP:
                     emit(SNOW_STOP)
                     if curtains:

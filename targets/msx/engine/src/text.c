@@ -61,7 +61,7 @@
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
        MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
        SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
-       SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH };
+       SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH, WAVE };
 #define SELECTED_BITS 3             /* of CHOICE's second byte: the route's alternative; above them, bits of
                                        the alternatives a BRANCH follows for (msx_text.program) */
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
@@ -585,6 +585,8 @@ static void resume(void)
         scene_gray();
     if (page[23] & 2)
         snow_start(page[23] >> 2 & 1, 0);
+    if (page[23] & 16)
+        scene_wave();
     if (page[23] & 8)
         scene_curtains();
     data_bank(bank);
@@ -680,7 +682,12 @@ void text_run(void)
             }
             data_bank(bank);
             break;
+        case WAVE:
+            scene_wave();
+            data_bank(bank);
+            break;
         case SNOW_STOP:
+            scene_wave_stop();
             snow_stop();
             break;
         case CURTAINS:

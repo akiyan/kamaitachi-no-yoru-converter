@@ -27,7 +27,7 @@ MAX_ROM = 8 << 20                   # openMSX's ASCII16-X flash (S29GL064S)
 LAST_STREAMS = ('figures', 'pictures')  # at the end: their banks may pass 255 (16-bit in the runtime)
 CODE_LIMIT = 0x8000                 # page 2 is the data window
 FIRST_DATA_BANK = 1
-ASM_SOURCES = ('crt0.s', 'far.s', 'blit.s', 'fm.s', 'out.s', 'figure.s', 'flakes.s', 'particles_s.s')
+ASM_SOURCES = ('crt0.s', 'far.s', 'blit.s', 'fm.s', 'out.s', 'figure.s', 'flakes.s', 'particles_s.s', 'wave.s')
 C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front.c', 'profile.c', 'snow.c',
              'credits.c', 'particles.c', 'shutter.c', 'stretch.c')
 # Code that runs only before the story (the screens before it), rarely (the staff roll, the curtains' snow, the
@@ -38,7 +38,7 @@ C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front
 # (blit.s), the stack below $F380 (576 bytes; docs/msx.md has the depth a whole route takes).
 # main.c copies the code before it calls any of it (vdp.c's too).
 RAM_C_SOURCES = ('save.c', 'vdp.c', 'snow.c', 'shutter.c')
-RAM_CODE, RAM_CODE_BYTES = 0xCD00, 0x2300
+RAM_CODE, RAM_CODE_BYTES = 0xD000, 0x2000
 # The second code bank (2026-11-25: bank 0 had 7 bytes left and RAM 76): these are linked for page 1 as area
 # CODE1 at CODE1_BASE (sdld's banked address: the bank above the 16 bits) and go to the stream 'code1', the
 # ROM's bank CODE1_BANK, which is the bank number SDCC gives their __banked functions (the area's digit).

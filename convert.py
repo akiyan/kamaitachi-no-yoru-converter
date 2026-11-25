@@ -56,6 +56,7 @@ import msx_figures  # noqa: E402
 import msx_snow  # noqa: E402
 import msx_particles  # noqa: E402
 import msx_blades  # noqa: E402
+import msx_wave  # noqa: E402
 import msx_credits  # noqa: E402
 import msx_shutter  # noqa: E402
 
@@ -211,6 +212,8 @@ def convert_msx(source, output, report, download_cache=None):
         streams['particles'] = msx_particles.build(source, rom)
         defines.update(msx_particles.defines())
         streams['blades'] = msx_blades.build(rom)
+        streams['wave'] = msx_wave.build(rom)
+        defines.update(msx_wave.defines())
         streams['shutter'] = msx_shutter.build()
         defines.update(msx_shutter.defines())
         defines.update(msx_blades.defines())
