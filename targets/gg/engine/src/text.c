@@ -34,6 +34,7 @@
 #include "text.h"
 #include "sound.h"
 #include "profile.h"
+#include "text_shared.h"
 #include <string.h>
 
 __sfr __at 0xBF vdp_control;
@@ -49,14 +50,10 @@ __sfr __at 0x7E vcount_port;
 #define HARD 148
 #define SOFT (HARD - 17)
 #define HANG (HARD + 2)
-#define COLUMNS 20
-#define ROWS 18
-#define HEIGHT 144
 #define WINDOW_ROW 3
 #define WINDOW_COLUMN 6
 #define FIRST_SLOT 1
 #define QUEUE 16
-#define CELLS (ROWS * COLUMNS)
 #define REFRESH_STOP 0xB0                       /* refresh() stops at this display line (VBlank at $C0) */
 
 enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK, OP_PICTURE, OP_FADE_OUT, OP_SHOW,
@@ -127,20 +124,19 @@ static unsigned char buttons;
 unsigned int pic_cells[CELLS];                  /* tile | palette << 15 of the picture's cells (0: none) */
 unsigned char tiles_bank = TILES_BANK;          /* the picture's pool (gg_scene POOL); also for draw.s */
 const unsigned int nt_address[CELLS] = SCENE_NT_ADDRESSES;      /* name table address of every cell */
-static unsigned char pic_cram[64];              /* the picture's colors */
-static unsigned char pic_levels[96];            /* their 5-bit levels (r, g, b), where the fades start */
+unsigned char pic_cram[64];                     /* the picture's colors */
+unsigned char pic_levels[96];                   /* their 5-bit levels (r, g, b), where the fades start */
 unsigned char stale[CELLS / 8];                 /* cells to write again (draw.s mark_changes) */
-static unsigned char inked[CELLS / 8];          /* cells drawn into since the last clear */
+unsigned char inked[CELLS / 8];                 /* cells drawn into since the last clear */
 unsigned int text_stale;                        /* stale cells (verification: the screen is settled at 0) */
-static unsigned int stale_next;
+unsigned int stale_next;
 const unsigned char row_of[CELLS] = SCENE_CELL_ROWS;      /* draw.s refresh_cell reads it */
-static unsigned char black = 1;                 /* the background colors are black */
+unsigned char black = 1;                        /* the background colors are black */
 
-static unsigned char fade_active, fade_in, cram_due;
-static unsigned char text_dark;                 /* the text's colors are black (after DARKEN, until a picture) */
+static unsigned char fade_active, fade_in;
+unsigned char cram_due;
+unsigned char text_dark;                 /* the text's colors are black (after DARKEN, until a picture) */
 static const unsigned char text_levels[9] = SCENE_TEXT_LEVELS;  /* 5-bit levels of slots 13, 14, 15 */
-/* $103F below the story's step: a 5-bit level's level at each step used (gg_text.morph_maps). */
-static const unsigned char morph_maps[TEXT_MORPH_COUNT][32] = TEXT_MORPH_MAPS;
 static unsigned char morph_next;                /* OP_MORPH for the next picture: map + 1 | snow << 7; 0: none */
 
 /* The curtains ($30): the 9 states of their cels from curtain_first (left blank/first/second x right). */
@@ -173,9 +169,9 @@ static unsigned int fade_ready, fade_delta, fade_maximum, fade_step, fade_count,
  * first step from it on the source (OP_INPUT_DELAY; 0xFFFF: none): no fade starts earlier. */
 unsigned int text_input_at;                     /* also set by profile.c (its last press) */
 static unsigned int input_delay = 0xFFFF;
-static unsigned char cram_buffer[64];
-static const unsigned char nearest[32] = SCENE_NEAREST;
-static const unsigned char text_colors[6] = SCENE_TEXT_CRAM;    /* slots 13, 14, 15 */
+unsigned char cram_buffer[64];
+const unsigned char nearest[32] = SCENE_NEAREST;
+const unsigned char text_colors[6] = SCENE_TEXT_CRAM;           /* slots 13, 14, 15 */
 
 unsigned int text_waits;                        /* button waits reached */
 unsigned char text_waiting;
@@ -211,8 +207,7 @@ static const unsigned char *pool_tile(unsigned int cell)
     return (const unsigned char *)(0x4000 + ((index & 511) << 5));
 }
 
-static const unsigned char bit_of[8] = {1, 2, 4, 8, 16, 32, 64, 128};
-#define IS_SET(bits, cell) ((bits)[(cell) >> 3] & bit_of[(cell) & 7])
+const unsigned char bit_of[8] = {1, 2, 4, 8, 16, 32, 64, 128};      /* IS_SET (text_shared.h) */
 
 /* The cell's tile: the picture's, with the text (color 15) and its shadow (color 14) over it
  * (draw.s compose_cell). */
@@ -258,37 +253,13 @@ static void refresh(unsigned char all)
     }
 }
 
-/* CRAM with the background colors lowered by `loss` (1/1024 levels, gg_boot.fade_color); the text's
- * slots keep their colors. */
+/* CRAM with the background colors lowered by `loss` (text_bank.c, from bank 1; slot 1 kept). */
 static void fade_colors(unsigned int loss)
 {
-    unsigned char whole = loss >> 10, eighths = (loss >> 7) & 7, k;
-    unsigned char red = whole + (eighths >= 2), green = whole + (eighths >= 5);
-    const unsigned char *level = pic_levels;
-    unsigned char *out = cram_buffer;
-    for (k = 0; k < 32; k++, level += 3, out += 2) {
-        unsigned char slot = k & 15;
-        if (slot >= 13) {
-            if (text_dark) {
-                out[0] = out[1] = 0;
-            } else {
-                out[0] = text_colors[(slot - 13) * 2];
-                out[1] = text_colors[(slot - 13) * 2 + 1];
-            }
-        } else if (black) {
-            out[0] = out[1] = 0;
-        } else if (!loss) {
-            out[0] = pic_cram[k * 2];
-            out[1] = pic_cram[k * 2 + 1];
-        } else {
-            unsigned char r = level[0] > red ? nearest[level[0] - red] : 0;
-            unsigned char g = level[1] > green ? nearest[level[1] - green] : 0;
-            unsigned char b = level[2] > whole ? nearest[level[2] - whole] : 0;
-            out[0] = r | (g << 4);
-            out[1] = b;
-        }
-    }
-    cram_due = 1;
+    unsigned char saved = SLOT1;
+    SLOT1 = 1;
+    fade_colors_banked(loss);
+    SLOT1 = saved;
 }
 
 /* The fade's colors for this frame (written in the next VBlank). */
@@ -402,49 +373,10 @@ static void curtains_frame(void)
 }
 
 /* Staff roll ---------------------------------------------------------------------------- */
-/* converter/gg/gg_credits.py: page by page over the ending pictures. A page shows from its frame after
- * the roll's start (CREDITS_TABLE: frame, bank from CREDITS_BANK, address in slot 2, cells); its cells
- * (2 bytes: the cell, bit 15 when ink or shadow is in it; 8 ink bytes) replace the ink, CREDITS_STEP a
- * frame, and are written again from the picture as stale cells. The last page stays. */
-#define CREDITS_STEP 40
-static const unsigned int credits_table[CREDITS_PAGES][4] = CREDITS_TABLE;
-static unsigned char credits_next = 0xFF;      /* the next page (0xFF: no roll) */
-static unsigned int credits_left;              /* cells of that page still to put in the ink */
-static const unsigned char *credits_ptr;
+/* The staff roll's pages (credits_frame in text_bank.c, converter/gg/gg_credits.py). */
+unsigned char credits_next = 0xFF;             /* the next page (0xFF: no roll; credits_frame in text_bank.c) */
 unsigned int credits_begin;                     /* vblank_count at the roll's start (verification) */
 unsigned char credits_page = 0xFF;              /* the last page put in the ink (verification) */
-
-static void credits_frame(void)
-{
-    unsigned char bank, k, y, r, c;
-    unsigned int cell;
-    unsigned char *p;
-    if (credits_next == 0xFF) return;
-    if (!credits_left) {
-        if (credits_next == CREDITS_PAGES || (unsigned int)(vblank_count - credits_begin) < credits_table[credits_next][0])
-            return;
-        credits_left = credits_table[credits_next][3];
-        credits_ptr = (const unsigned char *)credits_table[credits_next][2];
-        stale_next = 0;                         /* written from the top */
-    }
-    bank = *(volatile unsigned char *)0xFFFF;
-    *(volatile unsigned char *)0xFFFF = CREDITS_BANK + credits_table[credits_next][1];
-    for (k = 0; k < CREDITS_STEP && credits_left; k++, credits_left--, credits_ptr += 10) {
-        cell = credits_ptr[0] | ((credits_ptr[1] & 0x7F) << 8);
-        if (credits_ptr[1] & 0x80) inked[cell >> 3] |= bit_of[cell & 7];
-        else inked[cell >> 3] &= ~bit_of[cell & 7];
-        r = row_of[cell];
-        c = cell - (r << 4) - (r << 2);
-        p = &ink[r << 3][c];
-        for (y = 0; y < 8; y++, p += COLUMNS) *p = credits_ptr[2 + y];
-        if (!IS_SET(stale, cell)) {
-            stale[cell >> 3] |= bit_of[cell & 7];
-            text_stale++;
-        }
-    }
-    *(volatile unsigned char *)0xFFFF = bank;
-    if (!credits_left) credits_page = credits_next++;
-}
 
 /* Frames and input ------------------------------------------------------------------ */
 
@@ -542,7 +474,10 @@ static void frame(void)
 {
     unsigned char now, cursor = cursor_on;     /* the cursor's cells are queued below */
     curtains_frame();
-    credits_frame();
+    if (credits_next != 0xFF) {
+        SLOT1 = 1;
+        credits_frame();
+    }
     blades_frame();
     if ((switch_loop & section_song) != 0xFF) {
         *(volatile unsigned char *)0xFFFE = 1;
@@ -685,19 +620,6 @@ static void finish_fade(void)
 
 /* The picture's colors at the step of OP_MORPH `morph` (the source's $103F, from black); the snow's color
  * stays (the source's snow is an overlay added on top). */
-static void morph_colors(unsigned char morph)
-{
-    const unsigned char *map = morph_maps[(morph & 0x7F) - 1];
-    unsigned char s, *level = pic_levels;
-    for (s = 0; s < 32; s++, level += 3) {
-        if ((s & 15) >= 13 || ((morph & 0x80) && s == SCENE_SNOW_SLOT)) continue;
-        level[0] = map[level[0]];
-        level[1] = map[level[1]];
-        level[2] = map[level[2]];
-        pic_cram[s * 2] = nearest[level[0]] | (nearest[level[1]] << 4);
-        pic_cram[s * 2 + 1] = nearest[level[2]];
-    }
-}
 
 /* Load a picture (its colors black) and fade it in after `load` frames, as the source. */
 static void picture(unsigned int index, unsigned char load, unsigned char speed, unsigned char arg)
@@ -718,7 +640,9 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
     memcpy(pic_cells, record + 160, sizeof(pic_cells));
     tiles_bank = TILES_BANK + record[SCENE_POOL];
     if (morph_next) {
+        SLOT1 = 1;                              /* text_bank.c; the record stays in reach */
         morph_colors(morph_next);
+        SLOT1 = SCENE_BANK + index / SCENE_PER_BANK;
         morph_next = 0;
     }
     if (blade_next) {
@@ -1458,11 +1382,11 @@ static void choice(void)
 }
 
 /* The culprit's name entry (text_ptr past OP_CULPRIT: the check's list and the route's branch):
- * profile.c, from bank 1. The screen is black before and after it. */
+ * profile.c, from bank 2 (PROFILE_CODE_BANK). The screen is black before and after it. */
 static void culprit(void)
 {
     unsigned char list = next_byte(), branch = next_byte();
-    *(volatile unsigned char *)0xFFFE = 1;
+    *(volatile unsigned char *)0xFFFE = PROFILE_CODE_BANK;
     profile_culprit(list, branch);              /* it sets text_input_at to its end key's frame */
     map_text();
 }
