@@ -1,7 +1,8 @@
 /* MSX runtime: the snow ($103A $08 the pension, $09 the forest; $00 stops it) as 32 magnified sprites
  * (converter/msx/msx_snow.py, flakes.s; docs/msx.md). snow_start copies the patterns and every sprite's
  * colour (the picture's SNOW_ENTRY, so the snow fades with it) to VRAM and the sprites' places, sway and
- * the scene's wind to RAM, then shows the sprites; the frame interrupt moves them (flakes.s). */
+ * the scene's wind to RAM, then shows the sprites; the frame interrupt moves them (flakes.s). During the
+ * staff roll the snow takes the sprites after the roll's (credits.c, flakes.s). */
 #include "layout.h"
 #include "bank.h"
 #include "snow.h"
@@ -10,9 +11,9 @@
 #define DATA_WINDOW 0x8000U
 #define PATTERNS_VRAM 0x7800UL       /* R#6 */
 #define COLOURS_VRAM 0x7400UL        /* the attributes' (R#5, $7600) less 512 */
-#define SNOW_ENTRY 12
 
 extern unsigned char snow_on, snow_hidden, snow_state[], snow_sway[], snow_wind[], snow_base[];
+extern unsigned char sprites_first, roll_on;
 
 void snow_start(unsigned char forest)
 {
@@ -23,7 +24,7 @@ void snow_start(unsigned char forest)
     vdp_write(PATTERNS_VRAM, data, SNOW_PATTERN_BYTES);
     for (k = 0; k < 16; k++)
         colours[k] = SNOW_ENTRY;
-    for (k = 0; k < SNOW_SPRITES; k++)
+    for (k = sprites_first; k < SNOW_SPRITES; k++)     /* after the staff roll's (credits.c) */
         vdp_write(COLOURS_VRAM + 16U * k, colours, 16);
     for (k = 0; k < SNOW_SPRITES; k++) {
         const unsigned char *init = data + SNOW_INIT + 4 * k;
@@ -49,6 +50,8 @@ void snow_stop(void)
     if (!snow_on)
         return;
     snow_on = 0;
+    if (roll_on)                        /* the staff roll's stay (its table ends after them) */
+        return;
     vdp_reg(8, 0x0A);                   /* sprites off */
     vdp_reg(1, 0x62);
 }

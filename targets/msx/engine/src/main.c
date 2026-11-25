@@ -4,6 +4,7 @@
 #include <string.h>
 #include "layout.h"
 #include "bank.h"
+#include "credits.h"
 #include "front.h"
 #include "music.h"
 #include "snow.h"
@@ -37,6 +38,8 @@ void vblank(void)
     }
     frames++;
     music_frame();
+    if (roll_on)                    /* the staff roll's sprites move (before the table goes to VRAM) */
+        credits_vblank();
     snow_vblank();
 }
 

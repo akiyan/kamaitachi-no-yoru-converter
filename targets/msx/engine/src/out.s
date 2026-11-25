@@ -1,6 +1,9 @@
 ;; Fast VRAM output (vdp.c's vdp_fast_write and the frame stream of front.c; docs/msx.md):
 ;; _vdp_out writes _vdp_out_count bytes from _vdp_out_src to the VRAM address already set, 256 at
-;; a time with OTIR (21 cycles a byte; the V9938 takes bytes that fast in its bitmap modes).
+;; a time with OTIR (21 cycles a byte; the V9938 takes bytes that fast in its bitmap modes). Each block
+;; goes with interrupts off and _vdp_out_at follows the address; between blocks the frame interrupt may
+;; use the VDP (the sprites, flakes.s) and set that address again (2026-11-25: the sprites stood still
+;; for the 16-20 frames of a picture's load).
 ;; _front_rows writes _fr_rows rows of _fr_n bytes from _fr_src (left there after them) to SCREEN5
 ;; rows from _fr_y (256 x page + row) at byte _fr_x: VRAM address y x 128 + x, set a row at a time
 ;; with interrupts off.
@@ -9,6 +12,7 @@
         .globl  _vdp_out
         .globl  _vdp_out_src
         .globl  _vdp_out_count
+        .globl  _vdp_out_at
         .globl  _front_rows
         .globl  _fr_y
         .globl  _fr_x
@@ -22,6 +26,7 @@ VDP_CTRL = 0x99
         .area   _DATA
 _vdp_out_src:   .ds 2
 _vdp_out_count: .ds 2
+_vdp_out_at:    .ds 4                   ; the next byte's VRAM address (vdp_fast_write sets it)
 _fr_y:          .ds 2
 _fr_x:          .ds 1
 _fr_n:          .ds 1
@@ -38,7 +43,14 @@ blocks:
         or      a
         jr      z, rest
         ld      b, #0                   ; 256 bytes
+        di
         otir
+        push    hl
+        ld      hl, (_vdp_out_at + 1)
+        inc     hl
+        ld      (_vdp_out_at + 1), hl
+        pop     hl
+        ei                              ; a frame interrupt waiting comes after the next instruction
         dec     d
         jr      blocks
 rest:
@@ -46,7 +58,9 @@ rest:
         or      a
         ret     z
         ld      b, e
+        di
         otir
+        ei
         ret
 
 _front_rows::

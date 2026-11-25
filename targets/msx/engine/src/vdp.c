@@ -79,12 +79,16 @@ void vdp_write(unsigned long address, const unsigned char *src, unsigned int cou
 
 extern const unsigned char *vdp_out_src;
 extern unsigned int vdp_out_count;
+extern unsigned long vdp_out_at;
+volatile unsigned char vdp_resumable;   /* vdp_out's stream: the frame interrupt may set vdp_out_at again */
 void vdp_out(void);
 
 void vdp_fast_write(unsigned long address, const unsigned char *src, unsigned int count)
 {
     vdp_busy = 1;
     __asm__("di");
+    vdp_out_at = address;
+    vdp_resumable = 1;
     VDP_CTRL = (unsigned char)(address >> 14) & 7;
     VDP_CTRL = 0x80 | 14;
     VDP_CTRL = (unsigned char)address;
@@ -93,6 +97,7 @@ void vdp_fast_write(unsigned long address, const unsigned char *src, unsigned in
     vdp_out_src = src;
     vdp_out_count = count;
     vdp_out();
+    vdp_resumable = 0;
     vdp_busy = 0;
 }
 
