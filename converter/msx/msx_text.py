@@ -55,6 +55,9 @@ crosses a bank, NEXT_BANK moves to the next):
   BLADES_CLOSE after (2) / BLADES_OPEN  $103A $1E: the blades close the picture from `after` frames after the
                                      last input; $14: the next picture opens with them (msx_blades)
   CREDITS                            $103B $01: the staff roll starts (msx_credits)
+  INPUT_DELAY n (2 bytes)            the next PICTURE's or FADE_OUT's fade starts no earlier than n frames
+                                     after the last input (the source's first step, measured: gg_text.input_delays,
+                                     as the GG's and the Mega Drive's); a FADE_OUT on a black screen drops it
   END
 Picture effects are left out at this stage. A fade's speed is the source's
 argument (0-127); a sync fade holds the text until it ends.
@@ -91,7 +94,7 @@ BLINK = 15
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
  MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
  SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
- SOUND_FADE_IN, SOUND_FADE_OUT) = range(37)
+ SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY) = range(38)
 EFFECT_CURTAINS, EFFECT_STRETCH = 0x30, 0x06
 EFFECT_BLADES_CLOSE, EFFECT_BLADES_OPEN = 0x1E, 0x14
 BLADE_CLOSE_LEAD = 6                    # frames from $1E to the closing when the source has no measure
@@ -232,12 +235,13 @@ def wait_flags(tokens, index):
 
 
 def program(tokens, font, pictures=None, music=None, pages=None, positions=None, sounds=None, figures=None,
-            delays=None):
+            delays=None, fade_delays=None):
     """pictures: {picture: msx_scene record}; figures: msx_figures' commands (one per 'bg', 'bg_out',
     'figure' and 'effect' token: the changes it makes and the frames after each); music: msx_music.commands() (one per 'audio' token);
     without them the pictures or the songs are left out. pages: {clear token index: page number}
     (msx_save.pages): a PAGE follows that CLEAR, and positions (a list) gets each PAGE's (bank from
-    the program's first, window address)."""
+    the program's first, window address). delays: effect_delays(); fade_delays: {'bg' / 'bg_out' token
+    index: frames from the last input to the source's first step} (gg_text.input_delays) for INPUT_DELAY."""
     out = bytearray()
     pages = pages or {}
     music = iter(music) if music is not None else None
@@ -259,6 +263,13 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
             out.append(NEXT_BANK)
             out.extend(bytes(-len(out) % BANK))
         out.extend(values)
+
+    def input_delay(index):
+        if index in (fade_delays or {}):
+            frames = fade_delays[index]
+            if not 0 <= frames < 0xFFFF:
+                raise ValueError(f'Invalid fade timing at token {index}')
+            emit(INPUT_DELAY, frames >> 8, frames & 0xFF)
 
     def glyph(code):
         index = font.index[code]
@@ -290,12 +301,14 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
         elif kind == 'bg' and pictures is not None:
             steps = next(figures)['steps'] if figures is not None else [(NO_MASK, 0)]
             first, frames = steps[0][:2]
+            input_delay(index)
             emit(PICTURE, pictures[token[1]], min(token[2], 127) | (FADE_SYNC if token[3] else 0),
                  first & 0xFF, first >> 8)
             show([(NO_MASK, frames)] + steps[1:])
         elif kind == 'bg_out' and pictures is not None:
             if figures is not None:
                 next(figures)
+            input_delay(index)
             emit(FADE_OUT, min(token[1], 127) | (FADE_SYNC if token[2] else 0))
         elif kind in ('figure', 'effect') and figures is not None:
             show(next(figures)['steps'])
@@ -531,7 +544,7 @@ class Layout:
 
 
 def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, sounds=None, figures=None,
-          delays=None):
+          delays=None, fade_delays=None):
     """Write font.bin and text.bin into output; returns (streams, defines, report).
     pictures: {picture: msx_scene record} for PICTURE; music: msx_music.commands() for MUSIC;
     pages: msx_save.pages() for PAGE (the report's 'page_positions')."""
@@ -543,7 +556,8 @@ def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, 
         raise ValueError(f'{layout.clipped} glyphs fall below the screen')
     positions = []
     marks = {page[0]: n for n, page in enumerate(pages or [])}
-    data, text = font.data(), program(tokens, font, pictures, music, marks, positions, sounds, figures, delays)
+    data, text = font.data(), program(tokens, font, pictures, music, marks, positions, sounds, figures, delays,
+                                              fade_delays)
     (output / 'font.bin').write_bytes(data)
     (output / 'text.bin').write_bytes(text)
     names_c = ','.join('{' + ','.join(str(font.index[c]) for c in n) + (',' if n else '') + '0xFFFF}' for n in names)

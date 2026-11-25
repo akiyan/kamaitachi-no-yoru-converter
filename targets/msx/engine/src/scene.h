@@ -13,6 +13,11 @@ void scene_show(unsigned int change);
 void scene_show_blind(unsigned int change, unsigned char delay);
 /* Fade the picture out; speed as scene_picture's. */
 void scene_fade_out(unsigned char speed);
+/* The next fade (scene_picture's, scene_fade_out's) starts no earlier than this many frames after the
+   last input (text_input_at): the source's, measured. scene_fade_held: the last fade waited for it. */
+#define SCENE_NO_DELAY 0xFFFFU
+extern unsigned int scene_input_delay;
+extern unsigned char scene_fade_held;
 /* The frames the last picture took to load over the source's (its own loading: SOURCE_LOAD_FRAMES). */
 extern unsigned int scene_load_frames;
 /* $11: a camera flash; $01: the picture in gray until the next one; $22 / $45: the screen, text too,

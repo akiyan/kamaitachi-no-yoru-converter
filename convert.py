@@ -173,7 +173,8 @@ def convert_msx(source, output, report, download_cache=None):
                                figures['full'])
         streams, defines, text = msx_text.build(output / 'assets/text', tokens, glyphs, names, records,
                                                 commands, pages, msx_sfx.commands(tokens, sfx), figures['commands'],
-                                                msx_text.effect_delays(tokens, origins, route['events']))
+                                                msx_text.effect_delays(tokens, origins, route['events']),
+                                                gg_text.input_delays(tokens))
         streams['pictures'] = pictures
         streams['figures'] = figures['data']
         defines.update(figures['defines'])

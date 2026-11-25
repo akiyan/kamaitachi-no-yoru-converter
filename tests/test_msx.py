@@ -28,6 +28,7 @@ import msx_credits  # noqa: E402
 import route_text  # noqa: E402
 import zlib  # noqa: E402
 import msx_text  # noqa: E402
+import gg_text  # noqa: E402  (msx_figures puts converter/gg on the path)
 
 
 class PictureTest(unittest.TestCase):
@@ -256,6 +257,22 @@ class SceneTest(unittest.TestCase):
                                       msx_text.DARKEN, 42, 0, 0, msx_text.DARKEN, 112, 0, 0, msx_text.END]))
         code = msx_text.program(tokens, msx_text.Font({}, set()), {5: 3}, delays={3: 18, 4: 366})
         self.assertIn(bytes([msx_text.DARKEN, 42, 0, 18, msx_text.DARKEN, 112, 1, 110]), code)
+
+    def test_program_holds_fades_to_the_source_from_the_input(self):
+        # the source's first steps from the last input (gg_text.input_delays, by the command's cursor and
+        # its run) go before the PICTURE and the FADE_OUT they belong to
+        tokens = [('bg_out', 100, True, '$0A:B632'), ('bg', 5, 100, True, '$0A:B634'), ('sync', 40),
+                  ('bg', 5, 123, False, '$0A:B634')]
+        delays = gg_text.input_delays(tokens, {'$0A:B632': 1163, '$0A:B634': 1313, '$0A:B634#2': 7})
+        self.assertEqual(delays, {0: 1163, 1: 1313, 3: 7})
+        code = msx_text.program(tokens, msx_text.Font({}, set()), {5: 3}, fade_delays=delays)
+        self.assertEqual(code, bytes([msx_text.INPUT_DELAY, 4, 139, msx_text.FADE_OUT, 100 | msx_text.FADE_SYNC,
+                                      msx_text.INPUT_DELAY, 5, 33, msx_text.PICTURE, 3, 100 | msx_text.FADE_SYNC,
+                                      0xFF, 0xFF, msx_text.SYNC, 40,
+                                      msx_text.INPUT_DELAY, 0, 7, msx_text.PICTURE, 3, 123, 0xFF, 0xFF,
+                                      msx_text.END]))
+        with self.assertRaises(ValueError):
+            msx_text.program(tokens, msx_text.Font({}, set()), {5: 3}, fade_delays={0: 0xFFFF})
 
     def test_snow(self):
         data = msx_snow.build()
