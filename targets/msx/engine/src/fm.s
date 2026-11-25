@@ -49,7 +49,7 @@ primary:        .ds 1
 secondary:      .ds 1
 id:             .ds 8
 
-        .area   _CODE
+        .area   RAMCODE                 ; in RAM (msx_rom.RAM_CODE): bank 0 has no room
 _fm_find:
         xor     a
         ld      (_fm_kind), a
@@ -210,4 +210,4 @@ _sram_copy:
         call    ENASLT                  ; page 1: the game again
         ei
         ret
-        .area   _CODE
+        .area   RAMCODE                 ; in RAM (msx_rom.RAM_CODE): bank 0 has no room
