@@ -178,7 +178,7 @@ def input_delays(tokens, measured=None):
 
 
 def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs=(), snowy=(), roll_pages=None,
-            forest_starts=()):
+            forest_starts=(), positions=None):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
     FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
@@ -212,7 +212,9 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
     (morph_maps()), but for the snow's color when its background is in `snowy` (gg_scene.plans).
     ROLL_AT frame (2 bytes): in the staff roll, wait until that frame from the roll's start; it takes the
     place of the roll's SYNCs, gg_roll keeping its picture changes off the pages' appearances (roll_pages:
-    gg_credits.page_frames), and the roll's INPUT_DELAYs are left out."""
+    gg_credits.page_frames), and the roll's INPUT_DELAYs are left out.
+    positions: gets {token index: offset} of the route's tokens (where a bookmark's prologue jumps,
+    gg_save)."""
     out = bytearray()
     forest = list(forest_starts)        # the route's forest snows' wind counters, in order
     roll, roll_start = None, None
@@ -385,6 +387,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
         emit(END)
 
     lower(0, tokens, 0, scene, music)
+    if positions is not None:
+        positions.update(route_at)
     for number, (way, scenes_, sounds) in enumerate(branches, 1):
         if number not in jumps:
             raise ValueError('A branch\'s choice is not in the program before it')
@@ -810,11 +814,21 @@ def build(source, output, rom, music=None, sfx=None):
         raise ValueError('No name the hiragana table can type takes the route\'s branch of the culprit\'s entry')
     _, shown, snowy = gg_scene.plans(ways, source, rom)
     morphs = morph_steps(ways)
-    places = []
+    places, positions = [], {}
     data = font.data()
+    forest = forest_snow_starts(source)
     text = program(tokens, font, shown[0], sounds[0], places,
                    list(zip(ways[1:], shown[1:], sounds[1:])), morphs, snowy,
-                   gg_credits.page_frames(rom), forest_snow_starts(source))
+                   gg_credits.page_frames(rom), forest, positions)
+    # The bookmarks' pages and the prologues that resume them, after the program (gg_save).
+    import gg_save
+    route = json.loads((source / 'route/route.json').read_text())
+    origins = []
+    if len(route_text.tokens(route, route_text.punctuation_glyphs(ROOT), origins)) != len(tokens):
+        raise ValueError('The route\'s tokens and their events do not line up')
+    prologues, save_table, save_pages = gg_save.build(tokens, origins, route['events'], shown[0], sounds[0], morphs,
+                                                      snowy, forest, positions, len(text))
+    text += prologues
     _, report = layout(tokens, font, names, screens=False)
     branches = []
     for way in ways[1:]:
@@ -824,10 +838,13 @@ def build(source, output, rom, music=None, sfx=None):
     output.mkdir(parents=True, exist_ok=True)
     (output / 'font.bin').write_bytes(data)
     (output / 'text.bin').write_bytes(text)
+    (output / 'save-pages.bin').write_bytes(save_table)
+    (output / 'save-pages.json').write_text(json.dumps(save_pages) + '\n')
     result = dict(format='kamaitachi-gg-text', version=3,
                   cursors=[font.index[CURSOR_ARROW], font.index[CURSOR_PAGE]], ellipsis=font.index[ELLIPSIS],
                   glyphs=len(font.codes), font_bytes=len(data),
                   program_bytes=len(text), tokens=len(tokens), names=[[font.index[c] for c in n] for n in names],
+                  save_pages=len(save_pages), prologue_bytes=len(prologues),
                   pages=sum(1 for t in tokens if t[0] == 'clear'), codes=font.codes,
                   culprit=[dict(list=t[1], branch=t[2], keys=culprit[t[1:]], offset=offset)
                            for t, offset in zip((t for t in own if t[0] == 'culprit'),
