@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Build the Game Gear ROM: the runtime (SDCC) in banks 0-1, the streams after it.
+"""Build the Game Gear ROM: the runtime (SDCC) in banks 0-2, the streams after it.
 
 The runtime in targets/gg/engine/src is compiled with SDCC's Z80 port. Its main
 part must end below $4000 (slot 0): slot 1 maps the font banks while the text
-runs. The bookmark, name check and name entry screens (BANKED_SOURCES) run
-before the text, and the culprit's name entry during it, from bank 1 in slot 1
-(SDCC area _BANK1 at $4000, below the header); they read their data through
-slot 2 only. The culprit's name check is the Mega Drive runtime's culprit.c
-(SHARED_SOURCES), plain C. The converter's data goes
-into 16 KiB banks from bank 2 on (streams and text through slot 2, the font
-through slot 1); layout.h tells the runtime where. The ROM carries the "TMR SEGA"
+runs. Code that runs now and then (BANKED_SOURCES: the opening, the picture
+effects' work, the effects table, text_bank.c's parts of the text) is in bank 1 (SDCC area _BANK1 at $4000, below
+the header), and the bookmark, name check and name entry screens (PROFILE_SOURCES,
+with overlay.s), which run before the text, and the culprit's name entry during it,
+are in bank 2 (area _BANK2, linked at $24000: bank 2 in slot 1, PROFILE_CODE_BANK); the
+caller maps the bank into slot 1 first. They read their data through slot 2 only.
+The culprit's name check is the Mega Drive runtime's culprit.c (SHARED_SOURCES),
+plain C. The converter's data goes into 16 KiB banks from bank 3 on (streams and
+text through slot 2, the font through slot 1); layout.h tells the runtime where. The ROM carries the "TMR SEGA"
 header with the checksum of the first 32 KiB. See docs/gg.md.
 """
 import argparse
@@ -23,10 +25,13 @@ ENGINE = ROOT / 'targets/gg/engine'
 BANK = 0x4000
 HEADER = 0x7FF0
 CODE_LIMIT = 0x4000             # slot 1 maps the font banks
-BANKED_SOURCES = ('boot.c', 'profile.c', 'culprit.c', 'blades.c', 'stretch.c', 'sound_data.c', 'wave.c')  # code and constants in bank 1 (slot 1); overlay.s puts its code there too
+BANKED_SOURCES = ('boot.c', 'blades.c', 'stretch.c', 'sound_data.c', 'wave.c', 'text_bank.c')  # code and constants in bank 1 (slot 1)
+PROFILE_SOURCES = ('profile.c', 'culprit.c')    # in bank 2 (slot 1); overlay.s puts its code there too
+PROFILE_CODE_BANK = 2                           # (PROFILE_BANK is the profile stream's data)
+PROFILE_LINK = PROFILE_CODE_BANK << 16 | BANK        # the linker's address of bank 2's $4000 (read_ihx maps it)
 SHARED_SOURCES = ROOT / 'targets/md/engine/src'  # culprit.c and culprit.h, shared with the Mega Drive runtime
 BANKED_LIMIT = HEADER
-FIRST_DATA_BANK = 2
+FIRST_DATA_BANK = 3
 # Power-on frames that pass before the runtime counts its first VBlank (setting
 # up the VDP and clearing VRAM with interrupts off), measured in MesenCE: in the
 # VBlank of power-on frame n the runtime has counted n - 16. Measure again when
@@ -42,8 +47,9 @@ def tool(name):
 
 
 def read_ihx(path):
-    """Intel HEX records as a bytearray from address 0."""
-    image = bytearray()
+    """Intel HEX records as a bytearray from address 0. An address of $10000 and above is bank (its upper
+    bits) at slot 1 ($4000-$7FFF): the ROM's offset bank x $4000 + address within the bank."""
+    image, upper = bytearray(), 0
     for line in path.read_text().splitlines():
         if not line.startswith(':'):
             continue
@@ -51,8 +57,16 @@ def read_ihx(path):
         count, address, kind = data[0], data[1] << 8 | data[2], data[3]
         if kind == 1:
             break
+        if kind == 4:
+            upper = data[4] << 8 | data[5]
+            continue
         if kind != 0:
             raise ValueError(f'Unsupported Intel HEX record type {kind}')
+        if upper:
+            linked = upper << 16 | address
+            if not BANK <= linked & 0xFFFF < 2 * BANK:
+                raise ValueError(f'Banked code at ${linked:X} is not in slot 1')
+            address = (linked >> 16) * BANK + (linked & (BANK - 1))
         if len(image) < address + count:
             image.extend(bytes(address + count - len(image)))
         image[address:address + count] = data[4:4 + count]
@@ -119,8 +133,11 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
     work = output / 'obj'
     work.mkdir()
     banks, bank = [], FIRST_DATA_BANK
-    defines = {'BOOT_FRAME_OFFSET': boot_frame_offset, **(defines or {})}
+    defines = {'BOOT_FRAME_OFFSET': boot_frame_offset, 'PROFILE_CODE_BANK': PROFILE_CODE_BANK, **(defines or {})}
     for name, (data, values) in streams.items():
+        for key in [f'{name.upper()}_BANK', *values]:
+            if key in defines:
+                raise ValueError(f'layout.h define {key} given twice')
         defines[f'{name.upper()}_BANK'] = bank
         defines.update(values)
         padded = data + bytes(-len(data) % BANK)
@@ -135,30 +152,35 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
         target = work / source.replace('.s', '.rel')
         subprocess.run([asm, '-plosgff', '-o', str(target), str(ENGINE / 'src' / source)], check=True)
         objects.append(target)
-    for source in ('main.c', 'boot.c', 'text.c', 'profile.c', 'sound.c', 'sound_data.c', 'culprit.c', 'blades.c', 'stretch.c',
-                   'wave.c'):
+    for source in ('main.c', 'boot.c', 'text.c', 'text_bank.c', 'profile.c', 'sound.c', 'sound_data.c', 'culprit.c', 'blades.c',
+                   'stretch.c', 'wave.c'):
         target = work / source.replace('.c', '.rel')
-        banked = ['--codeseg', 'BANK1', '--constseg', 'BANK1'] if source in BANKED_SOURCES else []
+        banked = (['--codeseg', 'BANK1', '--constseg', 'BANK1'] if source in BANKED_SOURCES else
+                  ['--codeseg', 'BANK2', '--constseg', 'BANK2'] if source in PROFILE_SOURCES else [])
         path = SHARED_SOURCES / source if source == 'culprit.c' else ENGINE / 'src' / source
         subprocess.run([cc, '-mz80', '-c', '--opt-code-speed', *banked, '-I', str(work), '-I', str(SHARED_SOURCES),
                         '-o', str(target), str(path)], check=True)
         objects.append(target)
     ihx = work / 'rom.ihx'
     subprocess.run([cc, '-mz80', '--no-std-crt0', '--code-loc', '0x0100', '--data-loc', '0xC000',
-                    f'-Wl-b_BANK1=0x{BANK:04X}', '-o', str(ihx)] + [str(o) for o in objects], check=True)
+                    f'-Wl-b_BANK1=0x{BANK:04X}', f'-Wl-b_BANK2=0x{PROFILE_LINK:05X}', '-o', str(ihx)]
+                   + [str(o) for o in objects], check=True)
     code = read_ihx(ihx)
     sizes = areas(work / 'rom.map')
     main_end = max(start + size for name, (start, size) in sizes.items() if start < BANK and name not in ('_HEADER0',))
     banked_end = sum(sizes.get('_BANK1', (BANK, 0)))
+    profile_end = sum(sizes.get('_BANK2', (PROFILE_LINK, 0)))
     if main_end > CODE_LIMIT:
         raise ValueError(f'The runtime ends at ${main_end:04X}, past slot 0 (${CODE_LIMIT:04X})')
     if banked_end > BANKED_LIMIT:
         raise ValueError(f'The banked runtime ends at ${banked_end:04X}, past ${BANKED_LIMIT:04X}')
+    if profile_end > PROFILE_LINK + BANK:
+        raise ValueError(f'The profile screens end at ${profile_end:05X}, past bank {PROFILE_CODE_BANK}')
     rom = code + bytes(FIRST_DATA_BANK * BANK - len(code))
     header(rom)
     for data in banks:
         rom += data
-    size = BANK * FIRST_DATA_BANK
+    size = BANK                                 # a power of 2
     while size < len(rom):
         size *= 2
     rom += bytes(size - len(rom))
@@ -166,7 +188,7 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
     names = symbols(work / 'rom.noi')
     (output / 'symbols.txt').write_text(''.join(f'{a:08x} D {n}\n' for n, a in sorted(names.items(), key=lambda x: x[1])))
     report = dict(format='kamaitachi-gg-build', version=1, rom='rom.gg', rom_bytes=len(rom), code_bytes=main_end,
-                  banked_code_bytes=banked_end - BANK,
+                  banked_code_bytes=banked_end - BANK, profile_code_bytes=profile_end - PROFILE_LINK,
                   data_banks=bank - FIRST_DATA_BANK, defines=defines)
     (output / 'build.json').write_text(json.dumps(report, indent=2) + '\n')
     return report

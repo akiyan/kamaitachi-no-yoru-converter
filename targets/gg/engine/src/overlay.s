@@ -24,7 +24,7 @@ _sc_cy::	.ds	1
 strip_row:	.ds	1
 ov_sel:		.ds	1
 
-	.area	_BANK1
+	.area	_BANK2
 
 ; void overlay_cell(void): cp_out = the tile at cp_bg (32 bytes, copied first)
 ; with, from below: the pixels painted by ov_masks (the strips or boxes: every

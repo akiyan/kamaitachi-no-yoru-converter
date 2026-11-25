@@ -51,6 +51,7 @@ void wait_vblank(void)
 void main(void)
 {
     unsigned char i;
+    unsigned int bookmarks;
     for (i = 0; i < sizeof(registers); i++) vdp_register(i, registers[i]);
     vdp_fill(0x4000, 0x4000);           /* VRAM */
     vdp_fill(0xC000, 64);               /* CRAM: black */
@@ -62,7 +63,9 @@ void main(void)
     vdp_register(1, 0xE0);              /* display on */
     __asm__("ei");
     music_stop();                       /* the PSG's channels may start loud */
-    *(volatile unsigned char *)0xFFFE = 1;      /* boot.c and profile.c run from bank 1 in slot 1 */
-    profile_run(boot_run());
+    *(volatile unsigned char *)0xFFFE = 1;      /* boot.c runs from bank 1 in slot 1 */
+    bookmarks = boot_run();
+    *(volatile unsigned char *)0xFFFE = PROFILE_CODE_BANK;      /* profile.c from bank 2 */
+    profile_run(bookmarks);
     text_run();
 }
