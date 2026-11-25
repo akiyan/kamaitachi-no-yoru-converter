@@ -40,7 +40,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 import profile_source  # noqa: E402
 import route_text  # noqa: E402
+import gg_credits  # noqa: E402
 import gg_music  # noqa: E402
+import gg_roll  # noqa: E402
 import gg_names  # noqa: E402
 import gg_scene  # noqa: E402
 import gg_sfx  # noqa: E402
@@ -59,7 +61,8 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 # Text program bytes.
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
     STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT, HELD, \
-    BRANCH, DELAY, LINE, BLADES, JUMP, TOP, STRETCH, INPUT_DELAY, MORPH, WAVE, SOUND_SWITCH, MUSIC_SECTION = range(40)
+    BRANCH, DELAY, LINE, BLADES, JUMP, TOP, STRETCH, INPUT_DELAY, MORPH, WAVE, SOUND_SWITCH, MUSIC_SECTION, \
+    ROLL_AT = range(41)
 SELECTED_BITS = 3               # of a CHOICE's second byte; the alternatives with a branch above them
 LINE_PAUSE = 100                # frames before a LINE's page clears by itself (text.c)
 SOUND_HOLD = 0x1046             # the source's wait for a sound effect's end or next marker
@@ -172,7 +175,7 @@ def input_delays(tokens, measured=None):
     return out
 
 
-def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs=(), snowy=()):
+def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs=(), snowy=(), roll_pages=None):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
     FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
@@ -202,8 +205,15 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
     (2 bytes) before a PICTURE or FADE_OUT: its fade starts no earlier than that many frames after the input
     that ended the last wait (the source's, input_delays()). MORPH map + 1 | snow << 7 before the PICTURE of a
     'bg' token loaded under a 'morph' step below MORPH_FULL: the picture's colors go through morphs[map]'s step
-    (morph_maps()), but for the snow's color when its background is in `snowy` (gg_scene.plans)."""
+    (morph_maps()), but for the snow's color when its background is in `snowy` (gg_scene.plans).
+    ROLL_AT frame (2 bytes): in the staff roll, wait until that frame from the roll's start; it takes the
+    place of the roll's SYNCs, gg_roll keeping its picture changes off the pages' appearances (roll_pages:
+    gg_credits.page_frames), and the roll's INPUT_DELAYs are left out."""
     out = bytearray()
+    roll, roll_start = None, None
+    if roll_pages is not None and any(t[0] == 'credits' for t in tokens):
+        roll_start = max(i for i, t in enumerate(tokens) if t[0] == 'credits')
+        roll = gg_roll.waits(tokens, roll_start, list(scene), roll_pages, input_delays(tokens))
     stretches = gg_scene.stretch_states([scene] + [s for _, s, _ in branches])
     leaving = {}                        # (way, its choice's token): [(alternative, way leaving there)]
     for number, (way, _, _) in enumerate(branches, 1):
@@ -224,6 +234,9 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
         the route stops at tokens[merge] and jumps to the route's token `rejoin`."""
         scene, music = iter(scene), iter(music or ())
         delays = input_delays(tokens)
+        moved = roll if number == 0 and roll else {}
+        if moved:
+            delays = {k: v for k, v in delays.items() if k < roll_start}
         paging = False                  # Layout.paging
         morph = MORPH_FULL
         for index, token in enumerate(tokens):
@@ -272,6 +285,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
                     jumps[taken] = len(out) - 3
             elif kind == 'top':
                 emit(TOP, token[2])
+            elif kind == 'sync' and index in moved:
+                emit(ROLL_AT, moved[index] >> 8, moved[index] & 0xFF)
             elif kind == 'sync':
                 emit(SYNC, min(token[1], 255))
             elif kind == 'bg':
@@ -780,7 +795,8 @@ def build(source, output, rom, music=None, sfx=None):
     places = []
     data = font.data()
     text = program(tokens, font, shown[0], sounds[0], places,
-                   list(zip(ways[1:], shown[1:], sounds[1:])), morphs, snowy)
+                   list(zip(ways[1:], shown[1:], sounds[1:])), morphs, snowy,
+                   gg_credits.page_frames(rom))
     _, report = layout(tokens, font, names, screens=False)
     branches = []
     for way in ways[1:]:

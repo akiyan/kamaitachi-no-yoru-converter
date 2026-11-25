@@ -60,7 +60,7 @@ enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
        OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT, OP_HELD,
        OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES, OP_JUMP, OP_TOP, OP_STRETCH, OP_INPUT_DELAY, OP_MORPH, OP_WAVE,
-       OP_SOUND_SWITCH, OP_MUSIC_SECTION };
+       OP_SOUND_SWITCH, OP_MUSIC_SECTION, OP_ROLL_AT };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -952,12 +952,13 @@ static const unsigned char skip_sizes[] = {
     0, 0, 0, 0, 0, 2, 0, 0, 6, 3,       /* END LF PARA WAIT CLEAR SYNC NAME NEXT_BANK PICTURE FADE_OUT */
     4, 1, 1, 2, 3, 2, 1, 0, 0, 0,       /* SHOW FLASH GRAY DARKEN CURTAINS SNOW STILL CHOICE OPTION CHOOSE */
     4, 5, 2, 2, 4, 1, 3, 1, 5, 2,       /* MUSIC MUSIC_FADE SOUND SOUND_STOP SOUND_WAIT CREDITS CULPRIT HELD BRANCH DELAY */
-    0, 2, 0, 2, 2, 3, 2, 1, 9, 6        /* LINE BLADES JUMP TOP STRETCH INPUT_DELAY MORPH WAVE SOUND_SWITCH MUSIC_SECTION */
+    0, 2, 0, 2, 2, 3, 2, 1, 9, 6,       /* LINE BLADES JUMP TOP STRETCH INPUT_DELAY MORPH WAVE SOUND_SWITCH MUSIC_SECTION */
+    3                                   /* ROLL_AT */
 };
 
 static unsigned char skip_size(unsigned char op)
 {
-    return op <= OP_MUSIC_SECTION ? skip_sizes[op] : 0;
+    return op <= OP_ROLL_AT ? skip_sizes[op] : 0;
 }
 
 /* An alternative (text_ptr past its OP_OPTION): the label at LABEL_X, the text from OPTION_X up to the
@@ -1520,6 +1521,13 @@ void text_run(void)
             unsigned int frames = next_byte() << 8;
             frames |= next_byte();
             music_fade(level, frames, next_byte());
+            break;
+        }
+        case OP_ROLL_AT: {
+            /* A frame from the roll's start, in VBlanks (gg_roll: its picture changes kept off its pages' appearances). */
+            unsigned int until = next_byte() << 8;
+            until = credits_begin + (until | next_byte());
+            while ((int)(vblank_count - until) < 0) frame();
             break;
         }
         case OP_CREDITS:
