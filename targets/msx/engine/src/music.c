@@ -4,7 +4,8 @@
  * that changes something. The frame interrupt (music_frame) plays the due group and the song
  * commands. The volume registers (OPLL $30-$38, PSG 8-10) are kept as the song wrote them and
  * written lowered by MUSIC_ATTEN[level] steps of 3 dB, again whenever the level changes (fades).
- * A new song or a stop first keys every OPLL channel and drum off and silences the PSG.
+ * A new song or a stop first keys every OPLL channel and drum off, at the quietest volume, and silences
+ * the PSG.
  * Without MSX-MUSIC (fm_kind 0) the OPLL writes go nowhere and the PSG parts still play.
  *
  * The sound effects (converter/msx/msx_sfx.py) play on the PSG too, in two layers beside the song: a
@@ -139,11 +140,18 @@ static void psg_update(void)
     ay_written = 1;
 }
 
+/* Every channel and drum off, and their volumes at the quietest: a released note still sounds as it
+   fades, and the volumes the stopped song left (kept unlowered for fades) would bring it back when the
+   next song's level or a fade writes them (2026-11-25: a short sound at a song's start after a fade-out).
+   A song writes a channel's volume before it plays there. */
 static void silence(void)
 {
     unsigned char k;
-    for (k = 0; k < 9; k++)
+    for (k = 0; k < 9; k++) {
         opll(0x20 + k, 0);
+        opll_volume[k] |= k >= 7 ? 0xFF : 0x0F;         /* $37/$38: both nibbles are drum volumes */
+        opll(0x30 + k, opll_volume[k]);
+    }
     opll(0x0E, 0);
     rhythm = 0;
     for (k = 0; k < 3; k++)
