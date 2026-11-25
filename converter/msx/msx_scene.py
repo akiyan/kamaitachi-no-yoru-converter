@@ -13,6 +13,9 @@ The pictures stream holds one record per picture, two banks each:
   27192  1 byte: the first entry of the figures' inks (13 when the picture has none)
   27193  1 byte: the largest of the 13 (the runtime scales a fade's loss by it over the fade's level, so
          the picture shows through the source's whole fade)
+  27194  the guest room's curtains (msx_figures.curtain_fit): per side its first entry and count, then per side
+         and cel (1, 2) the 5-bit levels of its entries (CURTAIN_MOST entries' room each); both largest
+         levels above count them too
 The program's PICTURE takes the record's number. A picture some figure stands on is fitted with the
 figures (msx_figures.fit_picture); effects come later.
 """
@@ -27,6 +30,7 @@ LEVELS_AT = msx_picture.WIDTH // 2 * msx_picture.HEIGHT
 BURN_AT = LEVELS_AT + 40
 INKS_AT = BURN_AT + 16
 FITTED_AT = INKS_AT + 1
+CURTAIN_AT = FITTED_AT + 1
 
 
 def level5(level3):
@@ -55,15 +59,29 @@ def picture_path(source, picture):
     return source / primary['output'][0]
 
 
-def record(bitmap, colors, burn=None, inks=msx_picture.PICTURE_COLORS, maximum=0):
+def record(bitmap, colors, burn=None, inks=msx_picture.PICTURE_COLORS, maximum=0, curtains=None):
+    """curtains: msx_figures.curtain_fit's sides (the guest room's): CURTAIN_AT gets each side's first entry and
+    count, then per side and cel (1, 2) its entries' 5-bit levels, msx_figures.CURTAIN_SPLIT's most each."""
     levels = [level5(v) for c in colors[:msx_picture.PICTURE_COLORS] for v in c]
     data = bytearray(RECORD)
     data[:len(bitmap)] = bitmap
     data[LEVELS_AT:LEVELS_AT + len(levels)] = bytes(levels)
-    data[LEVELS_AT + len(levels)] = max([maximum] + levels)
+    swapped = []
+    if curtains:
+        most = max(msx_figures.CURTAIN_SPLIT[1:])
+        table = bytearray()
+        for first, cels in curtains:
+            table += bytes([first, len(cels[0])])
+        for first, cels in curtains:
+            for colours in cels:
+                part = [level5(v) for c in colours for v in c]
+                swapped += part
+                table += bytes(part) + bytes(3 * most - len(part))
+        data[CURTAIN_AT:CURTAIN_AT + len(table)] = table
+    data[LEVELS_AT + len(levels)] = max([maximum] + levels + swapped)
     data[BURN_AT:BURN_AT + 16] = bytes(burn if burn is not None else range(16))
     data[INKS_AT] = inks
-    data[FITTED_AT] = max(levels) if levels else 0
+    data[FITTED_AT] = max(levels + swapped) if levels else 0
     return bytes(data)
 
 
@@ -78,7 +96,7 @@ def build(source, output, tokens, rom, blind=None):
     for picture in used:
         indices, colors, burn, inks = figures['pictures'][picture]
         data += record(msx_picture.pack(indices.tolist()), colors, burn, inks,
-                       gg_scene.largest(picture, rom, found))
+                       gg_scene.largest(picture, rom, found), figures['curtains'].get(picture))
     (output / 'pictures.bin').write_bytes(data)
     (output / 'figures.bin').write_bytes(figures['data'])
     report = dict(pictures=used, bytes=len(data), figures=figures['report'])

@@ -282,6 +282,37 @@ class SceneTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             msx_text.program(tokens, msx_text.Font({}, set()), {5: 3}, fade_delays={0: 0xFFFF})
 
+    def test_curtain_fit_swaps_each_sides_colours_with_its_cel(self):
+        from PIL import Image
+        level = lambda *c: tuple(int(v) for v in msx_figures.eight_bit(c))      # exact 3-bit colours
+        room, wall, window = level(5, 4, 3), level(6, 6, 5), level(1, 1, 1)
+        fabric = (level(4, 3, 1), level(3, 2, 1))               # cel 1, cel 2
+        images = []
+        for a in range(3):                                      # left cel: blank, 1, 2
+            for b in range(3):                                  # right cel
+                rgb = np.zeros((224, 256, 3), dtype=np.uint8)
+                rgb[:] = room
+                rgb[:, 20:60] = window
+                rgb[:, 150:190] = wall
+                if a:
+                    rgb[30:120, 20:40 if a == 1 else 30:60] = fabric[a - 1]
+                if b:
+                    rgb[30:120, 150:170 if b == 1 else 160:190] = fabric[b - 1]
+                images.append(Image.fromarray(rgb))
+        indices, colours, sides = msx_figures.curtain_fit(images, (4, 3, 3))
+        self.assertEqual([first for first, _ in sides], [4, 7])
+        self.assertEqual(len(colours), 10)
+        for a in (1, 2):
+            for b in (1, 2):
+                palette = [list(c) for c in colours]
+                for (first, cels), cel in zip(sides, (a, b)):
+                    palette[first:first + len(cels[cel - 1])] = cels[cel - 1]
+                shown = msx_figures.eight_bit(np.array(palette))[indices]
+                want = np.asarray(images[3 * a + b])[msx_picture.CROP_TOP:msx_picture.CROP_TOP + 212]
+                self.assertTrue(np.array_equal(shown, want.astype(np.int64)), (a, b))
+        # the room's pixels keep one entry whatever the cels
+        self.assertTrue((indices[:, 100:140] < 4).all())
+
     def test_snow(self):
         data = msx_snow.build()
         d = msx_snow.defines()
@@ -750,8 +781,7 @@ class RomTest(unittest.TestCase):
             streams, defines, _ = msx_text.build(Path(folder) / 'text', tokens, TextTest.GLYPHS, TextTest.NAMES)
             streams['pictures'] = msx_scene.record(bytes(128 * 212), [(0, 0, 0)] * 16)
             streams['figures'] = msx_figures.stream([])
-            defines.update(CURTAIN_CHANGES='{' + ','.join(['65535'] * 18) + '}', CURTAIN_STEPS=1,
-                           CURTAIN_SCRIPT='{0,0}')
+            defines.update(CURTAIN_MOST=3, CURTAIN_STEPS=1, CURTAIN_SCRIPT='{0,0}')
             streams['snow'] = msx_snow.build()
             defines.update(msx_snow.defines())
             streams['particles'] = bytes(msx_particles.defines()['PARTICLE_WORDS_AT']) + (0x8000).to_bytes(2, 'little')
