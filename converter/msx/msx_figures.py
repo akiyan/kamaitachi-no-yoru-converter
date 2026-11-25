@@ -415,6 +415,7 @@ def fit_together(images, count=msx_picture.PICTURE_COLORS):
 # The guest room's curtains ($30) as a palette animation: entries for the room, the left curtain and the right
 # curtain (the blown snow's entry after them).
 CURTAIN_SPLIT = (6, 3, 3)
+CURTAIN_CHANGE = 3                      # the weight of a side's change between its cels in its fitting
 
 
 def curtain_fit(images, split=CURTAIN_SPLIT, seed=0):
@@ -442,6 +443,12 @@ def curtain_fit(images, split=CURTAIN_SPLIT, seed=0):
         vectors = np.concatenate([s[where] for s in states], axis=1)                # (n, 3 x states)
         unique, inverse, counts = np.unique(vectors, axis=0, return_inverse=True, return_counts=True)
         space = np.concatenate([weighted(unique[:, 3 * j:3 * j + 3]) for j in range(len(states))], axis=1)
+        if len(states) == 2:
+            # a side: its pairs as their mean and their change, the change weighed CURTAIN_CHANGE times, so
+            # that the entries keep the cels apart (fitted as plain pairs, the left curtain's largest entry
+            # was nearly the same in both cels and the curtain hardly moved)
+            mean, change = space[:, :3] + space[:, 3:], space[:, :3] - space[:, 3:]
+            space = np.concatenate([mean, CURTAIN_CHANGE * change], axis=1)
         labels = kmeans(space, counts.astype(float), min(k, len(unique)), rng)
         colours = []
         for c in range(k):
