@@ -17,9 +17,9 @@
  * time: a new one waits for the last to end.
  *
  * Figures (msx_figures): a figure's pixels take the entries the picture's burn map gives, the rest of
- * the picture stays. The converter lists every change of the figures the program makes: the rows and
- * columns where the masks before and after differ, with the after mask's bits; fig_apply (figure.s)
- * takes the picture's own bytes there from its record and burns them. A new picture gets its figures
+ * the picture stays. The converter lists every change of the figures the program makes: the runs of
+ * columns of each row where the pictures before and after differ, with the after picture's bytes (a change
+ * over a bank in parts); fig_apply (figure.s) writes them and the VDP copies them. A new picture gets its figures
  * (a change from none) in the back page before it shows; a change while it shows goes into page 1 and,
  * under page 2's text, into the back page (shown at once) or into the shown page as the source's blind
  * (8 steps of the rows y % 8 == step, BLIND_STEP_FRAMES apart). */
@@ -36,10 +36,12 @@
 #define PICTURE_BYTES (128U * VDP_LINES)
 #define LEVELS 13
 #define BLACK_LOSS (32U << 10)
-#define BURN_AT (LEVELS * 3 + 1)     /* in the record's second bank, after the levels and their largest */
+#define BURN_AT (LEVELS * 3 + 1)     /* in the record's second bank, after the levels and their largest (the
+                                        converter's: the changes carry the burned bytes) */
 #define INKS_AT (BURN_AT + 16)       /* the first of the figures' inks (LEVELS: none) */
 #define FITTED_AT (INKS_AT + 1)      /* the largest of the picture's levels */
 #define MASK_INDEX 3U                /* bytes of a change's entry in the index */
+#define CONTINUED 0x40               /* in its address's high byte: the change goes on in the next (msx_figures) */
 #define BLIND_STEP_FRAMES 3
 #define TEXT_PAGE_Y 512
 #define PICTURE_Y 256
@@ -76,8 +78,7 @@ static unsigned char fade_active, fade_in;
 static unsigned int fade_delta, fade_max, fade_step, fade_count;
 
 /* figure.s */
-extern unsigned char fig_map[16], fig_shown, fig_clean, fig_back, fig_bank, fig_phase, fig_budget, fig_top, fig_end;
-extern unsigned int fig_picture;
+extern unsigned char fig_shown, fig_clean, fig_back, fig_bank, fig_phase, fig_budget, fig_top, fig_end;
 extern unsigned int fig_left;
 void fig_continue(void);
 extern const unsigned char *fig_at;
@@ -177,17 +178,20 @@ unsigned char scene_composing(void)
 static void figures_apply(unsigned int change)
 {
     const unsigned char *p;
+    unsigned char more;
     fig_top = 0xFF;
     fig_end = 0;
     fig_back = shown_page ^ 3;
     if (change == SCENE_NO_MASK || shown_record == 0xFF)
         return;
-    data_bank(FIGURES_BANK);
-    p = (const unsigned char *)(DATA_WINDOW + MASK_INDEX * change);
-    fig_bank = FIGURES_BANK + p[0];
-    fig_at = (const unsigned char *)(p[1] | (p[2] << 8));
-    fig_picture = PICTURES_BANK + 2 * shown_record;
-    fig_apply();
+    do {                                /* a change over a bank goes on in the next entry's part */
+        data_bank(FIGURES_BANK);
+        p = (const unsigned char *)(DATA_WINDOW + MASK_INDEX * change++);
+        more = p[2] & CONTINUED;
+        fig_bank = FIGURES_BANK + p[0];
+        fig_at = (const unsigned char *)(p[1] | ((p[2] & ~CONTINUED) << 8));
+        fig_apply();
+    } while (more);
 }
 
 void scene_show(unsigned int change)
@@ -205,14 +209,31 @@ void scene_show(unsigned int change)
         back_dirty(fig_top, fig_end);
         return;
     }
+    /* the change into page 1 alone, then page 1 into the back page by one copy of its rows and the last
+       change's (2026-11-25: a copy a run and the last change's rows first took the cat's leap twice as long),
+       and the text over it: its rows as they show outside the change, page 2's laid in it */
+    fig_shown = 0xFF;
+    figures_apply(change);
+    back_dirty(fig_top, fig_end);
     back_clean();
     if (top < bottom) {
-        vdp_hmmm(0, SHOWN_Y + top, 0, BACK_Y + top, 256, bottom - top);    /* the text rows as they show */
-        vdp_wait();
+        unsigned char from = top, to = bottom;
+        if (fig_top < fig_end) {
+            if (from < fig_top)
+                from = fig_top;
+            if (to > fig_end)
+                to = fig_end;
+        }
+        if (from < to) {
+            if (top < from)
+                vdp_hmmm(0, SHOWN_Y + top, 0, BACK_Y + top, 256, from - top);
+            if (to < bottom)
+                vdp_hmmm(0, SHOWN_Y + to, 0, BACK_Y + to, 256, bottom - to);
+            vdp_lmmm_op(0, TEXT_PAGE_Y + from, 0, BACK_Y + from, 256, to - from, VDP_TIMP);
+        } else
+            vdp_hmmm(0, SHOWN_Y + top, 0, BACK_Y + top, 256, bottom - top);
     }
-    fig_shown = shown_page ^ 3;
-    figures_apply(change);
-    vdp_wait();                         /* the text laid over its last row */
+    vdp_wait();
     if (fig_end)
         flip();
     /* the page behind: the text rows copied (or shown), the change's rows */
@@ -363,8 +384,6 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
         levels[k] = rest[k];
     maximum = rest[LEVELS * 3];
     scale = maximum ? ((unsigned int)rest[FITTED_AT] << 8) / maximum : 256;
-    for (k = 0; k < 16; k++)
-        fig_map[k] = rest[BURN_AT + k];
     inks_from = rest[INKS_AT];
     fig_tables();
     shown_record = record;
@@ -603,8 +622,7 @@ static void curtain_frame(void)
                     data_bank(FIGURES_BANK);
                     p = (const unsigned char *)(DATA_WINDOW + MASK_INDEX * change);
                     fig_bank = FIGURES_BANK + p[0];
-                    fig_at = (const unsigned char *)(p[1] | (p[2] << 8));
-                    fig_picture = PICTURES_BANK + 2 * shown_record;
+                    fig_at = (const unsigned char *)(p[1] | (p[2] << 8));     /* one part (a cel's side) */
                     fig_apply();
                 }
                 break;
