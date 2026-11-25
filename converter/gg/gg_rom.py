@@ -6,7 +6,7 @@ part must end below $4000 (slot 0): slot 1 maps the font banks while the text
 runs. Code that runs now and then (BANKED_SOURCES: the opening, the picture
 effects' work, the effects table, text_bank.c's parts of the text) is in bank 1 (SDCC area _BANK1 at $4000, below
 the header), and the bookmark, name check and name entry screens (PROFILE_SOURCES,
-with overlay.s), which run before the text, and the culprit's name entry during it,
+with overlay.s, and save.c's reading of a bookmark), which run before the text, and the culprit's name entry during it,
 are in bank 2 (area _BANK2, linked at $24000: bank 2 in slot 1, PROFILE_CODE_BANK); the
 caller maps the bank into slot 1 first. They read their data through slot 2 only.
 The culprit's name check is the Mega Drive runtime's culprit.c (SHARED_SOURCES),
@@ -26,7 +26,7 @@ BANK = 0x4000
 HEADER = 0x7FF0
 CODE_LIMIT = 0x4000             # slot 1 maps the font banks
 BANKED_SOURCES = ('boot.c', 'blades.c', 'stretch.c', 'sound_data.c', 'wave.c', 'text_bank.c')  # code and constants in bank 1 (slot 1)
-PROFILE_SOURCES = ('profile.c', 'culprit.c')    # in bank 2 (slot 1); overlay.s puts its code there too
+PROFILE_SOURCES = ('profile.c', 'culprit.c', 'save.c')    # in bank 2 (slot 1); overlay.s puts its code there too
 PROFILE_CODE_BANK = 2                           # (PROFILE_BANK is the profile stream's data)
 PROFILE_LINK = PROFILE_CODE_BANK << 16 | BANK        # the linker's address of bank 2's $4000 (read_ihx maps it)
 SHARED_SOURCES = ROOT / 'targets/md/engine/src'  # culprit.c and culprit.h, shared with the Mega Drive runtime
@@ -113,7 +113,7 @@ def text_defines(text):
     arrow, page = text['cursors']
     maps = text.get('morph_maps') or [list(range(32))]     # (one map: C has no empty arrays)
     return {'TEXT_NAMES': '{' + names + '}', 'TEXT_CURSOR_ARROW': arrow, 'TEXT_CURSOR_PAGE': page,
-            'TEXT_ELLIPSIS': text['ellipsis'], 'TEXT_MORPH_COUNT': len(maps),
+            'TEXT_ELLIPSIS': text['ellipsis'], 'TEXT_MORPH_COUNT': len(maps), 'SAVE_PAGES': text.get('save_pages', 0),
             'TEXT_MORPH_MAPS': '{' + ','.join('{' + ','.join(map(str, m)) + '}' for m in maps) + '}'}
 
 
@@ -153,7 +153,7 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
         subprocess.run([asm, '-plosgff', '-o', str(target), str(ENGINE / 'src' / source)], check=True)
         objects.append(target)
     for source in ('main.c', 'boot.c', 'text.c', 'text_bank.c', 'profile.c', 'sound.c', 'sound_data.c', 'culprit.c', 'blades.c',
-                   'stretch.c', 'wave.c'):
+                   'stretch.c', 'wave.c', 'save.c'):
         target = work / source.replace('.c', '.rel')
         banked = (['--codeseg', 'BANK1', '--constseg', 'BANK1'] if source in BANKED_SOURCES else
                   ['--codeseg', 'BANK2', '--constseg', 'BANK2'] if source in PROFILE_SOURCES else [])

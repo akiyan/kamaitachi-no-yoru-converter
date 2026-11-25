@@ -37,6 +37,7 @@
 #include "profile.h"
 #include "sound.h"
 #include "culprit.h"
+#include "save.h"
 #include <string.h>
 
 __sfr __at 0xBF vdp_control;
@@ -1268,4 +1269,5 @@ void profile_run(unsigned int bookmarks)
     until(start + PROFILE_STORY);
     compose_mode = PLAIN;                       /* text.c clears the ink when it blanks the window */
     profile_screen = 0xFF;
+    save_resume(selected);                      /* a bookmark's page, if it holds one (save.c) */
 }

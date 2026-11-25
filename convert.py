@@ -138,7 +138,8 @@ def convert_gg(source, output, report, download_cache=None):
                    'music': ((output / 'assets/music/music.bin').read_bytes(), {}),
                    'sfx': ((output / 'assets/sfx/sfx.bin').read_bytes(), {}),
                    'credits': ((output / 'assets/credits/credits.bin').read_bytes(), {}),
-                   'snow': ((output / 'assets/snow/snow.bin').read_bytes(), {})}
+                   'snow': ((output / 'assets/snow/snow.bin').read_bytes(), {}),
+                   'save': ((output / 'assets/text/save-pages.bin').read_bytes(), {})}
         defines = {**gg_rom.text_defines(text), **gg_profile.defines(profile, boot['last_frame']),
                    **gg_scene.defines(scene), **gg_music.defines(music, boot['title']['first'], boot['title']['black']),
                    **gg_sfx.defines(sfx), **gg_credits.defines(credits),
