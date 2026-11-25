@@ -315,24 +315,43 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(msx_credits.last_top(roll, 100), 56)
 
     def test_changes_list_their_rows_by_blind_step(self):
-        before = np.zeros((212, 32), dtype=np.uint8)
+        before = np.zeros((212, 256), dtype=np.uint8)
         after = before.copy()
-        after[9, 2:4] = 0xF0                    # step 1
-        after[16, 5] = 0x0F                     # step 0
-        record = msx_figures.change_record(before, after)
-        fill = bytes([17, 3 | msx_figures.EXPLICIT | msx_figures.FILL, 4, 0x55])    # step 1
-        record = (3).to_bytes(2, 'little') + record[2:] + fill
+        after[9, 16:24] = 3                     # step 1: column 2
+        after[16, 40:48] = 5                    # step 0: column 5
+        after[17, 24:56] = 1                    # step 1: columns 3-6, one byte
+        record = msx_figures.explicit_record(before, after)
         phased = msx_figures.by_phase(record)
         table = [(int.from_bytes(phased[2 + 4 * k:4 + 4 * k], 'little'),
                   int.from_bytes(phased[4 + 4 * k:6 + 4 * k], 'little')) for k in range(msx_figures.PHASES)]
         first = 2 + msx_figures.PHASES * msx_figures.PHASE_ENTRY
+        explicit, fill = msx_figures.EXPLICIT, msx_figures.EXPLICIT | msx_figures.FILL
         self.assertEqual(phased[:2], (3).to_bytes(2, 'little'))
         self.assertEqual(table[0], (first, 1))
-        self.assertEqual(phased[first:first + 4], bytes([16, 5, 1, 0x0F]))
-        self.assertEqual(table[1], (first + 4, 2))
-        self.assertEqual(phased[first + 4:first + 9], bytes([9, 2, 2, 0xF0, 0xF0]))
-        self.assertEqual(phased[first + 9:], fill)
+        self.assertEqual(phased[first:first + 7], bytes([16, 5 | explicit, 1, 0x55, 0x55, 0x55, 0x55]))
+        self.assertEqual(table[1], (first + 7, 2))
+        self.assertEqual(phased[first + 7:first + 14], bytes([9, 2 | explicit, 1, 0x33, 0x33, 0x33, 0x33]))
+        self.assertEqual(phased[first + 14:], bytes([17, 3 | fill, 4, 0x11]))
         self.assertEqual(table[2], (len(phased), 0))
+
+    def test_changes_join_near_runs_and_go_on_in_parts(self):
+        before = np.zeros((212, 256), dtype=np.uint8)
+        after = before.copy()
+        after[0, 0:8] = 1
+        after[0, 32:40] = 2                     # 3 columns after the first run
+        self.assertEqual(int.from_bytes(msx_figures.explicit_record(before, after)[:2], 'little'), 2)
+        joined = msx_figures.explicit_record(before, after, join=3)
+        self.assertEqual(joined[:5], bytes([1, 0, 0, msx_figures.EXPLICIT, 5]))    # one entry, 5 columns
+        # a whole screen of bytes does not fit a bank: parts by rows, each fitting one
+        whole = msx_figures.explicit_record(before, (np.arange(256) % 16).astype(np.uint8)[None].repeat(212, 0))
+        pieces = msx_figures.parts(whole)
+        self.assertEqual(len(pieces), 2)
+        self.assertTrue(all(len(msx_figures.by_phase(piece)) <= msx_figures.BANK for piece in pieces))
+        self.assertEqual(sum(int.from_bytes(piece[:2], 'little') for piece in pieces), 212)
+        self.assertEqual(pieces[1][2], int.from_bytes(pieces[0][:2], 'little'))      # rows go on in order
+        data = msx_figures.stream(pieces, {0})
+        self.assertTrue(data[2] << 8 & msx_figures.CONTINUED)
+        self.assertFalse(data[5] << 8 & msx_figures.CONTINUED)
 
 
 def vgm(commands):

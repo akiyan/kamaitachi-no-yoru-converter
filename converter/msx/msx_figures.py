@@ -18,17 +18,20 @@ where the bare picture has that entry, matched by luminance and three times the 
 On the route every figure has the same colour ($04E7), so a mask is one bit a pixel; a state of figures
 of several colours or tinted figures are left to later stages, as are the lens and the curtains.
 
-figures.bin: per change 3 bytes of index (its bank from the stream's first, its address in the
-window), then the changes, none across a bank. The program is linear, so every change of the figures it
-makes is known: a change holds only the rows where the masks before and after differ, as the count of
-its entries (2 bytes), a table of PHASES x (the offset of the entries whose row's y % 8 is that phase from
-the change's start, their count; 2 bytes each: a blind's step makes those only, by_phase) and per row,
-those of phase 0 first: the row (an MSX row), its first 8-pixel column that differs, the columns
-to its last, and the after mask's bits of those columns (a byte a column, bit 7 the left pixel). The
-runtime takes the picture's own bytes of those columns and burns the after mask's pixels. The figures
-a picture loads with (and a resume finds) are a change from no figures. A state with the flashback lens
-($0B / $37) is a whole picture (the source's overlay subtracted, matched to the picture's entries and
-black): its changes carry the rows' bytes themselves (the first column | EXPLICIT), not bits to burn.
+figures.bin: per part of a change 3 bytes of index (its bank from the stream's first, its address in the
+window, | CONTINUED when the change goes on in the next part), then the parts, none across a bank. The
+program is linear, so every change of the figures it makes is known: a change holds only the rows where
+the pictures before and after differ, as the count of its entries (2 bytes), a table of PHASES x (the
+offset of the entries whose row's y % 8 is that phase from the part's start, their count; 2 bytes each: a
+blind's step makes those only, by_phase) and per row, those of phase 0 first, its runs of 8-pixel columns
+that differ (explicit_record): the row (an MSX row), its first column | EXPLICIT, the columns, and the
+after picture's SCREEN5 bytes of those columns (or | FILL and one byte that fills them). The runtime
+writes them into page 1 straight from the ROM and lets the VDP copy them to the page shown (2026-11-25:
+burning a mask's bits into the picture's bytes at run time took about 280 cycles a byte, and a big cel of
+an animation, such as the cat's leap, about 40 frames where the source takes 4). A change over a bank
+goes in parts by rows. The figures a picture loads with (and a resume finds) are a change from no
+figures. A state with the flashback lens ($0B / $37) is a whole picture too (the source's overlay
+subtracted, matched to the picture's entries and black).
 """
 from pathlib import Path
 import sys
@@ -45,6 +48,9 @@ BANK = 0x4000
 NONE = 0xFFFF
 BLIND_STEP_FRAMES = 3                   # the source's blinds: 8 steps, rows y % 8 == step, 3 frames apart
 INDEX_ENTRY = 3
+CONTINUED = 0x4000                      # an index entry's address | CONTINUED: the change goes on in the next
+JOIN = 6                                # columns between two runs of a row that join them (an entry costs the
+                                        # runtime about as much as writing 6 columns more)
 PHASES = 8                              # a blind's steps (rows y % 8)
 PHASE_ENTRY = 4                         # per phase in a change: its entries' offset, their count (2 bytes each)
 FIGURE_PICTURE_COLORS = 10
@@ -164,22 +170,14 @@ def with_snow(colors, snow):
     return colors + [tuple(msx_picture.level(v * 255 // 31) for v in msx_snow.SNOW_COLOR)]
 
 
-def columns(covered):
-    """A mask as a byte per 8-pixel column of each row (212, 32)."""
-    return np.packbits(covered, axis=1)
-
-
-EMPTY = np.zeros((msx_picture.HEIGHT, msx_picture.WIDTH // 8), dtype=np.uint8)
-
-
 EXPLICIT = 0x80                         # an entry's first column | EXPLICIT: its bytes follow, not bits
 FILL = 0x40                             # | EXPLICIT | FILL: one byte fills its columns
 
 
-def explicit_record(before, after):
+def explicit_record(before, after, join=1):
     """The change from picture indices `before` to `after` (212, 256): per row, each run of 8-pixel columns
-    that differ (runs a column apart joined) as an entry of the after picture's bytes, or of one byte that
-    fills it (None for no change)."""
+    that differ (runs `join` columns apart or less joined) as an entry of the after picture's bytes, or of
+    one byte that fills it (None for no change)."""
     differ = (before != after).reshape(msx_picture.HEIGHT, msx_picture.WIDTH // 8, 8).any(axis=2)
     packed = (after[:, 0::2] << 4 | after[:, 1::2]).astype(np.uint8)          # (212, 128)
     entries = bytearray()
@@ -188,7 +186,7 @@ def explicit_record(before, after):
         columns_ = np.where(differ[y])[0]
         runs, start, last = [], columns_[0], columns_[0]
         for c in columns_[1:]:
-            if c > last + 2:
+            if c > last + 1 + join:
                 runs.append((start, last + 1))
                 start = c
             last = c
@@ -239,21 +237,8 @@ def lensed(source, found, sets, state, rom, indices, colors):
     return out
 
 
-def change_record(before, after):
-    """The change from mask `before` to mask `after` (columns()): its rows that differ (None for none)."""
-    rows = np.where((before != after).any(axis=1))[0]
-    if not len(rows):
-        return None
-    out = bytearray(len(rows).to_bytes(2, 'little'))
-    for y in rows:
-        differ = np.where(before[y] != after[y])[0]
-        c0, c1 = differ[0], differ[-1] + 1
-        out += bytes([y, c0, c1 - c0]) + after[y, c0:c1].tobytes()
-    return bytes(out)
-
-
 def burned(indices, covered, burn):
-    """The picture's indices with the mask's pixels burned (the runtime's result)."""
+    """The picture's indices with the mask's pixels burned (as the changes carry them)."""
     out = indices.copy()
     out[covered] = np.asarray(burn, dtype=np.uint8)[indices[covered]]
     return out
@@ -287,20 +272,38 @@ def by_phase(record):
     return bytes(record[:2]) + bytes(table) + bytes(body)
 
 
-def stream(records):
-    """figures.bin from the change records (by_phase)."""
+def parts(record, limit=BANK):
+    """A change record as records of whole entries (in its order, so by rows) each of which fits `limit`
+    bytes after by_phase."""
+    count = int.from_bytes(record[:2], 'little')
+    out, entries, size, at = [], [], 2 + PHASES * PHASE_ENTRY, 2
+    for _ in range(count):
+        entry = bytes(record[at:at + entry_bytes(record, at)])
+        at += len(entry)
+        if entries and size + len(entry) > limit:
+            out.append(len(entries).to_bytes(2, 'little') + b''.join(entries))
+            entries, size = [], 2 + PHASES * PHASE_ENTRY
+        entries.append(entry)
+        size += len(entry)
+    out.append(len(entries).to_bytes(2, 'little') + b''.join(entries))
+    return out
+
+
+def stream(records, continued=()):
+    """figures.bin from the change records (by_phase); the records numbered in `continued` go on in the
+    next one (their index entry's address | CONTINUED)."""
     records = [by_phase(record) for record in records]
     first = len(records) * INDEX_ENTRY
     if first > BANK:
         raise ValueError('The index of the changes does not fit a bank')
     index, body, at = bytearray(), bytearray(), first
-    for record in records:
+    for k, record in enumerate(records):
         if len(record) > BANK:
             raise ValueError('A change does not fit a bank')
         if at % BANK + len(record) > BANK:
             body += bytes(BANK - at % BANK)
             at += BANK - at % BANK
-        index += bytes([at // BANK]) + (0x8000 + at % BANK).to_bytes(2, 'little')
+        index += bytes([at // BANK]) + (0x8000 + at % BANK | (CONTINUED if k in continued else 0)).to_bytes(2, 'little')
         body += record
         at += len(record)
     return bytes(index + body)
@@ -335,12 +338,19 @@ def build(source, rom, tokens, pictures_used, blind=None):
         pictures[picture] = fit_picture(gg_scene.source_image(source, found[picture]),
                                         [gg_scene.render(source, found, sets, states[n], rom) for n in own],
                                         [covered[n] for n in own], picture in snowy)
-    packed = {n: columns(covered[n]) for n in with_figures}
     # the lens ($0B / $37): those states as whole pictures (their figures, if any, drawn as the source)
     images.update({n: lensed(source, found, sets, state, rom, *pictures[state[0]][:2])
                    for n, state in enumerate(states) if dict(state[1]).get(gg_scene.LENS) is not None
                    and state[0] in pictures})
-    numbers, records = {}, []
+    numbers, records, continued = {}, [], set()
+
+    def add(record):
+        """The record's number (its first part's) after its parts are added."""
+        first = len(records)
+        pieces = parts(record)
+        continued.update(range(first, first + len(pieces) - 1))
+        records.extend(pieces)
+        return first
 
     def image(n, picture):
         indices = pictures[picture][0]
@@ -351,15 +361,10 @@ def build(source, rom, tokens, pictures_used, blind=None):
     def change(before, after):
         key = (before, after)
         if key not in numbers:
-            if before in images or after in images:
-                picture = states[after][0]
-                record = explicit_record(image(before, picture) if before is not None else pictures[picture][0],
-                                         image(after, picture))
-            else:
-                record = change_record(packed.get(before, EMPTY), packed.get(after, EMPTY))
-            numbers[key] = NONE if record is None else len(records)
-            if record is not None:
-                records.append(record)
+            picture = states[after][0]
+            record = explicit_record(image(before, picture) if before is not None else pictures[picture][0],
+                                     image(after, picture), JOIN)
+            numbers[key] = NONE if record is None else add(record)
         return numbers[key]
     out, full, shown = [], {}, None
     blind = blind or {}
@@ -385,9 +390,10 @@ def build(source, rom, tokens, pictures_used, blind=None):
                         before, after = (first + 3 * a, first + 3 * b) if side == 0 else (first + a, first + b)
                         record = explicit_record(images[before], images[after])
                         if record is not None:
-                            curtain[side][a][b] = len(records)
-                            records.append(record)
-    data = stream(records)
+                            curtain[side][a][b] = add(record)
+                            if curtain[side][a][b] in continued:
+                                raise ValueError('A cel of the curtains over a bank (the runtime makes one part)')
+    data = stream(records, continued)
     script = gg_scene.curtain_effect(source).load(rom)['script'] if curtained else []
     defines = dict(CURTAIN_CHANGES='{' + ','.join(str(v) for side in curtain for row in side for v in row) + '}',
                    CURTAIN_STEPS=max(1, len(script)),
