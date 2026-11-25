@@ -205,6 +205,12 @@ def stretch_lines(boundary):
 # is +-32767; 2026-11-24, the user's choice: the text stays readable). The uncovered strip shows the black of
 # tile 0 outside the window.
 EFFECT_WAVE = 0x2A
+# Picture effects that ask the source to free every figure ($03:AA3B sets $1684): the squeeze, the stretch, the
+# shutter, the scanline waves and $4C. It frees them ($00:B0C4, $02:8259) just before the next figure's load or
+# background ('bg', $1027 / $1029), not at a fade-out ('bg_out'). After the shutter in the stabbing route the
+# figure of the lounge from above (528) finds its graphics blocks free, where the corridor's figure (267, 4
+# blocks) held them (the Mega Drive's port_route.RESET_PEOPLE_EFFECTS; the MD session, 2026-11-25).
+RESET_PEOPLE_EFFECTS = {0x04, 0x05, 0x06, 0x07, 0x13, 0x26, 0x29, 0x2A, 0x2B, 0x4C}
 WAVE_SINE = 0x5FBE92
 WAVE_MAX = 3
 WAVE_AMPLITUDES = list(range(2, 24))
@@ -339,7 +345,8 @@ def blades():
 def scenes(tokens, animations, blocks, states=None):
     """Replay the background, figure and picture effect commands as the source does (and the Mega
     Drive's port_route): a load needs a free run of the 4 graphics blocks and does nothing when the
-    figure is loaded already; a figure loaded while the screen is black shows with the next
+    figure is loaded already (the effects of RESET_PEOPLE_EFFECTS free them all before the next load or
+    background); a figure loaded while the screen is black (also after $06 and $07) shows with the next
     background; an animated figure steps through its frames once. The curtains ($30) add the 9
     combinations of their cels (CURTAIN_LEFT x CURTAIN_RIGHT, in that order) as states of the
     background; the runtime steps through them. animations: {figure: [(frame, frames shown)]};
@@ -351,6 +358,7 @@ def scenes(tokens, animations, blocks, states=None):
     states, out, snowy = [] if states is None else states, [], set()
     slots, active, pending, black, background, snowing, curtains = [None] * 4, {}, [], False, None, False, False
     lens = None                         # the flashback's variant (EFFECT_LENS) for the pictures loaded
+    reset = False                       # a picture effect asked to free every figure (RESET_PEOPLE_EFFECTS)
     tint, tints = None, {}              # for the next figure loaded; of the figures loaded
 
     def state(cels=None):
@@ -368,9 +376,17 @@ def scenes(tokens, animations, blocks, states=None):
             steps.append((state(), frames if len(animations[figure]) > 1 else 0))
         return steps
 
+    def take_reset():
+        nonlocal reset, slots, active, pending
+        if reset:
+            reset, slots, pending = False, [None] * 4, []
+            active = {k: v for k, v in active.items() if k > 0xFFFF and not k & TINT}
+            tints.clear()
+
     for token in tokens:
         kind = token[0]
         if kind == 'bg':
+            take_reset()
             background, active = token[1], {} if lens is None else {LENS: lens}
             if not pending:
                 slots = [None] * 4
@@ -388,6 +404,9 @@ def scenes(tokens, animations, blocks, states=None):
             out.append(steps)
         elif kind == 'effect':
             steps = []
+            reset |= token[1] in RESET_PEOPLE_EFFECTS
+            if token[1] in (EFFECT_STRETCH, EFFECT_SHUTTER):
+                black = True            # the screen is black after them: a figure loaded now shows with the next picture
             if token[1] == EFFECT_CURTAINS and background is not None:
                 blank = (background, tuple(sorted(active.items())), (None, None))
                 first = states.index(blank) if blank in states else len(states)
@@ -430,6 +449,8 @@ def scenes(tokens, animations, blocks, states=None):
             tint = token[1]
         elif kind == 'figure':
             figure, load, steps = token[1], token[2], []
+            if load and background is not None:
+                take_reset()
             if load:
                 if tint is not None:
                     tints[figure], tint = tint, None
