@@ -46,6 +46,8 @@ import gg_roll  # noqa: E402
 import gg_names  # noqa: E402
 import gg_scene  # noqa: E402
 import gg_sfx  # noqa: E402
+import gg_snow  # noqa: E402
+import snow_wind  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 X0, Y0, PITCH, LINES = 4, 1, 18, 8
@@ -175,11 +177,13 @@ def input_delays(tokens, measured=None):
     return out
 
 
-def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs=(), snowy=(), roll_pages=None):
+def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs=(), snowy=(), roll_pages=None,
+            forest_starts=()):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
     FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
-    CURTAINS first state (2 bytes); SNOW kind; STILL; BLADES 0 (the blades close) or 1 (the next PICTURE
+    CURTAINS first state (2 bytes); SNOW kind, the forest's wind counter at its start (2 bytes; forest_starts:
+    the route's forest snows' in order, forest_snow_starts(); 0xFFFF: go on); STILL; BLADES 0 (the blades close) or 1 (the next PICTURE
     opens with them), | 2 for the round iris's.
     A choice is CHOICE count, selected; for every
     alternative OPTION and its label's glyph index (2 bytes), then its glyphs, names and line feeds;
@@ -210,6 +214,7 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
     place of the roll's SYNCs, gg_roll keeping its picture changes off the pages' appearances (roll_pages:
     gg_credits.page_frames), and the roll's INPUT_DELAYs are left out."""
     out = bytearray()
+    forest = list(forest_starts)        # the route's forest snows' wind counters, in order
     roll, roll_start = None, None
     if roll_pages is not None and any(t[0] == 'credits' for t in tokens):
         roll_start = max(i for i, t in enumerate(tokens) if t[0] == 'credits')
@@ -313,7 +318,11 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
                     first = command['steps'][0][0]
                     emit(CURTAINS, first >> 8, first & 0xFF)
                 elif token[1] in EFFECT_SNOW:
-                    emit(SNOW, token[1])
+                    # The forest's wind counter at its start (snow_wind.start), the route's forest snows in order.
+                    counter = 0xFFFF
+                    if token[1] == gg_snow.FOREST_KIND and number == 0 and forest:
+                        counter = forest.pop(0)
+                    emit(SNOW, token[1], counter >> 8, counter & 0xFF)
                 elif token[1] == EFFECT_STOP:
                     emit(STILL)
                 elif token[1] == gg_scene.EFFECT_WAVE:
@@ -763,6 +772,15 @@ def morph_maps(rom, steps):
     return [[profile_source.blend(0, level, step, table) for level in range(32)] for step in steps]
 
 
+def forest_snow_starts(source):
+    """snow_wind.start() of the route's forest snows ($103A $09), in order (by their events' cursors)."""
+    route = json.loads((source / 'route/route.json').read_text())
+    origins = []
+    plain = route_text.tokens(route, route_text.punctuation_glyphs(ROOT), origins)
+    return [snow_wind.start(route['events'][origins[k]]['event']['source_ready_cursor'])
+            for k, token in enumerate(plain) if token == ('effect', gg_snow.FOREST_KIND)]
+
+
 def build(source, output, rom, music=None, sfx=None):
     """music, sfx: gg_music.build()'s and gg_sfx.build()'s reports (the sounds are left out without them)."""
     ways = route_text.load_ways(source, ROOT)
@@ -796,7 +814,7 @@ def build(source, output, rom, music=None, sfx=None):
     data = font.data()
     text = program(tokens, font, shown[0], sounds[0], places,
                    list(zip(ways[1:], shown[1:], sounds[1:])), morphs, snowy,
-                   gg_credits.page_frames(rom))
+                   gg_credits.page_frames(rom), forest_snow_starts(source))
     _, report = layout(tokens, font, names, screens=False)
     branches = []
     for way in ways[1:]:

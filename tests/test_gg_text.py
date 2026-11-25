@@ -312,7 +312,12 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(list(data[:6]), [gg_text.FLASH, gg_text.GRAY, gg_text.DARKEN, 46, gg_text.STILL, gg_text.WAIT])
         tokens = [('effect', 0x08), ('effect', 0x30), ('wait',)]
         data = gg_text.program(tokens, self.font, [dict(steps=[]), dict(steps=[(300, 0)])])
-        self.assertEqual(list(data[:6]), [gg_text.SNOW, 0x08, gg_text.CURTAINS, 1, 300 - 256, gg_text.WAIT])
+        self.assertEqual(list(data[:8]), [gg_text.SNOW, 0x08, 0xFF, 0xFF, gg_text.CURTAINS, 1, 300 - 256, gg_text.WAIT])
+        # The forest snows get the wind counter at their start, in order; any after them go on.
+        tokens = [('effect', 0x09), ('effect', 0x00), ('effect', 0x09), ('effect', 0x00), ('effect', 0x09), ('wait',)]
+        data = gg_text.program(tokens, self.font, [dict(steps=[])] * 5, forest_starts=[1888, 6270])
+        self.assertEqual(list(data[:13]), [gg_text.SNOW, 9, 0x07, 0x60, gg_text.STILL, gg_text.SNOW, 9, 0x18, 0x7E,
+                                           gg_text.STILL, gg_text.SNOW, 9, 0xFF])
         # The blades: $1E closes now, $14 opens the next picture.
         data = gg_text.program([('effect', 0x1E), ('effect', 0x14), ('wait',)], self.font)
         self.assertEqual(list(data[:5]), [gg_text.BLADES, 0, gg_text.BLADES, 1, gg_text.WAIT])

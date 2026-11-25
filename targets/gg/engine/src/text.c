@@ -154,14 +154,19 @@ static const unsigned int *blade_cells;
 static unsigned int curtain_first = 0xFFFF;
 static unsigned char curtain_step, curtain_wait, curtain_left, curtain_right;
 
-/* The snow ($08, $09): 64 8x16 sprites of specks from gg_snow's tables, a record a frame, copied to the
- * sprite table ($3F00) by the frame interrupt (draw.s snow_vblank); their patterns in VRAM tiles SNOW_TILE..
- * (sprite patterns from $2000). */
+/* The snow ($08, $09): 64 8x16 sprites of specks; their patterns in VRAM tiles SNOW_TILE.. (sprite patterns
+ * from $2000). The frame interrupt (draw.s snow_vblank) writes the sprite table ($3F00): the pension's from
+ * gg_snow's tables, a record a frame; the forest's two layers moved by the source's wind (snow_forest). */
 #define DISPLAY_ON 0xE0
 #define TALL_SPRITES 0x02                       /* register 1: 8x16 sprites */
-unsigned char snow_first, snow_end;             /* for the interrupt: the scene's banks of records (0: no snow) */
+unsigned char snow_first, snow_end;             /* for the interrupt: the pension's banks of records (0: none) */
 unsigned char snow_bank;                        /* ... the bank and */
 unsigned int snow_at;                           /* ... the record of the frame */
+unsigned char snow_wind;                        /* the forest's first bank (its wind and y0; 0: no forest) */
+unsigned char wind_first, wind_end, wind_bank;  /* its banks of records, the bank and */
+unsigned int wind_at;                           /* ... the record of the frame */
+unsigned int wind_count;                        /* the source's $1CEC (snow_wind.py) */
+unsigned char wind_near_x, wind_near_y, wind_far_x, wind_far_y;     /* the layers' offsets on the rings */
 static unsigned char snow_due;
 static unsigned char display_on = DISPLAY_ON;   /* register 1 while the display is on */
 static unsigned int fade_ready, fade_delta, fade_maximum, fade_step, fade_count, fade_first;
@@ -319,17 +324,17 @@ static void snow_clear(void)
     snow_due = 0;
 }
 
-static void snow_start(unsigned char kind)
+/* start: the forest's wind counter at its start (0xFFFF: go on). */
+static void snow_start(unsigned char kind, unsigned int start)
 {
     const unsigned char *p = (const unsigned char *)0x8000;
     unsigned int address = SNOW_TILE * 32;
     unsigned char i, j, bank = *(volatile unsigned char *)0xFFFF;
-    unsigned char first = kind == 8 ? SNOW_BANK : SNOW_BANK + SNOW_BANKS;
-    snow_first = 0;                             /* not while its patterns change */
+    snow_first = snow_wind = 0;                 /* not while its patterns change */
     if (kind != 8) p += SNOW_TILES * 32;
     for (i = 0; i < SNOW_TILES; i++) {
         __asm__("di");                          /* a tile at a time: the music's interrupt must not wait long */
-        *(volatile unsigned char *)0xFFFF = SNOW_BANK + 2 * SNOW_BANKS;
+        *(volatile unsigned char *)0xFFFF = SNOW_BANK + SNOW_PATTERNS;
         vdp_control = address & 0xFF;
         vdp_control = 0x40 | (address >> 8);
         for (j = 0; j < 32; j++) vdp_data = *p++;
@@ -341,10 +346,19 @@ static void snow_start(unsigned char kind)
     __asm__("di");
     vdp_control = display_on;
     vdp_control = 0x81;
-    snow_bank = first;
-    snow_at = 0x8000;
-    snow_end = first + SNOW_BANKS;
-    snow_first = first;
+    if (kind == 8) {
+        snow_bank = SNOW_BANK;
+        snow_at = 0x8000;
+        snow_end = SNOW_BANK + SNOW_BANKS;
+        snow_first = SNOW_BANK;
+    } else {
+        if (start != 0xFFFF) wind_count = start;
+        wind_near_x = wind_near_y = wind_far_x = wind_far_y = 0;
+        wind_first = wind_bank = SNOW_BANK + SNOW_FOREST + 1;
+        wind_end = wind_first + SNOW_FOREST_BANKS;
+        wind_at = 0x8000;
+        snow_wind = SNOW_BANK + SNOW_FOREST;
+    }
     snow_due = 0;
     __asm__("ei");
 }
@@ -803,8 +817,8 @@ static void still(void)
         *(volatile unsigned char *)0xFFFE = 1;
         wave_stop();
     }
-    if (snow_first) {
-        snow_first = 0;
+    if (snow_first | snow_wind) {
+        snow_first = snow_wind = 0;
         snow_due = 1;
     }
     if (curtain_first != 0xFFFF) {
@@ -950,7 +964,7 @@ static unsigned char peek(void)
  * changes the text, or a glyph). A table: slot 0 is nearly full. */
 static const unsigned char skip_sizes[] = {
     0, 0, 0, 0, 0, 2, 0, 0, 6, 3,       /* END LF PARA WAIT CLEAR SYNC NAME NEXT_BANK PICTURE FADE_OUT */
-    4, 1, 1, 2, 3, 2, 1, 0, 0, 0,       /* SHOW FLASH GRAY DARKEN CURTAINS SNOW STILL CHOICE OPTION CHOOSE */
+    4, 1, 1, 2, 3, 4, 1, 0, 0, 0,       /* SHOW FLASH GRAY DARKEN CURTAINS SNOW STILL CHOICE OPTION CHOOSE */
     4, 5, 2, 2, 4, 1, 3, 1, 5, 2,       /* MUSIC MUSIC_FADE SOUND SOUND_STOP SOUND_WAIT CREDITS CULPRIT HELD BRANCH DELAY */
     0, 2, 0, 2, 2, 3, 2, 1, 9, 6,       /* LINE BLADES JUMP TOP STRETCH INPUT_DELAY MORPH WAVE SOUND_SWITCH MUSIC_SECTION */
     3                                   /* ROLL_AT */
@@ -1503,9 +1517,12 @@ void text_run(void)
             show(first, 0);
             break;
         }
-        case OP_SNOW:
-            snow_start(next_byte());
+        case OP_SNOW: {
+            unsigned char kind = next_byte();
+            unsigned int start = next_byte() << 8;
+            snow_start(kind, start | next_byte());
             break;
+        }
         case OP_STILL:
             still();
             break;
