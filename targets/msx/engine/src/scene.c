@@ -5,7 +5,7 @@
  * that differ, CLEAN_ROWS at a time when the VDP is free), so that a change of the whole screen is made
  * there and shown at once from a frame's start (flip): a page clear shows it as it is, a new picture is
  * written into it (then copied to page 1), a change of the figures over text is made in it over a copy of
- * the shown page's text rows. The text's glyphs go into the shown page only.
+ * the shown page's text rows. The text's glyphs go into the shown page only (both during the camera flash).
  *
  * A picture (converter/msx/msx_scene.py: bitmap, 13 levels of 5 bits, their largest) goes
  * to the back page with its palette entries black, the text layer (page 2) is laid over its text rows
@@ -27,6 +27,7 @@
 #include "layout.h"
 #include "bank.h"
 #include "scene.h"
+#include "shutter.h"
 #include "snow.h"
 #include "credits.h"
 #include "particles.h"
@@ -51,7 +52,7 @@
 #define CLEAN_ROWS 16                /* back page rows a step of its copy (about half a frame of the VDP) */
 
 static const unsigned char five_to_three[32] = FIVE_TO_THREE;
-static const unsigned char start_palette[16 * 3] = PALETTE;   /* the text's entries 13-15 */
+extern const unsigned char start_palette[16 * 3];             /* main.c: the text's entries 13-15 */
 static unsigned char levels[LEVELS * 3];
 #define CURTAIN_AT (FITTED_AT + 1)   /* the curtains' entries per side (first, count), then per side and cel their levels */
 static unsigned char curtain_table[4 + 2 * 2 * 3 * CURTAIN_MOST];
@@ -102,8 +103,14 @@ unsigned char shown_page;
 extern volatile unsigned char flip_to;      /* main.c: the frame interrupt shows that page */
 static unsigned char dirty_from, dirty_to;  /* the back page's rows to copy from page 1 again */
 static unsigned char closed;                /* the blades closed the shown page (black) */
+static unsigned char flashing;              /* the flash runs (its circle in the page shown) */
 
-#define BACK_Y ((unsigned int)(shown_page ^ 3) << 8)
+/* Until the flash ends (scene_flash). */
+static void wait_flash(void)
+{
+    while (flashing)
+        text_frame();
+}
 
 static void back_dirty(unsigned char from, unsigned char to)
 {
@@ -175,6 +182,7 @@ static void figures_apply(unsigned int change)
 void scene_show(unsigned int change)
 {
     unsigned char top, bottom;
+    wait_flash();
     top = text_top;
     bottom = text_bottom;
     fig_phase = 0xFF;
@@ -223,6 +231,7 @@ void scene_show(unsigned int change)
 void scene_show_blind(unsigned int change, unsigned int at)
 {
     unsigned char step, top = 0xFF, end = 0;
+    wait_flash();
     for (step = 0; step < 8; step++, at += BLIND_STEP_FRAMES) {
         while ((int)(frame_now() - at) < 0)
             text_frame();
@@ -241,6 +250,7 @@ void scene_show_blind(unsigned int change, unsigned int at)
 
 void scene_clear(unsigned char top, unsigned char bottom)
 {
+    wait_flash();                       /* the page kept shows first */
     if (closed || blades_opening) {
         top = 0;                    /* the page left behind is the blades' */
         bottom = VDP_LINES;
@@ -343,6 +353,7 @@ static void wait_fade(void)
 {
     while (fade_active)
         text_frame();
+    wait_flash();
 }
 
 void scene_picture(unsigned char record, unsigned char speed, unsigned int change)
@@ -416,51 +427,85 @@ void scene_fade_out(unsigned char speed)
         wait_fade();
 }
 
-/* $11: the source's camera flash, as measured on it (2026-11-24, from the press before it): nothing for
-   FLASH_LEAD frames, the picture to black (brightness 6, 1, 0 of 15, 2 frames each), white for 2 frames,
-   grays falling (26, 24, 12, 8, 4 of 31) with the figures' inks gray less the figure's colour (violet),
-   then the picture from brightness 6 and 10 back. The text keeps its colours and goes on meanwhile (each
-   step in scene_frame). The source also opens the picture in a growing circle during the grays: not yet. */
+/* $11: the source's camera flash, as measured on it (2026-11-24 and 25, the photo scene, from the press
+   before it): nothing for FLASH_LEAD frames (from the press when it came less than that before), then a
+   shutter: the picture in a circle closing to its middle, black outside (2 frames each ring), white for 2
+   frames, gray (26, 24 of 31) with the figures' inks gray less the figure's colour (violet), then a circle
+   opening from the middle with the picture in it, washed towards white and clearing (the figures' black
+   too: entry 14, the text's shadow, meanwhile), the outside gray darkening to black, and the whole picture.
+   The shown page is kept as it is and the circle drawn in the other (shutter.c: msx_shutter's rings, the
+   outside entry 13 meanwhile, the text put back), which shows from the first step's frame (its first ring
+   drawn before); the page kept shows again at the end (both from a frame's start). Each step's palette
+   goes first in its frame; the rings are drawn in turn while the program waits for the next frame (2-3
+   frames a ring), the text waiting for them (it catches up after). The text keeps its colours, its glyphs
+   in both pages. Until 2026-11-25 the MSX matched the source's brightness only (the screen dimmed instead
+   of the circle closing, the gray had no circle). */
 #define FLASH_LEAD 18
 #define GRAY_STEP 0x80
-static const unsigned char flash_steps[] = {
-    6, 6, 1, 1, 0, 0, GRAY_STEP | 31, GRAY_STEP | 31, GRAY_STEP | 26, GRAY_STEP | 24, GRAY_STEP | 24,
-    GRAY_STEP | 24, GRAY_STEP | 24, GRAY_STEP | 12, GRAY_STEP | 12, GRAY_STEP | 8, GRAY_STEP | 8, GRAY_STEP | 4,
-    GRAY_STEP | 4, 6, 6, 10
+#define WASH_STEP 0x40
+static const unsigned char flash_steps[] = {        /* per frame: 0 (the palette as it is), GRAY_STEP | 5-bit level, WASH_STEP | n */
+    0, 0, 0, 0, 0, 0, GRAY_STEP | 31, GRAY_STEP | 31, GRAY_STEP | 26, GRAY_STEP | 24,
+    WASH_STEP | 0, WASH_STEP | 0, WASH_STEP | 0, WASH_STEP | 1, WASH_STEP | 1, WASH_STEP | 2, WASH_STEP | 2,
+    WASH_STEP | 3, WASH_STEP | 3, WASH_STEP | 4, WASH_STEP | 4, WASH_STEP | 5
 };
-static unsigned char flashing;
+static const unsigned char washes[][2] = {          /* white mixed into the picture (of 64), the outside's 5-bit gray */
+    {40, 24}, {19, 12}, {13, 8}, {6, 4}, {3, 2}, {0, 0}
+};
 static unsigned int flash_start;
 static const unsigned char figure_ink[3] = { 7, 7, 1 };     /* $04E7 */
 
-/* The flash's step for the frames since it began (by the frame count: the text may draw for longer
-   than a frame between two calls); the palette is written when the step changes. */
-static unsigned char flash_shown, shadow_changed;
+static unsigned char flash_shown, flash_flips, flash_step, shadow_changed;
+unsigned char scene_text_both;
+
+static void text_entry(unsigned char e)
+{
+    vdp_palette_entry(e, (start_palette[3 * e] << 4) | start_palette[3 * e + 2], start_palette[3 * e + 1]);
+}
+
+static void flash_palette(const unsigned char *out, unsigned char outside)
+{
+    vdp_palette(out, LEVELS);
+    vdp_palette_entry(13, (outside << 4) | outside, outside);
+}
 
 static unsigned char flash_frame(void)
 {
-    unsigned char out[LEVELS * 3], scaled[32], shadow[3], k, step;
+    unsigned char out[LEVELS * 3], shadow[3], k, step, outside;
     unsigned int elapsed;
     if (!flashing)
         return 0;
-    elapsed = frame_now() - flash_start;
-    if (elapsed < FLASH_LEAD)
+    elapsed = frame_now() - flash_start + 1;        /* the frame the next frame's start shows */
+    if (elapsed >= FLASH_LEAD && flash_flips == 0
+        || elapsed >= FLASH_LEAD + sizeof flash_steps && flash_flips == 1) {
+        flash_flips++;
+        shown_page ^= 3;
+        flip_to = 0x80 | shown_page;
+    }
+    if (--elapsed < FLASH_LEAD)
         return 1;
     elapsed -= FLASH_LEAD;
     if (elapsed >= sizeof flash_steps) {
-        flashing = 0;
+        while (flip_to)                 /* the page kept shows: the picture as it was */
+            __asm__("halt");
+        flashing = scene_text_both = 0;
+        shutter_end();
+        back_dirty(0, VDP_LINES);
         picture_palette(shown_loss);
         if (shadow_changed) {
             shadow_changed = 0;
-            vdp_palette_entry(14, (start_palette[42] << 4) | start_palette[44], start_palette[43]);
+            text_entry(14);
         }
+        text_entry(13);
         return 0;
     }
     if ((unsigned char)elapsed == flash_shown)
         return 1;
-    flash_shown = (unsigned char)elapsed;
     step = flash_steps[elapsed];
-    if (step & GRAY_STEP) {
+    if (step == flash_step)
+        ;                               /* the palette as it is */
+    else if (step & GRAY_STEP) {
         unsigned char gray = five_to_three[step & 31], c;
+        outside = gray;
         for (k = 0; k < inks_from * 3; k++)
             out[k] = gray;
         for (c = 0; k < LEVELS * 3; k++, c = c == 2 ? 0 : c + 1) {
@@ -474,33 +519,40 @@ static unsigned char flash_frame(void)
             vdp_palette_entry(14, (shadow[0] << 4) | shadow[2], shadow[1]);
             shadow_changed = 1;
         }
-    } else {
-        unsigned char quotient = 0, rest = 0;       /* scaled[v] = v x step / 15, by running sums */
-        if (shadow_changed) {
-            shadow_changed = 0;
-            vdp_palette_entry(14, (start_palette[42] << 4) | start_palette[44], start_palette[43]);
+        flash_palette(out, outside);
+    } else if (step) {
+        const unsigned char *w = washes[step & 7];
+        unsigned char washed[32];
+        unsigned int mixed = 0;
+        for (k = 31; ; k--) {           /* washed[v]: v + w x (31 - v) / 64, by running sums */
+            washed[k] = five_to_three[k + (mixed >> 6)];
+            if (!k)
+                break;
+            mixed += w[0];
         }
-        for (k = 0; k < 32; k++) {
-            scaled[k] = five_to_three[quotient];
-            rest += step;
-            while (rest >= 15) {
-                rest -= 15;
-                quotient++;
-            }
-        }
+        if (shadow_changed)             /* the figures' black washed too (the text's shadow meanwhile) */
+            vdp_palette_entry(14, washed[0] * 0x11, washed[0]);
         for (k = 0; k < LEVELS * 3; k++)
-            out[k] = scaled[levels[k]];
+            out[k] = washed[levels[k]];
+        flash_palette(out, five_to_three[w[1]]);
     }
-    vdp_palette(out, LEVELS);
+    flash_step = step;
+    shutter_steps(flash_shown, (unsigned char)elapsed);    /* its ring queued (drawn while text_frame waits) */
+    flash_shown = (unsigned char)elapsed;
     return 1;
 }
 
 void scene_flash(void)
 {
     wait_fade();
-    flash_start = frame_now();
-    flash_shown = 0xFF;
-    flashing = 1;
+    flash_start = shutter_start(FLASH_LEAD);
+    flash_shown = 0xFF;                 /* no step yet (its first ring is drawn before it shows) */
+    flash_step = 0;                     /* the palette as it is */
+    flash_flips = 0;
+    flashing = scene_text_both = 1;
+    vdp_palette_entry(13, 0, 0);        /* the outside, black: not in the shown page */
+    back_clean();
+    shutter_begin(shown_page);
 }
 
 /* $01: the picture in gray, its luma, until the next picture. */
