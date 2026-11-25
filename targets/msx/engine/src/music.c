@@ -312,7 +312,7 @@ static void sfx_commands(void)
     }
 }
 
-void sound_command(unsigned char command, unsigned char k, unsigned int frames)
+void sound_command(unsigned char command, unsigned char k, unsigned int frames) __banked
 {
     unsigned char next = (sfx_head + 1) & (SFX_QUEUE - 1);
     if (next == sfx_tail)
@@ -389,7 +389,7 @@ void music_frame(void)
     data_bank(before);
 }
 
-void music_play(unsigned char song, unsigned int frames)
+void music_play(unsigned char song, unsigned int frames) __banked
 {
     __asm__("di");
     request_song = song;
@@ -399,7 +399,7 @@ void music_play(unsigned char song, unsigned int frames)
     __asm__("ei");
 }
 
-void music_fade(unsigned char level_, unsigned int frames, unsigned char stop)
+void music_fade(unsigned char level_, unsigned int frames, unsigned char stop) __banked
 {
     __asm__("di");
     request_level = level_;
@@ -410,7 +410,7 @@ void music_fade(unsigned char level_, unsigned int frames, unsigned char stop)
     __asm__("ei");
 }
 
-void music_fade_later(unsigned char level_, unsigned int frames, unsigned char stop, unsigned int after)
+void music_fade_later(unsigned char level_, unsigned int frames, unsigned char stop, unsigned int after) __banked
 {
     music_fade(level_, frames, stop);
     __asm__("di");

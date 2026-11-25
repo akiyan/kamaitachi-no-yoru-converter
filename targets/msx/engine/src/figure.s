@@ -53,7 +53,7 @@ _fig_budget:    .ds 1                   ; entries to make before returning (0: a
 explicit:       .ds 1
 command:        .ds 15                  ; a VDP command from R#32: SX SY DX DY NX NY (2 bytes each), CLR ARG CMD
 
-        .area   _CODE
+        .area   RAMCODE                 ; in RAM (msx_rom.RAM_CODE): bank 0 has no room
 
 ;; void fig_apply(void): the change (or the part of it) at _fig_at in bank _fig_bank (into _fig_clean, and
 ;; _fig_shown unless $FF), its rows y % 8 == _fig_phase only unless that is 0xFF (the change's table gives

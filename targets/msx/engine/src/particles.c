@@ -48,7 +48,7 @@ static void spawn(struct particle *p)
     p->tile = ((unsigned char)frames & 0x0E) >> 1;
 }
 
-void particles_start(void)
+void particles_start(void) __banked
 {
     unsigned int before = data_bank_now;
     unsigned char k, colours[8];
@@ -70,7 +70,7 @@ void particles_start(void)
     vdp_reg(8, 0x08);                   /* sprites on */
 }
 
-void particles_frame(void)
+void particles_frame(void) __banked
 {
     unsigned int before = data_bank_now;
     if (!on)
@@ -80,7 +80,7 @@ void particles_frame(void)
     data_bank(before);
 }
 
-void particles_stop(void)
+void particles_stop(void) __banked
 {
     if (!on)
         return;

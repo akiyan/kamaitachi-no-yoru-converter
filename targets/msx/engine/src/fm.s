@@ -43,8 +43,6 @@ _slot_value:    .ds 1
 _copy_src:      .ds 2
 _copy_dst:      .ds 2
 _copy_len:      .ds 2
-ram_copy:       .ds 64                  ; copy_code (about 45 bytes)
-ram_ready:      .ds 1
 slot:           .ds 1
 probe:          .ds 1
 primary:        .ds 1
@@ -189,22 +187,10 @@ _slot_write:
 
 ;; void sram_copy(void): copies _copy_len bytes from _copy_src to _copy_dst with the FM-PAC's SRAM
 ;; open in page 1 ($4000-$5FFD): one side is the SRAM, the other RAM (page 3). The game's code is
-;; in page 1 too, so the copy runs from RAM (copy_code is copied there the first time) with
+;; in page 1 too, so the copy is in RAM (msx_rom.RAM_CODE; either code bank calls it), with
 ;; interrupts off (the frame hook jumps into page 1), and gives page 1 back to the game's slot.
+        .area   RAMCODE
 _sram_copy:
-        ld      a, (ram_ready)
-        or      a
-        jr      nz, 1$
-        ld      hl, #copy_code
-        ld      de, #ram_copy
-        ld      bc, #copy_end - copy_code
-        ldir
-        ld      a, #1
-        ld      (ram_ready), a
-1$:     jp      ram_copy
-
-;; Copied to RAM: no jumps inside, only absolute addresses of RAM and the BIOS.
-copy_code:
         di
         ld      a, (_fm_slot)
         ld      h, #0x40
@@ -224,4 +210,4 @@ copy_code:
         call    ENASLT                  ; page 1: the game again
         ei
         ret
-copy_end:
+        .area   _CODE

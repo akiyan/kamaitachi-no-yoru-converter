@@ -57,7 +57,7 @@ static unsigned char frames_to(unsigned int p)
     return f;
 }
 
-void credits_vblank(void)
+void credits_vblank(void) __banked
 {
     unsigned char d = 0, k, y, *a;
     if (!moving)
@@ -159,7 +159,7 @@ static void place(void)
         colours(before, n);
 }
 
-void credits_start(void)
+void credits_start(void) __banked
 {
     unsigned int before = data_bank_now;
     data_bank(CREDITS_BANK);
@@ -182,7 +182,7 @@ void credits_start(void)
     vdp_reg(8, 0x08);                   /* sprites on */
 }
 
-void credits_frame(void)
+void credits_frame(void) __banked
 {
     unsigned int before, p;
     unsigned char changed = 0;

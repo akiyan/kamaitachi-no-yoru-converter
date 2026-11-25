@@ -23,12 +23,6 @@ volatile unsigned char flip_to;     /* 0x80 | a page: the frame interrupt shows 
 
 __sfr __at 0x99 VDP_CTRL;
 
-void data_bank(unsigned int bank)
-{
-    data_bank_now = bank;
-    *(volatile unsigned char *)(0x7000 | (bank & 0x0F00)) = (unsigned char)bank;
-}
-
 void vblank(void)
 {
     if (flip_to) {                  /* R#2 at the start of the blanking: no line shows half of each page */
@@ -46,8 +40,11 @@ void vblank(void)
 void main(void)
 {
     unsigned char k;
-    data_bank(RAMCODE_BANK);        /* the code linked to RAM (msx_rom: vdp.c, the screens before the story...) */
+    /* the code linked to RAM (msx_rom: vdp.c, the bookmarks, far.s's calls between the code banks and its
+       data_bank...), before anything of it is called and before the first ei (the frame interrupt's hook) */
+    *(volatile unsigned char *)(0x7000 | (RAMCODE_BANK & 0x0F00)) = (unsigned char)RAMCODE_BANK;
     memcpy((void *)RAM_CODE, (const void *)0x8000, RAM_CODE_BYTES);
+    data_bank(RAMCODE_BANK);
     vdp_screen5();
     for (k = 0; k < 16; k++)
         vdp_palette_entry(k, 0, 0); /* black */

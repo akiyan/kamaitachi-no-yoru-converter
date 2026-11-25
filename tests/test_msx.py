@@ -803,6 +803,41 @@ class RomTest(unittest.TestCase):
         self.assertEqual(size, 0x11)
         with self.assertRaises(ValueError):
             msx_rom.code_bank({0x4000: 0x00, 0x4001: 0x00})
+
+    def test_second_code_bank_is_read_from_the_banked_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ihx = Path(tmp) / 'rom.ihx'
+            ihx.write_text(':024018004142E5\n:020000040001F9\n:03400000010203B7\n:020000040000FA\n'
+                           ':01CD0000C969\n:00000001FF\n')
+            image = msx_rom.read_ihx(ihx)
+        self.assertEqual(image[0x4018], 0x41)
+        self.assertEqual(image[0xCD00], 0xC9)
+        bank, size = msx_rom.code1_bank(image)
+        self.assertEqual((bank[:3], size, len(bank)), (b'\1\2\3', 3, msx_rom.BANK))
+        self.assertEqual(msx_rom.stream_order({'text': b'', 'pictures': b'', 'code1': b'', 'font': b''}),
+                         ['code1', 'text', 'font', 'pictures'])
+
+    def test_calls_between_the_code_banks_must_be_banked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / 'far.rel').write_text('S _near Def0000\nS _helper Def0010\nS _there Ref0000\nS _there2 Ref0000\n')
+            (tmp / 'code1.rel').write_text('S _there Def0000\nS _there2 Def0000\nS _near Ref0000\nS _ram Ref0000\n'
+                                           'S _helper Ref0000\n')
+            names = {'_near': 0x4100, 'b_near': 0, '_helper': 0x4200, '_there': 0x14000, 'b_there': 1,
+                     '_there2': 0x14010, '_ram': 0xC000}
+            objects = {tmp / 'far.rel': 'c', tmp / 'code1.rel': 'code1'}
+            with self.assertRaisesRegex(ValueError, '_there2 in the second code bank'):
+                msx_rom.check_banks(objects, names)
+            names['b_there2'] = 1
+            with self.assertRaisesRegex(ValueError, '_helper in bank 0'):
+                msx_rom.check_banks(objects, names)
+            names['b_helper'] = 0
+            msx_rom.check_banks(objects, names)
+            (tmp / 'ram.rel').write_text('S __divuint Ref0000\nS _near Ref0000\n')
+            objects[tmp / 'ram.rel'] = 'ram'
+            names['__divuint'] = 0x7E61
+            with self.assertRaisesRegex(ValueError, "__divuint in bank 0 .SDCC's library"):
+                msx_rom.check_banks(objects, names)
         with self.assertRaises(ValueError):
             msx_rom.code_bank({0x4000: 0x41, 0x4001: 0x42, 0x8000: 0})
 
