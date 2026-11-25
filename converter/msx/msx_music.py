@@ -5,8 +5,10 @@
 The songs are the Mega Drive's and the Game Gear's (data/audio/early-solution-music.json;
 converter/md/prepare_music.py fetches and checks the archives). midi2vgm's genopll.py turns each
 into a VGM for the OPLL (rhythm mode with FM drums when the song has drums) and the PSG, with the
-options of data/audio/msx-opll.json. The VGM's writes are grouped by MSX frame (59.92 Hz) and a
-write that leaves its register as it was is left out. Stream (music.c plays one group a frame):
+options of data/audio/msx-opll.json. The silence before the first sound (the MIDI's setup bars) is
+taken out, so a song sounds when the route starts it and loops without a gap. The VGM's writes are
+grouped by MSX frame (59.92 Hz) and a write that leaves its register as it was is left out. Stream
+(music.c plays one group a frame):
 
   0x00-0x3F v    write v to OPLL register r
   0x40-0x4F v    write v to PSG register r - 0x40
@@ -75,6 +77,23 @@ def vgm_writes(vgm):
             return out, time
         else:
             raise ValueError(f'Unsupported VGM command {command:#04x}')
+
+
+def sounds(chip, register, value):
+    """The write makes a sound: an OPLL key-on ($20-$28 bit 4), a drum hit ($0E in rhythm mode with a
+    drum's bit) or a PSG channel's volume or envelope (8-10)."""
+    if chip == 'opll':
+        return bool(0x20 <= register <= 0x28 and value & 0x10 or register == 0x0E and value & 0x20 and value & 0x1F)
+    return 8 <= register <= 10 and bool(value & 0x1F)
+
+
+def lead_in(writes, end_sample):
+    """The writes and the end with the silence before the first sound taken out: the fan-made MIDIs
+    give their setup (reset, programs, controllers) a bar or two before the first note (1.4-2.9 s in
+    the songs of 2026-11-25), which the source's songs do not wait. The writes before it stay first,
+    at the start. Returns (writes, end, samples taken out)."""
+    first = next((sample for sample, *write in writes if sounds(*write)), 0)
+    return [(max(0, sample - first), *write) for sample, *write in writes], end_sample - first, first
 
 
 def frame_of(sample, fps=FPS):
@@ -170,11 +189,12 @@ def build(output, rom, cache=None, genopll=None):
         vgm = output / f'{int(song):02d}.vgm'
         log = subprocess.run([sys.executable, str(genopll), str(midi / f'{int(song):02d}.mid'), str(vgm), *args],
                              check=True, capture_output=True, text=True).stdout
-        writes, end = vgm_writes(vgm.read_bytes())
+        writes, end, silent = lead_in(*vgm_writes(vgm.read_bytes()))
         items = groups(writes, end)
         songs.append(items)
         attenuation, short = song_attenuation(song, options)
         report.append(dict(song=int(song), title=titles[song], options=args, frames=frame_of(end),
+                           lead_in_frames=frame_of(silent),
                            bytes=sum(len(i) for i in items), parts=log.strip().splitlines()[1:],
                            level_steps=options.get('levels', {}).get(song, 0), attenuation=attenuation,
                            **(dict(level_short_steps=short) if short else {}),
