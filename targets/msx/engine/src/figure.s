@@ -30,6 +30,7 @@
         .globl  _data_bank_now
         .globl  _text_bottom
         .globl  _text_top
+        .globl  _text_right
 
 VDP_DATA = 0x98
 VDP_CTRL = 0x99
@@ -186,28 +187,16 @@ set_bank16:
         ret
 
 ;; The run just written (row fig_y, fig_count bytes from byte fig_x0) from page _fig_clean into page
-;; _fig_shown unless that is $FF, by the VDP (one command after another; the CPU goes on): a row from
-;; text_top to text_bottom (the text's rows) into the back page, page 2's row laid over it (LMMM, TIMP) and,
-;; unless the back page is the one to show, copied there; a row below straight in.
+;; _fig_shown unless that is $FF, by the VDP (one command after another; the CPU goes on). Where the row has
+;; text (_text_right: the byte after the row's text, 0 for none; text.c) the part of the run under it goes
+;; into the back page, page 2's row is laid over it (LMMM, TIMP) and, unless the back page is the one to
+;; show, it is copied there; the rest goes straight in. (2026-11-26: every row from text_top to text_bottom
+;; went the long way, also the rows between the text's lines and the columns right of its end: a blind of a
+;; large figure under a page of text took twice the source's time.)
 propagate:
         ld      a, (_fig_shown)
         cp      #0xFF
         ret     z
-        ld      a, (fig_x0)             ; the box: x = 2 x byte
-        add     a, a
-        ld      l, a
-        ld      a, #0
-        adc     a, a
-        ld      h, a
-        ld      (command), hl           ; SX
-        ld      (command + 4), hl       ; DX
-        ld      a, (fig_count)
-        add     a, a
-        ld      l, a
-        ld      a, #0
-        adc     a, a
-        ld      h, a
-        ld      (command + 8), hl       ; NX
         ld      hl, #1
         ld      (command + 10), hl      ; NY
         xor     a
@@ -218,13 +207,74 @@ propagate:
         ld      (command + 6), a        ; DY's row
         ld      hl, #_text_top
         cp      (hl)
-        jr      c, 1$
+        jr      c, plain
         ld      hl, #_text_bottom
         cp      (hl)
-        jr      c, 2$
-1$:     ld      a, (_fig_shown)         ; no text: straight into the page
+        jr      nc, plain
+        ld      l, a
+        ld      h, #0
+        ld      de, #_text_right
+        add     hl, de
+        ld      b, (hl)                 ; B: the byte after the row's text
+        ld      a, (fig_x0)
+        cp      b
+        jr      nc, plain               ; the run is right of the text
+        ld      c, a                    ; C: the run's first byte
+        ld      a, (fig_count)
+        add     a, c                    ; the byte after the run (128 at most)
+        cp      b
+        jr      c, 1$
+        jr      z, 1$
+        push    af                      ; the run goes on past the text: under it first, then the rest
+        push    bc
+        ld      a, b
+        sub     c
+        ld      e, a
+        ld      a, c
+        call    set_box
+        call    under_text
+        pop     bc
+        pop     af
+        sub     b
+        ld      e, a
+        ld      a, b
+        call    set_box
+        ld      a, (_fig_shown)
         jr      copy_box
-2$:     ld      a, (_fig_back)
+1$:     ld      a, (fig_count)
+        ld      e, a
+        ld      a, c
+        call    set_box
+        jr      under_text
+plain:
+        ld      a, (fig_count)
+        ld      e, a
+        ld      a, (fig_x0)
+        call    set_box
+        ld      a, (_fig_shown)         ; no text: straight into the page
+        jr      copy_box
+
+;; The box's columns: E bytes from byte A (SX, DX and NX in pixels).
+set_box:
+        add     a, a
+        ld      l, a
+        ld      a, #0
+        adc     a, a
+        ld      h, a
+        ld      (command), hl           ; SX
+        ld      (command + 4), hl       ; DX
+        ld      a, e
+        add     a, a
+        ld      l, a
+        ld      a, #0
+        adc     a, a
+        ld      h, a
+        ld      (command + 8), hl       ; NX
+        ret
+
+;; The box under the text: into the back page, page 2's row over it, and into the shown page.
+under_text:
+        ld      a, (_fig_back)
         call    copy_box                ; into the back page
         ld      a, #2
         ld      (command + 3), a        ; page 2's row over it
