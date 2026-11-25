@@ -87,6 +87,20 @@ class MusicTest(unittest.TestCase):
                          [('play', 16, 0), ('fade', 0, gg_music.fade_frames(20, 115), 1), ('play', 3, 0),
                           ('play', 16, 0)])
 
+    def test_a_song_in_parts(self):
+        # 27 starts with its music box intro (song 20); control 1 goes on to the theme (21) at a pass end.
+        report = dict(bgm={'27': 19}, tempo={'27': 80}, controls={'28': dict(kind='level', target=36)},
+                      sections={'27': dict(intro=20, theme=21, control=1, first=34336, period=35235)})
+        tokens = [('audio', 0x1041, [27]), ('audio', 0x1047, [2, 27]), ('audio', 0x1047, [1, 27]),
+                  ('audio', 0x1047, [28, 27]), ('audio', 0x1044, [20, 27]), ('audio', 0x1047, [1, 27])]
+        self.assertEqual(gg_music.commands(tokens, report), [
+            ('play', 20, 0), None, ('section', 21, 34336, 35235), ('fade', 36, 0, 0),
+            ('fade', 0, gg_music.fade_frames(20, 80), 1), None])
+        font = gg_text.Font({}, set())
+        self.assertEqual(gg_text.program([('audio', 0x1047, [1, 27])], font, music=[('section', 21, 34336, 35235)]),
+                         bytes([gg_text.MUSIC_SECTION, 21, 34336 >> 8, 34336 & 0xFF, 35235 >> 8, 35235 & 0xFF,
+                                gg_text.END]))
+
     def test_an_effect_played_as_a_song(self):
         # Effect 9 is BGM 62's piece: the music table maps it to 62's song, with its own sequence's tempo.
         report = dict(bgm={'62': 10, '9': 10}, tempo={'62': 60, '9': 60}, controls={})

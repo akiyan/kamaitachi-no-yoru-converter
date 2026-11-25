@@ -20,7 +20,9 @@ registers are kept. Stream bytes (music.s plays them, one group a frame):
 All songs are packed into one run of banks; songs() gives each start. The table's
 "selections" (a song the source starts inside it, with $1048 [control, logical]) come
 after them as songs of their own, made from the MIDI cut at its tick
-(prepare_music.py) with the parts of the whole song.
+(prepare_music.py) with the parts of the whole song. So do the parts of the songs the
+source plays in parts ("sections": 27's music box intro and its theme), as the Mega
+Drive plays them (docs/music.md).
 """
 import hashlib
 import json
@@ -165,9 +167,13 @@ def commands(tokens, report):
     starts as sound effects, such as 9, the piece of BGM 62), and the volume controls are the ROM's
     (build_route_sfx.volume_controls).
     $1048 [control, logical] starts the song again, from where its control starts it when the
-    table has that selection."""
+    table has that selection. A song in parts (the report's sections) starts with its intro, and its
+    $1047 [control, logical] gives ('section', theme, first, period): the theme replaces the intro
+    where a pass of it ends, first + k x period (1/16 frames from the intro's start), as the source's
+    driver goes on to the theme where the pass that plays ends."""
     music = {int(k): v for k, v in report['bgm'].items()}
     selections = {tuple(map(int, k.split(':'))): v for k, v in report.get('selections', {}).items()}
+    sections = {int(k): v for k, v in report.get('sections', {}).items()}
     tempo = {int(k): v for k, v in report['tempo'].items()}
     controls = report['controls']
     out, active = [], None
@@ -177,12 +183,16 @@ def commands(tokens, report):
         code, args = token[1], token[2]
         logical = args[-1] if args else None
         command = None
-        if code == 0x1048 and logical in music:
+        if code == 0x1047 and logical in sections and logical == active and args[0] == sections[logical]['control']:
+            section = sections[logical]
+            command = ('section', section['theme'], section['first'], section['period'])
+        elif code == 0x1048 and logical in music:
             command = ('play', selections.get((logical, args[0]), music[logical]), 0)
             active = logical
         elif code in (0x1041, 0x1043) and logical in music:
             if active is None or music[logical] != music[active]:
-                command = ('play', music[logical], fade_frames(args[0], tempo[logical]) if code == 0x1043 else 0)
+                song = sections[logical]['intro'] if logical in sections else music[logical]
+                command = ('play', song, fade_frames(args[0], tempo[logical]) if code == 0x1043 else 0)
             active = logical
         elif code in (0x1042, 0x1044) and logical in music and logical == active:
             command = ('fade', 0, 0 if code == 0x1042 else fade_frames(args[0], tempo[logical]), 1)
@@ -220,8 +230,21 @@ def build(output, rom, cache=None, genpsg=None):
         selected[f"{selection['logical']}:{selection['control']}"] = len(order) + len(selected)
         order.append(str(selection['song']))
         voices[str(selection['song'])] = voices[whole]
+    # A song in parts: its intro and its next part, songs of their own with the parts of the whole song.
+    sections = {}
+    for section in table.get('sections', []):
+        whole = str(table['bgm'][str(section['logical'])])
+        parts = {}
+        for part in ('intro', 'theme'):
+            parts[part] = len(order)
+            order.append(str(section[part]['song']))
+            voices[str(section[part]['song'])] = voices[whole]
+        sections[str(section['logical'])] = dict(
+            parts, control=section['control'], first=round(section['first_seconds'] * FPS * 16),
+            period=round(section['period_seconds'] * FPS * 16))
     titles = {**{k: v['title'] for k, v in table['songs'].items()},
-              **{str(s['song']): s['title'] for s in table.get('selections', [])}}
+              **{str(s['song']): s['title'] for s in table.get('selections', [])},
+              **{str(s[part]['song']): s[part]['title'] for s in table.get('sections', []) for part in ('intro', 'theme')}}
     songs, report = [], []
     for song in order:
         options = [f'--{k}={v}' for k, v in voices[song].items()]
@@ -242,6 +265,7 @@ def build(output, rom, cache=None, genpsg=None):
                   expected_revision=table['converter']['revision'],
                   bgm={k: order.index(str(v)) for k, v in table['bgm'].items()},
                   screens={k: order.index(str(v)) for k, v in table['screens'].items()}, selections=selected,
+                  sections=sections,
                   tempo=table['tempo'], controls=build_route_sfx.volume_controls(rom))
     (output / 'music.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
     if result['genpsg_revision'] != result['expected_revision']:

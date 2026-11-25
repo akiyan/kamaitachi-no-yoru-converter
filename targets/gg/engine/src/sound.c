@@ -26,6 +26,7 @@ static const unsigned char song_channels[MUSIC_COUNT] = MUSIC_CHANNELS;
 unsigned char layer_effect[3] = {0xFF, 0xFF, 0xFF};             /* the effect on layers 1 and 2 */
 unsigned char switch_loop = 0xFF, switch_ending;                /* a switch waiting for the loop's turn */
 unsigned int switch_at;                                         /* the loop's frame (elapsed) to switch at */
+unsigned char section_song = 0xFF;                              /* a song's next part waiting (sound_data.c) */
 
 extern unsigned char sound_layers[3 * LAYER];
 extern int music_step;
