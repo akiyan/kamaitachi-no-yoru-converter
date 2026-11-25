@@ -16,7 +16,7 @@
 volatile unsigned int frames;       /* frame interrupts since main() started */
 volatile unsigned char ready;       /* 1 once the screen is set up (read by the checks) */
 
-static const unsigned char palette[16 * 3] = PALETTE;
+const unsigned char start_palette[16 * 3] = PALETTE;    /* the text's entries 13-15 (scene.c too) */
 
 volatile unsigned int data_bank_now;
 volatile unsigned char flip_to;     /* 0x80 | a page: the frame interrupt shows it (scene.c) */
@@ -43,14 +43,14 @@ void vblank(void)
     snow_vblank();
 }
 
-static const unsigned char black[16 * 3];
-
 void main(void)
 {
+    unsigned char k;
     data_bank(RAMCODE_BANK);        /* the code linked to RAM (msx_rom: vdp.c, the screens before the story...) */
     memcpy((void *)RAM_CODE, (const void *)0x8000, RAM_CODE_BYTES);
     vdp_screen5();
-    vdp_palette(black, 16);
+    for (k = 0; k < 16; k++)
+        vdp_palette_entry(k, 0, 0); /* black */
     vdp_hmmv(0, 0, 256, 512, 0);    /* pages 0-3 */
     vdp_hmmv(0, 512, 256, 512, 0);
     vdp_wait();
@@ -71,7 +71,7 @@ void main(void)
     vdp_hmmv(0, 768, 256, VDP_LINES, 0);
     vdp_wait();
 #endif
-    vdp_palette(palette, 16);
+    vdp_palette(start_palette, 16);
     text_run();
     for (;;)
         text_frame();               /* the staff roll and the last fades go on */

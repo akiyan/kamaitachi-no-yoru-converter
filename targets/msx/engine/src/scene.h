@@ -42,6 +42,9 @@ void scene_frame(void);
    commands. */
 extern unsigned char shown_page;
 #define SHOWN_Y ((unsigned int)shown_page << 8)
+#define BACK_Y ((unsigned int)(shown_page ^ 3) << 8)
+/* The text's glyphs go into both pages (shutter_glyph: the flash, its circle in one page, the other kept). */
+extern unsigned char scene_text_both;
 /* The page is cleared (text.c): the back page, the picture alone, shows from the next frame; the page
    left behind gets its text rows (top to bottom) copied over from the picture again. */
 void scene_clear(unsigned char top, unsigned char bottom);

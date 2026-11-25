@@ -27,6 +27,7 @@
 #include "profile.h"
 #include "save.h"
 #include "scene.h"
+#include "shutter.h"
 #include "snow.h"
 #include "credits.h"
 #include "text.h"
@@ -102,13 +103,17 @@ static unsigned char frame_done;             /* frames' low byte when scene_fram
 /* The scenes' frame (scene_frame) once a frame: at once when a frame has begun since the last ran (the
    caller was late, such as a glyph drawn while a fade or the snow takes much of the frame), else at the next
    frame's start. (2026-11-25: it always waited for the next frame, so such a glyph took 2 frames: on the
-   fade-in of wait 35, 36 of its 52 glyphs, 35 frames behind the source at the wait.) */
+   fade-in of wait 35, 36 of its 52 glyphs, 35 frames behind the source at the wait.) While the camera flash
+   has rings to draw, they go first: the frames go on (the flash's palette steps) and the text waits (it
+   catches up after; with a glyph between rings, which takes a third of a frame, the rings fell behind). */
 void text_frame(void)
 {
-    while ((unsigned char)frames == frame_done)     /* one byte: read in one go */
-        __asm__("halt");
-    frame_done = (unsigned char)frames;
-    scene_frame();
+    do {
+        while ((unsigned char)frames == frame_done) /* one byte: read in one go */
+            shutter_idle();                         /* halt, or the flash's rings */
+        frame_done = (unsigned char)frames;
+        scene_frame();
+    } while (shutter_queued());
 }
 
 #define frame text_frame
@@ -179,7 +184,7 @@ static unsigned char width_of(unsigned int index)
 /* Draw glyph `index` at source (x, y): ink where its bits are, the shadow right, down and right-down of
    them where there is no ink; every other pixel stays as it is. blit.s draws it in VRAM page 2 from its
    font record's codes for x's parity (msx_text.glyph_codes), then the box (`width` columns from x) goes over
-   the shown page with LMMM and TIMP. */
+   the shown page with LMMM and TIMP (and the back page during the camera flash: shutter_glyph). */
 static void draw_glyph_box(unsigned int index, unsigned int x, unsigned int y, unsigned char colour,
                            unsigned int width)
 {
@@ -200,8 +205,10 @@ static void draw_glyph_box(unsigned int index, unsigned int x, unsigned int y, u
         text_bottom = y - CROP_TOP + CELL_H + 1;
     glyph_blit();
     data_bank(bank);
-    vdp_lmmm_op(x, TEXT_PAGE_Y + y - CROP_TOP, x, SHOWN_Y + y - CROP_TOP, x + width > 256 ? 256 - x : width,
-                CELL_H, VDP_TIMP);
+    if (x + width > 256)
+        width = 256 - x;
+    vdp_lmmm_op(x, TEXT_PAGE_Y + y - CROP_TOP, x, SHOWN_Y + y - CROP_TOP, width, CELL_H, VDP_TIMP);
+    shutter_glyph(x, y - CROP_TOP, width);
 }
 
 static void draw_glyph(unsigned int index, unsigned int x, unsigned int y, unsigned char colour)

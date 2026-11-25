@@ -25,6 +25,7 @@ import loudness  # noqa: E402
 import msx_video  # noqa: E402
 import msx_profile  # noqa: E402
 import msx_credits  # noqa: E402
+import msx_shutter  # noqa: E402
 import route_text  # noqa: E402
 import zlib  # noqa: E402
 import msx_text  # noqa: E402
@@ -312,6 +313,32 @@ class SceneTest(unittest.TestCase):
                 self.assertTrue(np.array_equal(shown, want.astype(np.int64)), (a, b))
         # the room's pixels keep one entry whatever the cels
         self.assertTrue((indices[:, 100:140] < 4).all())
+
+    def test_shutter_rings_cover_the_circle_between_their_radii(self):
+        def covered(ring):
+            out = np.zeros((msx_picture.HEIGHT, msx_picture.WIDTH), dtype=int)
+            for x, y, w, h in msx_shutter.rects(*ring):
+                self.assertEqual((x % 2, w % 2), (0, 0))
+                out[y:y + h, x:x + w] += 1
+            return out
+        rings = {r: covered(r) for r in msx_shutter.RINGS}
+        self.assertTrue(all(m.max() == 1 for m in rings.values()))      # no pixel twice in a ring
+        # the closing rings and the disc left (radius 56) are the whole screen, once
+        disc = covered((0, 56))
+        self.assertTrue(((rings[(104, None)] + rings[(80, 104)] + rings[(56, 80)] + disc) == 1).all())
+        # the opening rings put back the ring 32-56 filled and the rest to 112 (then the page kept shows)
+        opened = sum(rings[r] for r in msx_shutter.RINGS[4:])
+        self.assertTrue(((opened + covered((0, 32)) + covered((112, None))) == 1).all())
+        # by pairs of rows
+        self.assertTrue(all(y % 2 == 0 and h % 2 == 0
+                            for r in msx_shutter.RINGS for _, y, _, h in msx_shutter.rects(*r)))
+        data = msx_shutter.build()
+        parts = len(msx_shutter.RINGS) + msx_shutter.CLOSING
+        self.assertEqual(int.from_bytes(data[:2], 'little'), 2 * parts)
+        # a closing ring's commands: HMMV of its rectangles, 10 bytes each (but DY's high byte, the page)
+        at = int.from_bytes(data[2:4], 'little')
+        x, y, w, h = msx_shutter.rects(*msx_shutter.RINGS[1])[0]
+        self.assertEqual(data[at + 1:at + 11], bytes([x, 0, y, w & 0xFF, w >> 8, h, 0, 0xDD, 0, 0xC0]))
 
     def test_snow(self):
         data = msx_snow.build()
@@ -796,6 +823,8 @@ class RomTest(unittest.TestCase):
             streams['particles'] = bytes(msx_particles.defines()['PARTICLE_WORDS_AT']) + (0x8000).to_bytes(2, 'little')
             defines.update(msx_particles.defines())
             streams['blades'] = msx_blades.build()
+            streams['shutter'] = msx_shutter.build()
+            defines.update(msx_shutter.defines())
             defines.update(msx_blades.defines())
             roll = dict(rows=[0], pixel_frames={}, first_row_pixels=30, row_pixels=32, stop_pixels=10,
                         start_delay_frames=11, frames_per_pixel=3)
