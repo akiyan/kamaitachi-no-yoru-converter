@@ -94,6 +94,19 @@ class SceneTests(unittest.TestCase):
                                  [],                    # loaded while black: shows with the next background
                                  [(5, 0)], [(6, 0)]])
 
+    def test_shutter_frees_every_figure(self):
+        # The corridor's figure takes all 4 blocks; after the shutter ($07) the screen is black and the next
+        # load frees it, so the next figure shows with the next background. A fade-out alone frees nothing
+        # here (blocks free at 'bg_out' as before), and without the effect the load finds no blocks.
+        animations, blocks = {267: [(0, 2)], 528: [(660, 2)]}, {267: 4, 528: 1}
+        tokens = [('bg', 3), ('figure', 267, True), ('effect', 0x07), ('figure', 528, True), ('bg', 10)]
+        states, steps, _ = gg_scene.scenes(tokens, animations, blocks)
+        self.assertEqual(states[steps[-1][0][0]][:2], (10, ((528, 660),)))
+        tokens = [('bg', 3), ('figure', 267, True), ('figure', 528, True), ('bg', 10)]
+        states, steps, _ = gg_scene.scenes(tokens, animations, blocks)
+        self.assertEqual(steps[2], [])
+        self.assertEqual(states[steps[-1][0][0]][:2], (10, ()))
+
     def test_curtains_and_snow(self):
         tokens = [('effect', 8), ('bg', 2), ('bg_out',), ('effect', 0), ('bg', 45), ('effect', 0x30), ('effect', 0),
                   ('bg', 45), ('effect', 0x30)]
