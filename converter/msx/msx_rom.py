@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Build the MSX2 ROM: an ASCII16 MegaROM with the runtime in bank 0, the data after it.
+"""Build the MSX2 ROM: an ASCII16-X MegaROM with the runtime in bank 0, the data after it.
 
 The runtime in targets/msx/engine/src is compiled with SDCC's Z80 port (MSX2). The BIOS maps
 page 1 ($4000-$7FFF) to the cartridge and calls INIT from the "AB" header at $4000;
 crt0 keeps bank 0 there (all code) and selects the cartridge for page 2 too, where the
-data banks are switched in through the ASCII16 register $7000. Each stream starts at a
-new 16 KiB bank from bank 1; layout.h tells the runtime where. See docs/msx.md.
+data banks are switched in through the ASCII16-X register ($7000 + the bank's high 4 bits x $100:
+4096 banks, the 8 MB of openMSX's flash at most; its RomFactory knows the mapper by the signature
+"ASCII16X" at $4010, which crt0's header holds). Each stream starts at a new 16 KiB bank from bank
+1, the pictures last (the only stream the runtime switches to above bank 255); layout.h tells the
+runtime where. See docs/msx.md.
 """
 import json
 from pathlib import Path
@@ -16,6 +19,10 @@ ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/msx/engine'
 BANK = 0x4000
 CODE_START = 0x4000
+CODE_LOC = 0x4018                   # after the header and its signature
+MAPPER = 'ASCII16-X'                # openMSX's name for it (-romtype)
+MAX_ROM = 8 << 20                   # openMSX's ASCII16-X flash (S29GL064S)
+LAST_STREAMS = ('pictures',)        # at the end: their banks may pass 255 (16-bit in the runtime)
 CODE_LIMIT = 0x8000                 # page 2 is the data window
 FIRST_DATA_BANK = 1
 ASM_SOURCES = ('crt0.s', 'blit.s', 'fm.s', 'out.s', 'figure.s', 'flakes.s')
@@ -99,10 +106,18 @@ def c_value(value):
     return str(value)
 
 
+def stream_order(streams):
+    """The streams' names in ROM order: as given, LAST_STREAMS at the end."""
+    return [n for n in streams if n not in LAST_STREAMS] + [n for n in LAST_STREAMS if n in streams]
+
+
 def layout(streams, defines=None):
-    """Bank numbers of the streams (from FIRST_DATA_BANK) and layout.h's values."""
+    """Bank numbers of the streams (from FIRST_DATA_BANK) and layout.h's values; the banks in stream_order."""
     values, bank, banks = dict(defines or {}), FIRST_DATA_BANK, []
-    for name, data in streams.items():
+    for name in stream_order(streams):
+        data = streams[name]
+        if bank > 255 and name not in LAST_STREAMS:
+            raise ValueError(f'Stream {name} would start at bank {bank}: only the pictures may pass 255')
         values[f'{name.upper()}_BANK'] = bank
         padded = data + bytes(-len(data) % BANK)
         banks.append(padded)
@@ -121,6 +136,8 @@ def assemble(code, banks):
     while size < len(rom):
         size *= 2
     rom += bytes(size - len(rom))
+    if len(rom) > MAX_ROM:
+        raise ValueError(f'The ROM takes {len(rom) >> 20} MB, more than the mapper\'s {MAX_ROM >> 20} MB')
     return bytes(rom)
 
 
@@ -147,7 +164,7 @@ def build(output, streams, defines=None):
                         '-o', str(target), str(ENGINE / 'src' / source)], check=True)
         objects.append(target)
     ihx = work / 'rom.ihx'
-    subprocess.run([cc, '-mz80', '--no-std-crt0', '--code-loc', '0x4010', '--data-loc', '0xC000',
+    subprocess.run([cc, '-mz80', '--no-std-crt0', '--code-loc', f'{CODE_LOC:#x}', '--data-loc', '0xC000',
                     f'-Wl-bRAMCODE={RAM_CODE:#x}', '-o', str(ihx)] + [str(o) for o in objects], check=True)
     image = read_ihx(ihx)
     code, code_bytes = code_bank(image)
@@ -157,11 +174,11 @@ def build(output, streams, defines=None):
             if f's__{area}' in names and names[f's__{area}'] < RAM_CODE]
     if max(ends, default=0) > RAM_CODE:
         raise ValueError(f'The variables reach the code in RAM (${max(ends):04X})')
-    banks[list(streams).index('ramcode')] = ram + bytes(BANK - len(ram))
+    banks[stream_order(streams).index('ramcode')] = ram + bytes(BANK - len(ram))
     rom = assemble(code, banks)
     (output / ROM_NAME).write_bytes(rom)
     (output / 'symbols.txt').write_text(''.join(f'{a:08x} D {n}\n' for n, a in sorted(names.items(), key=lambda x: x[1])))
-    report = dict(format='kamaitachi-msx-build', version=1, rom=ROM_NAME, mapper='ASCII16', rom_bytes=len(rom),
+    report = dict(format='kamaitachi-msx-build', version=1, rom=ROM_NAME, mapper=MAPPER, rom_bytes=len(rom),
                   code_bytes=code_bytes, ram_code_bytes=ram_bytes, data_banks=sum(len(b) for b in banks) // BANK, defines=values,
                   symbols={k: dict(address=names[k], bytes=n) for k, n in WATCHED.items() if k in names})
     (output / 'build.json').write_text(json.dumps(report, indent=2) + '\n')

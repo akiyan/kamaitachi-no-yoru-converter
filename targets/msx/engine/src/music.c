@@ -302,7 +302,8 @@ unsigned char sound_playing(unsigned char k, unsigned int frames)
 
 void music_frame(void)
 {
-    unsigned char before = data_bank_now, old_offset = offset;
+    unsigned int before = data_bank_now;
+    unsigned char old_offset = offset;
     if (request == 1) {
         silence();
         song_number = request_song;

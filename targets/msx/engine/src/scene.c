@@ -76,8 +76,8 @@ static unsigned char fade_active, fade_in;
 static unsigned int fade_delta, fade_max, fade_step, fade_count;
 
 /* figure.s */
-extern unsigned char fig_map[16], fig_shown, fig_clean, fig_back, fig_bank, fig_picture, fig_phase, fig_budget, fig_top,
-    fig_end;
+extern unsigned char fig_map[16], fig_shown, fig_clean, fig_back, fig_bank, fig_phase, fig_budget, fig_top, fig_end;
+extern unsigned int fig_picture;
 extern unsigned int fig_left;
 void fig_continue(void);
 extern const unsigned char *fig_at;
@@ -337,7 +337,8 @@ static void wait_fade(void)
 
 void scene_picture(unsigned char record, unsigned char speed, unsigned int change)
 {
-    unsigned char bank = PICTURES_BANK + 2 * record, top, bottom;
+    unsigned int bank = PICTURES_BANK + 2U * record;
+    unsigned char top, bottom;
     const unsigned char *rest = (const unsigned char *)(DATA_WINDOW + PICTURE_BYTES - BANK_BYTES);
     unsigned long back;
     unsigned char k;
@@ -570,7 +571,8 @@ void scene_curtains(void)
 
 static void curtain_frame(void)
 {
-    unsigned char before, side;
+    unsigned int before;
+    unsigned char side;
     if (!curtains)
         return;
     while ((int)(frame_now() - curtain_at) >= 0) {
@@ -741,7 +743,7 @@ void scene_stretch(void)
 /* The cells due by `frame` from entry blades_next on: closed (black) or opened (the picture). */
 static void blade_cells(unsigned char frame, unsigned char open)
 {
-    unsigned char before = data_bank_now;
+    unsigned int before = data_bank_now;
     data_bank(BLADES_BANK);
     for (; blades_next < BLADE_CELLS; blades_next++) {
         const unsigned char *p = (const unsigned char *)(DATA_WINDOW + 3U * blades_next);
