@@ -30,11 +30,11 @@ void scene_darken(unsigned char frames, unsigned int after);
 void scene_curtains(void);
 void scene_curtains_stop(unsigned int after);
 /* $06: the picture stretched down and drained away to black (151 frames). */
-void scene_stretch(void);
+void scene_stretch(unsigned char shutter);   /* 0: $06, 1: $07 (the blinds) */
 /* $1E: the blades close the picture, from `after` frames after the last input (holds the text); $14: the
    next picture opens with them. */
-void scene_blades_close(unsigned int after);
-void scene_blades_open(void);
+void scene_blades_close(unsigned int after, unsigned char table);  /* table 0: the blades, 1: the iris */
+void scene_blades_open(unsigned char iris);
 /* One frame of the running fade (called once a frame by text_frame). */
 void scene_frame(void);
 

@@ -61,7 +61,7 @@
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
        MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
        SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
-       SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP };
+       SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER };
 #define SELECTED_BITS 3             /* of CHOICE's second byte: the route's alternative; above them, bits of
                                        the alternatives a BRANCH follows for (msx_text.program) */
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
@@ -119,6 +119,11 @@ void text_frame(void)
         frame_done = (unsigned char)frames;
         scene_frame();
     } while (shutter_queued());
+}
+
+void text_frame_far(void) __banked
+{
+    text_frame();
 }
 
 #define frame text_frame
@@ -681,21 +686,24 @@ void text_run(void)
             scene_curtains();
             break;
         case STRETCH:
+        case SHUTTER:
             started = now();
-            scene_stretch();
+            scene_stretch(op == SHUTTER);
             due += now() - started;
             data_bank(bank);
             break;
+        case IRIS_CLOSE:
         case BLADES_CLOSE: {
             unsigned int after = byte() << 8;
             after |= byte();
-            scene_blades_close(after);
+            scene_blades_close(after, op == IRIS_CLOSE);
             due = now();                    /* from the press, as the source's */
             data_bank(bank);
             break;
         }
+        case IRIS_OPEN:
         case BLADES_OPEN:
-            scene_blades_open();
+            scene_blades_open(op == IRIS_OPEN);
             break;
         case CREDITS:
             credits_start();

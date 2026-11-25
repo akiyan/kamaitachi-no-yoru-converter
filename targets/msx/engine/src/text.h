@@ -17,6 +17,7 @@ extern unsigned char text_top;
 void text_run(void);
 /* Wait for the next frame and step the picture's fade (scene.c). */
 void text_frame(void);
+void text_frame_far(void) __banked;    /* for the second code bank */
 /* Space or joystick 1 button A held (BIOS GTTRIG; crt0.s). */
 unsigned char msx_trigger(void);
 /* The cursor keys' direction, else joystick 1's (BIOS GTSTCK; crt0.s). */

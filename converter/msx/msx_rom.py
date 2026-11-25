@@ -29,7 +29,7 @@ CODE_LIMIT = 0x8000                 # page 2 is the data window
 FIRST_DATA_BANK = 1
 ASM_SOURCES = ('crt0.s', 'far.s', 'blit.s', 'fm.s', 'out.s', 'figure.s', 'flakes.s', 'particles_s.s')
 C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front.c', 'profile.c', 'snow.c',
-             'credits.c', 'particles.c', 'shutter.c')
+             'credits.c', 'particles.c', 'shutter.c', 'stretch.c')
 # Code that runs only before the story (the screens before it), rarely (the staff roll, the curtains' snow, the
 # flash's shutter) or not from
 # the frame interrupt (the bookmarks) is linked to RAM at RAM_CODE: its bytes go to the stream 'ramcode' (one bank) and main.c copies
@@ -46,7 +46,7 @@ RAM_CODE, RAM_CODE_BYTES = 0xCD00, 0x2300
 # frame interrupt enters bank 0 through it. Code here may call only RAM (its code and variables), its own
 # bank and bank 0's __banked functions; neither it nor RAM_C_SOURCES (which it calls) may use an SDCC library
 # routine (multiplication, division: they are in bank 0): check_banks().
-BANK1_C_SOURCES = ('front.c', 'profile.c', 'credits.c', 'particles.c')
+BANK1_C_SOURCES = ('front.c', 'profile.c', 'credits.c', 'particles.c', 'stretch.c')
 CODE1_BANK = 1
 CODE1_BASE = CODE1_BANK << 16 | CODE_START
 FIRST_STREAMS = ('code1',)

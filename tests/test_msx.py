@@ -444,6 +444,27 @@ class SceneTest(unittest.TestCase):
         code = msx_text.program(tokens, msx_text.Font({}, set()), {}, delays={0: 10})
         self.assertEqual(code, bytes([msx_text.BLADES_CLOSE, 0, 10, msx_text.BLADES_OPEN, msx_text.END]))
 
+    def test_iris_and_shutter(self):
+        # circles around (128, 112) of radius 10 f: a closing iris shows less each frame, an opening one more
+        def circle(radius):
+            return [(128 - radius, 128 + radius) if abs(y - 112) <= radius else (1, 0) for y in range(224)]
+        closing = msx_blades.iris([circle(120 - 10 * f) for f in range(13)], False)
+        opening = msx_blades.iris([circle(10 * f) for f in range(13)], True)
+        cells = msx_blades.COLUMNS * msx_blades.ROWS
+        middle = 13 * 32 + 16                   # the cell at (128..135, 104..111): source y 114
+        for table in (closing, opening):
+            self.assertEqual(sorted(c for _, c in table), list(range(cells)))
+            self.assertEqual(table, sorted(table))
+        self.assertEqual(dict((c, f) for f, c in opening)[middle], 1)
+        self.assertEqual(dict((c, f) for f, c in closing)[middle], 12)
+        self.assertEqual(dict((c, f) for f, c in closing)[0], 0)                    # a corner: gone at once
+        self.assertEqual(dict((c, f) for f, c in opening)[0], msx_blades.IRIS_FRAMES)   # never passed
+        self.assertEqual(len(msx_blades.build()), 3 * 3 * cells)
+        tokens = [('effect', 0x0C), ('effect', 0x0D), ('effect', 0x07), ('effect', 0x06)]
+        code = msx_text.program(tokens, msx_text.Font({}, set()), {})
+        self.assertEqual(code, bytes([msx_text.IRIS_CLOSE, 0, msx_text.IRIS_CLOSE_LEAD, msx_text.IRIS_OPEN,
+                                      msx_text.SHUTTER, msx_text.STRETCH, msx_text.END]))
+
     def test_pages_keep_the_gray(self):
         tokens = [('bg', 7, 122, True), ('effect', 0x01), ('clear',), ('glyph', 1), ('para',)]
         pages = msx_save.pages(tokens, [0, 1, 2, 3, 4], [event(5, 0x100 + k) for k in range(5)], {7: 2})
