@@ -109,6 +109,9 @@ def window_pieces(h, x0, x1):
 
 SLID_PAGE = 1                           # BG1's slid rows: the left halves from row 0, the right after them
 COPY_ROWS = 3                           # rows of page 3 the VDP copies to page 2 a frame before the slide
+# a made picture's frames (to the next) over its cost: openMSX took up to 1.2 times the cost where the
+# copies are largest (2026-11-25: with the cost alone the slide's end fell 11 frames behind the source's)
+SLIDE_MARGIN = 1.2
 
 
 def slid_row(rows, y, half):
@@ -121,39 +124,26 @@ def slide_copies(encoder, page, hofs, rows, target):
     # frame that only changes colours needs the palette, not the rows.
     """The slid rows of one frame on `page`: screen row y (MSX row y - TOP) shows BG1 row y + 1 from
     column hofs[y], which page SLID_PAGE holds (slid_row: its halves, columns 0-255 and 256-511). Consecutive
-    rows of one scroll make a group. Every group starts as the frame's writes (row by row, 8 pixels a
-    block: a band of flat colour moves only at its edges); groups then go to the VDP (HMMM over the
-    columns where they differ), the most saving first, while that lowers the larger of the CPU's and
-    the VDP's work (the two run at once). Returns (copies, rows the copies own)."""
+    rows of one scroll make a group; every group that differs goes to the VDP (HMMM over the columns
+    where it differs). Until 2026-11-25 groups went to the CPU's writes where those looked cheaper (the
+    VDP taken as 650 bytes a frame): the slide's steps took 2-7 frames, now 1-2. Returns (copies, rows
+    the copies own)."""
     shown = encoder.vram[page, :video.HEIGHT]
     groups = {}
     for y in rows:
         r = y - TOP
         if not np.array_equal(shown[r], target[r]):
             groups.setdefault(hofs[y], []).append(r)
-    candidates = []
+    copies, locked = [], []
     for h, members in groups.items():
         for first, last in runs(members):
             differ = shown[first:last + 1] != target[first:last + 1]
             columns = np.flatnonzero(differ.any(axis=0))
             x0, x1 = int(columns[0]) & ~1, (int(columns[-1]) + 2) & ~1
-            pieces = window_pieces(h, x0, x1)
-            n = last - first + 1
-            write = sum(np.unique(np.nonzero(row)[0] // (2 * video.BLOCK_BYTES)).size for row in differ) \
-                * video.BLOCK_BYTES / video.CPU_BYTES_PER_FRAME
-            copy = (x1 - x0) // 2 * n / video.VDP_BYTES_PER_FRAME + video.COPY_OP_FRAMES * len(pieces)
-            candidates.append((write - copy, write, copy, first, last, pieces))
-    cpu = sum(c[1] for c in candidates)
-    vdp = 0.0
-    copies, locked = [], []
-    for _, write, copy, first, last, pieces in sorted(candidates, key=lambda c: -c[0]):
-        if max(cpu - write, vdp + copy) >= max(cpu, vdp):
-            continue
-        cpu, vdp = cpu - write, vdp + copy
-        locked += list(range(first, last + 1))
-        for half, sx, dx, width in pieces:
-            copies.append((sx, slid_row(rows, first, half), dx, page * video.PAGE_ROWS + first, width,
-                           last - first + 1))
+            locked += list(range(first, last + 1))
+            for half, sx, dx, width in window_pieces(h, x0, x1):
+                copies.append((sx, slid_row(rows, first, half), dx, page * video.PAGE_ROWS + first, width,
+                               last - first + 1))
     return copies, locked
 
 
@@ -235,10 +225,10 @@ def encode_logo(encoder, start, states, indices, targets, rows, second, full, re
         nxt = min(k + step, len(states) - 1)
         copies, locked = made(nxt, hidden)
         cost = encoder.frame(start + slot, targets[nxt], copies, locked=locked, block_rows=1, into=hidden,
-                             show_at=start + nxt)
+                             show_at=start + nxt, load=False)
         shown, hidden = hidden, shown
         slot = k = nxt
-        step = max(1, int(np.ceil(cost - 0.05)))
+        step = max(1, int(np.ceil(cost * SLIDE_MARGIN - 0.05)))
         if k > last_slide and shown == 3:
             break                                       # held, on page 3 (pages 1 and 2 take the title)
     for k in range(k, len(states)):

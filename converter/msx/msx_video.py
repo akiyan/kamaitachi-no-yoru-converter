@@ -37,13 +37,17 @@ WAIT, WAIT_MAX, NEXT_BANK, END = 0x80, 125, 0xFE, 0xFF
 LOAD_CHUNK = 320                    # a load's pieces: as many as the frame's time leaves
 # Fitted to openMSX runs (C-BIOS_MSX2, the frame interrupt's music running): bytes a frame the CPU
 # writes to VRAM (OTIR) and the VDP copies (HMMM, display on, sprites off), and the part of a frame
-# one copy command costs beyond its bytes (setting it up and waiting for the one before).
+# one copy command costs beyond its bytes (setting it up and waiting for the one before). The VDP's
+# were 650 and 0.06 until 2026-11-25, when an HMMM of 4 KB timed alone in openMSX took 1.1 frames
+# (3.7 KB a frame; an HMMV of 8 KB 1.4) and front.c's copies went to assembly (about 500 cycles a copy
+# from 1500): the slide had gone to the CPU's writes and fallen behind.
 CPU_BYTES_PER_FRAME = 1000
-VDP_BYTES_PER_FRAME = 650
-COPY_OP_FRAMES = 0.06
+VDP_BYTES_PER_FRAME = 2400
+COPY_OP_FRAMES = 0.016
 WRITE_OP_FRAMES = 0.012             # decoding a write and setting its rows' addresses
 CONTENTION = 0.3                    # the smaller of the two loads slows the other this much
 BLOCK_BYTES, BLOCK_ROWS = 4, 4      # changed pixels are written in blocks of 8 x 4 pixels
+EXPOSED_PIXELS = 200                # an entry keeps its colour a frame when more of its pixels than this are written away
 
 
 def codes(rgb3):
@@ -199,13 +203,15 @@ class Encoder:
                 + bytes([nx // 2, ny]))
 
     def frame(self, n, picture, copies=(), extra=(), locked=(), block_rows=BLOCK_ROWS, into=None, show_at=None,
-              keep=False):
+              keep=False, load=True):
         """Frame n (in order, from 0): make the shown page equal `picture` (HEIGHT x WIDTH codes).
         Pixels in the `locked` rows only take palette changes (one their entry cannot show stays,
         counted lossy): rows that copies write again every frame. With `into` (a page not shown) the
         picture is made there instead and shown from frame show_at (n + 1), its palette writes with
         the DISPLAY: no frame shows a picture half made (double buffering); frame n still shows the
-        last one. keep: no change (a frame while a page is being made)."""
+        last one. keep: no change (a frame while a page is being made). load: False leaves the queued loads
+        to later frames unless a deadline is near (a page being made: 2026-11-25, loads in the logo's slide
+        took up to 60% of its frames and it fell behind)."""
         if n < len(self.frames):
             raise ValueError('Frames must come in order')
         while len(self.frames) < n:
@@ -225,7 +231,8 @@ class Encoder:
             palette_ops, write_ops, lossy = [], [], 0
         else:
             drawn = self.shown if into is None else into
-            palette_ops, write_ops, lossy = self._diff(np.asarray(picture), locked, block_rows, drawn)
+            palette_ops, write_ops, lossy = self._diff(np.asarray(picture), locked, block_rows, drawn,
+                                                       exposed=into is None)
             if into is None:
                 self.targets.append(np.asarray(picture))
             else:
@@ -238,7 +245,7 @@ class Encoder:
         written = sum(len(op) for op in write_ops)
         loaded = 0
         while True:
-            due = [k for k, item in enumerate(self.queue) if item[0] <= n]
+            due = [k for k, item in enumerate(self.queue) if item[0] <= n and (load or n + 2 >= item[1])]
             if not due:
                 break
             k = min(due, key=lambda k: (self.queue[k][1], k))     # the earliest deadline first
@@ -277,14 +284,20 @@ class Encoder:
     def _still(self, n):
         """A frame that keeps the shown picture (loads due then still happen); a page shown from it shows."""
         if any(at > n for at in self.deferred):
-            self.frame(n, None, keep=True)          # a page is being made: the last picture stays
+            self.frame(n, None, keep=True, load=False)  # a page is being made: the last picture stays
         else:
             self.frame(n, self.page_picture(self.displays.get(n, self.shown)))
 
-    def _diff(self, target, locked=(), block_rows=BLOCK_ROWS, drawn=None):
-        """Palette writes and pixel writes that make page `drawn` (the shown one) equal `target`."""
+    def _diff(self, target, locked=(), block_rows=BLOCK_ROWS, drawn=None, exposed=False):
+        """Palette writes and pixel writes that make page `drawn` (the shown one) equal `target`.
+        exposed: the page shows while it is written (the palette first, at the frame's start): an entry
+        with more than EXPOSED_PIXELS of its pixels written away from it keeps its colour for this frame
+        (they would show the new one until written: 2026-11-25, the logo's frame 64 showed 1070 hidden
+        pixels yellow) and the next frame decides again; its pixels that want the new colour stay and
+        are counted lossy for this frame."""
         drawn = self.shown if drawn is None else drawn
         page = self.vram[drawn, :HEIGHT]
+        before = page.copy()
         palette = list(self.palette)
         keep = {}
         for e in range(16):
@@ -354,6 +367,15 @@ class Encoder:
             self.vram[drawn, :HEIGHT] = new_page
         palette_ops = []
         changed = [e for e in range(16) if palette[e] != self.palette[e]]
+        later = []
+        if exposed:
+            for e in changed:
+                if int(((before == e) & moved).sum()) > EXPOSED_PIXELS:
+                    later.append(e)
+                    lossy += int(((self.vram[drawn, :HEIGHT] == e) & (target != self.palette[e])).sum())
+        for e in later:
+            palette[e] = self.palette[e]        # the next frame decides again
+        changed = [e for e in changed if e not in later]
         if changed:
             op = bytearray([PALETTE, len(changed)])
             for e in changed:
