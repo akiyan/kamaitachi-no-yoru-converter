@@ -31,7 +31,7 @@ static unsigned int next_turn(unsigned int elapsed, unsigned int point, unsigned
 /* OP_SOUND_SWITCH's loop, ending, then period, point and first (2 bytes each, gg_sfx.switch_turns):
  * the ending (a one-shot) replaces the loop where the source's driver switches, at the loop's next turn,
  * the first of point + k x period (1/16 frames of the loop's elapsed frames) not before now; when the
- * loop has not reached point yet and first is given, at frame first. sound_switch_frame (sound.c) does
+ * loop has not reached point yet and first is given, at frame first. sound_tasks does
  * it then. period 0, or a loop that no longer plays: at once. */
 void sound_switch(const unsigned char *args)
 {
@@ -54,7 +54,7 @@ void sound_switch(const unsigned char *args)
 
 /* OP_MUSIC_SECTION's song, then first and period (2 bytes each, gg_music.commands): the song that plays
  * (a song's intro) goes on to song (its next part) where its pass ends, at the first of first + k x period
- * (1/16 frames of the song's elapsed frames) not before now. music_section_frame does it then; a stop,
+ * (1/16 frames of the song's elapsed frames) not before now. sound_tasks does it then; a stop,
  * another song or a fade-out to the end first cancels it. */
 void music_section(const unsigned char *args)
 {
@@ -68,8 +68,17 @@ void music_section(const unsigned char *args)
     section_at = next_turn(elapsed, args[1] << 8 | args[2], args[3] << 8 | args[4]);
 }
 
-/* From the text's frame while a section waits. */
-void music_section_frame(void)
+/* The switch sound_switch set, once its loop has reached the turn (or stopped). */
+static void switch_frame(void)
+{
+    if (switch_loop == 0xFF || sound_playing(switch_loop, switch_at)) return;
+    sound_stop(switch_loop);
+    switch_loop = 0xFF;
+    sound_play(switch_ending);
+}
+
+/* The section music_section set, once the song has reached the pass's end. */
+static void section_frame(void)
 {
     unsigned char same;
     unsigned int elapsed;
@@ -81,4 +90,11 @@ void music_section_frame(void)
     if (same && elapsed < section_at) return;
     if (same) music_play(section_song, 0);
     section_song = 0xFF;
+}
+
+/* From the text's frame while a switch or a section waits. */
+void sound_tasks(void)
+{
+    switch_frame();
+    if (section_song != 0xFF) section_frame();
 }

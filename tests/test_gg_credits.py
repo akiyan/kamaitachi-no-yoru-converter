@@ -49,6 +49,9 @@ class LayoutTest(unittest.TestCase):
                     frames_per_pixel=3, start_delay_frames=11)
         self.assertEqual(gg_credits.sections(roll), [[(0, 0), (1, 1)], [(4, 2), (5, 3), (6, 4), (7, 5), (8, 6)]])
         self.assertEqual(gg_credits.page_frame(roll, 4), 11 + 3 * (30 + 32 * 4 + gg_credits.SCREEN_MIDDLE))
+        # The source's slower pixels up to the line's: 2 and 4 more frames; one after it does not count.
+        roll['pixel_frames'] = {36: 5, 200: 7, 2000: 9}
+        self.assertEqual(gg_credits.page_frame(roll, 4), 11 + 3 * (30 + 32 * 4 + gg_credits.SCREEN_MIDDLE) + 2 + 4)
 
 
 class TransitionTest(unittest.TestCase):
