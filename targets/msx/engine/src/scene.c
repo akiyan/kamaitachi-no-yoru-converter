@@ -89,6 +89,8 @@ static unsigned char fade_beat;               /* during the staff roll: the sour
    the source's, the last 3.8 s, 2026-11-25: the MSX's loading is quicker than the source's). */
 unsigned int scene_input_delay = SCENE_NO_DELAY;
 unsigned char scene_fade_held;
+unsigned char scene_morph;
+static const unsigned char morph_maps[][32] = MORPH_MAPS;    /* a 5-bit level at each $103F step in use */
 
 /* figure.s */
 extern unsigned char fig_shown, fig_clean, fig_back, fig_phase, fig_budget, fig_top, fig_end;
@@ -392,7 +394,18 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
     for (k = 0; k < LEVELS * 3; k++)
         levels[k] = rest[k];
     maximum = rest[LEVELS * 3];
-    scale = maximum ? ((unsigned int)rest[FITTED_AT] << 8) / maximum : 256;
+    k = rest[FITTED_AT];
+    if (scene_morph) {
+        /* $103F: the picture's colours at a step of the source's morph from black (its snow's entry kept) */
+        const unsigned char *map = morph_maps[(scene_morph & 0x7F) - 1];
+        unsigned char n = (scene_morph & 0x80) ? (LEVELS - 1) * 3 : LEVELS * 3, j;
+        for (j = 0; j < n; j++)
+            levels[j] = map[levels[j]];
+        maximum = map[maximum];
+        k = map[k];
+        scene_morph = 0;
+    }
+    scale = maximum ? ((unsigned int)k << 8) / maximum : 256;
     inks_from = rest[INKS_AT];
     memcpy(curtain_table, rest + CURTAIN_AT, sizeof curtain_table);
     shown_record = record;

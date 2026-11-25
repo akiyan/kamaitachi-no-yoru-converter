@@ -58,6 +58,9 @@ crosses a bank, NEXT_BANK moves to the next):
                                      last input; $14: the next picture opens with them (msx_blades)
   IRIS_CLOSE after (2) / IRIS_OPEN    $103A $0C / $0D: the same with the round iris (msx_blades' other tables)
   SHUTTER                            $103A $07: the picture closed from the bottom in blinds, to black
+  MORPH map + 1 | snow << 7           before the PICTURE of a picture loaded under a $103F step below 30: its
+                                     colours go through that step's map of the source's morph from black
+                                     (gg_text.morph_maps; the snow's entry not, when it is shown in snow)
   CREDITS                            $103B $01: the staff roll starts (msx_credits)
   INPUT_DELAY n (2 bytes)            the next PICTURE's or FADE_OUT's fade starts no earlier than n frames
                                      after the last input (the source's first step, measured: gg_text.input_delays,
@@ -73,6 +76,7 @@ import json
 from pathlib import Path
 
 from msx_picture import CROP_TOP, TEXT_INK, TEXT_SHADOW
+import msx_save
 
 X0, Y0, PITCH = 13, 13, 23
 SOFT, HARD, HANG = 227, 244, 246
@@ -101,7 +105,7 @@ BLINK = 15
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
  MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
  SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
- SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER) = range(43)
+ SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH) = range(44)
 SELECTED_BITS = 3                   # of a CHOICE's second byte; the alternatives with a branch above them
 EFFECT_CURTAINS, EFFECT_STRETCH = 0x30, 0x06
 EFFECT_BLADES_CLOSE, EFFECT_BLADES_OPEN = 0x1E, 0x14
@@ -266,7 +270,7 @@ def wait_flags(tokens, index):
 
 
 def program(tokens, font, pictures=None, music=None, pages=None, positions=None, sounds=None, figures=None,
-            delays=None, fade_delays=None, snow_starts=None, branches=(), places=None):
+            delays=None, fade_delays=None, snow_starts=None, branches=(), places=None, morphs=(), snowy=()):
     """pictures: {picture: msx_scene record}; figures: msx_figures' commands (one per 'bg', 'bg_out',
     'figure' and 'effect' token: the changes it makes and the frames after each); music: msx_music.commands() (one per 'audio' token);
     without them the pictures or the songs are left out. pages: {clear token index: page number}
@@ -281,7 +285,8 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
     address: the route's code from the token it rejoins at. The choice a way leaves from has, after CHOOSE,
     BRANCH alternative, bank (from the program's first), address (2 bytes) for each way leaving there, and
     those alternatives as bits from SELECTED_BITS of CHOICE's second byte: the button goes on from them too.
-    places: gets per way {its choice's number among the way's choices: ...} (branch_places())."""
+    places: gets {way: where its own code starts}. morphs: the $103F steps below 30 the ways use, in the order
+    of their maps (gg_text.morph_steps); snowy: the pictures shown in snow (msx_figures' 'snowy')."""
     out = bytearray()
     pages = pages or {}
     leaving = {}                        # (way, its choice's token): [(alternative, way leaving there)]
@@ -320,6 +325,7 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
         sounds = iter(sounds) if sounds is not None else None
         figures = iter(figures) if figures is not None else None
         curtains = False
+        step = msx_save.MORPH_FULL          # $103F's, for the pictures loaded from here
         marks = pages if number == 0 else branches[number - 1].get('pages') or {}
 
         def input_delay(index):
@@ -329,8 +335,15 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                     raise ValueError(f'Invalid fade timing at token {index}')
                 emit(INPUT_DELAY, frames >> 8, frames & 0xFF)
 
+        def morph(picture):
+            arg = msx_save.morph_arg(step, picture, morphs, snowy)
+            if arg:
+                emit(MORPH, arg)
+
         for index, token in enumerate(tokens):
             kind = token[0]
+            if kind == 'morph':
+                step = token[1]
             if index == merge:
                 at = route_at[rejoin]
                 emit(JUMP, at // BANK, at % BANK & 0xFF, 0x80 | at % BANK >> 8)
@@ -376,6 +389,7 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                 steps = next(figures)['steps'] if figures is not None else [(NO_MASK, 0)]
                 first, frames = steps[0][:2]
                 input_delay(index)
+                morph(token[1])
                 emit(PICTURE, pictures[token[1]], min(token[2], 127) | (FADE_SYNC if token[3] else 0),
                      first & 0xFF, first >> 8)
                 show([(NO_MASK, frames)] + steps[1:])
@@ -390,6 +404,7 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                     # an effect's own picture (the red noise, the blood): loaded like a background's, with its
                     # first state, and faded in at once; its other states follow
                     first, frames = command['steps'][0][:2]
+                    morph(command['picture'])
                     emit(PICTURE, pictures[command['picture']], EFFECT_PICTURE_SPEED | FADE_SYNC, first & 0xFF, first >> 8)
                     show([(NO_MASK, frames)] + command['steps'][1:])
                 else:
@@ -646,7 +661,7 @@ class Layout:
 
 
 def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, sounds=None, figures=None,
-          delays=None, fade_delays=None, snow_starts=None, branches=()):
+          delays=None, fade_delays=None, snow_starts=None, branches=(), morphs=(), snowy=()):
     """Write font.bin and text.bin into output; returns (streams, defines, report).
     pictures: {picture: msx_scene record} for PICTURE; music: msx_music.commands() for MUSIC;
     pages: msx_save.pages() for PAGE (the report's 'page_positions'); branches: program()'s (the ways that
@@ -662,7 +677,7 @@ def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, 
     positions, places = [], {}
     marks = {page[0]: n for n, page in enumerate(pages or [])}
     data, text = font.data(), program(tokens, font, pictures, music, marks, positions, sounds, figures, delays,
-                                              fade_delays, snow_starts, branches, places)
+                                              fade_delays, snow_starts, branches, places, morphs, snowy)
     (output / 'font.bin').write_bytes(data)
     (output / 'text.bin').write_bytes(text)
     names_c = ','.join('{' + ','.join(str(font.index[c]) for c in n) + (',' if n else '') + '0xFFFF}' for n in names)

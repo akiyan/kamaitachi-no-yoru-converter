@@ -451,7 +451,7 @@ def build(source, rom, ways, pictures_used, blinds=None):
                    CURTAIN_SCRIPT='{' + ','.join(f'{delay},{CURTAIN_CELS[cel]}' for delay, cel in script or [(0, 0)]) + '}')
     report = dict(states=len(states), figure_states=len(with_figures), changes=len(records), bytes=len(data),
                   pictures_with_figures=sorted({states[n][0] for n in with_figures}))
-    return dict(pictures=pictures, data=data, commands=out, full=full, states=states, covered=covered,
+    return dict(pictures=pictures, data=data, commands=out, full=full, states=states, covered=covered, snowy=snowy,
                 images=images, curtains=curtains, defines=defines, report=report)
 
 

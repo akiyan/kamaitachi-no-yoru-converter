@@ -61,7 +61,7 @@
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
        MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
        SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
-       SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER };
+       SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH };
 #define SELECTED_BITS 3             /* of CHOICE's second byte: the route's alternative; above them, bits of
                                        the alternatives a BRANCH follows for (msx_text.program) */
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
@@ -578,6 +578,7 @@ static void resume(void)
     save_page_record(n, page);
     bank = TEXT_BANK + page[16];
     pc = (const unsigned char *)(page[17] | page[18] << 8);
+    scene_morph = page[24];
     if (page[19] != 0xFF)
         scene_picture(page[19], 0x80 | 127, page[21] | (page[22] << 8));
     if (page[19] != 0xFF && (page[23] & 1))
@@ -821,6 +822,9 @@ void text_run(void)
         }
         case JUMP:
             jump(pc);
+            break;
+        case MORPH:
+            scene_morph = byte();
             break;
         case BRANCH:                /* of an alternative not taken (choice() reads its own) */
             pc += 4;
