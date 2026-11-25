@@ -186,13 +186,15 @@ def convert_msx(source, output, report, download_cache=None):
                     for way, steps, (e, o) in zip(ways[1:], figures['commands'][1:], sources[1:])]
         # the ways' own pages after the route's (a cursor that has a page already: in the way's context)
         keys, route_pages = {page[1] for page in pages}, pages
-        for branch, (e, o) in zip(branches, sources[1:]):
+        page_ways = [0] * len(pages)
+        for number, (branch, (e, o)) in enumerate(zip(branches, sources[1:]), 1):
             way = branch['way']
             own = msx_save.pages(way.tokens, o, e, records, branch['music'], branch['figures'], figures['full'],
                                  way.start, way.merge, extract_route.branch_context(route, route['branches'][way.branch]),
                                  keys)
             branch['pages'] = {page[0]: len(pages) + n for n, page in enumerate(own)}
             pages = pages + own
+            page_ways += [number] * len(own)
         streams, defines, text = msx_text.build(output / 'assets/text', tokens, glyphs, names, records,
                                                 commands, route_pages, msx_sfx.commands(tokens, sfx), figures['commands'][0],
                                                 msx_text.effect_delays(tokens, origins, events),
@@ -212,6 +214,8 @@ def convert_msx(source, output, report, download_cache=None):
         streams['credits'], credits_defines, report['credits'] = msx_credits.build(source)
         defines.update(credits_defines)
         streams['pages'] = msx_save.table(pages, text['page_positions'])
+        # for the checks: each page's key, its way (route_text.ways), its clear's token and the waits before it there
+        (output / 'assets/text/save-pages.json').write_text(json.dumps(msx_save.listing(pages, page_ways, ways)) + '\n')
         defines.update(PAGE_COUNT=len(pages), PAGE_RECORD=msx_save.RECORD)
         streams['music'] = (output / 'assets/music/music.bin').read_bytes()
         defines.update(msx_music.defines(music))
