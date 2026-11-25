@@ -87,6 +87,21 @@ def pages(tokens, origins, events, pictures=None, music=None, figures=None, full
     return out
 
 
+def listing(page_list, page_ways, ways):
+    """save-pages.json: per page (in the table's order) its key, the way it is on (route_text.ways), its
+    clear's token there and the waits (and choices) of the way before it."""
+    out = []
+    counts = [None] * len(ways)
+    for page, number in zip(page_list, page_ways):
+        if counts[number] is None:
+            total, counts[number] = 0, []
+            for token in ways[number].tokens:
+                counts[number].append(total)
+                total += token[0] in ('para', 'wait', 'choice')
+        out.append(dict(key=list(page[1]), way=number, token=page[0], waits=counts[number][page[0]]))
+    return out
+
+
 def crc_table():
     """The CRC-32/ISO-HDLC table (reflected 0xEDB88320) of the runtime's save.c."""
     out = []
