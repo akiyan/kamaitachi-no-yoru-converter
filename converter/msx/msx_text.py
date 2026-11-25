@@ -34,6 +34,7 @@ crosses a bank, NEXT_BANK moves to the next):
   FADE_OUT speed | FADE_SYNC         fade the picture out ($1028 / $102A)
   MUSIC song, frames (2 bytes)       start a song (msx_music), its volume rising over that many frames
   MUSIC_FADE level, frames (2), stop  the song's volume to level (0-128) over frames; stop at the end
+  MUSIC_WAIT frames (2 bytes)         $1046 on a song: wait until it has played that long (its marker)
   PAGE n (2 bytes)                   page n starts (msx_save): save its key into bookmark 1
   SOUND k / SOUND_STOP k              start / stop effect k (msx_sfx)
   SOUND_SWITCH loop, ending           stop the looping effect and play its ending
@@ -106,7 +107,7 @@ BLINK = 15
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
  MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
  SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
- SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH, WAVE) = range(45)
+ SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH, WAVE, MUSIC_WAIT) = range(46)
 SELECTED_BITS = 3                   # of a CHOICE's second byte; the alternatives with a branch above them
 EFFECT_CURTAINS, EFFECT_STRETCH = 0x30, 0x06
 EFFECT_BLADES_CLOSE, EFFECT_BLADES_OPEN = 0x1E, 0x14
@@ -449,7 +450,11 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                     emit(MUSIC, command[1], command[2] >> 8, command[2] & 0xFF)
                 elif command and command[0] == 'fade':
                     emit(MUSIC_FADE, command[1], command[2] >> 8, command[2] & 0xFF, command[3])
+                elif command and command[0] == 'wait':
+                    emit(MUSIC_WAIT, command[1] >> 8, command[1] & 0xFF)
                 effect = next(sounds) if sounds is not None else None
+                if command:
+                    effect = None               # the songs' command: the sound is a song here, not an effect
                 if effect and effect[0] == 'sound':
                     emit(SOUND, effect[1])
                 elif effect and effect[0] == 'sound_stop':

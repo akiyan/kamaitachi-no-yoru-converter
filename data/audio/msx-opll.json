@@ -20,8 +20,10 @@
     "29": -1,
     "42": -2,
     "101": 1,
-    "104": 1
+    "104": 1,
+    "212": -2
   },
+  "levels_212_notes": "212 (sound 12, converted from the ROM's sequence) was measured on 2026-11-26 against the 22 songs as levelled: 4.6 dB above their median, so 2 steps down. The others stay as measured on 2026-11-25.",
   "levels_notes": "Steps of 3 dB each song plays louder (negative: softer), so that the songs stand to each other as the source's do (2026-11-24, the user's request): from ops scripts/msx_song_levels.py, which measures the route's songs on the source's driver and in openMSX. They hold for the midi2vgm they were measured with (levels_measured); the build stops when the pin (early-solution-music.json) differs.",
   "levels_measured": {
     "revision": "c532ebf4f2277511575a5b07779d018788c0a50b",

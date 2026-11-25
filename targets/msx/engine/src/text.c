@@ -61,7 +61,7 @@
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
        MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
        SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
-       SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH, WAVE };
+       SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH, WAVE, MUSIC_WAIT };
 #define SELECTED_BITS 3             /* of CHOICE's second byte: the route's alternative; above them, bits of
                                        the alternatives a BRANCH follows for (msx_text.program) */
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
@@ -833,6 +833,21 @@ void text_run(void)
         case MORPH:
             scene_morph = byte();
             break;
+        case MUSIC_WAIT: {          /* $1046 on a song: until it has played to its marker */
+            unsigned int n = byte() << 8, played;
+            n |= byte();
+            started = now();
+            for (;;) {
+                __asm__("di");
+                played = music_elapsed;
+                __asm__("ei");
+                if (played >= n)
+                    break;
+                frame();
+            }
+            due += now() - started;
+            break;
+        }
         case BRANCH:                /* of an alternative not taken (choice() reads its own) */
             pc += 4;
             break;

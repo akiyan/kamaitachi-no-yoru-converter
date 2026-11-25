@@ -660,6 +660,18 @@ class MusicTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             msx_music.check_levels(dict(levels={'1': 1}, levels_measured=dict(revision='a')), 'b')
 
+    def test_a_song_waits_for_its_marker(self):
+        # $1046 on the song that plays waits for its next marker; on another sound, or with none left, not
+        report = dict(bgm={'21': 4, '9': 5}, tempo={'21': 80, '9': 60}, controls={}, markers={'21': [300]})
+        tokens = [('audio', 0x1041, [21]), ('audio', 0x1046, [9]), ('audio', 0x1046, [21]), ('audio', 0x1046, [21]),
+                  ('audio', 0x1041, [9]), ('audio', 0x1046, [21])]
+        commands = msx_music.commands(tokens, report)
+        self.assertEqual(commands, [('play', 4, 0), None, ('wait', 300), None, ('play', 5, 0), None])
+        # the wait goes into the program; a sound that is a song here is no effect
+        code = msx_text.program(tokens[:3], msx_text.Font({}, set()), music=commands[:3],
+                                sounds=[('sound', 7), None, ('sound_wait', 7, 9)])
+        self.assertEqual(code, bytes([msx_text.MUSIC, 4, 0, 0, msx_text.MUSIC_WAIT, 1, 44, msx_text.END]))
+
     def test_program_music_ops(self):
         tokens = [('audio', 0x1041, [0, 1]), ('audio', 0x1040, [3]), ('audio', 0x1044, [16, 1])]
         commands = [('play', 4, 300), None, ('fade', 0, 90, 1)]

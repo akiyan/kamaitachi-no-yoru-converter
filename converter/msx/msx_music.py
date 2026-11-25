@@ -16,6 +16,11 @@ leaves its register as it was is left out. Stream (music.c plays one group a fra
   0xFE           continue at the start of the next bank
   0xFF           end of the song: play it again from its start
 
+A sound the source starts as an effect that no fan-made MIDI matches plays as a song too, converted from the
+ROM's own sequence (the table's rom_songs and rom_bgm, rom_song.py: the Mega Drive's; 2026-11-25, sound 12
+was a PSG effect before). A $1046 on a song with measured markers (the table's bgm_markers) waits until the
+song has played to the next one (('wait', frames), as the Mega Drive's PORT_BGM_WAIT).
+
 The song commands of the route (start, fade, volume, stop) are the Game Gear's
 (gg_music.commands, the same table and the ROM's volume controls). The runtime lowers every
 volume register by MUSIC_ATTEN[level] plus the song's own steps of 3 dB (the OPLL's and the PSG's
@@ -37,6 +42,7 @@ import build_route_sfx  # noqa: E402
 import midi2vgm  # noqa: E402
 import gg_music  # noqa: E402
 import prepare_music  # noqa: E402
+import rom_song  # noqa: E402
 
 MAPPING = ROOT / 'data/audio/early-solution-music.json'
 OPTIONS = ROOT / 'data/audio/msx-opll.json'
@@ -166,6 +172,11 @@ def build(output, rom, cache=None, genopll=None):
         order.append(str(selection['song']))
     titles = {**{k: v['title'] for k, v in table['songs'].items()},
               **{str(s['song']): s['title'] for s in table.get('selections', [])}}
+    # the songs converted from the ROM's sequences, after the others
+    for song, entry in sorted(table.get('rom_songs', {}).items(), key=lambda item: int(item[0])):
+        (midi / f'{int(song):02d}.mid').write_bytes(rom_song.convert(rom, entry))
+        order.append(song)
+        titles[song] = entry['title']
     songs, report = [], []
     for song in order:
         args = options['songs'].get(song, [])
@@ -187,7 +198,8 @@ def build(output, rom, cache=None, genopll=None):
     (output / 'music.bin').write_bytes(data)
     result = dict(format='kamaitachi-msx-music', version=1, songs=report, bytes=len(data),
                   genopll_revision=midi2vgm.revision_of(genopll), expected_revision=table['converter']['revision'],
-                  bgm={k: order.index(str(v)) for k, v in table['bgm'].items()},
+                  bgm={k: order.index(str(v)) for k, v in {**table['bgm'], **table.get('rom_bgm', {})}.items()},
+                  markers=table.get('bgm_markers', {}),
                   screens={k: order.index(str(v)) for k, v in table['screens'].items()}, selections=selected,
                   tempo=table['tempo'], controls=build_route_sfx.volume_controls(rom))
     (output / 'music.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
@@ -199,8 +211,27 @@ def build(output, rom, cache=None, genopll=None):
 
 def commands(tokens, report):
     """One entry per 'audio' token: gg_music.commands' ('play', song, fade-in frames), ('fade', level,
-    frames, stop) or None."""
-    return gg_music.commands(tokens, report)
+    frames, stop) or None; and ('wait', frames) for a $1046 on the song that plays when it has a marker left
+    (the report's markers: by logical sound, the frames from the song's start to each): wait until the song
+    has played that long, the n-th $1046 since it started for the n-th marker."""
+    out = gg_music.commands(tokens, report)
+    markers = {int(k): v for k, v in report.get('markers', {}).items()}
+    music = {int(k): v for k, v in report['bgm'].items()}
+    active, reads = None, 0
+    for n, token in enumerate(t for t in tokens if t[0] == 'audio'):
+        logical = token[2][-1] if token[2] else None
+        if out[n] and out[n][0] == 'play':
+            active, reads = logical, 0
+        elif out[n] and out[n][0] == 'fade' and out[n][3]:
+            active = None
+        elif token[1] in (0x1041, 0x1043, 0x1048) and logical in music:
+            active = logical                    # the same song under another logical: it goes on
+        elif token[1] == 0x1046 and logical == active and reads < len(markers.get(logical, [])):
+            frames = markers[logical][reads]
+            if not 0 < frames < 0x10000:
+                raise ValueError('Invalid song marker frames')
+            out[n], reads = ('wait', frames), reads + 1
+    return out
 
 
 def defines(report):
