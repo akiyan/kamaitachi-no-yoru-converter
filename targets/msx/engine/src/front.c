@@ -13,16 +13,27 @@
  *   0x07 level, frames (2), stop                 the song's volume to level
  *   0x80 | n                                     the next group runs n frames later
  *   0xFE                                         the next bank; 0xFF the end
+ *
+ * A press while the title is held (stream frames FRONT_TITLE_READY until its closing fade, FRONT_TITLE_FADE)
+ * goes on to the fade, as the source's: its first step TITLE_PRESS_TO_FADE frames after the press (the
+ * stream from FRONT_TITLE_FADE_ADDRESS: nothing changes in between, msx_front checks), the song's fade
+ * TITLE_MUSIC_PRESS_DELAY frames after the black over TITLE_MUSIC_PRESS_FRAMES (gg_boot measured them on the
+ * source), and so the bookmark screen comes as much earlier (2026-11-25: until then the MSX took no press
+ * there and its title ran its whole 1,989 frames, 7 s longer than the source's in the comparisons).
  */
 #include "layout.h"
 #include "bank.h"
 #include "front.h"
 #include "music.h"
+#include "text.h"
 #include "vdp.h"
 
 #if FRONT
 
 #define DATA_WINDOW 0x8000U
+#define TITLE_PRESS_TO_FADE 3
+#define TITLE_MUSIC_PRESS_DELAY 22
+#define TITLE_MUSIC_PRESS_FRAMES 50
 
 extern volatile unsigned int frames;
 extern unsigned int fr_y;
@@ -51,7 +62,8 @@ static unsigned int word(void)
 
 void front_play(void)
 {
-    unsigned int target = now();
+    unsigned int target = now(), start = target, f;
+    unsigned char pressed = 0, held = msx_trigger(), down;
     bank = FRONT_BANK;
     data_bank(bank);
     pos = (const unsigned char *)DATA_WINDOW;
@@ -66,8 +78,24 @@ void front_play(void)
         }
         if (op & 0x80) {
             target += op & 0x7F;
-            while ((int)(now() - target) < 0)
+            while ((int)(now() - target) < 0) {
                 __asm__("halt");
+                if (pressed)
+                    continue;
+                down = msx_trigger();
+                f = now() - start;
+                if (down && !held && f >= FRONT_TITLE_READY && f + TITLE_PRESS_TO_FADE < FRONT_TITLE_FADE) {
+                    pressed = 1;
+                    bank = FRONT_BANK + FRONT_TITLE_FADE_BANK;
+                    data_bank(bank);
+                    pos = (const unsigned char *)FRONT_TITLE_FADE_ADDRESS;
+                    target = now() + TITLE_PRESS_TO_FADE;
+                    while ((int)(now() - target) < 0)
+                        __asm__("halt");
+                    break;
+                }
+                held = down;
+            }
             continue;
         }
         switch (op) {
@@ -117,7 +145,10 @@ void front_play(void)
         case 7: {
             unsigned char level = *pos++;
             unsigned int n = word();
-            music_fade(level, n, *pos++);
+            if (pressed)
+                music_fade_later(level, TITLE_MUSIC_PRESS_FRAMES, *pos++, TITLE_MUSIC_PRESS_DELAY);
+            else
+                music_fade(level, n, *pos++);
             break;
         }
         default:

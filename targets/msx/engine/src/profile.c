@@ -265,7 +265,14 @@ void profile_run(void)
         show_at = now() + PROFILE_CUT;
     }
 begin:
-    /* The text goes, the pension and the song fade out, then the story. */
+    /* The text goes, the pension and the song fade out, then the story: from the frame the source's script
+       starts after "start" (PROFILE_SCRIPT, msx_text.script_start; until 2026-11-25 the MSX began it at
+       PROFILE_STORY, the source's first text, and so its song, picture and text came 100 frames late), the
+       press the first fades are timed from (text.c). A resumed text has no such press yet. */
+    if (!profile_resume) {
+        text_input_at = start;
+        text_input_known = 1;
+    }
     until(start + PROFILE_CLEAR - 1);
     vdp_show_page(0);
     for (k = 0; k < PROFILE_FADE_OUT_STEPS; k++) {
@@ -274,7 +281,7 @@ begin:
         if (!k)
             music_fade(0, PROFILE_FADE_OUT_STEPS, 1);
     }
-    until(start + PROFILE_STORY);
+    until(start + PROFILE_SCRIPT);
 }
 
 #endif

@@ -118,6 +118,17 @@ def effect_delays(tokens, origins, events):
             if frames is not None:
                 out[k] = frames
     return out
+def script_start(tokens, fade_delays):
+    """Frames from the press that starts the story to the source's script starting: its first picture's first
+    step from that press (fade_delays, gg_text.input_delays) less the source's loading of the picture (the
+    timing table's commands or backgrounds, as gg_scene's; the commands before it take no time)."""
+    timing = json.loads(TIMING.read_text())
+    k, token = next((k, t) for k, t in enumerate(tokens) if t[0] == 'bg')
+    if k not in fade_delays:
+        raise ValueError('The first picture has no measured fade')
+    return fade_delays[k] - timing['commands'].get(token[4], timing['backgrounds'].get(str(token[1]), 14))
+
+
 NO_MASK = 0xFFFF
 FADE_SYNC = 0x80                    # PICTURE / FADE_OUT: wait until the fade ends
 GLYPH = 0x80

@@ -194,8 +194,12 @@ def convert_msx(source, output, report, download_cache=None):
         defines.update(msx_sfx.defines(sfx))
         streams['front'], report['front'] = msx_front.build(source, output / 'assets/front', music)
         defines['FRONT'] = 1
+        press = report['front']['title']
+        defines.update(FRONT_TITLE_READY=press['ready'], FRONT_TITLE_FADE=press['fade'],
+                       FRONT_TITLE_FADE_BANK=press['fade_bank'], FRONT_TITLE_FADE_ADDRESS=0x8000 + press['fade_address'])
         streams['profile'], profile_defines, report['profile'] = msx_profile.build(source, glyphs, names)
-        defines.update(profile_defines, PROFILE=1, MUSIC_PROFILE=music['screens']['profile'])
+        defines.update(profile_defines, PROFILE=1, MUSIC_PROFILE=music['screens']['profile'],
+                       PROFILE_SCRIPT=msx_text.script_start(tokens, gg_text.input_delays(tokens)))
         report['sfx'] = dict(bytes=sfx['bytes'], sounds=len(sfx['sounds']),
                              skipped=[s['logical'] for s in sfx['sounds'] if s.get('pcm_skipped')])
         report['music'] = dict(bytes=music['bytes'], songs=len(music['songs']), genopll=music['genopll_revision'])

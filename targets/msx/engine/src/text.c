@@ -80,6 +80,7 @@ volatile unsigned int text_waits;   /* waits and choices with their screen compl
 unsigned char text_bottom;          /* the rows above it may have text (page 2); 0 after a clear */
 unsigned char text_top;             /* and from this one (0; the staff roll's page: its first row) */
 unsigned int text_input_at;         /* the frame of the press that ended the last wait or choice */
+unsigned char text_input_known;     /* 1 once there was one (the story's "start" counts; a resume has none yet) */
 volatile unsigned char text_done;
 volatile unsigned char text_resumed;    /* 1 when the text went on from a bookmark */
 
@@ -331,6 +332,7 @@ static void wait_button(unsigned int cursor, unsigned int x, unsigned int y)
         if (msx_trigger()) {
             if (!before) {
                 text_input_at = due = now();
+                text_input_known = 1;
                 break;
             }
         } else
@@ -464,6 +466,7 @@ static void choose(unsigned char count, unsigned char selected)
         if (msx_trigger()) {
             if (!before && cursor == selected) {
                 text_input_at = due = now();
+                text_input_known = 1;
                 break;
             }
             before = 1;
@@ -597,7 +600,11 @@ void text_run(void)
             change |= byte() << 8;
             started = now();
             scene_picture(record, speed, change);
-            if (scene_fade_held && (speed & 0x80))
+            if (!(speed & 0x80))
+                ;                           /* not synced: the source's script goes on at once, its picture
+                                               loading meanwhile (the next SYNC or WAIT_FRAMES makes the MSX's
+                                               loading up) */
+            else if (scene_fade_held)
                 due = now();                /* it ended when the source's did */
             else
                 due += now() - started - scene_load_frames;
@@ -668,7 +675,13 @@ void text_run(void)
             unsigned char delay;
             change |= byte() << 8;
             delay = byte();
-            scene_show_blind(change, delay);
+            /* its first step `delay` frames after the source's script reached it (the program's time), or at
+               once when the MSX is later than that (2026-11-25: from the MSX's own time, the cat's leap after
+               a picture the MSX loads longer than the source started 60 frames late) */
+            started = due + delay;
+            if ((int)(started - now()) < 0)
+                started = now();
+            scene_show_blind(change, started);
             due += delay + 7 * 3;           /* the source's 8 steps, 3 frames apart */
             data_bank(bank);
             break;

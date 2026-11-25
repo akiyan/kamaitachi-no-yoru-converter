@@ -258,6 +258,14 @@ class SceneTest(unittest.TestCase):
         code = msx_text.program(tokens, msx_text.Font({}, set()), {5: 3}, delays={3: 18, 4: 366})
         self.assertIn(bytes([msx_text.DARKEN, 42, 0, 18, msx_text.DARKEN, 112, 1, 110]), code)
 
+    def test_script_starts_before_the_first_pictures_fade_by_its_loading(self):
+        # the first picture's first step 325 frames after "start", the source's loading of background 1
+        # (the timing table's backgrounds: 88) before it
+        tokens = [('clear',), ('audio', 1, [2]), ('bg', 1, 111, False, '$05:FE80'), ('sync', 10)]
+        self.assertEqual(msx_text.script_start(tokens, {2: 325}), 325 - 88)
+        with self.assertRaises(ValueError):
+            msx_text.script_start(tokens, {})
+
     def test_program_holds_fades_to_the_source_from_the_input(self):
         # the source's first steps from the last input (gg_text.input_delays, by the command's cursor and
         # its run) go before the PICTURE and the FADE_OUT they belong to
@@ -552,6 +560,21 @@ class VideoTest(unittest.TestCase):
         shown = msx_video.replay(msx_video.pack(encoder.frames), 43)
         for k in (40, 41, 42):
             self.assertTrue(np.array_equal(shown[k], encoder.targets[k]))
+
+    def test_pack_marks_a_frames_first_operation(self):
+        # frame 3's operations after 2 + 130 frames of waits; a frame across a bank starts in the next
+        frames = [[bytes([1, 0])], [], [], [bytes([1, 1, 2, 3, 4])]] + [[]] * 129 + [[bytes([4, 1])]]
+        marks = {3: None, 133: None}
+        data = msx_video.pack(frames, marks)
+        self.assertEqual(data[marks[3]:marks[3] + 5], bytes([1, 1, 2, 3, 4]))
+        self.assertEqual(data[marks[3] - 1], msx_video.WAIT | 3)
+        self.assertEqual(data[marks[133]:marks[133] + 2], bytes([4, 1]))
+        big = [[bytes(0x3FF0)], [bytes([4, 2]) + bytes(20)]]
+        marks = {1: None}
+        data = msx_video.pack(big, marks)
+        self.assertEqual(marks[1], msx_video.BANK)
+        with self.assertRaises(ValueError):
+            msx_video.pack(frames, {2: None})       # no operations there
 
     def test_copy_and_locked_rows(self):
         encoder = msx_video.Encoder()

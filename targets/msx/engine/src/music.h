@@ -8,6 +8,8 @@ unsigned char music_init(void);
 void music_play(unsigned char song, unsigned int frames);
 /* Take the song's volume to `level` (0-128) over `frames`; stop it there when `stop`. */
 void music_fade(unsigned char level, unsigned int frames, unsigned char stop);
+/* music_fade from `after` frames on (a request of music_play or music_fade before then replaces it). */
+void music_fade_later(unsigned char level, unsigned int frames, unsigned char stop, unsigned int after);
 /* Effect k (msx_sfx): 1 start it on its layer, 2 stop it, 3 start it from silence to full over `frames`, 4 take
    it to silence over `frames` and stop it ($1043 / $1044). Taken by the next frame interrupt. */
 void sound_command(unsigned char command, unsigned char k, unsigned int frames);

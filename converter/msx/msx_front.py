@@ -17,6 +17,9 @@ the source's 5-bit levels (times the screen brightness, as Mesen shows it: c x b
   palette writes only). The snow's grays 16-20 at 3 bits would all but merge
   (and the lettering's outline, 16/17, with the snow's 18): the title maps 19 to 5 and 16-17 to 3.
   Its song starts 6 frames after its first lit frame and fades out after its black, as the source.
+  A press while the title is held (from its ready frame, nothing changing until its closing fade) goes on
+  to the fade 3 frames later, as the source's; the stream's offset of the fade's first frame is in the
+  report (title: ready, fade, fade_bank, fade_address) for front.c.
 
 Stream frame f shows power-on frame f - PREROLL + 47 (boot_logo.FIRST_DISPLAY_FRAME).
 """
@@ -265,6 +268,13 @@ def build_title(encoder, source, rom, music, logo_end):
     copyright = phase(encoder, 0, index, colors, frames, load_from=stream_frame(boot_logo.FIRST_DISPLAY_FRAME + LOGO_SPLIT + 1))
     before, after, title, shown = title_colors(source, rom)
     title_frame = stream_frame(boot_logo.TITLE_FRAME)
+    # A press from the frame after the held title shows to its closing fade goes on to the fade (front.c), as
+    # the source does: nothing changes in between, so the stream can skip it.
+    fade = gg_boot.FADE_OUT_AT
+    held = fade - 1
+    while held > shown and np.array_equal(title[held - 1], title[fade - 1]):
+        held -= 1
+    ready = held + 1            # the held title's colours are written on its first frame
     title_frames = [title_frame + k for k in range(len(title))]
     extra = {}
     if music is not None:
@@ -286,7 +296,8 @@ def build_title(encoder, source, rom, music, logo_end):
         for n in sorted(extra):
             if n >= len(encoder.frames):
                 encoder.frame(n, encoder.shown_picture(), extra=extra[n])
-    return encode, dict(copyright=report, title=dict(first=boot_logo.TITLE_FRAME, frames=len(title), lettering=shown))
+    return encode, dict(copyright=report, title=dict(first=boot_logo.TITLE_FRAME, frames=len(title), lettering=shown,
+                                                     ready=title_frame + ready, fade=title_frame + fade))
 
 
 def build(source, output, music=None):
@@ -300,7 +311,14 @@ def build(source, output, music=None):
     title, later = build_title(encoder, source, rom, music, PREROLL + len(states))
     logo_frames = logo()
     title()
-    data = video.pack(encoder.frames)
+    press = later['title']
+    if any(encoder.frames[press['ready']:press['fade']]):
+        busy = {k: [op[0] for op in encoder.frames[k]] for k in range(press['ready'], press['fade']) if encoder.frames[k]}
+        raise ValueError(f'The title changes between its ready frame {press["ready"]} and its fade {press["fade"]}: '
+                         f'a press cannot skip that ({busy})')
+    marks = {press['fade']: None}
+    data = video.pack(encoder.frames, marks)
+    press.update(fade_bank=marks[press['fade']] // video.BANK, fade_address=marks[press['fade']] % video.BANK)
     shown = video.replay(data, len(encoder.frames))
     differ = [int((s != t).sum()) for s, t in zip(shown, encoder.targets)]
     st = encoder.stats
