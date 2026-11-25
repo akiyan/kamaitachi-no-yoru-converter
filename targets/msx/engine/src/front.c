@@ -63,7 +63,7 @@ static unsigned int word(void)
 void front_play(void)
 {
     unsigned int target = now(), start = target, f;
-    unsigned char pressed = 0, held = msx_trigger(), down;
+    unsigned char pressed = 0, held = msx_trigger(), down, blank = 0;
     bank = FRONT_BANK;
     data_bank(bank);
     pos = (const unsigned char *)DATA_WINDOW;
@@ -78,8 +78,10 @@ void front_play(void)
         }
         if (op & 0x80) {
             target += op & 0x7F;
+            blank = 0;
             while ((int)(now() - target) < 0) {
                 __asm__("halt");
+                blank = 1;                      /* the group starts just after the frame interrupt */
                 if (pressed)
                     continue;
                 down = msx_trigger();
@@ -126,6 +128,15 @@ void front_play(void)
             break;
         }
         case 4:
+            /* a page made while another showed (the logo's double-buffered slide, msx_front): shown once the
+               VDP has made it and at a frame's start, so that no frame shows it half made or two pictures
+               (a picture that took longer than its frame shows a frame later) */
+            if (vdp_command_busy() || !blank) {
+                vdp_wait();
+                __asm__("halt");        /* a late group (the frame before overran): the page and its colours
+                                           change together in the next blank (2026-11-25: a frame interrupt
+                                           between the two showed the page with the frame before's colours) */
+            }
             vdp_show_page(*pos++);
             break;
         case 5: {
