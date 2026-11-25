@@ -511,6 +511,26 @@ class RouteCompiler(unittest.TestCase):
         pages,_,_,_, _chapters=extract(dict(names={},events=events),dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
         self.assertEqual([p['scene']['silhouettes'] for p in pages],[[57],[57],[248]])
 
+    def test_a_picture_effect_frees_the_people_before_the_next_load(self):
+        def run(effect, last=0x1033):
+            events=[]
+            def cmd(token,*args):
+                events.append(dict(event=dict(op='control',token=token,arguments=[dict(value=v) for v in args],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+            def text():
+                events.append(dict(event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
+            # A person of four graphics blocks, then (after the effect) one of three on the next picture.
+            cmd(0x1028,122);cmd(0x1033,11);cmd(0x1027,122,31);text();cmd(0x1025)
+            if effect is not None: cmd(0x103A,effect)
+            cmd(last,16);cmd(0x1027,80,10);text()
+            sil=dict(resources=[dict(sfc_id=n,allocation_slots=slots,steps=[dict(md_id=n-500,duration=2)]) for n,slots in [(523,4),(528,3)]])
+            pages,_,_,_,_=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=31,md_id=0),dict(sfc_id=10,md_id=1)]),
+                                  compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+            return [p['scene']['silhouettes'] for p in pages]
+        # The shutter ($07) asks the source to free every person; the load after it finds the blocks free.
+        self.assertEqual(run(7),[[23],[28]])
+        # Without it the four blocks stay taken, and the source drops the load.
+        self.assertEqual(run(None),[[23],[]])
+
     def test_scripted_swaps_draw_each_group_once_after_the_source_load_time(self):
         events=[]
         def cmd(token,*args):

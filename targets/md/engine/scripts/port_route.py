@@ -70,6 +70,11 @@ NOISE_DELAY = 121
 # down as sprites (collapse.py; PORT_COLLAPSE n shows the n-th, then the people go, then 0 runs it).
 COLLAPSE_PREPARE, COLLAPSE = 76, 78
 END_GLYPH = 75             # picture effect $4B: 「終」 (end_glyph_tables.py)
+# Picture effects that ask the source to free every person ($03:AA3B sets $1684): the squeeze, the
+# stretch, the shutter, the scanline waves and $4C. The source frees them ($00:B0C4, $02:8259) just
+# before the next person's load ($102B-$1033) or background transition ($1027, $1029), not at a
+# fade-out ($1028, $102A). The person loaded after the shutter then finds its graphics blocks free.
+RESET_PEOPLE_EFFECTS = {0x04, 0x05, 0x06, 0x07, 0x13, 0x26, 0x29, 0x2A, 0x2B, 0x4C}
 
 
 def morph_lut(step):
@@ -198,6 +203,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     picture_effect = None
     palette_full = False
     silhouette_slots = [None] * 4
+    people_reset = False                # a picture effect asked to free every person (source $1684)
     # $103C-$103E: the color for the next person loaded, and those of the people loaded. The inks of
     # the picture change with them (PORT_SIL_COLOR); the picture has one conversion.
     next_tint, sil_tints = None, {}
@@ -279,6 +285,15 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         else:
             for frame in scene['silhouettes']: emit('UNSILHOUETTE', frame)
         scene['silhouettes'] = frames
+
+    def take_people_reset():
+        # A picture effect asked to free every person (RESET_PEOPLE_EFFECTS): the source does it
+        # now, and the people on the screen go with their graphics blocks.
+        nonlocal people_reset
+        if not people_reset: return
+        people_reset = False
+        silhouette_slots[:] = [None] * 4
+        pending_sil.clear(); sil_tints.clear(); active_controls.clear()
 
     def allocate_sil(raw_id):
         # Original $02:82DB rejects duplicate loads; $02:8322 requires a
@@ -396,7 +411,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     glyph_frames = 1
     title = False   # the hidden block collects a new chapter title
     def compile_event(index, item):
-        nonlocal blades_open, iris_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, fade_resume, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title
+        nonlocal blades_open, iris_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, fade_resume, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -507,6 +522,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             return
         if token == 0x103A:
             effect = event['arguments'][0]['value']
+            if effect in RESET_PEOPLE_EFFECTS: people_reset = True
             # $0B/$37 turn the vignette on and $00 off, all on a black screen: the next
             # transitions show their picture under the lens (PORT_LENS).
             vignette_ended = effect == 0 and vignette is not None
@@ -556,6 +572,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             chars = GLYPH_DELAY + chr(glyph_frames)
         elif token in (0x1027, 0x1029):
             flush()
+            take_people_reset()
             latency = command_load.get(event['source_ready_cursor'].get('lorom'))
             if latency is not None:
                 if not 0 <= latency < 0x8000: raise ValueError('Invalid background load latency')
@@ -827,6 +844,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # Speed 80 draws or clears the person like a blind on the source (127 changes at once).
             blind = token < 0x1031 and args[0] == 80 and not black
             if load:
+                take_people_reset()
                 color, next_tint = next_tint, None
                 if not allocate_sil(raw_id):
                     if unsynced(): sync_silhouettes()
@@ -866,7 +884,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
              'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
              'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
              'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'glyph_frames', 'title',
-             'next_tint', 'sil_tints', 'noise_people')
+             'next_tint', 'sil_tints', 'noise_people', 'people_reset')
 
     def snapshot():
         return deepcopy(dict(blades_open=blades_open, iris_open=iris_open, morph=morph, current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
@@ -877,19 +895,20 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                              screen_runs=screen_runs, hidden=hidden, fresh=fresh, quote=quote, suppress=suppress,
                              skip_line_feed=skip_line_feed, unwaited=unwaited, skip_clear_wait=skip_clear_wait,
                              skip_echo=skip_echo, glyph_frames=glyph_frames, title=title,
-                             next_tint=next_tint, sil_tints=sil_tints, noise_people=noise_people))
+                             next_tint=next_tint, sil_tints=sil_tints, noise_people=noise_people,
+                             people_reset=people_reset))
 
     def restore(state):
         nonlocal blades_open, iris_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
-            skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume
+            skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume, people_reset
         state = deepcopy(state)
         fade_resume = None
         (blades_open, iris_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
-         skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people) = (state[name] for name in STATE)
+         skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, people_reset) = (state[name] for name in STATE)
 
     def same(a, b):
         # The route's code after the merge must fit both ways. The run counts of the fade timing
