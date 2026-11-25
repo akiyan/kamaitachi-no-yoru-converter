@@ -9,11 +9,13 @@
 ;; - zeroes SDCC's variables, copies its initialised data, hooks H.TIMI for the frame count and
 ;;   calls main() with interrupts on. It never returns to the BIOS.
 ;;
-;; Bank 0 (page 1) holds the header and all code; it must end below $8000.
+;; Bank 0 (page 1) holds the header and the code that is always there; it must end below $8000. The frame
+;; interrupt enters through far.s's hook in RAM, which shows bank 0 in page 1 first (far.s: the second code
+;; bank); main() copies the code in RAM there before the first ei.
 
         .module crt0
         .globl  _main
-        .globl  _vblank
+        .globl  _vblank_hook
         .globl  _rom_slot
         .globl  l__INITIALIZER
         .globl  s__INITIALIZED
@@ -106,10 +108,10 @@ init:
         ld      (_rom_slot), a          ; for code that lends page 1 to another slot (fm.s)
         call    gsinit
 
-        ;; H.TIMI: jp _vblank (the BIOS saves the registers before the hook)
+        ;; H.TIMI: jp _vblank_hook (the BIOS saves the registers before the hook)
         ld      a, #0xC3
         ld      (H_TIMI), a
-        ld      hl, #_vblank
+        ld      hl, #_vblank_hook
         ld      (H_TIMI + 1), hl
         ld      a, #0xC9
         ld      (H_TIMI + 3), a
@@ -138,8 +140,8 @@ gsinit:
         ret
 
 ;; unsigned char msx_stick(void): the cursor keys' direction, else joystick 1's (BIOS GTSTCK: 0 none,
-;; 1 up, then clockwise to 8 up-left)
-        .area   _CODE
+;; 1 up, then clockwise to 8 up-left). In RAM, as the next two: both code banks call them.
+        .area   RAMCODE
         .globl  _msx_stick
 GTSTCK  = 0x00D5
 _msx_stick:
@@ -154,7 +156,7 @@ _msx_stick:
         ret
 
 ;; unsigned char msx_cancel(void): ESC or joystick 1 button B held (BIOS SNSMAT row 7 bit 2, GTTRIG 3)
-        .area   _CODE
+        .area   RAMCODE
         .globl  _msx_cancel
 SNSMAT  = 0x0141
 _msx_cancel:
@@ -170,7 +172,7 @@ _msx_cancel:
         ret
 
 ;; unsigned char msx_trigger(void): space or joystick 1 button A held (BIOS GTTRIG)
-        .area   _CODE
+        .area   RAMCODE
         .globl  _msx_trigger
 GTTRIG  = 0x00D8
 _msx_trigger:                           ; interrupts off: the frame interrupt writes the PSG

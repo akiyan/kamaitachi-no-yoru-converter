@@ -8,8 +8,10 @@ data banks are switched in through the ASCII16-X register ($7000 + the bank's hi
 4096 banks, the 8 MB of openMSX's flash at most; its RomFactory knows the mapper by the signature
 "ASCII16X" at $4010, which crt0's header holds). Each stream starts at a new 16 KiB bank from bank
 1, the pictures last (the only stream the runtime switches to above bank 255); layout.h tells the
-runtime where. See docs/msx.md.
+runtime where. Bank 1 is code too: BANK1_C_SOURCES, linked for page 1 like bank 0 and called through
+far.s. See docs/msx.md.
 """
+import re
 import json
 from pathlib import Path
 import shutil
@@ -25,7 +27,7 @@ MAX_ROM = 8 << 20                   # openMSX's ASCII16-X flash (S29GL064S)
 LAST_STREAMS = ('pictures',)        # at the end: their banks may pass 255 (16-bit in the runtime)
 CODE_LIMIT = 0x8000                 # page 2 is the data window
 FIRST_DATA_BANK = 1
-ASM_SOURCES = ('crt0.s', 'blit.s', 'fm.s', 'out.s', 'figure.s', 'flakes.s', 'particles_s.s')
+ASM_SOURCES = ('crt0.s', 'far.s', 'blit.s', 'fm.s', 'out.s', 'figure.s', 'flakes.s', 'particles_s.s')
 C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front.c', 'profile.c', 'snow.c',
              'credits.c', 'particles.c', 'shutter.c')
 # Code that runs only before the story (the screens before it), rarely (the staff roll, the curtains' snow, the
@@ -35,8 +37,19 @@ C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front
 # area RAMCODE themselves. RAM: the variables from $C000, this code from RAM_CODE up to the tables at $F000-$F13F
 # (blit.s), the stack below $F380 (576 bytes; docs/msx.md has the depth a whole route takes).
 # main.c copies the code before it calls any of it (vdp.c's too).
-RAM_C_SOURCES = ('front.c', 'profile.c', 'credits.c', 'save.c', 'vdp.c', 'particles.c', 'snow.c', 'shutter.c')
+RAM_C_SOURCES = ('save.c', 'vdp.c', 'snow.c', 'shutter.c')
 RAM_CODE, RAM_CODE_BYTES = 0xCD00, 0x2300
+# The second code bank (2026-11-25: bank 0 had 7 bytes left and RAM 76): these are linked for page 1 as area
+# CODE1 at CODE1_BASE (sdld's banked address: the bank above the 16 bits) and go to the stream 'code1', the
+# ROM's bank CODE1_BANK, which is the bank number SDCC gives their __banked functions (the area's digit).
+# far.s (in RAM) shows the bank in page 1 for a call to a __banked function and puts the caller's back; the
+# frame interrupt enters bank 0 through it. Code here may call only RAM (its code and variables), its own
+# bank and bank 0's __banked functions; neither it nor RAM_C_SOURCES (which it calls) may use an SDCC library
+# routine (multiplication, division: they are in bank 0): check_banks().
+BANK1_C_SOURCES = ('front.c', 'profile.c', 'credits.c', 'particles.c')
+CODE1_BANK = 1
+CODE1_BASE = CODE1_BANK << 16 | CODE_START
+FIRST_STREAMS = ('code1',)
 ROM_NAME = 'rom.rom'
 WATCHED = {'_frames': 2, '_ready': 1, '_text_waits': 2, '_text_done': 1, '_fm_kind': 1, '_fm_slot': 1,
            '_save_count': 2, '_text_resumed': 1, '_profile_waits': 1}  # runtime variables the checks read (build.json symbols)
@@ -50,8 +63,9 @@ def tool(name):
 
 
 def read_ihx(path):
-    """Intel HEX records as {address: byte}."""
-    image = {}
+    """Intel HEX records as {address: byte}; an address above 16 bits is a banked area's (type 4 records
+    give the high 16 bits: CODE1_BASE)."""
+    image, high = {}, 0
     for line in path.read_text().splitlines():
         if not line.startswith(':'):
             continue
@@ -59,11 +73,63 @@ def read_ihx(path):
         count, address, kind = data[0], data[1] << 8 | data[2], data[3]
         if kind == 1:
             break
+        if kind == 4:
+            high = (data[4] << 8 | data[5]) << 16
+            continue
         if kind != 0:
             raise ValueError(f'Unsupported Intel HEX record type {kind}')
         for k in range(count):
-            image[address + k] = data[4 + k]
+            image[high + address + k] = data[4 + k]
     return image
+
+
+def code1_bank(image):
+    """The second code bank's bytes (linked from CODE1_BASE) and their count."""
+    used = [a for a in image if a >> 16 == CODE1_BANK]
+    if used and max(used) >= CODE1_BASE + BANK:
+        raise ValueError(f'The second code bank takes {max(used) + 1 - CODE1_BASE} bytes, more than {BANK}')
+    out = bytearray(BANK)
+    for address in used:
+        out[address - CODE1_BASE] = image[address]
+    return bytes(out), (max(used) + 1 - CODE1_BASE) if used else 0
+
+
+def references(rel):
+    """(the symbols an object file defines, those it refers to)."""
+    defined, referred = set(), set()
+    for line in rel.read_text().splitlines():
+        match = re.match(r'S (\S+) (Def|Ref)', line)
+        if match:
+            (defined if match.group(2) == 'Def' else referred).add(match.group(1))
+    return defined, referred
+
+
+def check_banks(objects, names):
+    """Stop when code would call into a bank that is not in page 1 then. objects: {object file: 'code1' | 'ram'
+    | other}; names: symbols(). The second bank's code may refer to RAM, to itself, to constants and to bank 0's
+    __banked functions (those with a b_ symbol: SDCC calls them through far.s); other code to the second
+    bank's __banked functions only. The C code in RAM runs under either bank: it may not refer to bank 0
+    but for its __banked functions (2026-11-25: save.c's division, SDCC's library, and its SRAM copy, under
+    the second bank)."""
+    tables = {rel: references(rel) for rel in objects}
+    ours = set().union(*(defined for defined, _ in tables.values()))
+    for rel, (_, referred) in tables.items():
+        inside = objects[rel] == 'code1'
+        for name in sorted(referred):
+            if name not in names:
+                continue                    # an area's symbol the linker resolves (s__, l__)
+            address = names[name]
+            other = address >> 16 == CODE1_BANK
+            if name.startswith('b_') or f'b{name}' in names:
+                continue                    # a bank number; a __banked function
+            if inside and CODE_START <= address < CODE_LIMIT:
+                raise ValueError(f'{rel.name} (second code bank) refers to {name} in bank 0: make it __banked '
+                                 'or move it to RAM')
+            if not inside and other:
+                raise ValueError(f'{rel.name} refers to {name} in the second code bank: make it __banked')
+            if objects[rel] == 'ram' and CODE_START <= address < CODE_LIMIT:
+                raise ValueError(f'{rel.name} (in RAM) refers to {name} in bank 0'
+                                 + ('' if name in ours else ' (SDCC\'s library)'))
 
 
 def ram_code(image):
@@ -80,7 +146,8 @@ def ram_code(image):
 def code_bank(image):
     """Bank 0 from the linked image: $4000-$7FFF. RAM areas (>= $C000) carry no bytes; the code linked to
     RAM is ram_code's."""
-    outside = [a for a in image if not CODE_START <= a < CODE_LIMIT and not RAM_CODE <= a < RAM_CODE + RAM_CODE_BYTES]
+    outside = [a for a in image if not CODE_START <= a < CODE_LIMIT and not RAM_CODE <= a < RAM_CODE + RAM_CODE_BYTES
+               and a >> 16 != CODE1_BANK]
     if outside:
         raise ValueError(f'The runtime has bytes outside bank 0 at ${min(outside):04X}')
     bank = bytearray(BANK)
@@ -109,8 +176,9 @@ def c_value(value):
 
 
 def stream_order(streams):
-    """The streams' names in ROM order: as given, LAST_STREAMS at the end."""
-    return [n for n in streams if n not in LAST_STREAMS] + [n for n in LAST_STREAMS if n in streams]
+    """The streams' names in ROM order: FIRST_STREAMS, the others as given, LAST_STREAMS at the end."""
+    return ([n for n in FIRST_STREAMS if n in streams]
+            + [n for n in streams if n not in LAST_STREAMS + FIRST_STREAMS] + [n for n in LAST_STREAMS if n in streams])
 
 
 def layout(streams, defines=None):
@@ -149,39 +217,45 @@ def build(output, streams, defines=None):
     output.mkdir(parents=True, exist_ok=False)
     work = output / 'obj'
     work.mkdir()
-    streams = dict(streams, ramcode=bytes(RAM_CODE_BYTES))     # filled after the link
+    streams = dict(streams, ramcode=bytes(RAM_CODE_BYTES), code1=bytes(BANK))     # filled after the link
     values, banks = layout(streams, dict(defines or {}, RAM_CODE=RAM_CODE, RAM_CODE_BYTES=RAM_CODE_BYTES))
+    if values['CODE1_BANK'] != CODE1_BANK:
+        raise ValueError('The second code bank is not the ROM\'s bank 1')
     (work / 'layout.h').write_text('/* Generated by converter/msx/msx_rom.py. */\n'
                                    + ''.join(f'#define {k} {c_value(v)}\n' for k, v in values.items()))
     asm, cc = tool('sdasz80'), tool('sdcc')
-    objects = []
+    objects = {}
     for source in ASM_SOURCES:
         target = work / source.replace('.s', '.rel')
         subprocess.run([asm, '-plosgff', '-o', str(target), str(ENGINE / 'src' / source)], check=True)
-        objects.append(target)
+        objects[target] = 'asm'
     for source in C_SOURCES:
         target = work / source.replace('.c', '.rel')
-        ram = ['--codeseg', 'RAMCODE'] if source in RAM_C_SOURCES else []
-        subprocess.run([cc, '-mz80', '-c', '--opt-code-speed', *ram, '-I', str(work),
+        area = 'RAMCODE' if source in RAM_C_SOURCES else 'CODE1' if source in BANK1_C_SOURCES else None
+        subprocess.run([cc, '-mz80', '-c', '--opt-code-speed', *(['--codeseg', area] if area else []), '-I', str(work),
                         '-o', str(target), str(ENGINE / 'src' / source)], check=True)
-        objects.append(target)
+        objects[target] = {'CODE1': 'code1', 'RAMCODE': 'ram'}.get(area, 'c')
     ihx = work / 'rom.ihx'
     subprocess.run([cc, '-mz80', '--no-std-crt0', '--code-loc', f'{CODE_LOC:#x}', '--data-loc', '0xC000',
-                    f'-Wl-bRAMCODE={RAM_CODE:#x}', '-o', str(ihx)] + [str(o) for o in objects], check=True)
+                    f'-Wl-bRAMCODE={RAM_CODE:#x}', f'-Wl-b_CODE1={CODE1_BASE:#x}', '-o', str(ihx)]
+                   + [str(o) for o in objects], check=True)
     image = read_ihx(ihx)
     code, code_bytes = code_bank(image)
     ram, ram_bytes = ram_code(image)
+    code1, code1_bytes = code1_bank(image)
     names = symbols(work / 'rom.noi')
+    check_banks(objects, names)
     ends = [names[f's__{area}'] + names.get(f'l__{area}', 0) for area in ('DATA', 'INITIALIZED', 'BSS')
             if f's__{area}' in names and names[f's__{area}'] < RAM_CODE]
     if max(ends, default=0) > RAM_CODE:
         raise ValueError(f'The variables reach the code in RAM (${max(ends):04X})')
     banks[stream_order(streams).index('ramcode')] = ram + bytes(BANK - len(ram))
+    banks[stream_order(streams).index('code1')] = code1
     rom = assemble(code, banks)
     (output / ROM_NAME).write_bytes(rom)
     (output / 'symbols.txt').write_text(''.join(f'{a:08x} D {n}\n' for n, a in sorted(names.items(), key=lambda x: x[1])))
     report = dict(format='kamaitachi-msx-build', version=1, rom=ROM_NAME, mapper=MAPPER, rom_bytes=len(rom),
-                  code_bytes=code_bytes, ram_code_bytes=ram_bytes, data_banks=sum(len(b) for b in banks) // BANK, defines=values,
+                  code_bytes=code_bytes, ram_code_bytes=ram_bytes, code1_bytes=code1_bytes, data_banks=sum(len(b) for b in banks) // BANK, defines=values,
                   symbols={k: dict(address=names[k], bytes=n) for k, n in WATCHED.items() if k in names})
     (output / 'build.json').write_text(json.dumps(report, indent=2) + '\n')
     return report

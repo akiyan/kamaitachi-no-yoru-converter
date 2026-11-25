@@ -3,6 +3,6 @@
 #define FRONT_H
 
 /* Play the stream from FRONT_BANK to its end. */
-void front_play(void);
+void front_play(void) __banked;
 
 #endif

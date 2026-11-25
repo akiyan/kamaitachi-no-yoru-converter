@@ -100,8 +100,13 @@ void save_page_record(unsigned int n, unsigned char *out)
 {
     const unsigned char *p;
     unsigned char k;
-    data_bank(PAGES_BANK + n / PAGES_PER_BANK);
-    p = (const unsigned char *)(DATA_WINDOW + (n % PAGES_PER_BANK) * PAGE_RECORD);
+    unsigned int bank = PAGES_BANK;
+    while (n >= PAGES_PER_BANK) {   /* no division: SDCC's is in bank 0, and the second code bank calls this */
+        n -= PAGES_PER_BANK;
+        bank++;
+    }
+    data_bank(bank);
+    p = (const unsigned char *)(DATA_WINDOW + n * PAGE_RECORD);
     for (k = 0; k < PAGE_RECORD; k++)
         out[k] = p[k];
 }

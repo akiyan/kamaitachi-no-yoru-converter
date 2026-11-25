@@ -220,7 +220,10 @@ void vdp_lmmv(unsigned int dx, unsigned int dy, unsigned int nx, unsigned int ny
 void vdp_lmmc_timp(unsigned int dx, unsigned int dy, unsigned int nx, unsigned int ny,
                    const unsigned char *pixels)
 {
-    unsigned int count = nx * ny;
+    unsigned int count = 0, k;
+    for (k = ny; k; k--)            /* nx x ny without SDCC's multiplication (in bank 0; this is called from
+                                       the second code bank too) */
+        count += nx;
     vdp_wait();
     __asm__("di");
     command_regs(36);

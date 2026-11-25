@@ -218,7 +218,7 @@ static unsigned int bookmarks(unsigned int show_at)
     }
 }
 
-void profile_run(void)
+void profile_run(void) __banked
 {
     unsigned int show_at = now() + PROFILE_BOOKMARKS_AFTER_BLACK, chosen, start;
     unsigned char k, saved, item;

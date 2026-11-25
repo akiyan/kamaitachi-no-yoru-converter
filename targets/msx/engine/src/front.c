@@ -61,7 +61,7 @@ static unsigned int word(void)
     return w;
 }
 
-void front_play(void)
+void front_play(void) __banked
 {
     unsigned int target = now(), start = target, f;
     unsigned char pressed = 0, held = msx_trigger(), down, blank = 0;
