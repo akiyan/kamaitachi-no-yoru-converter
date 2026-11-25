@@ -62,7 +62,9 @@ struct effect { unsigned char bank; unsigned int address; unsigned char loop_ban
                 unsigned char channels; };
 static const struct effect effects[SFX_COUNT] = SFX_SOUNDS;
 static unsigned char fx_number[LAYERS], fx_bank[LAYERS], fx_wait[LAYERS];
-static unsigned int fx_elapsed[LAYERS];          /* frames since the layer's effect started */
+/* frames since the layer's last effect started, on after it ends (a wait lasts to the source's marker, which
+   may come after the last sound); none started: 0xFFFF */
+static unsigned int fx_elapsed[LAYERS] = {0xFFFF, 0xFFFF, 0xFFFF};
 static const unsigned char *fx_pos[LAYERS];
 
 #define SFX_QUEUE 8
@@ -222,9 +224,10 @@ static void fx_stop(unsigned char layer)
 /* One frame of an effect layer: its due group (msx_sfx's stream). */
 static void fx_frame(unsigned char layer)
 {
+    if (fx_elapsed[layer] != 0xFFFF)
+        fx_elapsed[layer]++;
     if (!layer_mask[layer])
         return;
-    fx_elapsed[layer]++;
     if (fx_wait[layer]) {
         fx_wait[layer]--;
         return;
@@ -295,7 +298,7 @@ unsigned char sound_playing(unsigned char k, unsigned int frames)
     unsigned char layer = effects[k].loop_bank ? 1 : 2, playing;
     __asm__("di");
     playing = sfx_head != sfx_tail          /* a start the frame interrupt has not taken yet */
-              || (layer_mask[layer] && fx_number[layer] == k && fx_elapsed[layer] < frames);
+              || (fx_number[layer] == k && fx_elapsed[layer] < frames);
     __asm__("ei");
     return playing;
 }
