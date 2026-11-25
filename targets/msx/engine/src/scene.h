@@ -17,6 +17,8 @@ void scene_fade_out(unsigned char speed);
    last input (text_input_at): the source's, measured. scene_fade_held: the last fade waited for it. */
 #define SCENE_NO_DELAY 0xFFFFU
 extern unsigned int scene_input_delay;
+/* MORPH's argument for the next picture loaded (msx_text: a map of $103F + 1, | 0x80 its snow's entry kept); 0 none. */
+extern unsigned char scene_morph;
 extern unsigned char scene_fade_held;
 /* The frames the last picture took to load over the source's (its own loading: SOURCE_LOAD_FRAMES). */
 extern unsigned int scene_load_frames;

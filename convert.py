@@ -177,8 +177,9 @@ def convert_msx(source, output, report, download_cache=None):
         music = msx_music.build(output / 'assets/music', rom, cache=download_cache)
         commands = msx_music.commands(tokens, music)
         sfx = msx_sfx.build(source, output / 'assets/sfx', tokens, [way.tokens for way in ways[1:]])
+        morphs = gg_text.morph_steps(ways)      # the $103F steps below 30: pictures loaded darker
         pages = msx_save.pages(tokens, origins, events, records, commands, figures['commands'][0],
-                               figures['full'])
+                               figures['full'], morphs=morphs, snowy=figures['snowy'])
         branches = [dict(way=way, music=msx_music.commands(way.tokens, music), sounds=msx_sfx.commands(way.tokens, sfx),
                          figures=steps, delays=msx_text.effect_delays(way.tokens, o, e),
                          fade_delays=gg_text.input_delays(way.tokens),
@@ -191,7 +192,7 @@ def convert_msx(source, output, report, download_cache=None):
             way = branch['way']
             own = msx_save.pages(way.tokens, o, e, records, branch['music'], branch['figures'], figures['full'],
                                  way.start, way.merge, extract_route.branch_context(route, route['branches'][way.branch]),
-                                 keys)
+                                 keys, morphs, figures['snowy'])
             branch['pages'] = {page[0]: len(pages) + n for n, page in enumerate(own)}
             pages = pages + own
             page_ways += [number] * len(own)
@@ -199,7 +200,9 @@ def convert_msx(source, output, report, download_cache=None):
                                                 commands, route_pages, msx_sfx.commands(tokens, sfx), figures['commands'][0],
                                                 msx_text.effect_delays(tokens, origins, events),
                                                 gg_text.input_delays(tokens), msx_text.snow_starts(tokens, origins, events),
-                                                branches)
+                                                branches, morphs, figures['snowy'])
+        defines['MORPH_MAPS'] = '{' + ','.join('{' + ','.join(map(str, row)) + '}'
+                                               for row in gg_text.morph_maps(rom, morphs) or [list(range(32))]) + '}'
         streams['pictures'] = pictures
         streams['figures'] = figures['data']
         defines.update(figures['defines'])

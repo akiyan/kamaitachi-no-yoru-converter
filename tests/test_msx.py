@@ -444,6 +444,26 @@ class SceneTest(unittest.TestCase):
         code = msx_text.program(tokens, msx_text.Font({}, set()), {}, delays={0: 10})
         self.assertEqual(code, bytes([msx_text.BLADES_CLOSE, 0, 10, msx_text.BLADES_OPEN, msx_text.END]))
 
+    def test_pictures_under_a_morph_step(self):
+        # $103F 12 and 20 are in use; a picture loaded under one gets its map (+ 1), its snow's entry kept when
+        # it is shown in snow; from step 30 on, and after it, none
+        tokens = [('morph', 20), ('bg', 5, 111, False, '$00:0000'), ('clear',), ('glyph', 1), ('morph', 12),
+                  ('bg', 6, 111, False, '$00:0000'), ('morph', 30), ('bg', 5, 111, False, '$00:0000'),
+                  ('clear',), ('glyph', 1)]
+        font = msx_text.Font(TextTest.GLYPHS, {1, msx_text.CURSOR_ARROW, msx_text.CURSOR_PAGE})
+        code = msx_text.program(tokens, font, {5: 3, 6: 4}, morphs=[12, 20], snowy={6})
+        g = bytes([msx_text.GLYPH | font.index[1] >> 8, font.index[1] & 0xFF])
+        self.assertEqual(code, bytes([msx_text.MORPH, 2, msx_text.PICTURE, 3, 111, 0xFF, 0xFF, msx_text.CLEAR]) + g
+                         + bytes([msx_text.MORPH, 1 | 0x80, msx_text.PICTURE, 4, 111, 0xFF, 0xFF,
+                                  msx_text.PICTURE, 3, 111, 0xFF, 0xFF, msx_text.CLEAR]) + g + bytes([msx_text.END]))
+        pages = msx_save.pages(tokens, [0] * 10, [event(5, 0x100)] * 2 + [event(5, 0x100), event(5, 0x101)] + [event(5, 0x102)] * 6,
+                               {5: 3, 6: 4}, morphs=[12, 20], snowy={6})
+        self.assertEqual([page[-1] for page in pages], [2])
+        data = msx_save.table(pages, [(0, 0x8000)])
+        self.assertEqual((len(data), data[24]), (msx_save.RECORD, 2))
+        self.assertEqual(msx_save.morph_arg(12, 6, [12, 20], {6}), 0x81)
+        self.assertEqual(msx_save.morph_arg(30, 6, [12, 20], {6}), 0)
+
     def test_iris_and_shutter(self):
         # circles around (128, 112) of radius 10 f: a closing iris shows less each frame, an opening one more
         def circle(radius):
@@ -634,8 +654,8 @@ class SaveTest(unittest.TestCase):
     def test_pages_keys_and_states(self):
         pages = msx_save.pages(self.TOKENS, self.ORIGINS, self.EVENTS, {7: 2}, [('play', 9, 0), ('fade', 0, 30, 1)])
         # the first clear has another clear before any text; the last page repeats the first key
-        self.assertEqual(pages, [(1, (1, 5, 0x104, 0), None, None, msx_save.NO_MASK, False, None, False),
-                                 (6, (1, 5, 0x107, 0), 2, 9, msx_save.NO_MASK, False, None, False)])
+        self.assertEqual(pages, [(1, (1, 5, 0x104, 0), None, None, msx_save.NO_MASK, False, None, False, 0),
+                                 (6, (1, 5, 0x107, 0), 2, 9, msx_save.NO_MASK, False, None, False, 0)])
 
     def test_pages_keep_the_figures_shown(self):
         # per 'bg' / 'bg_out' token the state after it: the bg ends in state 8, whose change from none is 5
@@ -986,6 +1006,7 @@ class RomTest(unittest.TestCase):
             defines.update(credits_defines)
             defines['PALETTE'] = msx_picture.palette_bytes(msx_picture.TEXT_PALETTE)
             defines['FIVE_TO_THREE'] = msx_scene.five_to_three()
+            defines['MORPH_MAPS'] = '{{' + ','.join(map(str, range(32))) + '}}'
             streams['music'] = msx_music.pack([[bytes([0x0E, 0x20, msx_music.WAIT | 1])]])[0]
             defines.update(msx_music.defines(dict(songs=[dict(bank=0, offset=0)])))
             streams['pages'] = msx_save.table([(0, (1, 5, 0x100, 0), None, None, msx_save.NO_MASK)], [(0, 0x8000)])
