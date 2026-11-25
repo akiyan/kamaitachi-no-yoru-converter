@@ -162,22 +162,32 @@ def convert_msx(source, output, report, download_cache=None):
     in the FM-PAC's SRAM (docs/msx.md)."""
     try:
         route = json.loads((source / 'route/route.json').read_text())
-        origins = []
-        tokens = route_text.tokens(route, route_text.punctuation_glyphs(ROOT), origins)
+        punctuation = route_text.punctuation_glyphs(ROOT)
+        # the route and the ways that leave it (route.json's branches), each with the events of its tokens
+        ways = route_text.ways(route, punctuation)
+        sources = [route_text.way_origins(route, way, punctuation) for way in ways]
+        tokens, (events, origins) = ways[0].tokens, sources[0]
         glyphs = font_source.bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf')
         names = route_text.default_names((source / 'original.smc').read_bytes())
         rom = (source / 'original.smc').read_bytes()
-        records, pictures, scene, figures = msx_scene.build(source, output / 'assets/scene', tokens, rom,
-                                                            msx_figures.blinds(tokens, origins, route['events'], rom))
+        records, pictures, scene, figures = msx_scene.build(
+            source, output / 'assets/scene', [way.tokens for way in ways], rom,
+            [msx_figures.blinds(way.tokens, o, e, rom) for way, (e, o) in zip(ways, sources)])
         music = msx_music.build(output / 'assets/music', rom, cache=download_cache)
         commands = msx_music.commands(tokens, music)
-        sfx = msx_sfx.build(source, output / 'assets/sfx', tokens)
-        pages = msx_save.pages(tokens, origins, route['events'], records, commands, figures['commands'],
+        sfx = msx_sfx.build(source, output / 'assets/sfx', tokens, [way.tokens for way in ways[1:]])
+        pages = msx_save.pages(tokens, origins, events, records, commands, figures['commands'][0],
                                figures['full'])
+        branches = [dict(way=way, music=msx_music.commands(way.tokens, music), sounds=msx_sfx.commands(way.tokens, sfx),
+                         figures=steps, delays=msx_text.effect_delays(way.tokens, o, e),
+                         fade_delays=gg_text.input_delays(way.tokens),
+                         snow_starts=msx_text.snow_starts(way.tokens, o, e))
+                    for way, steps, (e, o) in zip(ways[1:], figures['commands'][1:], sources[1:])]
         streams, defines, text = msx_text.build(output / 'assets/text', tokens, glyphs, names, records,
-                                                commands, pages, msx_sfx.commands(tokens, sfx), figures['commands'],
-                                                msx_text.effect_delays(tokens, origins, route['events']),
-                                                gg_text.input_delays(tokens), msx_text.snow_starts(tokens, origins, route['events']))
+                                                commands, pages, msx_sfx.commands(tokens, sfx), figures['commands'][0],
+                                                msx_text.effect_delays(tokens, origins, events),
+                                                gg_text.input_delays(tokens), msx_text.snow_starts(tokens, origins, events),
+                                                branches)
         streams['pictures'] = pictures
         streams['figures'] = figures['data']
         defines.update(figures['defines'])

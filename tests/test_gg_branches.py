@@ -58,6 +58,13 @@ class WayTests(unittest.TestCase):
         self.assertEqual((rejoins.merge, rejoins.rejoin), (3, 3))
         self.assertEqual(rejoins.tokens, ways[0].tokens[:2] + [('glyph', 3), ('glyph', 7)])
         self.assertEqual((ways[2].parent, ways[2].start, ways[2].option, ways[2].branch), (0, 2, 2, 1))
+        # each way's tokens come from its own events (the route's before its choice, its own, the route's rest)
+        self.assertEqual(route_text.way_events(route, ways[0]), route['events'])
+        events, origins = route_text.way_origins(route, rejoins, PUNCT)
+        self.assertEqual(events, route['events'][:2] + [text(3)] + route['events'][3:])
+        self.assertEqual(len(origins), len(rejoins.tokens))
+        self.assertEqual(route_text.way_events(route, ways[3]),
+                         route['events'][:2] + [text(4), choice(0)] + [text(6)])
         self.assertEqual(ways[2].tokens[:2], ways[0].tokens[:2])
         self.assertEqual([t[0] for t in ways[2].tokens[2:]], ['glyph', 'choice', 'glyph'])
         self.assertIsNone(ways[2].merge)

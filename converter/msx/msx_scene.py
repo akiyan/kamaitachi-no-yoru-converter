@@ -43,12 +43,17 @@ def five_to_three():
     return [(v * 7 + 15) // 31 for v in range(32)]
 
 
-def pictures(tokens):
-    """The backgrounds the tokens load, in order of first use."""
-    seen = []
+EFFECT_PICTURES = {gg_scene.EFFECT_RED_NOISE: gg_scene.RED_NOISE, gg_scene.EFFECT_BLOOD: gg_scene.BLOOD}
+
+
+def pictures(tokens, seen=None):
+    """The backgrounds the tokens load, in order of first use, and the pictures their effects make (the red
+    noise, the blood: msx_figures.PSEUDO). seen: those of the ways before, extended."""
+    seen = [] if seen is None else seen
     for token in tokens:
-        if token[0] == 'bg' and token[1] not in seen:
-            seen.append(token[1])
+        picture = token[1] if token[0] == 'bg' else EFFECT_PICTURES.get(token[1]) if token[0] == 'effect' else None
+        if picture is not None and picture not in seen:
+            seen.append(picture)
     return seen
 
 
@@ -85,12 +90,17 @@ def record(bitmap, colors, burn=None, inks=msx_picture.PICTURE_COLORS, maximum=0
     return bytes(data)
 
 
-def build(source, output, tokens, rom, blind=None):
+def build(source, output, ways, rom, blinds=None):
     """Write pictures.bin and figures.bin into output; returns ({picture: record number}, data, report,
-    figures (msx_figures.build; blind: msx_figures.blinds))."""
+    figures (msx_figures.build; ways: the token lists of route_text.ways(), or the route's alone; blinds:
+    msx_figures.blinds of each))."""
     output.mkdir(parents=True, exist_ok=False)
-    used = pictures(tokens)
-    figures = msx_figures.build(source, rom, tokens, used, blind)
+    if ways and isinstance(ways[0], tuple):
+        ways, blinds = [ways], [blinds or {}]
+    used = []
+    for tokens in ways:
+        pictures(tokens, used)
+    figures = msx_figures.build(source, rom, ways, used, blinds)
     found = gg_scene.resources(source)
     data = bytearray()
     for picture in used:

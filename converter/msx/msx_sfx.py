@@ -555,12 +555,13 @@ def model_loudness(states):
     return loudness.momentary_max(power, FPS)
 
 
-def build(source, output, tokens):
-    """The route's effects as AY streams: gg_sfx.build() gives their traces and windows; write sfx.bin
+def build(source, output, tokens, others=()):
+    """The route's effects as AY streams (others: the tokens of the ways that leave it, their effects too):
+    gg_sfx.build() gives their traces and windows; write sfx.bin
     and sfx.json; returns the report (gg_sfx's rows, with each effect's MSX design and place)."""
     settings = json.loads(SETTINGS.read_text())
     voices = json.loads(gg_sfx.VOICES.read_text())['sounds'] if gg_sfx.VOICES.exists() else {}
-    gg = gg_sfx.build(source, output / 'gg', tokens)
+    gg = gg_sfx.build(source, output / 'gg', tokens, others=others)
     keys = {tuple(row['trace']): row['trace_start'] + row['frames'] for row in gg['sounds'] if 'trace' in row}
     found = gg_sfx.traces(source, list(keys), lengths=keys)
     spectra = Spectra(gg_sfx.trace_samples(source, keys))

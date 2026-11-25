@@ -131,6 +131,45 @@ class TextTest(unittest.TestCase):
                                       msx_text.DELAY, 2, msx_text.WAIT, msx_text.WAIT_PAGE, msx_text.CLEAR,
                                       msx_text.END]))
 
+    def test_program_branches_leave_a_choice_and_rejoin_the_route(self):
+        import route_text
+        choice = ('choice', 0, [(1, [('glyph', 2)]), (1, [('glyph', 0x41)]), (1, [('glyph', 2)])])
+        route = [('glyph', 1), choice, ('glyph', 2), ('clear',), ('glyph', 0x41)]
+        # a way that leaves at alternative 1 and rejoins the route at its clear; one with an ending at 2
+        back = route_text.Way(route[:2] + [('glyph', 0x41), ('para',)] + route[3:], 0, 2, 1, 0, 4, 3)
+        ending = route_text.Way(route[:2] + [('glyph', 1)], 0, 2, 2, 1)
+        font = self.font(route)
+        g = [bytes([msx_text.GLYPH | font.index[c] >> 8, font.index[c] & 0xFF]) for c in (1, 2, 0x41)]
+        places = {}
+        code = msx_text.program(route, font, branches=[dict(way=back), dict(way=ending)], places=places)
+        head = (g[0] + bytes([msx_text.CHOICE, 3, 0 | 0b110 << msx_text.SELECTED_BITS])
+                + b''.join(bytes([msx_text.OPTION, font.index[1] >> 8, font.index[1] & 0xFF]) + g[k] for k in (1, 2, 1))
+                + bytes([msx_text.CHOOSE]))
+        self.assertEqual(code[:len(head)], head)
+        at = len(head)
+        own = at + 10                       # the route's own code after the two BRANCHes
+        clear = own + 2                     # the route's clear
+        end = clear + 1 + 2 + 1             # after CLEAR, a glyph and END
+        self.assertEqual(places, {1: end, 2: end + 2 + 2 + 4})
+        self.assertEqual(code[at:own], bytes([msx_text.BRANCH, 1, 0, end & 0xFF, 0x80 | end >> 8,
+                                              msx_text.BRANCH, 2, 0, places[2] & 0xFF, 0x80 | places[2] >> 8]))
+        self.assertEqual(code[own:end], g[1] + bytes([msx_text.CLEAR]) + g[2] + bytes([msx_text.END]))
+        self.assertEqual(code[end:places[2]], g[2] + bytes([msx_text.WAIT, msx_text.WAIT_LINE | msx_text.WAIT_PAGE,
+                                                            msx_text.JUMP, 0, clear & 0xFF, 0x80 | clear >> 8]))
+        self.assertEqual(code[places[2]:], g[0] + bytes([msx_text.END]))
+
+    def test_program_takes_a_branchs_commands_from_its_start(self):
+        import route_text
+        choice = ('choice', 0, [(1, []), (1, [])])
+        route = [('bg', 5, 111, False, '$00:0000'), ('audio', 0x1041, [3]), choice, ('glyph', 1)]
+        way = route_text.Way(route[:3] + [('figure', 9, True), ('audio', 0x1041, [4])], 0, 3, 1, 0)
+        code = msx_text.program(route, self.font(route), {5: 3}, music=[('play', 1, 0)],
+                                figures=[dict(steps=[(msx_text.NO_MASK, 0)], state=0)],
+                                branches=[dict(way=way, music=[('play', 1, 0), ('play', 2, 0)],
+                                               figures=[dict(steps=[(msx_text.NO_MASK, 0)], state=0),
+                                                        dict(steps=[(7, 0)], state=1)])])
+        self.assertEqual(code[-8:], bytes([msx_text.SHOW, 7, 0, msx_text.MUSIC, 2, 0, 0, msx_text.END]))
+
     def test_program_keeps_instructions_in_a_bank(self):
         tokens = [('glyph', 1)] * (msx_text.BANK // 2 + 3)
         code = msx_text.program(tokens, self.font(tokens))
@@ -249,6 +288,28 @@ class SceneTest(unittest.TestCase):
         code = msx_text.program([('figure', 9, True)], msx_text.Font({}, set()), {5: 3},
                                 figures=[dict(steps=[(0x102, 0, 17)], state=0)])
         self.assertEqual(code, bytes([msx_text.SHOW_BLIND, 2, 1, 17, msx_text.END]))
+
+    def test_states_drawn_whole(self):
+        import gg_scene
+        plain = (5, ((9, 0), (gg_scene.LENS, 1)), None)
+        self.assertFalse(msx_figures.drawn(plain))
+        self.assertEqual(msx_figures.figures_of(plain), [(9, 0)])
+        for mark in ((gg_scene.TINT | 9, 0x1234), (gg_scene.COLLAPSE, 8), (gg_scene.END_GLYPH, 0)):
+            state = (5, ((9, 0), mark), None)
+            self.assertTrue(msx_figures.drawn(state))
+            self.assertEqual(msx_figures.figures_of(state), [(9, 0)])
+
+    def test_program_loads_an_effects_picture(self):
+        # the red noise ($1D) and the blood ($0E): a picture of their own, loaded with its first state, the
+        # others after their frames
+        tokens = [('effect', 0x0E)]
+        code = msx_text.program(tokens, msx_text.Font({}, set()), {0x10E: 4},
+                                figures=[dict(picture=0x10E, steps=[(2, 9), (3, 9)], state=1)])
+        self.assertEqual(code, bytes([msx_text.PICTURE, 4, msx_text.EFFECT_PICTURE_SPEED | msx_text.FADE_SYNC, 2, 0,
+                                      msx_text.WAIT_FRAMES, 0, 9, msx_text.SHOW, 3, 0, msx_text.WAIT_FRAMES, 0, 9,
+                                      msx_text.END]))
+        self.assertEqual(msx_scene.pictures([('bg', 5, 0, 0), ('effect', 0x1D), ('effect', 0x0E), ('effect', 0x1D)]),
+                         [5, 0x11D, 0x10E])
 
     def test_program_palette_effects(self):
         tokens = [('bg', 5, 111, False, '$00:0000'), ('effect', 0x01), ('effect', 0x11), ('effect', 0x22),

@@ -47,7 +47,7 @@ _sprite_attributes: .ds SPRITES * 4
 _sprites_first: .ds 1                   ; the roll's sprites, before the snow's
 _roll_on:       .ds 1
 
-        .area   _CODE
+        .area   RAMCODE                 ; in RAM (msx_rom.RAM_CODE): bank 0 has no room
 _snow_vblank:
         ld      a, (_snow_on)
         or      a

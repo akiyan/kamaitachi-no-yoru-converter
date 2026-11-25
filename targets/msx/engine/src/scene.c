@@ -91,7 +91,8 @@ unsigned int scene_input_delay = SCENE_NO_DELAY;
 unsigned char scene_fade_held;
 
 /* figure.s */
-extern unsigned char fig_shown, fig_clean, fig_back, fig_bank, fig_phase, fig_budget, fig_top, fig_end;
+extern unsigned char fig_shown, fig_clean, fig_back, fig_phase, fig_budget, fig_top, fig_end;
+extern unsigned int fig_bank;
 extern unsigned int fig_left;
 void fig_continue(void);
 extern const unsigned char *fig_at;

@@ -15,8 +15,12 @@ distinct colours of the source's pixels under all its states' masks (black is le
 shadow entry, 14, is black and never fades, so figures use it). The burn map of an entry is the entry most of those pixels match
 where the bare picture has that entry, matched by luminance and three times the colour difference
 (as the Mega Drive's burn tables: purple figures turned grey by the plain distance).
-On the route every figure has the same colour ($04E7), so a mask is one bit a pixel; a state of figures
-of several colours or tinted figures are left to later stages, as are the lens and the curtains.
+On the route every figure has the same colour ($04E7), so a mask is one bit a pixel. The ways that leave
+the route (route_text.ways) have more: a figure in another colour ($103C-$103E, gg_scene.TINT), the figures
+squashed out of the screen ($4E) and the end's glyph ($4B) are states drawn as the source does
+(gg_scene.render) and matched to their picture's entries, as the lens's (matched()); a tinted figure's
+pixels count for the picture's inks. The red noise ($1D) and the blood ($0E) are pictures of their own
+(gg_scene.RED_NOISE, BLOOD): their states fitted together (PSEUDO).
 
 figures.bin: per part of a change 3 bytes of index (its bank from the stream's first, its address in the
 window, | CONTINUED when the change goes on in the next part), then the parts, none across a bank. The
@@ -59,10 +63,20 @@ BLACK = msx_picture.TEXT_SHADOW
 CHROMA = 3
 
 
-def plan(tokens, source, rom):
-    """gg_scene.plan for the route: (states, per 'bg' / 'bg_out' / 'figure' / 'effect' token its command,
-    the pictures shown while it snows)."""
-    return gg_scene.plan(tokens, source, rom)
+PSEUDO = (gg_scene.RED_NOISE, gg_scene.BLOOD)       # pictures an effect makes (no background of the ROM)
+DRAWN = (gg_scene.COLLAPSE, gg_scene.END_GLYPH)     # marks of a state drawn whole (matched())
+
+
+def plan(tokens, source, rom, states=None):
+    """gg_scene.plan for a way: (states, per 'bg' / 'bg_out' / 'figure' / 'effect' token its command,
+    the pictures shown while it snows). states: those of the ways before, extended."""
+    return gg_scene.plan(tokens, source, rom, states)
+
+
+def drawn(state):
+    """Whether a state on a background is drawn whole from the source's rendering: the figures squashed, the
+    end's glyph, a figure in another colour."""
+    return any(f in DRAWN or (f & gg_scene.TINT and f > 0xFFFF) for f, _ in state[1])
 
 
 def blinds(tokens, origins, events, rom):
@@ -80,21 +94,16 @@ def blinds(tokens, origins, events, rom):
 
 def figures_of(state):
     """The (figure, frame) pairs of a state that are figures (not a tint, the lens or an effect's picture)."""
-    return [(f, frame) for f, frame in state[1] if f < gg_scene.TINT and f != gg_scene.LENS]
+    return [(f, frame) for f, frame in state[1] if f <= 0xFFFF]
 
 
 def mask(source, sets, state):
     """The pixels the state's figures cover, over the MSX rows (212, 256)."""
     from PIL import Image
     out = np.zeros((msx_picture.SOURCE_HEIGHT, msx_picture.WIDTH), dtype=bool)
-    colours = set()
-    marks = dict(state[1])
     for figure, frame in figures_of(state):
         entry = next(f for f in sets[figure]['frames'] if f['frame_id'] == frame)
         out |= np.asarray(Image.open(source / entry['output']).convert('RGBA'))[:msx_picture.SOURCE_HEIGHT, :, 3] > 0
-        colours.add(marks.get(gg_scene.TINT | figure, sets[figure]['silhouette_color_bgr15']))
-    if len(colours) > 1:
-        raise ValueError(f'A state of figures of {len(colours)} colours: {state}')
     return out[msx_picture.CROP_TOP:msx_picture.CROP_TOP + msx_picture.HEIGHT]
 
 
@@ -237,6 +246,30 @@ def lensed(source, found, sets, state, rom, indices, colors):
     return out
 
 
+def matched(source, found, sets, state, rom, indices, colors):
+    """A state drawn whole (drawn()): the source's rendering where it differs from the bare picture's, matched
+    to the picture's entries and black (14); elsewhere the picture's own indices."""
+    def crop(s):
+        return np.asarray(gg_scene.render(source, found, sets, s, rom).convert('RGB'))[
+            msx_picture.CROP_TOP:msx_picture.CROP_TOP + msx_picture.HEIGHT]
+    shown = crop(state)
+    touched = (shown != crop((state[0], (), None))).any(axis=2)
+    candidates = list(range(msx_picture.PICTURE_COLORS)) + [BLACK]
+    palette = np.array([eight_bit(c) for c in colors] + [eight_bit((0, 0, 0))])
+    out = indices.copy()
+    if touched.any():
+        out[touched] = np.asarray(candidates, dtype=np.uint8)[nearest(shown[touched], palette)]
+    return out
+
+
+def pseudo_base(source, found, sets, picture, rom):
+    """What an effect's picture loads as, before its states: black for the blood, the noise's ground."""
+    from PIL import Image
+    if picture == gg_scene.BLOOD:
+        return Image.new('RGB', (msx_picture.WIDTH, msx_picture.SOURCE_HEIGHT))
+    return gg_scene.render(source, found, sets, (picture, (), None), rom)
+
+
 def burned(indices, covered, burn):
     """The picture's indices with the mask's pixels burned (as the changes carry them)."""
     out = indices.copy()
@@ -303,27 +336,46 @@ def stream(records, continued=()):
         if at % BANK + len(record) > BANK:
             body += bytes(BANK - at % BANK)
             at += BANK - at % BANK
+        if at // BANK > 255:
+            raise ValueError('The changes take more than 256 banks')
         index += bytes([at // BANK]) + (0x8000 + at % BANK | (CONTINUED if k in continued else 0)).to_bytes(2, 'little')
         body += record
         at += len(record)
     return bytes(index + body)
 
 
-def build(source, rom, tokens, pictures_used, blind=None):
-    """The route's figures: dict(pictures={picture: (indices, 13 entries, burn map, first ink)}, data=figures.bin,
-    commands=per 'bg' / 'bg_out' / 'figure' / 'effect' token dict(steps=[(change or NONE, frames to stay,
-    frames to a blind's first step or None (blind: blinds()))],
-    state=the state of the picture in VRAM after it, None before the first) (a 'bg''s first step: the
-    change its picture loads with),
+def build(source, rom, ways, pictures_used, blinds=None):
+    """The figures of the ways (ways: the token lists of route_text.ways(), the route's first; a single token
+    list is the route alone): dict(pictures={picture: (indices, 13 entries, burn map, first ink)},
+    data=figures.bin, commands=per way, per 'bg' / 'bg_out' / 'figure' / 'effect' token dict(steps=[(change or
+    NONE, frames to stay, frames to a blind's first step or None (blinds: per way blinds()))],
+    state=the state of the picture in VRAM after it, None before the first; picture=the effect's picture it
+    loads (PSEUDO: its first step is the change that picture loads with, as a 'bg''s)),
     full={state: its change from no figures}, states, covered={state: its mask}, report)."""
-    states, commands, snowy = plan(tokens, source, rom)
+    if ways and isinstance(ways[0], tuple):
+        ways, blinds = [ways], [blinds or {}]
+    blinds = blinds or [{} for _ in ways]
+    states, commands, snowy = [], [], set()
+    for tokens in ways:
+        _, steps, snow = plan(tokens, source, rom, states)
+        commands.append(steps)
+        snowy |= snow
     found = gg_scene.resources(source)
     sets = gg_scene.figure_sets(source)
-    with_figures = [n for n, state in enumerate(states) if figures_of(state)]
+    # the states whose figures stand as they are: their masks, and their pixels for the picture's inks
+    with_figures = [n for n, state in enumerate(states) if figures_of(state) and state[0] not in PSEUDO
+                    and gg_scene.COLLAPSE not in dict(state[1])]
     covered = {n: mask(source, sets, states[n]) for n in with_figures}
     pictures, images, curtains = {}, {}, {}
     curtained = [n for n, state in enumerate(states) if state[2] is not None]
     for picture in pictures_used:
+        if picture in PSEUDO:
+            own = [n for n, state in enumerate(states) if state[0] == picture]
+            fitted, colors = fit_together([pseudo_base(source, found, sets, picture, rom)]
+                                          + [gg_scene.render(source, found, sets, states[n], rom) for n in own])
+            pictures[picture] = (fitted[0], colors, list(range(16)), msx_picture.PICTURE_COLORS)
+            images.update(zip(own, fitted[1:]))
+            continue
         own = [n for n in with_figures if states[n][0] == picture]
         cels = [n for n in curtained if states[n][0] == picture]
         if cels:
@@ -339,7 +391,11 @@ def build(source, rom, tokens, pictures_used, blind=None):
         pictures[picture] = fit_picture(gg_scene.source_image(source, found[picture]),
                                         [gg_scene.render(source, found, sets, states[n], rom) for n in own],
                                         [covered[n] for n in own], picture in snowy)
-    # the lens ($0B / $37): those states as whole pictures (their figures, if any, drawn as the source)
+    # the states drawn whole: the figures squashed, the end's glyph, a figure in another colour; then the lens
+    # ($0B / $37: its figures, if any, drawn as the source)
+    images.update({n: matched(source, found, sets, state, rom, *pictures[state[0]][:2])
+                   for n, state in enumerate(states) if state[0] in pictures and state[0] not in PSEUDO
+                   and state[2] is None and drawn(state)})
     images.update({n: lensed(source, found, sets, state, rom, *pictures[state[0]][:2])
                    for n, state in enumerate(states) if dict(state[1]).get(gg_scene.LENS) is not None
                    and state[0] in pictures})
@@ -360,26 +416,35 @@ def build(source, rom, tokens, pictures_used, blind=None):
         return burned(indices, covered[n], pictures[picture][2]) if n in covered else indices
 
     def change(before, after):
+        picture = states[after][0]
+        if before is not None and states[before][0] != picture:
+            before = None                       # another picture's state: from this one bare
         key = (before, after)
         if key not in numbers:
-            picture = states[after][0]
             record = explicit_record(image(before, picture) if before is not None else pictures[picture][0],
                                      image(after, picture), JOIN)
             numbers[key] = NONE if record is None else add(record)
         return numbers[key]
-    out, full, shown = [], {}, None
-    blind = blind or {}
-    indexed = [(n, t) for n, t in enumerate(tokens) if t[0] in ('bg', 'bg_out', 'figure', 'effect')]
-    for (index, token), command in zip(indexed, commands):
-        steps = []
-        for k, (state, frames) in enumerate(command.get('steps', [])):
-            if token[0] == 'bg' and k == 0:
-                shown = None                    # a new picture: no figures yet
-            # a blind shows (or takes off) the figure; the frames of its animation follow at once
-            steps.append((change(shown, state), frames, blind.get(index) if k == 0 else None))
-            full.setdefault(state, change(None, state))
-            shown = state
-        out.append(dict(steps=steps, state=shown))   # after a fade-out the figures stay with the picture
+    out, full = [], {}
+    for tokens, steps_of, blind in zip(ways, commands, blinds):
+        own, shown = [], None
+        indexed = [(n, t) for n, t in enumerate(tokens) if t[0] in ('bg', 'bg_out', 'figure', 'effect')]
+        for (index, token), command in zip(indexed, steps_of):
+            steps = []
+            loads = token[0] == 'bg'
+            entry = {}
+            if token[0] == 'effect' and command.get('steps') and states[command['steps'][0][0]][0] in PSEUDO \
+                    and (shown is None or states[shown][0] != states[command['steps'][0][0]][0]):
+                loads, entry = True, dict(picture=states[command['steps'][0][0]][0])
+            for k, (state, frames) in enumerate(command.get('steps', [])):
+                if loads and k == 0:
+                    shown = None                    # a new picture: no figures yet
+                # a blind shows (or takes off) the figure; the frames of its animation follow at once
+                steps.append((change(shown, state), frames, blind.get(index) if k == 0 else None))
+                full.setdefault(state, change(None, state))
+                shown = state
+            own.append(dict(entry, steps=steps, state=shown))   # after a fade-out the figures stay with the picture
+        out.append(own)
     data = stream(records, continued)
     script = gg_scene.curtain_effect(source).load(rom)['script'] if curtained else []
     defines = dict(CURTAIN_MOST=max(CURTAIN_SPLIT[1:]), CURTAIN_STEPS=max(1, len(script)),
