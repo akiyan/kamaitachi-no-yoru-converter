@@ -32,6 +32,7 @@
  */
 #include "layout.h"
 #include "text.h"
+#include "save.h"
 #include "sound.h"
 #include "profile.h"
 #include "text_shared.h"
@@ -60,7 +61,7 @@ enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
        OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT, OP_HELD,
        OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES, OP_JUMP, OP_TOP, OP_STRETCH, OP_INPUT_DELAY, OP_MORPH, OP_WAVE,
-       OP_SOUND_SWITCH, OP_MUSIC_SECTION, OP_ROLL_AT };
+       OP_SOUND_SWITCH, OP_MUSIC_SECTION, OP_ROLL_AT, OP_SAVE };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -967,12 +968,12 @@ static const unsigned char skip_sizes[] = {
     4, 1, 1, 2, 3, 4, 1, 0, 0, 0,       /* SHOW FLASH GRAY DARKEN CURTAINS SNOW STILL CHOICE OPTION CHOOSE */
     4, 5, 2, 2, 4, 1, 3, 1, 5, 2,       /* MUSIC MUSIC_FADE SOUND SOUND_STOP SOUND_WAIT CREDITS CULPRIT HELD BRANCH DELAY */
     0, 2, 0, 2, 2, 3, 2, 1, 9, 6,       /* LINE BLADES JUMP TOP STRETCH INPUT_DELAY MORPH WAVE SOUND_SWITCH MUSIC_SECTION */
-    3                                   /* ROLL_AT */
+    3, 3                                /* ROLL_AT SAVE */
 };
 
 static unsigned char skip_size(unsigned char op)
 {
-    return op <= OP_ROLL_AT ? skip_sizes[op] : 0;
+    return op <= OP_SAVE ? skip_sizes[op] : 0;
 }
 
 /* An alternative (text_ptr past its OP_OPTION): the label at LABEL_X, the text from OPTION_X up to the
@@ -1619,6 +1620,15 @@ void text_run(void)
             map_text();
             text_ptr = (const unsigned char *)0x8000;
             break;
+        case OP_SAVE: {
+            /* The page into the bookmark (save.c, bank 2: the next glyph maps its font bank again). */
+            unsigned int page = next_byte() << 8;
+            page |= next_byte();
+            *(volatile unsigned char *)0xFFFE = PROFILE_CODE_BANK;
+            save_at(page);
+            map_text();
+            break;
+        }
         default:
             text_done = 1;
             for (;;) frame();

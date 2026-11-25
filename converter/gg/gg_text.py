@@ -64,7 +64,7 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
     STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT, HELD, \
     BRANCH, DELAY, LINE, BLADES, JUMP, TOP, STRETCH, INPUT_DELAY, MORPH, WAVE, SOUND_SWITCH, MUSIC_SECTION, \
-    ROLL_AT = range(41)
+    ROLL_AT, SAVE = range(42)
 SELECTED_BITS = 3               # of a CHOICE's second byte; the alternatives with a branch above them
 LINE_PAUSE = 100                # frames before a LINE's page clears by itself (text.c)
 SOUND_HOLD = 0x1046             # the source's wait for a sound effect's end or next marker
@@ -178,7 +178,7 @@ def input_delays(tokens, measured=None):
 
 
 def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs=(), snowy=(), roll_pages=None,
-            forest_starts=(), positions=None):
+            forest_starts=(), positions=None, saves=None):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
     FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
@@ -214,7 +214,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
     place of the roll's SYNCs, gg_roll keeping its picture changes off the pages' appearances (roll_pages:
     gg_credits.page_frames), and the roll's INPUT_DELAYs are left out.
     positions: gets {token index: offset} of the route's tokens (where a bookmark's prologue jumps,
-    gg_save)."""
+    gg_save). saves: {the route's clear token: page number}: SAVE page (2 bytes) after its CLEAR, where the
+    runtime saves the page into the bookmark (gg_save.pages)."""
     out = bytearray()
     forest = list(forest_starts)        # the route's forest snows' wind counters, in order
     roll, roll_start = None, None
@@ -384,6 +385,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
                 emit(LINE)
             else:
                 emit(dict(lf=LF, para=PARA, wait=WAIT, clear=CLEAR)[kind])
+                if kind == 'clear' and number == 0 and saves and index in saves:
+                    emit(SAVE, saves[index] >> 8, saves[index] & 0xFF)
         emit(END)
 
     lower(0, tokens, 0, scene, music)
@@ -817,15 +820,16 @@ def build(source, output, rom, music=None, sfx=None):
     places, positions = [], {}
     data = font.data()
     forest = forest_snow_starts(source)
-    text = program(tokens, font, shown[0], sounds[0], places,
-                   list(zip(ways[1:], shown[1:], sounds[1:])), morphs, snowy,
-                   gg_credits.page_frames(rom), forest, positions)
-    # The bookmarks' pages and the prologues that resume them, after the program (gg_save).
+    # The bookmarks' pages: each saves itself after its clear, and a prologue after the program resumes it (gg_save).
     import gg_save
     route = json.loads((source / 'route/route.json').read_text())
     origins = []
     if len(route_text.tokens(route, route_text.punctuation_glyphs(ROOT), origins)) != len(tokens):
         raise ValueError('The route\'s tokens and their events do not line up')
+    saves = {index: n for n, (index, _) in enumerate(gg_save.pages(tokens, origins, route['events']))}
+    text = program(tokens, font, shown[0], sounds[0], places,
+                   list(zip(ways[1:], shown[1:], sounds[1:])), morphs, snowy,
+                   gg_credits.page_frames(rom), forest, positions, saves)
     prologues, save_table, save_pages = gg_save.build(tokens, origins, route['events'], shown[0], sounds[0], morphs,
                                                       snowy, forest, positions, len(text))
     text += prologues
@@ -839,6 +843,7 @@ def build(source, output, rom, music=None, sfx=None):
     (output / 'font.bin').write_bytes(data)
     (output / 'text.bin').write_bytes(text)
     (output / 'save-pages.bin').write_bytes(save_table)
+    (output / 'save-codes.bin').write_bytes(gg_save.codes_table(font.codes))
     (output / 'save-pages.json').write_text(json.dumps(save_pages) + '\n')
     result = dict(format='kamaitachi-gg-text', version=3,
                   cursors=[font.index[CURSOR_ARROW], font.index[CURSOR_PAGE]], ellipsis=font.index[ELLIPSIS],

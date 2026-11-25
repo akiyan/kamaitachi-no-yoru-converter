@@ -12,11 +12,17 @@ screen had at the clear, then JUMP to the clear's code. They are the picture wit
 of the state shown, with the MORPH it was loaded under), GRAY, the curtains, the sway (WAVE), the snow
 (SNOW: the pension's, or the forest's from its wind counter at its start), the glyph delay (DELAY) and
 the song (MUSIC, from its start). A picture that the page itself loads before its first glyph is left
-to the page. Looping sound effects, a song's later section and the effects that end black are not
+to the page. After a picture of its own the prologue holds the page RESUME_HOLD x 10 frames (SYNC), as the
+source does between its picture and the text after "go on" (81 frames, measured 2026-11-25). Looping sound effects, a song's later section and the effects that end black are not
 brought back (the black is: no picture).
 
 save-pages.bin: RECORD bytes per page: the key (four big-endian u32), the prologue's bank from TEXT_BANK,
 its address (big-endian, in slot 2), a spare byte; PER_BANK records in each 16 KiB bank (save.c).
+
+The runtime saves a page when its clear has run (SAVE after the clear's CLEAR, gg_text.program): the
+record names the bookmark's people by the source's glyph codes, so save-codes.bin (codes_table) has the
+font's code of every glyph index, then (code, index) pairs sorted by code for the way back (little-endian
+u16s, as the runtime reads them).
 """
 import struct
 
@@ -24,6 +30,7 @@ import gg_scene
 import gg_snow
 
 RECORD = 20
+RESUME_HOLD = 7
 PER_BANK = 0x4000 // RECORD
 ROUTE_CONTEXT = 1
 TEXT = ('glyph', 'name')
@@ -138,6 +145,8 @@ def prologue(state, own_picture, clear_at):
         out += [t.DELAY, state['delay']]
     if state['song'] is not None:
         out += [t.MUSIC, state['song'], 0, 0]
+    if picture and not own_picture:
+        out += [t.SYNC, RESUME_HOLD]
     out += [t.JUMP, clear_at // t.BANK, (0x8000 + clear_at % t.BANK) >> 8, clear_at & 0xFF]
     return out
 
@@ -165,3 +174,22 @@ def build(tokens, origins, events, scene, music, morphs, snowy, forest, position
         table += struct.pack('>4IBHx', *key, bank, address)
         listed.append(dict(key=list(key), token=index, clear=positions[index], prologue=offset))
     return bytes(code), bytes(table), listed
+
+
+def codes_table(codes):
+    """save-codes.bin: the source code of every font index, then (code, index) by code (little-endian u16)."""
+    if len(codes) * 6 > 0x4000:
+        raise ValueError('The glyph codes do not fit a bank')
+    pairs = sorted((code, index) for index, code in enumerate(codes))
+    return struct.pack(f'<{len(codes)}H', *codes) + b''.join(struct.pack('<HH', c, i) for c, i in pairs)
+
+
+def crc_table():
+    """The CRC-32/ISO-HDLC table (reflected 0xEDB88320) of save.c, as layout.h's initializer."""
+    out = []
+    for n in range(256):
+        c = n
+        for _ in range(8):
+            c = (c >> 1) ^ 0xEDB88320 if c & 1 else c >> 1
+        out.append(c)
+    return '{' + ','.join(f'0x{c:08X}UL' for c in out) + '}'

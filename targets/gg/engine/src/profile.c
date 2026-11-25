@@ -24,7 +24,9 @@
  * PROFILE_* from gg_profile.FRAMES): bookmarks; a choice cuts to black, the pension
  * fades in, the text appears; "start" clears the text, the pension fades out and the
  * story follows; "change the names" clears the text, shows the name entry for both
- * people, then the name check again.
+ * people, then the name check again. A bookmark that holds a save (save.c) brings its
+ * names, and "start" asks where to read from: "go on" fades the pension out and the
+ * story goes on at the saved page, "from the beginning" goes on as "start".
  *
  * The story's culprit entry (profile_culprit, called by text.c with bank 1 mapped into slot 1) is the
  * name entry with the hiragana table only, drawn while the colors are black and shown on the source's
@@ -57,7 +59,7 @@ __sfr __at 0x7E vcount_port;
 
 enum { BOOKMARK_0, BOOKMARK_1, BOOKMARK_2, PENSION, START_ON, START_OFF, RENAME_ON, RENAME_OFF,
        ENTRY_HERO, ENTRY_HEROINE, PROMPT_HERO, PROMPT_HEROINE, NAMED,         /* NAMED: START_ON.. with the default names */
-       ENTRY_CULPRIT = NAMED + 4 };
+       ENTRY_CULPRIT = NAMED + 4, CONTINUE_ON, CONTINUE_OFF, RESTART_ON, RESTART_OFF };
 enum { HERO, HEROINE, CULPRIT };                /* whose name is entered */
 enum { PLAIN, CHECK, ENTRY };          /* how the cells are composed */
 enum { GREEN = 12, GRAY = 13, DARK = 14, WHITE = 15 };
@@ -1180,10 +1182,44 @@ void profile_culprit(unsigned char list, unsigned char branch)
     until(ended + PROFILE_CULPRIT_RESUME);
 }
 
+/* Where to read from, after "start" at `start` with a saved bookmark: the question shows, the cursor blinks
+ * on the item chosen with up and down; button 1 or Start answers (button 2 does nothing, and no sound plays,
+ * as on the source). Returns 1 for "go on"; *start becomes the answer's frame. */
+static unsigned char where(unsigned int *start)
+{
+    unsigned int next;
+    unsigned char item = 0, on = 1;
+    until(*start + PROFILE_CLEAR - 1);
+    show_pension();
+    until(*start + PROFILE_WHERE - 1);
+    show(CONTINUE_OFF);
+    until(*start + PROFILE_WHERE_CURSOR - 1);
+    show(CONTINUE_ON);
+    next = *start + PROFILE_WHERE_CURSOR + PROFILE_BLINK_FRAMES;
+    for (;;) {
+        if ((int)(power_on_frame() + 2 - next) >= 0) {
+            next += PROFILE_BLINK_FRAMES;
+            on = !on;
+            show(CONTINUE_ON + (item ? 2 : 0) + (on ? 0 : 1));
+        }
+        tick();
+        if (profile_pressed & (ONE | START)) {
+            *start = power_on_frame();
+            return !item;
+        }
+        if (profile_pressed & (UP | DOWN)) {
+            item = (profile_pressed & DOWN) ? 1 : 0;
+            on = 1;
+            next = power_on_frame() + 2 + PROFILE_BLINK_FRAMES;
+            show(CONTINUE_ON + (item ? 2 : 0));
+        }
+    }
+}
+
 void profile_run(unsigned int bookmarks)
 {
     unsigned int next, chosen, start, text_frame;
-    unsigned char selected = 0, item, k, on;
+    unsigned char selected = 0, item, k, on, saved, resume = 0;
     uc_pool_bank = PROFILE_BANK + PROFILE_POOL_BANK;
     uc_data_bank = PROFILE_BANK + PROFILE_DATA_BANK;
 
@@ -1216,6 +1252,7 @@ void profile_run(unsigned int bookmarks)
     /* The choice starts the name screens' song, cuts the screen; the pension fades in,
      * then the text appears. */
     music_play(MUSIC_PROFILE, 0);
+    saved = save_find(selected);                /* its names, and whether it holds a page (save.c) */
     until(chosen + PROFILE_CUT);
     cram(PROFILE_CRAM_BLACK);
     display(0);
@@ -1256,18 +1293,22 @@ void profile_run(unsigned int bookmarks)
         if (!item) break;
         text_frame = rename(start);
     }
+    if (saved) {
+        resume = where(&start);
+        text_input_at = vblank_count;
+    }
 
-    /* "Start": the text goes (from start + PROFILE_CLEAR, a change shows two frames on),
-     * the pension fades out, then the story. */
+    /* "Start" (or the answer): the text goes (from start + PROFILE_CLEAR, a change shows two frames on),
+     * the pension fades out (a frame later for "go on"), then the story, or its saved page. */
     until(start + PROFILE_CLEAR - 1);
     show_pension();
     for (k = 0; k < PROFILE_FADE_OUT_STEPS; k++) {
-        until(start + PROFILE_FADE_OUT + k);
+        until(start + (resume ? PROFILE_RESUME_FADE_OUT : PROFILE_FADE_OUT) + k);
         cram(PROFILE_CRAM_FADE_OUT + k);
         if (!k) music_fade(0, PROFILE_FADE_OUT_STEPS, 1);   /* the song fades with the pension */
     }
-    until(start + PROFILE_STORY);
+    until(start + (resume ? PROFILE_RESUME : PROFILE_STORY));
     compose_mode = PLAIN;                       /* text.c clears the ink when it blanks the window */
     profile_screen = 0xFF;
-    save_resume(selected);                      /* a bookmark's page, if it holds one (save.c) */
+    if (resume) save_go_on();
 }
