@@ -285,12 +285,14 @@ static void flush(unsigned char new_line_first)
 static void clear_page(void)
 {
     unsigned char top = text_top, bottom = text_bottom;
+    unsigned int started = now();
     scene_clear(top, bottom);
     if (top < bottom)
         vdp_hmmv(0, TEXT_PAGE_Y + top, 256, bottom - top, 0);
     vdp_wait();
     text_top = text_bottom = 0;
     home();
+    due += now() - started;         /* the source's clear takes as long (a SYNC after it is not to make it up) */
 }
 
 static void name(unsigned char n)
