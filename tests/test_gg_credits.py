@@ -53,6 +53,17 @@ class LayoutTest(unittest.TestCase):
         roll['pixel_frames'] = {36: 5, 200: 7, 2000: 9}
         self.assertEqual(gg_credits.page_frame(roll, 4), 11 + 3 * (30 + 32 * 4 + gg_credits.SCREEN_MIDDLE) + 2 + 4)
 
+    def test_pages_clear_as_their_last_line_leaves(self):
+        line = dict(map=[[1]], tiles=['ff' * 8])
+        # A section of 6 lines (two pages of 3), 3 empty rows, a last section of 1.
+        roll = dict(rows=[0, 1, 2, 3, 4, 5, None, None, None, 6], lines=[line] * 7, first_row_pixels=30,
+                    row_pixels=32, frames_per_pixel=3, start_delay_frames=11)
+        frames = [gg_credits.page_frame(roll, row) for row in (0, 3, 9)]
+        self.assertEqual([frame for frame, _, _ in gg_credits.pages(roll)], frames)
+        self.assertEqual([frame for frame, _ in gg_credits.shown(roll)],
+                         [frames[0], frames[1], gg_credits.page_frame(roll, 5, gg_credits.SCREEN_TOP), frames[2]])
+        self.assertFalse(gg_credits.shown(roll)[2][1].any())
+
 
 class TransitionTest(unittest.TestCase):
     def test_shadow(self):

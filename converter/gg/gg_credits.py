@@ -18,8 +18,11 @@ their size, as text over the pictures (the text's ink, color 15 with its shadow)
 - A page shows when the first line of it would reach the middle of the source's
   screen (the scroll's frame: START + 3 x pixel, plus the source's slower pixels,
   staff_roll's pixel_frames: the picture loads and the last scene's snow hold its
-  roll up) and stays until the next; the last ("制作・著作") stays, as the source's
-  last two lines.
+  roll up). It goes when its last line would be half out at the top (2026-11-25,
+  the user), unless the next page comes first (the pages of one section); the
+  last ("制作・著作") stays, as the source's last two lines. shown() lists the pages
+  with an empty one at each such clearing.
+- gg_roll keeps the ending's picture changes off the pages' appearances.
 
 transitions() gives, from each page to the next, the cells whose ink or shadow
 changes, with the cell's 8 ink bytes (text.c writes them and rewrites the cell).
@@ -40,6 +43,7 @@ SQUEEZE = 0.1                   # of a line's columns that may be dropped to fit
 INDENT = 0.5                    # of the source's indent from the section's left edge
 GAP = 2                         # narrowest gap between glyphs when a line is narrowed
 SCREEN_MIDDLE = 124             # scroll pixels from a row's transfer to its line's middle at the source's center
+SCREEN_TOP = 236                # ... to its line's middle at the top edge of the source's screen (half gone)
 BANK = 0x4000
 
 
@@ -127,16 +131,18 @@ def sections(roll):
     return out + ([group] if group else [])
 
 
-def page_frame(roll, row):
+def page_frame(roll, row, at=SCREEN_MIDDLE):
     """Frame from the roll's start at which the line sent in `row` reaches the source's center (with the
-    source's slower pixels, roll['pixel_frames']: frames from the pixel before)."""
-    pixel = roll['first_row_pixels'] + roll['row_pixels'] * row + SCREEN_MIDDLE
+    source's slower pixels, roll['pixel_frames']: frames from the pixel before); at=SCREEN_TOP: at which it
+    is half gone at the top."""
+    pixel = roll['first_row_pixels'] + roll['row_pixels'] * row + at
     slow = sum(frames - roll['frames_per_pixel'] for at, frames in roll.get('pixel_frames', {}).items() if at <= pixel)
     return roll['start_delay_frames'] + roll['frames_per_pixel'] * pixel + slow
 
 
 def pages(roll):
-    """[(frame, ink (144, 160) bool)] of every page."""
+    """[(frame, ink (144, 160) bool, gone)] of every page: shown when its first line reaches the source's
+    center, gone when its last line is half out at the top of the source's screen."""
     out = []
     for group in sections(roll):
         images = [(row, line_image(roll['lines'][line])) for row, line in group]
@@ -154,8 +160,26 @@ def pages(roll):
             top = (HEIGHT - (32 * len(chunk) - 8)) // 2
             for n, (_, ink, x) in enumerate(chunk):
                 page[top + 32 * n:top + 32 * n + 24, x:x + ink.shape[1]] |= ink
-            out.append((page_frame(roll, chunk[0][0]), page))
+            out.append((page_frame(roll, chunk[0][0]), page, page_frame(roll, chunk[-1][0], SCREEN_TOP)))
     return out
+
+
+def shown(roll):
+    """[(frame, ink)] as the Game Gear shows them: every page, and an empty one where a page's last line
+    leaves the source's screen before the next page comes (not between the pages of one section; the
+    last page stays, as the source's last lines)."""
+    out = []
+    listed = pages(roll)
+    for k, (frame, ink, gone) in enumerate(listed):
+        out.append((frame, ink))
+        if k + 1 < len(listed) and gone < listed[k + 1][0]:
+            out.append((gone, np.zeros_like(ink)))
+    return out
+
+
+def page_frames(rom):
+    """The frame from the roll's start at which every page shows (gg_roll times the pictures by them)."""
+    return [frame for frame, _, _ in pages(decode(rom))]
 
 
 def shadowed(ink):
@@ -204,16 +228,22 @@ def pack(changes_list):
     return bytes(data), places
 
 
-def build(source, output):
-    roll = staff_roll.decode((source / 'original.smc').read_bytes())
+def decode(rom):
+    """staff_roll's roll with the source's slower pixels."""
+    roll = staff_roll.decode(rom)
     roll['pixel_frames'] = {int(k): v for k, v in json.loads(staff_roll.TIMING.read_text())['pixel_frames'].items()}
-    shown = pages(roll)
-    data, places = pack(transitions([ink for _, ink in shown]))
+    return roll
+
+
+def build(source, output):
+    roll = decode((source / 'original.smc').read_bytes())
+    listed = shown(roll)
+    data, places = pack(transitions([ink for _, ink in listed]))
     output.mkdir(parents=True, exist_ok=True)
     (output / 'credits.bin').write_bytes(data)
-    np.savez_compressed(output / 'pages.npz', **{f'page_{k}': ink for k, (_, ink) in enumerate(shown)})
-    report = dict(format='kamaitachi-gg-credits', version=1, pages=len(shown), bytes=len(data),
-                  frames=[frame for frame, _ in shown],
+    np.savez_compressed(output / 'pages.npz', **{f'page_{k}': ink for k, (_, ink) in enumerate(listed)})
+    report = dict(format='kamaitachi-gg-credits', version=1, pages=len(listed), bytes=len(data),
+                  frames=[frame for frame, _ in listed],
                   places=[dict(bank=b, offset=o, count=n) for b, o, n in places])
     (output / 'credits.json').write_text(json.dumps(report, indent=2) + '\n')
     return report

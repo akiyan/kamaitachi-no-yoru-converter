@@ -189,6 +189,17 @@ class LayoutTests(unittest.TestCase):
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]], scene=scene)
         self.assertEqual(report['pictures'], [None, 4, 4])
 
+    def test_roll_waits_from_its_start(self):
+        tokens = [('sync', 3), ('credits',), ('sync', 10), ('bg_out', 127, True, '$0A:0001'),
+                  ('bg', 1, 100, True, '$0A:0002'), ('sync', 40)]
+        scene = [dict(maximum=10), dict(steps=[(0, 0)], maximum=20, load=13)]
+        data = gg_text.program(tokens, self.font, scene, roll_pages=[5000])
+        self.assertEqual(list(data[:6]), [gg_text.SYNC, 3, gg_text.CREDITS, gg_text.ROLL_AT, 0, 100])
+        done = 100 + 13 + 20 * 1024 // 201 + 1
+        self.assertEqual(list(data[-4:-1]), [gg_text.ROLL_AT, (done + 400) >> 8, (done + 400) & 0xFF])
+        self.assertEqual(list(gg_text.program(tokens, self.font, scene)[:5]),
+                         [gg_text.SYNC, 3, gg_text.CREDITS, gg_text.SYNC, 10])
+
     def test_morph_before_dim_pictures(self):
         self.assertEqual(route_text.tokens(dict(events=[control(0x103F, 23)]), PUNCT), [('morph', 23)])
         tokens = [('morph', 23), ('bg', 7, 122, True, '$06:8146'), ('wait',),
