@@ -40,6 +40,15 @@ class MusicTest(unittest.TestCase):
         items = gg_music.items([{1: 15}, {}, {}, {0: 0x1A5}] + [{}] * 200 + [{7: 2}])
         self.assertEqual(items, [b'\x9f', 3, b'\x85\x1a', 126, 75, b'\xf2', 1, gg_music.LOOP])
 
+    def test_a_loop_point_is_marked_and_writes_every_register(self):
+        # The song loops from frame 2: the stream goes on there with tone 0's period and attenuation again.
+        items = gg_music.items([{0: 0x1A5, 1: 3}, {}, {1: 5}, {}], loop=2)
+        self.assertEqual(items, [b'\x85\x1a', b'\x93', 2, None, b'\x85\x1a', b'\x95', 2, gg_music.LOOP])
+        loops = []
+        data, starts = gg_music.pack([[b'\x9f', 1, gg_music.LOOP], items], loops)
+        self.assertEqual(loops, [(0, 0), (0, 3 + 4)])
+        self.assertEqual(data[7:9], b'\x85\x1a')
+
     def test_pack_keeps_items_in_banks(self):
         song = [b'\x85\x1a', 1] * 6000
         data, starts = gg_music.pack([[b'\x9f', 1, gg_music.LOOP], song])

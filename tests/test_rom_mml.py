@@ -55,9 +55,24 @@ class RomMmlTest(unittest.TestCase):
             rom_mml.gwi(events, song(md_parts={'F6': [0]}), VOICES)      # a melodic voice named only in F6
         text = rom_mml.gwi(events, song(md_parts={'S1': [0]}), VOICES)
         # Sustain rate 20 falls 45 dB a second: a 2 dB step every 9 clocks. MIDI's C4 is the PSG's o3c.
-        self.assertIn("'@ E 0, 15, 0, 0, 15, 255, 9, 1", text)
+        # The long form, its sustain's step 0: a held note keeps its level.
+        self.assertIn("'@ E 0, 15, 0, 15, 0, 1, 15, 255, 0, 0, 9, 1", text)
         self.assertIn("'S1 T250 q0 EON", text)
         self.assertIn("'S1 @0v12o3c#50r#350", text)
+
+    def test_the_game_gears_output_takes_gg_parts_at_the_psgs_full_level_and_lifts_a_line_below_a2(self):
+        # MIDI note 36 (C2, 65 Hz): the SN76489 goes no lower than A2, so the line plays an octave up (o2c).
+        events = sorted(note(0, R, 0, 1, 1000), key=lambda e: e[0])
+        bass = song(md_parts={'F1': [0]}, gg_parts={'S3': [0]},
+                    parts={'1': dict(program=0, reference=[1000, 36], fm='lead', hold=True)})
+        lifted = {}
+        text = rom_mml.gwi(events, bass, VOICES, output='GG', lifted=lifted)
+        self.assertEqual(lifted, {'S3': 1})
+        self.assertIn("'S3 @0v15o2c#200r#200", text)
+        self.assertIn('Format       =VGM', text)
+        self.assertNotIn("'F1", text)
+        with self.assertRaisesRegex(ValueError, 'names only PSG parts'):
+            rom_mml.gwi(events, song(gg_parts={'F1': [0]}), VOICES, output='GG')
 
     def test_a_note_across_the_end_of_the_turn_stays_keyed_on_and_one_across_the_loop_point_is_split(self):
         # A note from 1.5 s to 2.5 s in a 2 s song that loops from 0.25 s, and one from 0 to 0.5 s.
