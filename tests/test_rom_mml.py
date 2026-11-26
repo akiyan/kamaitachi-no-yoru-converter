@@ -83,6 +83,16 @@ class RomMmlTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'names only PSG parts'):
             rom_mml.gwi(events, song(gg_parts={'F1': [0]}), VOICES, output='GG')
 
+    def test_psg_volume_steps_and_a_pitch_move_on_the_tone_period(self):
+        # A volume moves at most every CURVE_CLOCKS clocks.
+        self.assertEqual(rom_mml._steps([15, 14, 13, 12, 12, 11, 11, 11, 10]), [(0, 15), (3, 12), (6, 11)])
+        # A pitch a tenth of a semitone up is a shorter period: mml2vgm's shift is negative on the SN76489.
+        part = dict(reference=[1000, 69])
+        segments = rom_mml._segments(part, 1000, [(R // 10, round(1000 * 2 ** (0.1 / 12)))], 0, 100, psg_lift=0)
+        self.assertEqual(segments[0][1:], (69, 0))
+        self.assertEqual(segments[1][1], 69)
+        self.assertLess(segments[1][2], 0)
+
     def test_a_note_across_the_end_of_the_turn_stays_keyed_on_and_one_across_the_loop_point_is_split(self):
         # A note from 1.5 s to 2.5 s in a 2 s song that loops from 0.25 s, and one from 0 to 0.5 s.
         events = sorted(note(0, R // 2, 0, 1, 1000) + note(R * 3 // 2, R * 5 // 2, 0, 1, 1000), key=lambda e: e[0])
