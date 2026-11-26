@@ -346,11 +346,14 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         lowest = min(round(rom_song.semitones(parts[str(n[3])], n[4])) for n in line)
         return 12 * max(0, -((lowest - PSG_LOWEST) // 12))
 
-    # The Game Gear's notes follow the source's (note_curve): within a note the PSG's volume moves as the
-    # sample under its ADSR does, the level measured as for any note (peak_of: the greater of the mean and
-    # the first 60 ms), less what a square sounds louder than the sample (square_weight). The song's loudest
-    # moment then sets the top volume.
-    curves = bool(form.get('curves')) and rom is not None
+    # Two rules for every port (2026-11-26, the user's): a note keeps the source note's shape, and levels are
+    # matched as the ear hears them. A PSG note's volume moves within it as the sample under its ADSR does
+    # (note_curve), the level measured as for any note (peak_of: the greater of the mean and the first
+    # 60 ms). Where a song is the PSG alone (the Game Gear) a square is also lowered by how much louder it
+    # sounds than the sample (square_weight), and the song's loudest moment sets the top volume. The Mega
+    # Drive mixes the PSG with FM voices that are not weighed yet: there the PSG keeps PSG_LEVEL_DB.
+    curves = rom is not None
+    weigh = curves and bool(form.get('parts'))        # the PSG alone: the Game Gear's gg_parts
 
     def contour(note, length, played=None):
         """(dB of each clock against the note's level, dB to take off for the square) for `length` clocks."""
@@ -363,7 +366,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         reference = 10 * math.log10(max(sum(power) / len(power), sum(power[:12]) / len(power[:12]), 1e-3))
         weight = square_weight(rom, note[3], note[4], adsr, played) if played is not None else 0.0
         return [c - reference for c in curve], weight
-    if curves:
+    if weigh:
         tops = []
         for name, group in chip_parts.items():
             drum_part = name == 'S4'
@@ -551,7 +554,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             moves = {}
             if psg and curves:
                 key_played = round(rom_song.semitones(part, note[4])) + lift
-                relative, weight = contour(note, end - start, key_played)
+                relative, weight = contour(note, end - start, key_played if weigh else None)
                 base = 15 + (level_of(note, part) - weight + psg_db) / PSG_STEP_DB
                 steps = _steps([max(0, min(15, round(base + r / PSG_STEP_DB))) for r in relative])
                 volume = steps[0][1]
