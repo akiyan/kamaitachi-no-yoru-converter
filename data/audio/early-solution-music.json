@@ -1065,7 +1065,12 @@
       "timing": "exact",
       "loop_from": 33.335,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 83.3741 s (2671305 DSP samples); the first note comes 0.527 s after the command, and every later turn has the notes from 33.852 s on.",
-      "skip": 0.507
+      "skip": 0.507,
+      "md_parts": {"F1": [2], "F2": [0], "F3": [5], "F4": [3], "F5": [4], "S1": [1], "F6": [2], "S4": [2]},
+      "drums_on": {"17": "F6", "18": "S4"},
+      "noise_samples": [18],
+      "fm_voices": {"19": "bell4_md"},
+      "notes": "Six lines for five FM channels, so the music box's other half (voice 1) plays on a PSG square as in 309: FM 1 the synth bass (13 on voice 2), FM 2 the music box (19 on voice 0), FM 3 the mallet (15 on voice 5), FM 4 and 5 the slow pad (20 on voices 3 and 4, its notes gated after 8.3 s). Voice 2 also plays the tambourine (17, on the DAC) and the breathy sample (18, fits one pitch 0.45, on the noise)."
     },
     "311": {
       "title": "混乱（ROMの曲データから変換）",
