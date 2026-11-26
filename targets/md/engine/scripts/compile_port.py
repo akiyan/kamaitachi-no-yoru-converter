@@ -275,8 +275,11 @@ def profile_header(font, profile, chapters, numbers, banked):
     lines += [f'#define PRF_STACK_TILE_COUNT {len(stack_tiles) // 32}',
               f'static const unsigned long PRF_STACK_TILES[] = {longs(stack_tiles)};',
               f'static const unsigned short PRF_STACK_MAP[] = {c_words(stack["tilemap"])};',
-              f'static const unsigned short PRF_STACK_PAL[16] = {c_words(stack["normal"])};',
-              f'static const unsigned short PRF_STACK_SHADOW[16] = {c_words(stack["shadow"])};',
+              # By the bookmark's colour (plain, pink, gold): a card's 16 colors and its darker edge's.
+              'static const unsigned short PRF_STACK_PALS[3][2][16] = {' + ','.join(
+                  '{' + ','.join(c_words(colors) for colors in variant) + '}' for variant in stack['variants']) + '};',
+              # The first line of the second and of the third card's band (PAL1's colors 6-15 change there).
+              f'static const unsigned char PRF_STACK_BANDS[2] = {{{stack["bands"][0]},{stack["bands"][1]}}};',
               # Bit 0: PAL2 (source row 5) and bit 1: PAL3 (row 6) use the darker colors.
               'static const unsigned char PRF_EDGE_SHADOW[3] = {' + ','.join(
                   str((5 in rows) | (6 in rows) << 1) for rows in data['shadow_rows']) + '};']
@@ -313,10 +316,11 @@ def profile_header(font, profile, chapters, numbers, banked):
     card = data['card']
     tiles = bytes.fromhex(card['tiles'])
     lines += [f'#define PRF_CARD_TILE_COUNT {len(tiles) // 32}', f'#define PRF_CARD_TOP {card["top"]}',
-              f'#define PRF_CARD_COLORS {len(card["palette"])}',
+              f'#define PRF_CARD_COLORS {len(card["palettes"][0])}',
               'static const unsigned long PRF_CARD_TILES[] __attribute__((aligned(2))) = {' +
               ','.join(f'0x{int.from_bytes(tiles[i:i + 4], "big"):08x}' for i in range(0, len(tiles), 4)) + '};',
-              f'static const unsigned short PRF_CARD_PAL[] = {c_words(card["palette"])};',
+              'static const unsigned short PRF_CARD_PALS[3][' + str(len(card["palettes"][0])) + '] = {' +
+              ','.join(c_words(colors) for colors in card['palettes']) + '};',
               'typedef struct { short x, y; unsigned short width, height, tile; } PrfSprite;',
               f'#define PRF_CARD_SPRITES {len(card["sprites"])}',
               'static const PrfSprite PRF_CARD_SPRITE[] = {' +

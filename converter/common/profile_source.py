@@ -61,6 +61,28 @@ BOOKMARK_BACKDROP = 0x0800      # CGRAM color 0 on the bookmark screen
 # measured on the source); otherwise they repeat row 2.
 SHADOW_ROWS = [(5, 6), (6,), (6,)]
 SHADOW_FIRST, SHADOW_STEP = 6, 6  # colors 6-15 of row 2, darker by 6 per component
+# A bookmark's colour (SRAM +$05: plain, pink with bit 1, gold with bit 2) changes colours 6-15 of its
+# rows: the bright card's (CGRAM row 1) from BOOKMARK_BRIGHT, 20 bytes a colour; the stack's (row 2, 3 or
+# 4, and the edge rows 5 and 6 of the first and second bookmark) from BOOKMARK_DIM, 30 bytes each: the
+# three colours, then their darker edges. Plain equals the picture's own palette.
+BOOKMARK_BRIGHT, BOOKMARK_DIM = 0x01E83E, 0x01E78A
+BOOKMARK_COLOURS = ('plain', 'pink', 'gold')
+
+
+def bookmark_colours(rom):
+    """(bright, dim, dark): for plain, pink and gold, the 10 BGR15 colours 6-15 of the selected
+    card, of a card in the stack and of its darker edge."""
+    def ten(address):
+        return words(rom, address, 10)
+    bright = [ten(BOOKMARK_BRIGHT + 20 * n) for n in range(3)]
+    dim = [ten(BOOKMARK_DIM + 30 * n) for n in range(3)]
+    dark = [ten(BOOKMARK_DIM + 30 * (3 + n)) for n in range(3)]
+    rows = palette(rom, BOOKMARK_GFX)
+    shadow = [sum(max(0, (color >> shift & 31) - SHADOW_STEP) << shift for shift in (0, 5, 10))
+              for color in rows[2][SHADOW_FIRST:]]
+    if bright[0] != rows[1][SHADOW_FIRST:] or dim[0] != rows[2][SHADOW_FIRST:] or dark[0] != shadow:
+        raise ValueError('The bookmark colour tables do not start with the plain colours')
+    return bright, dim, dark
 
 
 # The culprit's name check $04:9629 (engine services $20-$22 with list 0-2). It drops the
