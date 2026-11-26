@@ -7,8 +7,10 @@ lines take two voices in turn so that a note rings on under the next. rom_song.t
 each voice does; gwi() writes it as mml2vgm's MML (https://github.com/kuma4649/mml2vgm), where a
 part is a channel of the sound chip and plays one note at a time as well:
 
-- the table entry's `md_parts` gives the YM2612 channel ("F1" to "F6") or PSG channel ("S1" to "S3")
-  of each driver voice, or of the two voices of a line that goes on one channel;
+- the table entry's `md_parts` gives the YM2612 channel ("F1" to "F5") or PSG channel ("S1" to "S3")
+  of each driver voice, or of the two voices of a line that goes on one channel. The YM2612's sixth
+  channel is the DAC and stays free for PCM: the game's sound effects (2026-11-26, the user's rule)
+  and the song's drums ("F6" for a voice that plays the drum samples);
 - a note's voice is its sample's (`fm` in the part, or the song's `fm_voices` by sample), from
   data/audio/md-fm-voices.json;
 - a note has the envelope the driver gives it: held at its level while the key is down where the
@@ -39,6 +41,7 @@ NAMES = ('c', 'c+', 'd', 'd+', 'e', 'f', 'f+', 'g', 'g+', 'a', 'a+', 'b')
 # mml2vgm's F-numbers of the YM2612 (fnum/FNUM_YM2612.txt, the table in use), c to b.
 FNUM = (0x283, 0x2A8, 0x2D2, 0x2FD, 0x32A, 0x35B, 0x38E, 0x3C4, 0x3FE, 0x43B, 0x47B, 0x4BF)
 FM_STEP_DB, PSG_STEP_DB = 0.75, 2.0
+PSG_LEVEL_DB = -6.0           # a square wave stands out against an FM voice at the same level: the PSG plays this much lower
 
 
 def clock(at):
@@ -50,10 +53,15 @@ SDSP_PERIOD = (0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160
                20, 16, 12, 10, 8, 6, 5, 4, 3, 2, 1)
 
 
+def sdsp_slope(sustain_rate):
+    """dB a second that the S-DSP's envelope falls at a sustain rate (1-31)."""
+    seconds = 256 * SDSP_PERIOD[sustain_rate] / 32000           # the time the level takes to fall by 1/e (8.7 dB)
+    return 8.686 / seconds
+
+
 def release_rate(sustain_rate):
     """The YM2612 release rate (0-15) that falls about as fast as the S-DSP's sustain rate (1-31)."""
-    seconds = 256 * SDSP_PERIOD[sustain_rate] / 32000           # the time the level takes to fall by 1/e (8.7 dB)
-    slope = 8.686 / seconds                                      # dB a second
+    slope = sdsp_slope(sustain_rate)
     # Measured on the YM2612 (libvgm, 2026-11-26): a release falls 11.4 dB a second at RR 4 and twice as
     # fast for each step up (23 at 5, 46 at 6, 91 at 7, 181 at 8, 364 at 9).
     return max(1, min(15, round(4 + math.log2(slope / 11.4))))
@@ -132,7 +140,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None):
     missing = sorted(set(by_voice) - assigned)
     if missing:
         raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in md_parts')
-    numbers, lines = {}, []
+    numbers, lines, envelopes = {}, [], {}
 
     def level_of(note, part):
         level = note[7] if part.get('level') == 'attack' and note[7] > -100 else note[5]
@@ -186,6 +194,9 @@ def gwi(events, song, voices=None, output='VGM', drums=None):
             if chunk:
                 lines.append(f"'{name} {chunk}")
             continue
+        if not psg and name == form['pcm']:
+            # The YM2612's sixth channel is the DAC: the game's PCM effects and the drums play there.
+            raise ValueError(f'Sound {song["logical"]}: FM channel 6 is kept for PCM; put the line on FM 1-5 or the PSG')
         out, at, voice_now, volume_now, octave_now = [], 0, None, None, None
         for index, note in enumerate(line):
             part = parts[str(note[3])]
@@ -211,8 +222,16 @@ def gwi(events, song, voices=None, output='VGM', drums=None):
                 if number != voice_now:
                     out.append(f' @{number} ')
                     voice_now = number
+            if psg:
+                # The PSG has no envelope of its own: a software envelope holds the note and lets it fall
+                # after the key-off, a 2 dB step every so many clocks.
+                slope = sdsp_slope(note[8]['release'][1]) if note[8] and note[8]['release'] else 400.0
+                number = envelopes.setdefault(max(1, min(255, round(CLOCKS * PSG_STEP_DB / slope))), len(envelopes))
+                if number != voice_now:
+                    out.append(f' @{number} ')
+                    voice_now = number
             step, top = (PSG_STEP_DB, 15) if psg else (FM_STEP_DB, 127)
-            volume = max(1, min(top, round(top + level_of(note, part) / step)))
+            volume = max(1, min(top, round(top + (level_of(note, part) + (PSG_LEVEL_DB if psg else 0.0)) / step)))
             if volume != volume_now:
                 out.append(f'v{volume}')
                 volume_now = volume
@@ -221,7 +240,8 @@ def gwi(events, song, voices=None, output='VGM', drums=None):
             for (begin, key, shift), until in zip(segments, [s[0] for s in segments[1:]] + [end]):
                 if until <= begin:
                     continue
-                octave = key // 12            # mml2vgm's o4a is 220 Hz: its octaves are one above MIDI's
+                # mml2vgm's octaves against MIDI's: the YM2612's o4a is 220 Hz, the SN76489's o3a 440 Hz.
+                octave = key // 12 - 2 if psg else key // 12
                 name_text = (f'o{octave}' if octave != octave_now else '') + NAMES[key % 12]
                 octave_now = octave
                 if shift and not psg:
@@ -232,7 +252,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None):
         if total > at:
             out.append(_length('r', total - at))
         body, width = ''.join(out), 0
-        lines.append(f"'{name} T250 q0" + ('' if psg else ' p3'))
+        lines.append(f"'{name} T250 q0" + (' EON' if psg else ' p3'))
         row = []
         for token in body.replace(' @', '\n@').replace(' v', '\nv').split('\n'):
             # Break the line between commands; a part's rows continue one another.
@@ -244,8 +264,12 @@ def gwi(events, song, voices=None, output='VGM', drums=None):
                 width += len(piece)
         if row:
             lines.append(f"'{name} " + ''.join(row))
-    head = ["'{", f'\tTitleName    ={song["title"]}', f'\tFormat       ={output}', *form['head'],
+    # The title in ASCII: players on the console show it with their own font.
+    head = ["'{", f'\tTitleName    =sound {song["logical"]}', f'\tFormat       ={output}', *form['head'],
             '\tClockCount   =192', '}', '']
+    # '@ E': start volume, AR, DR, SL, SR (a step each 255 clocks: 0 would end the envelope), RR, step.
+    shaped = [f"'@ E {number}, 15, 0, 0, 15, 255, {clocks}, 1"
+              for clocks, number in sorted(envelopes.items(), key=lambda item: item[1])]
     pcm = []
     for (sample, pitch, under), number in sorted(instruments.items(), key=lambda item: item[1]):
         file = f'drum-{sample}-{pitch}-{round(-under)}.wav'
@@ -255,7 +279,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None):
     defined = [voice_text(number, voices[name], held, release)
                for (name, held, release), number in sorted(numbers.items(), key=lambda item: item[1])]
     conductor = "'Cn1 T250 " + (_length('r', loop) if loop else '') + ' L ' + _length('r', total - loop)
-    return '\n'.join(head + defined + pcm + ['', conductor] + lines) + '\n'
+    return '\n'.join(head + defined + shaped + pcm + ['', conductor] + lines) + '\n'
 
 
 def _pieces(text):

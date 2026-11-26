@@ -553,7 +553,7 @@
       "loop_from": 11.202,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 127.9617 s (4099893 DSP samples); the first note comes 1.297 s after the command, and every later turn has the notes from 12.489 s on.",
       "skip": 1.277,
-      "notes": "The driver plays each line on two voices in turn: the bass on voices 0 and 1 (the low strings, sample 24: one FM channel, the bass voice), the melody on voices 2 and 3 (harmonica, trumpet and strings by section: an FM channel each), the string pad on voices 4 and 5 (an FM channel each) with voice 6 a fifth below it (the sixth FM channel: the song has no drums).",
+      "notes": "The driver plays each line on two voices in turn: the bass on voices 0 and 1 (the low strings, sample 24: one FM channel, the bass voice), the melody on voices 2 and 3 (harmonica, trumpet and strings by section: an FM channel each), the strings' counter-melody on voices 4 and 5 (an FM channel each) with voice 6 a fifth below it (a PSG square: FM channel 6 stays free for PCM).",
       "psg": [
         "10/6"
       ],
@@ -581,7 +581,7 @@
         "F5": [
           5
         ],
-        "F6": [
+        "S1": [
           6
         ]
       },
