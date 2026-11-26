@@ -1153,7 +1153,10 @@
       "flags": [
         "--no-bass"
       ],
-      "skip": 0.287
+      "skip": 0.287,
+      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "S1": [5]},
+      "fm_voices": {"19": "bell4_md"},
+      "notes": "Every voice plays the music box (19) in three registers: voices 0 and 1 high, 2 and 3 in the middle, 4 and 5 low with 1.5 s gates. Six lines for five FM channels, so the quietest line (voice 5, 237 to 473 Hz) plays on a PSG square. No drums."
     },
     "318": {
       "title": "名前の画面の曲（ROMの曲データから変換）",
