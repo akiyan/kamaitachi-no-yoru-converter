@@ -3570,38 +3570,51 @@ static void bladesTick(void)
     if (f < 0) return;
     if (f >= PORT_BLADE_FRAMES - 1 || gSnowActive || CRD_isActive()) { bladesStop(); return; }
     bladeShowSent();
-    // The cells that changed since the last frame shown, each as the latest frame has it: the frames
-    // are read from the newest back, and a cell is taken once. Their covered pixels are copied to the
-    // stage in the table's page, then made into tiles in the picture's. If the stage fills, the rest
-    // is left for the next update, which starts again from the same frame.
+    // The cells that changed since the last frame shown. A cell is partly covered for some frames and
+    // then passed (FULL), once. The passed cells come first, from the oldest frame on: they cost a map
+    // entry each, and one left out would keep its old state to the end (with many people burned in,
+    // the updates fall behind and every one reaches its limits). If they do not all fit, the rest
+    // start the next update. Then the cells an edge crosses, each as the latest frame has it, read
+    // from the newest back: their covered pixels are copied to the stage in the table's page, then
+    // made into tiles in the picture's. Those that do not fit are left out: a later frame has
+    // them again, or passes them.
     u8 page = gBankPage;
     if (!gBladeStarted) { bladeFindBurned(); gBladeStarted = TRUE; }
     const u16 *table = (const u16 *)BANK_BLADES_DATA;
     bankSelect(BANK_BLADES);
     memset(gBladeRam->seen, 0, sizeof(gBladeRam->seen));
     u16 n = 0, staged = 0;
-    bool whole = TRUE;
-    for (s16 k = (s16)f; k > gBladeDone && whole; k--)
+    s16 through = (s16)f;                        // the last frame whose passed cells are all taken
+    for (s16 k = gBladeDone + 1; k <= (s16)f && through == (s16)f; k++)
     {
         for (u16 at = table[k], end = table[k + 1]; at < end; )
         {
             u16 word = table[at], cell = word & ~PORT_BLADE_FULL;
-            u16 next = at + ((word & PORT_BLADE_FULL) ? 1 : 17);
+            if (!(word & PORT_BLADE_FULL)) { at += 17; continue; }
+            at++;
+            if (gBladeSlot[cell] == BLADE_DONE) continue;
+            if (n == BLADE_STEPS - BLADE_STAGED / 2) { through = k - 1; break; }
+            gBladeRam->seen[cell >> 3] |= (u8)(1 << (cell & 7));
+            gBladeRam->cells[n++] = word;
+        }
+    }
+    for (s16 k = through; k > gBladeDone && staged < BLADE_STAGED && n < BLADE_STEPS; k--)
+    {
+        for (u16 at = table[k], end = table[k + 1]; at < end; )
+        {
+            u16 word = table[at], cell = word & ~PORT_BLADE_FULL;
+            if (word & PORT_BLADE_FULL) { at++; continue; }
             u8 bit = (u8)(1 << (cell & 7)), *seen = &gBladeRam->seen[cell >> 3];
-            if (!(*seen & bit))
+            if (!(*seen & bit) && gBladeSlot[cell] != BLADE_DONE)
             {
-                if (!(word & PORT_BLADE_FULL))
-                {
-                    if (staged == BLADE_STAGED || n == BLADE_STEPS) { whole = FALSE; break; }
-                    const u32 *rows = (const u32 *)(table + at + 1);
-                    u32 *tile = bladeStage(staged++);
-                    for (u16 r = 0; r < 8; r++) tile[r] = rows[r];
-                }
-                else if (n == BLADE_STEPS) { whole = FALSE; break; }
+                if (staged == BLADE_STAGED || n == BLADE_STEPS) break;
+                const u32 *rows = (const u32 *)(table + at + 1);
+                u32 *tile = bladeStage(staged++);
+                for (u16 r = 0; r < 8; r++) tile[r] = rows[r];
                 *seen |= bit;
                 gBladeRam->cells[n++] = word;
             }
-            at = next;
+            at += 17;
         }
     }
     bankSelect(back_bank[curBg]);
@@ -3612,7 +3625,7 @@ static void bladesTick(void)
         if (cell & PORT_BLADE_FULL) bladeApply(cell & ~PORT_BLADE_FULL, NULL);
         else bladeApply(cell, bladeStage(staged++));
     }
-    if (whole) gBladeDone = (s16)f;
+    gBladeDone = through;
     bankSelect(page);
 }
 
