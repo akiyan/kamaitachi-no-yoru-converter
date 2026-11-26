@@ -539,7 +539,8 @@
             4096,
             71
           ],
-          "name": "the chords, two voices: B4 at pitch 4096 (500.6 Hz)"
+          "name": "the chords, two voices; the sample dies away while held (-5 dB at 0.8 s), so its notes are as strong as they begin: B4 at pitch 4096 (500.6 Hz)",
+          "level": "attack"
         },
         "3": {
           "drums": {

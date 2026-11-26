@@ -21,7 +21,9 @@ uses (the sample table's ID, $10:8000), how it plays:
   that pitch (prepare_music), so the hits keep the source's own sound.
 
 Velocities follow each note's output (the sample under its envelope, times the voice's loudest
-volume) against the song's loudest note, on GM's 40 log10 curve, plus a part's `gain` in dB. Voices that sound the same
+volume) against the song's loudest note, on GM's 40 log10 curve, plus a part's `gain` in dB. A part
+with `level`: "attack" takes the output of each note's first 60 ms instead of the whole note's, for
+a sample that dies away while it is held. Voices that sound the same
 note together (a detuned pair) play it once. Notes are cut at `seconds`, the song's turn, where
 midi2vgm loops back to the start.
 """
@@ -33,6 +35,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 DSP_RATE = 32040
 STEP = 32                    # DSP samples between the trace's stamps (1 ms)
+HEAD = DSP_RATE * 60 // 1000 # DSP samples of a note's start that its attack level is measured over (60 ms)
 PPQ, TEMPO = 480, 500000     # 120 beats a minute: 960 ticks a second
 DRUM_CHANNEL = 9
 
@@ -45,7 +48,8 @@ def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools'):
     """[(DSP sample, kind, voice, *values)]: ('on', sample ID, pitch, volume), ('off',), ('vol', volume),
     ('pitch', pitch) when the driver moves a voice's pitch (logged at its high byte, which it writes after
     the low one), and ('level', mean square) before each key-on and key-off: the voice's output (the
-    sample under its envelope, before the volume) since the voice's last key-on."""
+    sample under its envelope, before the volume) since the voice's last key-on, and ('head', mean square),
+    the same over the note's first HEAD samples."""
     if str(tools) not in sys.path:
         sys.path.insert(0, str(tools))
     from spc_host import Host, sample_lists
@@ -59,6 +63,7 @@ def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools'):
     events, now = [], [0]
     write = dsp.write
     power, count = [0.0] * 8, [0] * 8
+    head, heads = [0.0] * 8, [0] * 8
     original = dsp.sample
 
     def sample():
@@ -67,11 +72,16 @@ def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools'):
             if v.output:
                 power[i] += v.output * v.output
                 count[i] += 1
+                if heads[i] < HEAD:
+                    head[i] += v.output * v.output
+                    heads[i] += 1
     dsp.sample = sample
 
     def level(voice):
         events.append((now[0], 'level', voice, power[voice] / count[voice] if count[voice] else 0.0))
+        events.append((now[0], 'head', voice, head[voice] / heads[voice] if heads[voice] else 0.0))
         power[voice], count[voice] = 0.0, 0
+        head[voice], heads[voice] = 0.0, 0
 
     def volume(voice):
         return (abs(s8(dsp.regs[voice << 4])) + abs(s8(dsp.regs[voice << 4 | 1]))) // 2
@@ -105,11 +115,12 @@ def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools'):
 
 
 def notes(events, seconds):
-    """[(start, end, voice, sample ID, pitch, level, moves)] in DSP samples, cut at `seconds`; level: the
+    """[(start, end, voice, sample ID, pitch, level, moves, attack: the level of the note's first HEAD
+    samples)] in DSP samples, cut at `seconds`; level: the
     note's output in dB of full scale, its envelope's mean square times its loudest volume; moves: the
     [(DSP sample, pitch)] the driver sets while the note sounds (a slide)."""
     end_of_song = round(seconds * DSP_RATE)
-    playing, out, measured, moves = {}, [], {}, {}
+    playing, out, measured, moves, heads = {}, [], {}, {}, {}
 
     def close(voice, at):
         start, sample, pitch, loudest = playing.pop(voice)
@@ -118,6 +129,9 @@ def notes(events, seconds):
     for at, kind, voice, *values in events:
         if kind == 'level':
             measured[voice] = values[0]
+            heads.pop(voice, None)
+        elif kind == 'head':
+            heads[voice] = values[0]
         elif kind == 'on':
             if voice in playing:
                 close(voice, at)
@@ -136,9 +150,11 @@ def notes(events, seconds):
             volume = out[-1][5]
             power = measured.get(voice, 0.0)
             out[-1].append(10 * math.log10(max(power * (volume / 128) ** 2 / 32768 ** 2, 1e-12)))
+            start = heads.get(voice, power)
+            out[-1].append(10 * math.log10(max(start * (volume / 128) ** 2 / 32768 ** 2, 1e-12)))
     for voice in list(playing):
         close(voice, end_of_song)
-    return sorted(tuple(n[:5]) + (n[7] if len(n) > 7 else -120.0, n[6]) for n in out)
+    return sorted(tuple(n[:5]) + (n[7] if len(n) > 7 else -120.0, n[6], n[8] if len(n) > 8 else -120.0) for n in out)
 
 
 def semitones(part, pitch):
@@ -193,6 +209,7 @@ def midi(events, song, lines=None):
             measured.setdefault(n[3], []).append(n[5])
     median = {sample: sorted(v)[len(v) // 2] for sample, v in measured.items()}
     played_moves = {(n[0], n[2]): n[6] for n in played}
+    attacks = {(n[0], n[2]): n[7] for n in played if n[7] > -100}
     played = [n[:5] + (n[5] if n[5] > -100 else median.get(n[3], -100.0),) for n in played]
     loudest = max(n[5] for n in played)
     for start, end, voice, sample, pitch, level in played:
@@ -200,6 +217,10 @@ def midi(events, song, lines=None):
         moves = played_moves.get((start, voice), [])
         if part is None:
             raise ValueError(f'Sound {song["logical"]}: sample {sample} has no part in the table')
+        # A part of a sample that dies away is as strong as its notes begin (`level`: "attack"): over a whole
+        # note, a long one would come out softer than a short one of the same key-on.
+        if part.get('level') == 'attack':
+            level = attacks.get((start, voice), level)
         # MIDI velocity against the song's loudest note, 40 log10 (GM's curve), and the part's gain (dB).
         velocity = max(1, min(127, round(127 * 10 ** ((level - loudest + part.get('gain', 0.0)) / 40))))
         if 'drums' in part:
