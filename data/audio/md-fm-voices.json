@@ -1,7 +1,7 @@
 {
   "format": "kamaitachi-md-fm-voices",
   "version": 1,
-  "notes": "YM2612 voices of the Mega Drive's songs, by name, for the MML that converter/common/rom_mml.py writes for mml2vgm: operators 1 to 4 with AR, DR, SR, RR, SL, TL, KS, ML, DT, then the algorithm and feedback. 2026-11-26: taken over from midi2vgm's voices (akiyan/midi2vgm scripts/genvgm.py, whose operator order is S1, S3, S2, S4), which the user had tuned by ear. own_envelope: the voice keeps its own decay whatever the source's envelope (a plucked FM bass under a line the source holds). bass_md (2026-11-26): midi2vgm's bass with the modulation it had there, where the volume also went to the modulators (about 10 steps); on mml2vgm the volume goes to the operators that sound only, and the unchanged voice was far more modulated (the user: an eerie low end). flute_md (2026-11-26): a breathy lead with light modulation, for the flute-like sample 0. guitar_md: midi2vgm's guitar with the modulation it had there (as bass_md). piano_md: midi2vgm's electric piano with the modulation it had there. voice_md (2026-11-26): the title's voice-like lead (sample 34 is close to a sine with its octave 11 dB under it): two operators that sound, lightly modulated. pad_md: a low pad that rises slowly (sample 20). envelope: \"source\" gives the operators that sound the decay of the S-DSP's ADSR (rom_mml.decay_of). bell_md (2026-11-26): the music box, midi2vgm's bell with more modulation and a louder octave (sample 19 is bright: -8 dB at 2-4 kHz), falling as the source's envelope does. breath_md (2026-11-26): the breathy voice (sample 18 has no clear harmonics: peaks at 2.4, 2.7 and 4.2 kHz around its fundamental), rough with strong feedback and a slow attack, as the source's ADSR has. bell4_md (2026-11-26): the music box as sound 9 plays it high, where the source's fourth partial is only 4 dB under the first (sample 19): one stack sounds the fundamental, the other its fourth.",
+  "notes": "YM2612 voices of the Mega Drive's songs, by name, for the MML that converter/common/rom_mml.py writes for mml2vgm: operators 1 to 4 with AR, DR, SR, RR, SL, TL, KS, ML, DT, then the algorithm and feedback. 2026-11-26: taken over from midi2vgm's voices (akiyan/midi2vgm scripts/genvgm.py, whose operator order is S1, S3, S2, S4), which the user had tuned by ear. own_envelope: the voice keeps its own decay whatever the source's envelope (a plucked FM bass under a line the source holds). bass_md (2026-11-26): midi2vgm's bass with the modulation it had there, where the volume also went to the modulators (about 10 steps); on mml2vgm the volume goes to the operators that sound only, and the unchanged voice was far more modulated (the user: an eerie low end). flute_md (2026-11-26): a breathy lead with light modulation, for the flute-like sample 0. guitar_md: midi2vgm's guitar with the modulation it had there (as bass_md). piano_md: midi2vgm's electric piano with the modulation it had there. voice_md (2026-11-26): the title's voice-like lead (sample 34 is close to a sine with its octave 11 dB under it): two operators that sound, lightly modulated. pad_md: a low pad that rises slowly (sample 20). envelope: \"source\" gives the operators that sound the decay of the S-DSP's ADSR (rom_mml.decay_of). bell_md (2026-11-26): the music box, midi2vgm's bell with more modulation and a louder octave (sample 19 is bright: -8 dB at 2-4 kHz), falling as the source's envelope does. breath_md (2026-11-26): the breathy voice (sample 18 has no clear harmonics: peaks at 2.4, 2.7 and 4.2 kHz around its fundamental), rough with strong feedback and a slow attack, as the source's ADSR has. bell4_md (2026-11-26): the music box as sound 9 plays it high, where the source's fourth partial is only 4 dB under the first (sample 19): one stack sounds the fundamental, the other its fourth. breath_c1: breath_c with its carriers an octave lower (1 and 2 times), so that the note's own frequency sounds, where the source's strongest partials lie.",
   "voices": {
     "flute": {
       "alg": 7,
@@ -1501,6 +1501,56 @@
           "tl": 16,
           "ks": 0,
           "ml": 3,
+          "dt": 7
+        }
+      ]
+    },
+    "breath_c1": {
+      "alg": 4,
+      "fb": 5,
+      "op": [
+        {
+          "ar": 14,
+          "dr": 0,
+          "sr": 0,
+          "rr": 8,
+          "sl": 0,
+          "tl": 34,
+          "ks": 0,
+          "ml": 5,
+          "dt": 0
+        },
+        {
+          "ar": 12,
+          "dr": 0,
+          "sr": 0,
+          "rr": 8,
+          "sl": 0,
+          "tl": 8,
+          "ks": 0,
+          "ml": 1,
+          "dt": 3
+        },
+        {
+          "ar": 14,
+          "dr": 0,
+          "sr": 0,
+          "rr": 8,
+          "sl": 0,
+          "tl": 38,
+          "ks": 0,
+          "ml": 7,
+          "dt": 1
+        },
+        {
+          "ar": 12,
+          "dr": 0,
+          "sr": 0,
+          "rr": 8,
+          "sl": 0,
+          "tl": 16,
+          "ks": 0,
+          "ml": 2,
           "dt": 7
         }
       ]
