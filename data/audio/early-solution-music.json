@@ -643,18 +643,18 @@
         "F3": [
           3
         ],
-        "F6": [
-          4,
+        "F4": [
+          4
+        ],
+        "F5": [
           5
         ]
       },
       "fm_voices": {
-        "19": "bell4_md"
+        "19": "bell4_md",
+        "18": "breath_c"
       },
-      "notes": "A music box (sample 19) ticks on voices 0 and 1 from the start (one FM channel, one PSG square); low strings (sample 10) hold four-second notes on voices 2 and 3 from 4 s; the breathy voice (sample 18) enters on voices 4 and 5 at 20 and 24 s. That sample has no pitch of its own (no period in its autocorrelation; partials at 180, 203, 309 and 332 Hz), so it plays from the ROM on the DAC (2026-11-26, the user's choice from four candidates). No drums, so the PCM channel is free for it.",
-      "pcm_samples": [
-        18
-      ]
+      "notes": "A music box (sample 19) ticks on voices 0 and 1 from the start (one FM channel, one PSG square); low strings (sample 10) hold four-second notes on voices 2 and 3 from 4 s; the breathy voice (sample 18) enters on voices 4 and 5 at 20 and 24 s. That sample has no pitch of its own (no period in its autocorrelation; partials at 180, 203, 309 and 332 Hz), so it takes breath_c, whose modulators at five and seven times the carrier put its partials off the harmonic grid (2026-11-26, the user's choice from four candidates, over the ROM's own sample on the DAC). No drums."
     },
     "301": {
       "title": "花のOL三人組（ROMの曲データから変換）",
