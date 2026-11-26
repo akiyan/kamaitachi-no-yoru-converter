@@ -147,6 +147,11 @@
       "adsr1": 248,
       "adsr2": 136,
       "name": "sound 12's tick, high"
+    },
+    "38": {
+      "sample": 6,
+      "pitch": 4115,
+      "name": "snare (provisional, as 40: for 追跡, the cipher story's sound 52)"
     }
   },
   "method": "ROM note intervals and original-WAV pitch-class time series compared with the fan-made MIDI",
@@ -292,6 +297,14 @@
       "member": "kama21-semarikurukyoufu-1.04.mid",
       "midi_sha256": "8af20392fee17bb3a6992d057897d66e27b1f89da4db16db798ad4a2ec41e92c"
     },
+    "26": {
+      "title": "意外な結末",
+      "version": "1.05",
+      "archive": "https://kamamidi.otogirisou.com/kama22-105.lzh",
+      "archive_sha256": "439c527a8b3e78e4184ab6772ff93be0c506cfd61903dd0d2a40ba949ef1e6f4",
+      "member": "kama22-igainaketsumatsu-1.05.mid",
+      "midi_sha256": "b7a8a78b5592f0b7aeb6d1a8c7cd77fb71699bdc972eadab1080aa07c9302c9b"
+    },
     "28": {
       "title": "遠い日の幻影",
       "version": "1.07",
@@ -307,6 +320,22 @@
       "archive_sha256": "d47a7306bda8a70508c27597a30e820e9b836f7e304e71e03f6cc9f27c223aad",
       "member": "kama25-kohakuironomikazuki-1.05.mid",
       "midi_sha256": "0cd2b4d692dd6368beb900bd4031886fa79cd794d2f957ca647cee68a25b0d88"
+    },
+    "33": {
+      "title": "追跡",
+      "version": "1.03",
+      "archive": "https://kamamidi.otogirisou.com/kama29-103.lzh",
+      "archive_sha256": "9418850de074717ee9cd6c0c41b75611247064702a91f91de8a2a22c3ab23d0d",
+      "member": "kama29-tsuiseki-1.03.mid",
+      "midi_sha256": "07b27eb83d84500542dada211c963af4a46e188710f607870b7f91d87637c310"
+    },
+    "41": {
+      "title": "血のついたメッセージ",
+      "version": "1.05",
+      "archive": "https://kamamidi.otogirisou.com/kama37-105.lzh",
+      "archive_sha256": "e901a8284fd558be1910a914423fa9f2253cbcc8e2f7b8d66b7c459bb7324a64",
+      "member": "kama37-chinotsuitamessage-1.05.mid",
+      "midi_sha256": "e2fefa5158ef11975e607f684b317e7fc8bf67d94c89723a174a42add5835614"
     },
     "42": {
       "title": "すてきな宝物",
@@ -331,6 +360,17 @@
       "archive_sha256": "a9a47ae7683873ef7424ff4aa22d945887d94e33c4cfc5c35a4a33459506eef2",
       "member": "kamaex04-senritsu-1.04.mid",
       "midi_sha256": "d07f61a67ba47d0d6e73ce36c709f1b4609d91b29f82fe9fb053918ae50d933c"
+    },
+    "207": {
+      "title": "お宝発見ファンファーレ",
+      "version": "1.02",
+      "archive": "https://kamamidi.otogirisou.com/kamaj07-102.lzh",
+      "archive_sha256": "8ecd842511f68ad7c33fb874cbf121891aaf1d8c24105a14ca70d7fe5bc2217f",
+      "member": "kamaj07-fanfare(brass)-1.02.mid",
+      "midi_sha256": "0b76e64ec1166055d16cedf4507ef641653cb9c3d38b3995d6f53ba5b91f75bd",
+      "flags": [
+        "--no-loop"
+      ]
     }
   },
   "bgm": {
@@ -348,11 +388,15 @@
     "20": 18,
     "21": 28,
     "27": 42,
+    "40": 207,
     "42": 3,
     "43": 9,
+    "44": 41,
     "45": 29,
     "48": 1,
+    "49": 26,
     "51": 20,
+    "52": 33,
     "62": 14,
     "68": 101,
     "70": 104
@@ -452,11 +496,16 @@
     "20": 80,
     "21": 80,
     "27": 80,
+    "29": 80,
+    "40": 67,
     "42": 128,
     "43": 78,
+    "44": 100,
     "45": 108,
     "48": 156,
+    "49": 156,
     "51": 110,
+    "52": 114,
     "62": 60,
     "68": 52,
     "70": 55
@@ -509,10 +558,47 @@
         "--no-bass"
       ],
       "evidence": "2026-11-24: the ROM driver plays four voices: sample 16 at one pitch (1.26/3.41/3.41 s), sample 18 the melody (pitches 306, 343, 408, 514, 816: 0, 2, 5, 9, 17 semitones), sample 14 on a detuned pair alternating 1029/687 every 0.428 s. The melody repeats every 23.966 s, the tick 28 times in it; seconds are two turns."
+    },
+    "229": {
+      "title": "29（ROMの曲から変換）",
+      "logical": 29,
+      "seconds": 5.99,
+      "parts": {
+        "3": {
+          "drums": {
+            "1678": 35
+          },
+          "name": "bass drum (the table renders it at pitch 1995)"
+        },
+        "5": {
+          "drums": {
+            "4115": 42
+          },
+          "name": "closed hi-hat"
+        },
+        "6": {
+          "drums": {
+            "4115": 40
+          },
+          "name": "snare"
+        },
+        "14": {
+          "drums": {
+            "4115": 46
+          },
+          "name": "open hi-hat"
+        }
+      },
+      "flags": [
+        "--no-bass"
+      ],
+      "evidence": "2026-11-26: the ROM driver plays one voice of drums only (samples 3, 5, 6 and 14), a pattern of 2.995 s (95,840 DSP samples) that repeats; seconds are two turns. Provisional: not yet compared by ear."
     }
   },
   "rom_bgm": {
-    "12": 212
+    "12": 212,
+    "29": 229
   },
-  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before."
+  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before.",
+  "bgm_notes": "40, 44, 49 and 52 (the cipher story of the pink bookmark, 2026-11-26) are provisional: the first of the ranking by melodic intervals, not yet compared by ear (the user's go-ahead for provisional songs). 44 plays at the title 「血のついたメッセージ」 and 40 where the treasure is found (お宝発見ファンファーレ, played once)."
 }

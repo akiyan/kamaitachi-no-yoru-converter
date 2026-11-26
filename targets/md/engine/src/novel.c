@@ -31,6 +31,7 @@ enum { RV_GLYPH, RV_PARA, RV_END, RV_WAIT, RV_WAITN, RV_KEYWAIT, RV_PAGE };
 #define NVL_CHOICEWAIT 0x11  // 選択肢の直前の行送り待ち。改行して x=16 に ▶ を出す（port_route.py）
 #define NVL_CHOICE_LABEL_X 16 // 原典の選択肢の記号の x（$00:A5D5）
 #define NVL_GLYPH_DELAY 0x12  // 直後バイト＝1字のフレーム数。原典の表示遅延 $15EF（ページをまたいで続く）
+#define NVL_PEN_X     0x13    // 原典 $1019: 直後2バイト（0x40 + 上位4ビット、0x40 + 下位4ビット）＝その行でのペンの x
 
 // カーソルアイコン（フォント未収録のため独自ビットマップ。bit11=左端, 12x12）
 //   段落カーソル = ▶ / ページ送りカーソル = 📄
@@ -353,7 +354,7 @@ static u8 revealOne(void)
         }
 
 #ifdef PORT_SOURCE_GLYPHS
-        if (sourcePending && (c == 0 || c == 1 || c == '\n' || c == NVL_KEYWAIT || c == NVL_PAGEWAIT || c == NVL_CHOICEWAIT)) {
+        if (sourcePending && (c == 0 || c == 1 || c == '\n' || c == NVL_KEYWAIT || c == NVL_PAGEWAIT || c == NVL_CHOICEWAIT || c == NVL_PEN_X)) {
             if (c == 0 || c == NVL_KEYWAIT || c == NVL_PAGEWAIT) newLine(FALSE);
             sourceDraw(sourcePending);
             sourcePending = 0;
@@ -368,6 +369,14 @@ static u8 revealOne(void)
         if (c == NVL_PAGEWAIT) { nvlPos++; return RV_PAGE; }
         // The source yields $15EF frames after each glyph ($00:A373), across pages.
         if (c == NVL_GLYPH_DELAY) { nvlSpeed = (u8)nvlPos[1]; nvlPos += 2; continue; }
+        // $1019: the pen moves on its line ($15E6); the right-edge state starts over there.
+        if (c == NVL_PEN_X)
+        {
+            nvlPenX = (s16)((((u8)nvlPos[1] - 0x40) << 4) | ((u8)nvlPos[2] - 0x40));
+            sourceRightEdge = FALSE;
+            nvlPos += 3;
+            continue;
+        }
         // Before a choice the source waits with its pen at the choice label x ($00:A5D5).
         if (c == NVL_CHOICEWAIT) { nvlPos++; newLine(TRUE); nvlPenX = NVL_CHOICE_LABEL_X; return RV_KEYWAIT; }
 #endif

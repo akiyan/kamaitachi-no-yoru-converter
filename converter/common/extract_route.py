@@ -78,11 +78,17 @@ def branch_context(route, branch):
     import hashlib
     way = []
     while True:
-        way.append(f"{','.join(map(str, branch['choice']['cursor']))}:{branch['option']}")
+        way.append(f"{','.join(map(str, branch['choice']['cursor']))}:{way_step(branch)}")
         if branch.get('parent') is None:
             break
         branch = route['branches'][branch['parent']]
     return 0x80000000 | int.from_bytes(hashlib.sha256('/'.join(reversed(way)).encode()).digest()[:4], 'big')
+
+
+def way_step(branch):
+    """What a branch takes where it leaves its parent: the option of a choice, or 'p<flag>' for the other
+    side of a condition on a persistent flag (a later play)."""
+    return f"p{branch['condition']['flag']}" if branch.get('condition') else branch['option']
 
 
 def route_paths(route):
@@ -103,8 +109,9 @@ def picture_ids(route):
     return sorted({e['arguments'][1]['value'] for e in events if e.get('token') in (0x1027, 0x1029)})
 
 
-def _walk(nodes, fallthrough, node_id, persistent, working, fields, choices, stop, endpoint=None):
-    """Evaluate the IR from node_id like the source: flags, conditions, jumps and the chosen options.
+def _walk(nodes, fallthrough, node_id, persistent, working, fields, choices, stop, endpoint=None, first=0):
+    """Evaluate the IR from node_id (from its event `first`) like the source: flags, conditions, jumps and
+    the chosen options.
 
     Ends before the stop node (a branch's merge) or at the endpoint's token. Returns the path,
     the events, the decisions, the choice events by (node, cursor) with their flags, and whether
@@ -121,7 +128,10 @@ def _walk(nodes, fallthrough, node_id, persistent, working, fields, choices, sto
         path.append(node_id)
         node = nodes[node_id]
         next_node = None
+        skip, first = first, 0
         for index, event in enumerate(node['events']):
+            if index < skip:
+                continue
             cursor = cursor_key(event['source_ready_cursor'])
             events.append(dict(node=node_id, event_index=index, event=event))
             if endpoint and node_id == endpoint['node'] and cursor == cursor_key(endpoint['cursor']):
@@ -144,6 +154,10 @@ def _walk(nodes, fallthrough, node_id, persistent, working, fields, choices, sto
                     raise ValueError(f'Unknown condition: {token}')
                 space = persistent if token in (0x1010, 0x1011) else working
                 taken = (flag in space) == (token in (0x1010, 0x1012))
+                if space is persistent:
+                    # a later play may take the other side here (a branch with a 'condition')
+                    at_choice[(node_id, cursor)] = dict(index=len(events) - 1, persistent=set(persistent),
+                                                        working=set(working), fields=dict(fields), taken=taken)
                 decisions.append(dict(node=node_id, cursor=cursor, kind='condition', flag=flag,
                                       space='persistent' if space is persistent else 'working', taken=taken))
                 if taken:
@@ -188,7 +202,10 @@ def _policies(choices):
     return result
 
 
-def resolve(ir, profile):
+def resolve(ir, profile, later_plays=False):
+    """later_plays: also resolve the branches with a 'condition' (the other side of a condition on a
+    persistent flag, as in a play after some endings). Without it they and the branches inside them
+    are left out, and the result is the first play only."""
     if ir.get('format') != 'kamaitachi-sfc-scenario-ir' or ir.get('version') != 0:
         raise ValueError('Unsupported scenario IR')
     if profile.get('format') != 'kamaitachi-fixed-route' or profile.get('version') != 1:
@@ -221,7 +238,8 @@ def resolve(ir, profile):
         if event['op'] == 'control' and event['token'] in (0x1022, 0x1023):
             (w_.add if event['token'] == 0x1022 else w_.discard)(event['arguments'][0]['value'])
     branches = []
-    _branches(nodes, fallthrough, profile.get('branches', []), None, events, at_choice, None, events, route_flags, branches)
+    specs = [b for b in profile.get('branches', []) if later_plays or 'condition' not in b]
+    _branches(nodes, fallthrough, specs, None, events, at_choice, None, events, route_flags, branches)
     return dict(format='kamaitachi-resolved-route', version=1, route=profile['id'],
                 source_sha1=profile['source_sha1'], names=profile['names'], nodes=path,
                 decisions=decisions, events=events, branches=branches, endpoint=profile['endpoint'],
@@ -229,28 +247,67 @@ def resolve(ir, profile):
                 final_state=dict(persistent=sorted(persistent), working=sorted(working), route_fields=fields))
 
 
-def _branches(nodes, fallthrough, specs, parent, parent_events, parent_at_choice, after, events, route_flags, out):
+def _branches(nodes, fallthrough, specs, parent, parent_events, parent_at_choice, after, events, route_flags, out,
+              later=False):
     """Resolve branch specs from choices in parent_events (the route, or the branch `parent` in out).
-    Nested specs ('branches' of a branch) are other options of choices inside it."""
+    Nested specs ('branches' of a branch) are other options of choices inside it. later: the parent is
+    of a later play (inside a branch with a 'condition')."""
     for spec in specs:
-        branch, at_choice = _branch(nodes, fallthrough, spec, parent_events, parent_at_choice, after, events, route_flags)
+        branch, at_choice = _branch(nodes, fallthrough, spec, parent_events, parent_at_choice, after, events,
+                                    route_flags, later)
         branch['parent'] = parent
         out.append(branch)
         _branches(nodes, fallthrough, spec.get('branches', []), len(out) - 1, branch['events'], at_choice,
-                  branch['choice']['index'] if after is None else after, events, route_flags, out)
+                  branch['choice']['index'] if after is None else after, events, route_flags, out,
+                  later or 'condition' in spec)
 
 
-def _branch(nodes, fallthrough, branch, parent_events, at_choice, after, events, route_flags):
+def _condition_branch(nodes, fallthrough, branch, parent_events, at_choice):
+    """The other side of a condition on a persistent flag, with the flags of a later play ('persistent':
+    the flags such a play has more than its parent). It leaves the parent at the condition; the name
+    'choice' in the result is that place. It ends at its own ending."""
+    key = (branch['condition']['node'], cursor_key(branch['condition']['cursor']))
+    state = at_choice.get(key)
+    if state is None or 'taken' not in state:
+        raise ValueError(f'Branch from a condition the route does not pass: {key}')
+    item = parent_events[state['index']]
+    event = item['event']
+    persistent = set(state['persistent']) | set(branch['persistent'])
+    taken = (event['condition_value'] in persistent) == (event['token'] == 0x1010)
+    if taken == state['taken']:
+        raise ValueError(f'The flags of the branch do not change the condition: {key}')
+    endpoint = branch.get('endpoint')
+    if endpoint is None or branch.get('merge') is not None:
+        raise ValueError(f'A branch from a condition needs an endpoint: {key}')
+    working, fields = set(state['working']), dict(state['fields'])
+    policies = _policies(branch.get('choices', []))
+    start = (event['true_target']['target_node_id'], 0) if taken else (item['node'], item['event_index'] + 1)
+    branch_path, branch_events, decisions, branch_at_choice, used, _ = _walk(
+        nodes, fallthrough, start[0], persistent, working, fields, policies, None, endpoint, start[1])
+    if used != set(policies):
+        raise ValueError('Unused branch choice policies')
+    if branch_path != branch['expected_nodes']:
+        raise ValueError('Resolved branch path differs from reviewed path')
+    return dict(choice=dict(node=key[0], cursor=list(key[1]), index=state['index']), option=None,
+                condition=dict(flag=event['condition_value'], persistent=sorted(branch['persistent'])),
+                target=start[0], nodes=branch_path, decisions=decisions, events=branch_events,
+                merge=None, endpoint=endpoint), branch_at_choice
+
+
+def _branch(nodes, fallthrough, branch, parent_events, at_choice, after, events, route_flags, later=False):
     """Another option of a choice, evaluated up to where it rejoins the route or to its own ending.
 
+    A branch with a 'condition' instead of a choice is _condition_branch's.
     The branch starts with the flags at the choice. With a 'merge' it must reach that node with the
     same flags as the route, so that the rest of the route runs the same; with an 'endpoint' (as the
     profile's) it ends there and its flags are its own. `after`: the route index of the
     outermost choice (None for a choice on the route); the merge is the route's first entry into the
     merge node after it."""
+    if 'condition' in branch:
+        return _condition_branch(nodes, fallthrough, branch, parent_events, at_choice)
     key = (branch['choice']['node'], cursor_key(branch['choice']['cursor']))
     state = at_choice.get(key)
-    if state is None:
+    if state is None or 'taken' in state:
         raise ValueError(f'Branch from a choice the route does not make: {key}')
     choice = parent_events[state['index']]['event']
     if branch['option'] == choice['selected_option']:
@@ -277,7 +334,10 @@ def _branch(nodes, fallthrough, branch, parent_events, at_choice, after, events,
         raise ValueError('Unused branch choice policies')
     if branch_path != branch['expected_nodes']:
         raise ValueError('Resolved branch path differs from reviewed path')
-    if merge is not None and (persistent, working) != tuple(set(f) for f in route_flags[merge]):
+    # A way of a later play rejoins the route with its own persistent flags: the route's conditions on
+    # them after the merge stay those of the first play (docs/branches.md).
+    if merge is not None and (working if later else (persistent, working)) != (
+            set(route_flags[merge][1]) if later else tuple(set(f) for f in route_flags[merge])):
         raise ValueError(f'Branch reaches its merge with other flags than the route: {branch["merge"]}')
     return dict(choice=dict(node=key[0], cursor=list(key[1]), index=state['index']), option=branch['option'],
                 target=branch['target'], nodes=branch_path, decisions=decisions, events=branch_events,

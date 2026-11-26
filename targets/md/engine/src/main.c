@@ -280,6 +280,10 @@ static void burnSend(const u32 *tiles, u16 tile, u16 count)
 static inline void burnSync(void) {}
 #endif
 
+#ifdef NVL_OP_PORT_SLIT
+static void slitTick(void);
+static void slitArm(void);
+#endif
 #ifdef PORT_BLADES
 static void bladesTick(void);
 static void bladesArm(void);
@@ -336,6 +340,9 @@ static void doVBlankFrame(void)
 #endif
 #ifdef PORT_BLADES
     bladesTick();
+#endif
+#ifdef NVL_OP_PORT_SLIT
+    slitTick();
 #endif
 #ifdef PORT_IRIS
     irisTick();
@@ -1118,6 +1125,9 @@ static void loadBackgroundTilesHidden(u16 i)
     }
 #ifdef PORT_BLADES
     bladesArm();                      // $14: the picture stays hidden until the blades open it
+#endif
+#ifdef NVL_OP_PORT_SLIT
+    slitArm();                        // $17: and until it opens from the middle
 #endif
 #ifdef PORT_IRIS
     irisArm();                        // $0D: and until the iris opens it
@@ -3643,6 +3653,85 @@ static void bladesArm(void)
 }
 #endif
 
+#ifdef NVL_OP_PORT_SLIT
+// Picture effects $18 (close the picture) and $17 (open the next one): the picture, with its
+// people, closes from both sides to a vertical line in the middle and opens from it, 8 dots a side
+// a frame ($03:B168, $03:B117: 16 frames). The text stays. A step is a column of plane B's cells
+// on each side: the blank tile, or the picture's map entries again.
+#define SLIT_OPENS 0x8000
+#define SLIT_FRAMES (BACK_W / 2)
+enum { SLIT_NONE, SLIT_CLOSING, SLIT_OPENING };
+static u8 gSlitMode;
+static u32 gSlitStart;                        // vtimer of frame 0
+static s16 gSlitDone;                         // the last frame shown, -1 before the first
+static u16 gSlitOpenNext;                     // PORT_SLIT of the next load (opening), 0 if none
+
+static void slitColumn(u16 x, bool show)
+{
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT;
+    vu16 *data = (vu16 *)VDP_DATA_PORT;
+    VDP_setAutoInc((u8)(2 << planeWidthSft));     // down the column
+    *ctrl = VDP_WRITE_VRAM_ADDR((u32)bgb_addr + (((u32)BG_MARGIN_Y << planeWidthSft) + BG_MARGIN_X + x) * 2);
+    for (u16 cell = x; cell < BACK_W * BACK_H; cell += BACK_W)
+    {
+        u16 word = back_map[curBg][cell];
+        *data = show ? (u16)(((word & 0xF800) | (gBgOwnTiles ? cell : (word & 0x07FF))) + TILE_USER_INDEX) : 0;
+    }
+    VDP_setAutoInc(2);
+}
+
+static void slitTick(void)
+{
+    if (gSlitMode == SLIT_NONE) return;
+    s32 f = (s32)(vtimer - gSlitStart);
+    if (f < 0) return;
+    if (f > SLIT_FRAMES - 1) f = SLIT_FRAMES - 1;
+    u8 page = gBankPage;
+    bankSelect(back_bank[curBg]);
+    for (s16 k = gSlitDone + 1; k <= (s16)f; k++)
+    {
+        u16 x = gSlitMode == SLIT_CLOSING ? (u16)k : (u16)(SLIT_FRAMES - 1 - k);
+        slitColumn(x, gSlitMode == SLIT_OPENING);
+        slitColumn(BACK_W - 1 - x, gSlitMode == SLIT_OPENING);
+    }
+    bankSelect(page);
+    gSlitDone = (s16)f;
+    if (f == SLIT_FRAMES - 1) gSlitMode = SLIT_NONE;
+}
+
+// $18: close the picture on the screen; the text waits until it is closed.
+static void slitClose(u16 delay)
+{
+    u32 start = vtimer + delay;
+    if (gSourceNextInputDelay != 0xFFFF)
+    {
+        u32 at = NVL_inputAt() + gSourceNextInputDelay;
+        if ((s32)(at - start) > 0) start = at;
+        gSourceNextInputDelay = 0xFFFF;
+    }
+    if (!bgLoaded || gScreenBlack) return;
+    gSlitMode = SLIT_CLOSING;
+    gSlitStart = start;
+    gSlitDone = -1;
+    while (gSlitMode != SLIT_NONE) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
+}
+
+// Called by the loader: a picture that $17 opens is hidden behind the blank tile until then. A
+// picture loaded while another opens shows whole.
+static void slitArm(void)
+{
+    gSlitMode = SLIT_NONE;
+    if (!gSlitOpenNext) return;
+    u16 delay = gSlitOpenNext & ~SLIT_OPENS;
+    gSlitOpenNext = 0;
+    VDP_fillTileMapRect(BG_B, 0, BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H);
+    gSlitMode = SLIT_OPENING;
+    gSlitDone = -1;
+    gSlitStart = gSourceBgIssuedAt + delay;
+    if ((s32)(vtimer - gSlitStart) > 0) gSlitStart = vtimer;
+}
+#endif
+
 #ifdef PORT_IRIS
 // Picture effects $0C (close the picture) and $0D (open the next one) with the round iris
 // (scripts/iris_tables.py): each frame's map of plane B and its edge tiles, made for the picture and
@@ -3653,7 +3742,11 @@ _Static_assert(PORT_IRIS_USER_INDEX == TILE_USER_INDEX, "The iris's maps assume 
 _Static_assert(PORT_IRIS_WINDOW_TILE == PORT_SNOW_WINDOW_TILE && PORT_IRIS_TAIL_TILE == PORT_SNOW_TAIL_TILE
                && PORT_IRIS_TAIL_TILES == PORT_SNOW_TAIL_TILES, "The iris's slots are not the snow's tiles");
 static u8 gIrisOn;
-static u32 gIrisScene;                        // the scene's byte offset in BANK_IRIS
+// Each scene has a table of its own in a mapper page (compile_port.py: BANK_IRISn).
+static const struct { u8 bank; u32 data; } irisPages[] = PORT_IRIS_PAGES;
+static u8 gIrisBank;                          // the scene's page
+static u32 gIrisData;                         // and its table there
+static u32 gIrisScene;                        // the scene's byte offset in its table
 static u32 gIrisStart;                        // vtimer of frame 0
 static s16 gIrisShown;                        // the last frame sent, -1 before the first
 static u16 gIrisOpenNext;                     // PORT_IRIS of the next load (opening), 0 if none
@@ -3662,9 +3755,11 @@ static bool gIrisAfterFade;                   // opening: start PORT_IRIS_OPEN_D
 static void irisScene(u16 arg)
 {
     u8 page = gBankPage;
-    bankSelect(BANK_IRIS);
-    const u8 *base = (const u8 *)BANK_IRIS_DATA;
-    gIrisScene = *(const u32 *)(base + 2 + 4 * ((arg & ~PORT_IRIS_OPEN) - 1));
+    u16 n = (arg & ~PORT_IRIS_OPEN) - 1;
+    gIrisBank = irisPages[n].bank;
+    gIrisData = irisPages[n].data;
+    bankSelect(gIrisBank);
+    gIrisScene = *(const u32 *)((const u8 *)gIrisData + 2);
     bankSelect(page);
     gIrisShown = -1;
 }
@@ -3677,8 +3772,8 @@ static void irisSend(const void *data, u16 to, u16 words)
 static void irisFrame(u16 f)
 {
     u8 page = gBankPage;
-    bankSelect(BANK_IRIS);
-    const u8 *scene = (const u8 *)BANK_IRIS_DATA + gIrisScene;
+    bankSelect(gIrisBank);
+    const u8 *scene = (const u8 *)gIrisData + gIrisScene;
     const u16 *frame = (const u16 *)(scene + ((const u32 *)scene)[f]);
     u16 n = frame[0];
     irisSend(frame + 1, VDP_BG_B, BACK_W * BACK_H);
@@ -4218,6 +4313,12 @@ static void execAsyncOp(u16 op, u16 arg)
 #if BACK_LENSES
             gLensNext = arg;
 #endif
+            break;
+#endif
+#ifdef NVL_OP_PORT_SLIT
+        case NVL_OP_PORT_SLIT:
+            if (arg & SLIT_OPENS) gSlitOpenNext = arg;
+            else slitClose(arg);
             break;
 #endif
 #ifdef PORT_BLADES
@@ -4889,6 +4990,18 @@ static u32 port_flags;
 static bool port_force_new;
 static u16 port_book;                          // selected bookmark (SRAM book)
 static u16 portClears;                         // endings completed in this bookmark
+// The source's persistent flags 0-63 (SRAM +$18: the endings reached, with the bookmark across plays)
+// and the flags this play has set (+$10). An ending adds the latter to the former (portCountEnding).
+static u8 portPersistent[SAVE_FLAG_BYTES], portPending[SAVE_FLAG_BYTES];
+static bool portFlag(const u8 *flags, u16 n) { return (flags[n >> 3] >> (n & 7)) & 1; }
+// $1020 n / $1021 n: flags 64-127 are the persistent flags 0-63 themselves ($04:9D6E writes
+// SRAM $70:0010 + n / 8, and the persistent ones follow at $70:0018).
+static void portSetFlag(u16 n, bool on)
+{
+    u8 *flags = n < 64 ? portPending : portPersistent;
+    n &= 63;
+    if (on) flags[n >> 3] |= 1 << (n & 7); else flags[n >> 3] &= ~(1 << (n & 7));
+}
 
 static s16 portFindResume(const ResumeKey *key)
 {
@@ -5061,6 +5174,11 @@ static u16 portBoot(void)
     port_force_new = !resume;
     port_flags = resume ? chosen.record.flags : 0;
     portClears = chosen.status == SAVE_VALID ? chosen.record.clears : 0;
+    // A new story on a bookmark keeps its persistent flags and drops those of the old play ($04:9A7D).
+    for (u16 i = 0; i < SAVE_FLAG_BYTES; i++) {
+        portPersistent[i] = chosen.status == SAVE_VALID ? chosen.record.persistent[i] : 0;
+        portPending[i] = resume ? chosen.record.pending[i] : 0;
+    }
     port_boot_state = 2;
     if (resume) { portRestoreScene(page); return PORT_RESUMES[page].pc; }
     /* The profile screens used background tiles without changing runtime scene state. */
@@ -5079,6 +5197,8 @@ static void portSavePage(u16 page)
     record.sequence = 0;
     PRF_names(record.names);
     record.clears = portClears;
+    memcpy(record.persistent, portPersistent, SAVE_FLAG_BYTES);
+    memcpy(record.pending, portPending, SAVE_FLAG_BYTES);
     record.chapter = PORT_RESUMES[page].chapter;
     port_save_status = savegame_write(port_book, &record, port_force_new);
     if (port_save_status == SAVE_VALID) port_force_new = FALSE;
@@ -5093,6 +5213,14 @@ static void portCountEnding(void)
     if (portEndingCounted) return;
     portEndingCounted = TRUE;
     portClears++;
+    // State service $18 ($04:9AD2): the play's flags join the persistent ones; an ending of 1-4 gives
+    // 51, ending 24 gives 53, and endings 1-20 with 43 give 52 (the pink bookmark).
+    for (u16 i = 0; i < SAVE_FLAG_BYTES; i++) portPersistent[i] |= portPending[i];
+    if (portPersistent[0] & 0x1E) portSetFlag(64 + 51, TRUE);
+    if (portFlag(portPersistent, 24)) portSetFlag(64 + 53, TRUE);
+    if ((portPersistent[0] & 0xFE) == 0xFE && portPersistent[1] == 0xFF && (portPersistent[2] & 0x1F) == 0x1F &&
+        portFlag(portPersistent, 43))
+        portSetFlag(64 + 52, TRUE);
     portSavePage(port_resume_page);
 }
 
@@ -5268,6 +5396,9 @@ int main(bool hardReset)
 #ifdef PORT_BLADES
                 case NVL_OP_PORT_BLADES:
 #endif
+#ifdef NVL_OP_PORT_SLIT
+                case NVL_OP_PORT_SLIT:
+#endif
 #ifdef PORT_IRIS
                 case NVL_OP_PORT_IRIS: case NVL_OP_PORT_IRIS_BG: case NVL_OP_PORT_IRIS_SIL:
 #endif
@@ -5400,6 +5531,12 @@ int main(bool hardReset)
                     break;
 #ifdef NVL_OP_PORT_CULPRIT
                 case NVL_OP_PORT_CULPRIT: portCulprit(arg); break;
+#endif
+#ifdef NVL_OP_PORT_IF_FLAG
+                // A way of a later play follows (GOTO) only with the persistent flag set.
+                case NVL_OP_PORT_IF_FLAG: if (!portFlag(portPersistent, arg)) pc += 2; break;
+                case NVL_OP_PORT_SET_FLAG: portSetFlag(arg, TRUE); break;
+                case NVL_OP_PORT_CLEAR_FLAG: portSetFlag(arg, FALSE); break;
 #endif
 #ifdef NVL_OP_PORT_COUNT_ENDING
                 case NVL_OP_PORT_COUNT_ENDING:

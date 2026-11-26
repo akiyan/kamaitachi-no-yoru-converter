@@ -77,7 +77,7 @@ class RouteCompiler(unittest.TestCase):
         with self.assertRaises(ValueError): background_fade_arg(0x1027, 128, 31)
 
     def test_choice_intro_preserves_the_source_controls_and_clear(self):
-        for trailing in (None, 0x100E, 0x1020, 0x1025):
+        for trailing in (None, 0x100E, 0x1001, 0x1025):
             address = 0x8000
             def event(op, **kw):
                 nonlocal address
@@ -92,9 +92,9 @@ class RouteCompiler(unittest.TestCase):
             route = dict(names=dict(protagonist='透', heroine='真理'), events=events)
             pages, _, program, pcs, _chapters = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
                 compile_port.OPS, compile_port.PUNCT, compile_port.key)
-            preceding = ({0x1020: 'WAIT', 0x1025: 'CLEAR'}).get(trailing, 'TEXT')
+            preceding = ({0x1001: 'WAIT', 0x1025: 'CLEAR'}).get(trailing, 'TEXT')
             self.assertEqual(program[pcs[-1] - 2], compile_port.OPS[preceding])
-            if trailing == 0x1020:
+            if trailing == 0x1001:
                 self.assertEqual(program[pcs[-1] - 1], 17)
             self.assertEqual(pages[-1]['choice_intro_runs'], [] if trailing == 0x1025 else [[1]] + (['\x01'] if trailing == 0x100E else []))
 
