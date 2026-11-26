@@ -7,6 +7,7 @@ lines take two voices in turn so that a note rings on under the next. rom_song.t
 each voice does; gwi() writes it as mml2vgm's MML (https://github.com/kuma4649/mml2vgm), where a
 part is a channel of the sound chip and plays one note at a time as well:
 
+- the song's `pcm_samples` are the samples it plays on the DAC at their own pitch, beside the drums;
 - the table entry's `md_parts` gives the YM2612 channel ("F1" to "F5") or PSG channel ("S1" to "S3")
   of each driver voice, or of the two voices of a line that goes on one channel. The YM2612's sixth
   channel is the DAC and stays free for PCM: the game's sound effects (2026-11-26, the user's rule)
@@ -177,18 +178,23 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
     for note in played:
         by_voice.setdefault(note[2], []).append(note)
     instruments, lengths = {}, {}
-    # Levels are under the song's loudest note; a drum hit counts by its first 60 ms.
-    def heard(note):
-        return note[7] if ('drums' in parts[str(note[3])] or parts[str(note[3])].get('level') == 'attack') \
-            and note[7] > -100 else note[5]
-    loudest = top_level = max(heard(note) for note in played)
+    # What an FM voice or a PCM hit has to match is the note's peak, since the chip's level sets the peak of
+    # its envelope: the greater of the note's mean and of its first 60 ms (a struck note peaks at its start,
+    # one that rises slowly later). The mean alone left struck notes quiet, the first 60 ms alone left the
+    # rising ones quiet, and taking one measure for some parts and the other for the rest put the parts out
+    # of balance with each other (sound 9's breathy line came out 26 dB under the music box, not 4 dB over).
+    def peak_of(note):
+        return max(note[5], note[7]) if note[7] > -100 else note[5]
+    loudest = top_level = max(peak_of(note) for note in played)
     # "F6" takes the drum notes of its voices (the PCM); the other parts take their voices' other notes, so a
     # voice that plays drums and, now and then, a melodic sample is named in both.
+    # A song's `pcm_samples` play on the DAC as the drums do, at their own pitch: for a sample no FM voice
+    # comes near (the breathy, pitchless texture of sound 9, say).
+    on_pcm = {str(sample) for sample in song.get('pcm_samples', [])}
+
     def is_drum(note):
-        # A part with `pcm` plays on the DAC as the drums do, at its own pitch: for a sample no FM voice
-        # comes near (the breathy, pitchless texture of sound 9, say).
         part = parts[str(note[3])]
-        return bool('drums' in part or part.get('pcm'))
+        return bool('drums' in part or part.get('pcm') or str(note[3]) in on_pcm)
     for drum in (True, False):
         assigned = {voice for name, group in song['md_parts'].items() if (name == 'F6') == drum for voice in group}
         missing = sorted({voice for voice, notes in by_voice.items() if any(is_drum(n) == drum for n in notes)} - assigned)
@@ -199,11 +205,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
     numbers, lines, envelopes = {}, [], {}
 
     def level_of(note, part):
-        # The mean over the note, except for a part the source lets die away (`level`: "attack"), where the
-        # first 60 ms is what is heard. (Measured on every note: taking the attack everywhere made the
-        # slowly rising notes far too loud and the song's loudness over time fit the source worse.)
-        level = note[7] if part.get('level') == 'attack' and note[7] > -100 else note[5]
-        return level + part.get('gain', 0.0) - loudest
+        return peak_of(note) + part.get('gain', 0.0) - loudest
 
     def shape_of(note):
         """(held, release rate, the note's audible end): the envelope the driver gives the note."""
@@ -229,10 +231,8 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
                 following = clock(struck[index + 1][0]) if index + 1 < len(struck) else total
                 if following <= start:
                     continue
-                # A hit's level is its first 60 ms: its mean to the next key-on falls with the silence after it.
-                level = note[7] if note[7] > -100 else note[5]
-                under = min(0.0, round((level + parts[str(note[3])].get('gain', 0.0) - top_level) / PCM_STEP_DB)
-                            * PCM_STEP_DB)
+                under = min(0.0, round((peak_of(note) + parts[str(note[3])].get('gain', 0.0) - top_level)
+                                       / PCM_STEP_DB) * PCM_STEP_DB)
                 key = (note[3], note[4], under)
                 number = instruments.setdefault(key, len(instruments) + 1)     # mml2vgm takes no PCM number 0
                 lengths[key] = max(lengths.get(key, 0.0), (following - start) / CLOCKS)

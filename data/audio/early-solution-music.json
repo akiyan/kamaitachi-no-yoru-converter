@@ -643,17 +643,18 @@
         "F3": [
           3
         ],
-        "F4": [
-          4
-        ],
-        "F5": [
+        "F6": [
+          4,
           5
         ]
       },
       "fm_voices": {
         "19": "bell4_md"
       },
-      "notes": "A music box (sample 19) ticks on voices 0 and 1 from the start (one FM channel, one PSG square); low strings (sample 10) hold four-second notes on voices 2 and 3 from 4 s; the breathy voice (sample 18) enters on voices 4 and 5 at 20 and 24 s. No drums."
+      "notes": "A music box (sample 19) ticks on voices 0 and 1 from the start (one FM channel, one PSG square); low strings (sample 10) hold four-second notes on voices 2 and 3 from 4 s; the breathy voice (sample 18) enters on voices 4 and 5 at 20 and 24 s. That sample has no pitch of its own (no period in its autocorrelation; partials at 180, 203, 309 and 332 Hz), so it plays from the ROM on the DAC (2026-11-26, the user's choice from four candidates). No drums, so the PCM channel is free for it.",
+      "pcm_samples": [
+        18
+      ]
     },
     "301": {
       "title": "花のOL三人組（ROMの曲データから変換）",
@@ -879,7 +880,7 @@
     "51": 351,
     "27": 327
   },
-  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before. 2026-11-26 (akiyan/kamaitachi-ops#88): the route's BGM moves from the fan-made MIDI to the ROM's sequences, songs 300 + the logical ID; their parts come from rom_samples. timing exact: the song is its `seconds` long to the sample (midi2vgm --length) and loops from loop_from (--loop-start), where the source's key-ons begin to repeat. --no-bass: the song has no bass sample (1, 13), so midi2vgm must not turn its lowest part into the one-note FM bass. skip: the seconds from the play command to just before the first note, left out (the driver waits for the song's samples). lead_voices: the driver's voices that carry the melody, one line each whatever sample they play (midi2vgm --fm-voice); apart: samples whose voices take a channel each; psg: the lines that play on the PSG. 2026-11-26: the Mega Drive's songs are made with mml2vgm (the user's decision): md_parts gives each of the driver's voices its YM2612 or PSG channel (two voices of one line may share one), fm_voices the song's own choice of a sample's voice.",
+  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before. 2026-11-26 (akiyan/kamaitachi-ops#88): the route's BGM moves from the fan-made MIDI to the ROM's sequences, songs 300 + the logical ID; their parts come from rom_samples. timing exact: the song is its `seconds` long to the sample (midi2vgm --length) and loops from loop_from (--loop-start), where the source's key-ons begin to repeat. --no-bass: the song has no bass sample (1, 13), so midi2vgm must not turn its lowest part into the one-note FM bass. skip: the seconds from the play command to just before the first note, left out (the driver waits for the song's samples). lead_voices: the driver's voices that carry the melody, one line each whatever sample they play (midi2vgm --fm-voice); apart: samples whose voices take a channel each; psg: the lines that play on the PSG. 2026-11-26: the Mega Drive's songs are made with mml2vgm (the user's decision): md_parts gives each of the driver's voices its YM2612 or PSG channel (two voices of one line may share one), fm_voices the song's own choice of a sample's voice. pcm_samples: the samples a song plays on the DAC at their own pitch (a sample no FM voice comes near); the PCM channel then carries no drums.",
   "rom_samples": {
     "0": {
       "program": 73,
