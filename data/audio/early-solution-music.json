@@ -823,11 +823,20 @@
       "logical": 62,
       "seconds": 3.995,
       "timing": "exact",
-      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 3.9950 s (128000 DSP samples); the first note comes 0.048 s after the command, and every later turn has the notes from 0.048 s on.",
-      "flags": [
-        "--no-bass"
-      ],
-      "skip": 0.028
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 3.995 s (128,000 DSP samples) from the first note, 0.048 s after the command.",
+      "skip": 0.028,
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ]
+      },
+      "fm_voices": {
+        "19": "bell4_md"
+      },
+      "notes": "The music box (sample 19) alone, on two voices in turn, an FM channel each: the four-second figure that sound 9 builds its song on. The source plays it as a sound effect."
     },
     "343": {
       "title": "遅れてきた客 美樹本（ROMの曲データから変換）",
@@ -898,11 +907,15 @@
           5
         ]
       },
+      "gg_gains": {
+        "17@S4": 6
+      },
       "notes": "The title's voice-like lead (sample 34) goes on voices 1 and 2, a second, softer line of it on voices 3 and 4: an FM channel each. Voice 0 holds a low pad (sample 20) for most of the song and joins the electric piano (sample 8) at the end, as voices 3 to 5 do. Voice 5 plays the tambourine and, four times, the electric piano (a PSG square). The tambourine goes on the PSG's noise: its sound lies at 6-12 kHz, above what the Mega Drive's PCM (13-14 kHz) can hold, and on the DAC the hits were inaudible (2026-11-26). The screens before the story start the song with control 32. The tambourine sounds on both at once: the DAC carries what the Mega Drive's PCM can hold (up to 7 kHz) and the PSG's noise the air above it, 12 dB over the source's level since the noise spreads wider than the hit.",
       "gains": {
         "17@S4": 12,
         "17@F6": 6
-      }
+      },
+      "gg_notes": "Game Gear (2026-11-26): the voice-like lead (voices 1 and 2) on square 1, its second line (voices 3 and 4) on square 2, the low pad (voice 0, 62 Hz) an octave up on square 3 (the SN76489 goes no lower than 110 Hz) with voice 5's four electric piano notes, the tambourine on the noise, 6 dB over the source's level as the Mega Drive's noise (its +12 under the PSG's -6)."
     },
     "308": {
       "title": "うろつく殺人犯（ROMの曲データから変換）",
@@ -1001,11 +1014,28 @@
           5
         ]
       },
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          4
+        ],
+        "S3": [
+          2,
+          3
+        ],
+        "S4": [
+          5
+        ]
+      },
       "notes": "The song builds up on a 6 s figure: a music box (sample 19) on voices 0 and 1 from the start, percussion (sample 17 at four pitches, voice 5: PCM) from 6 s, a pad's pulses (sample 20, voice 4) from 12 s, low strings (sample 10, voices 2 and 3) from 24 and 27 s; then it repeats. The pad's pulses are a tenth of a second long: pad_md rises too slowly for them, so they take voice_md here.",
       "loop_from": 26.95,
       "fm_voices": {
         "20": "voice_md"
-      }
+      },
+      "gg_notes": "Game Gear (2026-11-26): the music box (voices 0 and 1, which play one line in turn) on square 1, the pad's pulses (voice 4) on square 2, the low strings (voices 2 and 3, 52 Hz) two octaves up on square 3, the percussion (sample 17 at four pitches) on the noise."
     }
   },
   "rom_bgm": {
