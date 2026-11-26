@@ -464,6 +464,9 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
     left_voices = {int(voice): str(why) for voice, why in song.get(left_key, {}).items()}
     if any(not why.strip() for why in left_voices.values()):
         raise ValueError(f'Sound {song["logical"]}: {left_key} needs a reason for each voice it leaves out')
+    if left_out is not None:
+        left_out += [f'voice {voice} ({sum(1 for n in by_voice.get(voice, []))} notes): {why}'
+                     for voice, why in sorted(left_voices.items())]
     for drum in (True, False):
         assigned = {voice for name, group in chip_parts.items() if (name in (*PCM_PARTS, 'S4')) == drum
                     for voice in group}
