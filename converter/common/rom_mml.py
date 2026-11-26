@@ -138,6 +138,8 @@ def measured_decay(rom, sample, pitch, adsr, tools=ROOT / 'decoder/tools'):
 
 PSG_CLOCK = 3579545
 CURVE_CLOCKS = 3              # a PSG volume step at most every 15 ms (the Game Gear plays a frame each 16.7 ms)
+SMOOTH_CLOCKS = 12            # a melodic note's level is averaged over 60 ms: its envelope, not its texture
+STEP_HOLD = 0.75              # of a volume step the level must move before the volume follows
 _CURVES = {}
 _WEIGHTS = {}
 
@@ -522,8 +524,12 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
     curves = rom is not None
     weigh = curves and bool(form.get('parts'))        # the PSG alone: the Game Gear's gg_parts
 
-    def contour(note, length, played=None, toneless=False, duty=0.5):
+    def contour(note, length, played=None, toneless=False, duty=0.5, smooth=0):
         """(dB of each clock against the note's level, dB to take off for the square) for `length` clocks.
+
+        smooth: clocks to average the power over (centred), so that a melodic note follows its envelope and
+        not its sample's texture (song 342's strings wobble 5 dB within a note: on the SFC an ensemble, on a
+        PSG square a tremolo, which the user heard as too much shape, 2026-11-27).
 
         toneless: the sample has no tone of its own (it plays on the noise), so its level is measured over
         the same 20 ms windows as a drum's: at the note's own pitch the windows are a millisecond, and the
@@ -535,6 +541,14 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             if 'reference' in part and not toneless else 50.0
         curve = note_curve(rom, note[3], note[4], adsr, max(1, length), rom_song.DSP_RATE / frequency)[:max(1, length)]
         power = [10 ** (c / 10) for c in curve]
+        if smooth > 1:
+            half = smooth // 2
+            sums = [0.0]
+            for value in power:
+                sums.append(sums[-1] + value)
+            power = [(sums[min(len(power), k + half + 1)] - sums[max(0, k - half)])
+                     / (min(len(power), k + half + 1) - max(0, k - half)) for k in range(len(power))]
+            curve = [10 * math.log10(max(value, 1e-3)) for value in power]
         reference = 10 * math.log10(max(sum(power) / len(power), sum(power[:12]) / len(power[:12]), 1e-3))
         weight = square_weight(rom, note[3], note[4], adsr, played, duty) if played is not None else 0.0
         return [c - reference for c in curve], weight
@@ -547,7 +561,8 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             for index, note in enumerate(line):
                 length = clock(note[1] if drum_part else shape_of(note)[2]) - clock(note[0])
                 played = None if drum_part else round(rom_song.semitones(parts[str(note[3])], note[4])) + lift
-                relative, weight = contour(note, length, played, duty=1 / 16 if name == NOISE_BASS else 0.5)
+                relative, weight = contour(note, length, played, duty=1 / 16 if name == NOISE_BASS else 0.5,
+                                           smooth=0 if drum_part else SMOOTH_CLOCKS)
                 tops.append(peak_of(note) - weight + max(relative))
         loudest = GG_TOP_DB
         if levels is not None:
@@ -723,6 +738,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                              f'put the line on FM 1-5 or the PSG')
         out, at, voice_now, volume_now, octave_now = [], 0, None, None, None
         lift = {'clock': 48, 'bass': 0}.get(role, lift_of(line) if psg else 0)
+        tail = None              # the note before in the line: (its end, its last level, its gate, its fall a clock)
         if lift and lifted is not None and role is None:
             lifted[name] = lift // 12
         if role == 'bass':
@@ -790,11 +806,21 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             elif psg and curves:
                 key_played = round(rom_song.semitones(part, note[4])) + lift
                 relative, weight = contour(note, end - start, key_played if weigh else None,
-                                           duty=1 / 16 if role == 'bass' else 0.5)
+                                           duty=1 / 16 if role == 'bass' else 0.5, smooth=SMOOTH_CLOCKS)
                 base = 15 + (level_of(note, part) - weight + psg_db) / PSG_STEP_DB
-                steps = _steps([max(0, min(15, round(base + r / PSG_STEP_DB))) for r in relative])
+                levels_ = [base + r / PSG_STEP_DB for r in relative]
+                if tail is not None and start - tail[0] <= CURVE_CLOCKS:
+                    # The line is two voices in the source: the note before rings on under this one's attack (held
+                    # to its gate, then falling at its release). One channel plays their sum, so a legato note
+                    # does not restart from silence (every note of 342's melody did: a hiccup per note).
+                    levels_ = [_power_sum(x, tail[1] - tail[3] * max(0, start + k - tail[2]))
+                               for k, x in enumerate(levels_)]
+                steps = _steps([max(0.0, min(15.0, x)) for x in levels_])
                 volume = steps[0][1]
                 moves = {start + begin: v for begin, v in steps[1:]}
+                released = note[8]['release'][1] if note[8] and note[8].get('release') else None
+                tail = (end, levels_[min(len(levels_), end - start) - 1], clock(audible),
+                        sdsp_slope(released) / CLOCKS / PSG_STEP_DB if released else 1e9)
             if volume != volume_now:
                 out.append(f'v{volume}')
                 volume_now = volume
@@ -877,13 +903,20 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
     return '\n'.join(head + defined + shaped + pcm + ['', conductor] + lines) + '\n'
 
 
-def _steps(volumes):
-    """[(clock, volume)] where a PSG volume (one a clock) changes, at most every CURVE_CLOCKS clocks."""
-    out = [(0, volumes[0])]
-    for k, volume in enumerate(volumes):
-        if volume != out[-1][1] and k - out[-1][0] >= CURVE_CLOCKS:
-            out.append((k, volume))
+def _steps(levels):
+    """[(clock, volume)] where a PSG volume changes, from a level (in volume steps) a clock: at most every
+    CURVE_CLOCKS clocks, and only where the level has moved STEP_HOLD of a step past the volume (a level
+    hovering between two steps would flicker between them)."""
+    out = [(0, round(levels[0]))]
+    for k, level in enumerate(levels):
+        if abs(level - out[-1][1]) >= STEP_HOLD and round(level) != out[-1][1] and k - out[-1][0] >= CURVE_CLOCKS:
+            out.append((k, round(level)))
     return out
+
+
+def _power_sum(a, b):
+    """Two levels in PSG volume steps (2 dB each) sounding together."""
+    return 10 * math.log10(10 ** (a * PSG_STEP_DB / 10) + 10 ** (b * PSG_STEP_DB / 10)) / PSG_STEP_DB
 
 
 def _pieces(text):
