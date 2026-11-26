@@ -147,6 +147,41 @@
       "adsr1": 248,
       "adsr2": 136,
       "name": "sound 12's tick, high"
+    },
+    "36": {
+      "sample": 3,
+      "pitch": 1678,
+      "name": "bass drum, lower"
+    },
+    "38": {
+      "sample": 6,
+      "pitch": 4359,
+      "name": "snare, higher"
+    },
+    "84": {
+      "sample": 4,
+      "pitch": 1279,
+      "name": "tom"
+    },
+    "85": {
+      "sample": 4,
+      "pitch": 1916,
+      "name": "tom"
+    },
+    "86": {
+      "sample": 4,
+      "pitch": 2030,
+      "name": "tom"
+    },
+    "87": {
+      "sample": 4,
+      "pitch": 2558,
+      "name": "tom"
+    },
+    "88": {
+      "sample": 17,
+      "pitch": 1230,
+      "name": "the tambourine sample far lower"
     }
   },
   "method": "ROM note intervals and original-WAV pitch-class time series compared with the fan-made MIDI",
@@ -510,109 +545,463 @@
       ],
       "evidence": "2026-11-24: the ROM driver plays four voices: sample 16 at one pitch (1.26/3.41/3.41 s), sample 18 the melody (pitches 306, 343, 408, 514, 816: 0, 2, 5, 9, 17 semitones), sample 14 on a detuned pair alternating 1029/687 every 0.428 s. The melody repeats every 23.966 s, the tick 28 times in it; seconds are two turns."
     },
-    "201": {
-      "title": "1（ROMの曲から変換、試作）",
+    "342": {
+      "title": "ゲレンデの恋人たち（ROMの曲データから変換）",
+      "logical": 42,
+      "seconds": 138.7551,
+      "timing": "exact",
+      "loop_from": 10.969,
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 127.7861 s (4094266 DSP samples, over 420 s) from 10.969 s.",
+      "flags": [
+        "--no-bass"
+      ]
+    },
+    "300": {
+      "title": "ペンション・シュプール（ROMの曲データから変換）",
+      "logical": 0,
+      "seconds": 59.2733,
+      "timing": "exact",
+      "loop_from": 0.354,
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 58.9193 s (1887775 DSP samples, over 420 s) from 0.354 s."
+    },
+    "309": {
+      "title": "疑心暗鬼（ROMの曲データから変換）",
+      "logical": 9,
+      "seconds": 16.0624,
+      "timing": "exact",
+      "loop_from": 0.106,
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 15.9564 s (511244 DSP samples, over 420 s) from 0.106 s.",
+      "flags": [
+        "--no-bass"
+      ]
+    },
+    "301": {
+      "title": "花のOL三人組（ROMの曲データから変換）",
       "logical": 1,
-      "seconds": 47.87,
-      "parts": {
-        "1": {
-          "program": 33,
-          "reference": [
-            4096,
-            46
-          ],
-          "name": "the bass: A#2 at pitch 4096 (117.8 Hz)"
-        },
-        "7": {
-          "program": 65,
-          "reference": [
-            4096,
-            71
-          ],
-          "voices": "apart",
-          "name": "the melody, two voices of the same level in turn, each held until its next note, with the driver's vibrato: B4 at pitch 4096 (500.6 Hz)",
-          "fm": "reed_held"
-        },
-        "8": {
-          "program": 4,
-          "reference": [
-            4096,
-            71
-          ],
-          "name": "the chords, two voices; the sample dies away while held (-5 dB at 0.8 s), so its notes are as strong as they begin: B4 at pitch 4096 (500.6 Hz)",
-          "level": "attack"
-        },
-        "3": {
-          "drums": {
-            "1995": 35
-          },
-          "name": "the kick"
-        },
-        "5": {
-          "drums": {
-            "4115": 42
-          },
-          "name": "the closed hi-hat"
-        },
-        "6": {
-          "drums": {
-            "4359": 40
-          },
-          "name": "the snare"
-        }
-      },
-      "evidence": "2026-11-26: a trial of converting a BGM from the ROM's sequence instead of the fan-made MIDI. The driver's notes repeat every 47.870 s (1,533,776 DSP samples) from the start. Programs follow the fan-made MIDI's choice of instruments (alto sax, electric piano, fingered bass)."
+      "seconds": 47.9149,
+      "timing": "exact",
+      "loop_from": 0.045,
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 47.8699 s (1533750 DSP samples, over 420 s) from 0.045 s."
+    },
+    "303": {
+      "title": "わしが香山や！～男の大往生～（ROMの曲データから変換）",
+      "logical": 3,
+      "seconds": 84.0191,
+      "timing": "exact",
+      "loop_from": 0.246,
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 83.7731 s (2684089 DSP samples, over 420 s) from 0.246 s."
+    },
+    "345": {
+      "title": "琥珀色の三日月（ROMの曲データから変換）",
+      "logical": 45,
+      "seconds": 152.6375,
+      "timing": "exact",
+      "loop_from": 15.226,
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 137.4115 s (4402663 DSP samples, over 420 s) from 15.226 s."
+    },
+    "368": {
+      "title": "似つかわしくない客（ROMの曲データから変換）",
+      "logical": 68,
+      "seconds": 9.7531,
+      "timing": "exact",
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 9.7531 s (312490 DSP samples, over 420 s) from 0.0 s.",
+      "flags": [
+        "--no-bass"
+      ]
+    },
+    "362": {
+      "title": "疑心暗鬼（ROMの曲データから変換）",
+      "logical": 62,
+      "seconds": 3.9891,
+      "timing": "exact",
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 3.9891 s (127811 DSP samples, over 420 s) from 0.0 s.",
+      "flags": [
+        "--no-bass"
+      ]
+    },
+    "343": {
+      "title": "遅れてきた客 美樹本（ROMの曲データから変換）",
+      "logical": 43,
+      "seconds": 55.3726,
+      "timing": "exact",
+      "loop_from": 0.138,
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 55.2346 s (1769717 DSP samples, over 420 s) from 0.138 s."
+    },
+    "305": {
+      "title": "悪夢（ROMの曲データから変換）",
+      "logical": 5,
+      "seconds": 91.7559,
+      "timing": "exact",
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 91.7559 s (2939860 DSP samples, over 420 s) from 0.0 s."
+    },
+    "348": {
+      "title": "かまいたちの夜（ROMの曲データから変換）",
+      "logical": 48,
+      "seconds": 104.0813,
+      "timing": "exact",
+      "loop_from": 0.1,
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 103.9813 s (3331562 DSP samples, over 420 s) from 0.1 s.",
+      "flags": [
+        "--no-bass"
+      ]
+    },
+    "308": {
+      "title": "うろつく殺人犯（ROMの曲データから変換）",
+      "logical": 8,
+      "seconds": 69.7482,
+      "timing": "exact",
+      "loop_from": 0.113,
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 69.6352 s (2231111 DSP samples, over 420 s) from 0.113 s.",
+      "flags": [
+        "--no-bass"
+      ]
+    },
+    "310": {
+      "title": "変な場面（ROMの曲データから変換）",
+      "logical": 10,
+      "seconds": 114.1055,
+      "timing": "exact",
+      "loop_from": 0.125,
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 113.9805 s (3651935 DSP samples, over 420 s) from 0.125 s.",
+      "flags": [
+        "--no-bass"
+      ]
+    },
+    "307": {
+      "title": "ひとつの推理（ROMの曲データから変換）",
+      "logical": 7,
+      "seconds": 115.8828,
+      "timing": "exact",
+      "loop_from": 32.626,
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 83.2568 s (2667547 DSP samples, over 420 s) from 32.626 s."
+    },
+    "311": {
+      "title": "混乱（ROMの曲データから変換）",
+      "logical": 11,
+      "seconds": 50.6368,
+      "timing": "exact",
+      "loop_from": 0.269,
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 50.3678 s (1613784 DSP samples, over 420 s) from 0.269 s.",
+      "flags": [
+        "--no-bass"
+      ]
+    },
+    "351": {
+      "title": "俊夫の怒り（ROMの曲データから変換）",
+      "logical": 51,
+      "seconds": 31.9234,
+      "timing": "exact",
+      "loop_from": 0.125,
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 31.7984 s (1018822 DSP samples, over 420 s) from 0.125 s.",
+      "flags": [
+        "--no-bass"
+      ]
+    },
+    "327": {
+      "title": "すてきな宝物（ROMの曲データから変換）",
+      "logical": 27,
+      "seconds": 36.2263,
+      "timing": "exact",
+      "loop_from": 0.149,
+      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 36.0773 s (1155918 DSP samples, over 420 s) from 0.149 s.",
+      "flags": [
+        "--no-bass"
+      ]
     }
   },
   "rom_bgm": {
     "12": 212,
-    "1": 201
+    "42": 342,
+    "0": 300,
+    "9": 309,
+    "1": 301,
+    "3": 303,
+    "45": 345,
+    "68": 368,
+    "62": 362,
+    "43": 343,
+    "5": 305,
+    "48": 348,
+    "8": 308,
+    "10": 310,
+    "7": 307,
+    "11": 311,
+    "51": 351,
+    "27": 327
   },
-  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before.",
-  "fm_voices": {
-    "reed_held": {
-      "alg": 4,
-      "fb": 2,
-      "fms": 0,
-      "op": [
-        {
-          "mul": 2,
-          "tl": 36,
-          "ar": 26,
-          "d1r": 0,
-          "d2r": 0,
-          "slrr": 4,
-          "dt": 1
-        },
-        {
-          "mul": 1,
-          "tl": 10,
-          "ar": 27,
-          "d1r": 0,
-          "d2r": 0,
-          "slrr": 4,
-          "rs": 1
-        },
-        {
-          "mul": 3,
-          "tl": 48,
-          "ar": 24,
-          "d1r": 0,
-          "d2r": 0,
-          "slrr": 4,
-          "dt": 5
-        },
-        {
-          "mul": 1,
-          "tl": 18,
-          "ar": 26,
-          "d1r": 0,
-          "d2r": 0,
-          "slrr": 4,
-          "rs": 1
-        }
-      ]
+  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before. 2026-11-26 (akiyan/kamaitachi-ops#88): the route's BGM moves from the fan-made MIDI to the ROM's sequences, songs 300 + the logical ID; their parts come from rom_samples. timing exact: the song is its `seconds` long to the sample (midi2vgm --length) and loops from loop_from (--loop-start), where the source's key-ons begin to repeat. --no-bass: the song has no bass sample (1, 13), so midi2vgm must not turn its lowest part into the one-note FM bass.",
+  "rom_samples": {
+    "0": {
+      "program": 73,
+      "reference": [
+        4096,
+        79
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "a flute-like lead with the driver's vibrato: G5 at pitch 4096 (801 Hz)"
+    },
+    "1": {
+      "program": 33,
+      "reference": [
+        4096,
+        46
+      ],
+      "voices": "auto",
+      "level": "attack",
+      "name": "the bass: A#2 at pitch 4096 (117.6 Hz); dies away while held",
+      "vibrato": false
+    },
+    "2": {
+      "program": 24,
+      "reference": [
+        4096,
+        69
+      ],
+      "voices": "auto",
+      "level": "attack",
+      "name": "a plucked guitar: A4 (444.8 Hz)",
+      "vibrato": false
+    },
+    "3": {
+      "drums": {
+        "1995": 35,
+        "1678": 36
+      },
+      "name": "the kick, at two pitches"
+    },
+    "4": {
+      "drums": {
+        "1075": 41,
+        "1279": 84,
+        "1355": 45,
+        "1916": 85,
+        "2030": 86,
+        "2558": 87
+      },
+      "name": "the toms, tuned by pitch"
+    },
+    "5": {
+      "drums": {
+        "4115": 42
+      },
+      "name": "the closed hi-hat"
+    },
+    "6": {
+      "drums": {
+        "4115": 40,
+        "4359": 38
+      },
+      "name": "the snare, at two pitches"
+    },
+    "7": {
+      "program": 65,
+      "reference": [
+        4096,
+        71
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "a reed lead (sax), held at its level, with the driver's vibrato: B4 (500.6 Hz)"
+    },
+    "8": {
+      "program": 4,
+      "reference": [
+        4096,
+        71
+      ],
+      "voices": "auto",
+      "level": "attack",
+      "name": "an electric piano: B4 (500.7 Hz); dies away while held (-5 dB at 0.8 s)",
+      "vibrato": false
+    },
+    "9": {
+      "program": 74,
+      "reference": [
+        4096,
+        88
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "a recorder-like high lead: E6 (1335 Hz)"
+    },
+    "10": {
+      "program": 48,
+      "reference": [
+        4096,
+        76
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "strings, slow to rise: E5 (663 Hz)"
+    },
+    "11": {
+      "program": 22,
+      "reference": [
+        4096,
+        83
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "a harmonica-like reed: B5 (1001 Hz)"
+    },
+    "12": {
+      "program": 48,
+      "reference": [
+        4096,
+        69
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "slow strings: A4 (441 Hz)"
+    },
+    "13": {
+      "program": 38,
+      "reference": [
+        4096,
+        36
+      ],
+      "voices": "auto",
+      "level": "attack",
+      "name": "a synth bass: C2 (66.8 Hz); dies away",
+      "vibrato": false
+    },
+    "14": {
+      "drums": {
+        "4115": 46
+      },
+      "name": "the open hi-hat"
+    },
+    "15": {
+      "program": 12,
+      "reference": [
+        4096,
+        83
+      ],
+      "voices": "auto",
+      "level": "attack",
+      "name": "a mallet (marimba, xylophone): B5 (1001 Hz); dies away",
+      "vibrato": false
+    },
+    "17": {
+      "drums": {
+        "4139": 54,
+        "1230": 88
+      },
+      "name": "the tambourine, and the same sample far lower"
+    },
+    "18": {
+      "program": 52,
+      "reference": [
+        306,
+        64
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "a breathy voice: E4 at pitch 306"
+    },
+    "19": {
+      "program": 10,
+      "reference": [
+        4096,
+        83
+      ],
+      "voices": "auto",
+      "level": "attack",
+      "name": "the music box: B5 (1001 Hz); dies away fast",
+      "vibrato": false
+    },
+    "20": {
+      "program": 48,
+      "reference": [
+        4096,
+        73
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "a soft pad, slow to rise: C#5 (562 Hz)"
+    },
+    "21": {
+      "program": 11,
+      "reference": [
+        4096,
+        83
+      ],
+      "voices": "auto",
+      "level": "attack",
+      "name": "a vibraphone-like bell: B5 (1001 Hz); dies away",
+      "vibrato": false
+    },
+    "22": {
+      "program": 89,
+      "reference": [
+        4096,
+        67
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "a low drone whose strongest partials are near 400 Hz at pitch 4096 (taken as G4)"
+    },
+    "23": {
+      "program": 61,
+      "reference": [
+        4096,
+        76
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "brass: E5 (660.5 Hz)"
+    },
+    "24": {
+      "program": 48,
+      "reference": [
+        4096,
+        58
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "low strings: A#3 (234 Hz)"
+    },
+    "27": {
+      "program": 59,
+      "reference": [
+        4096,
+        69
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "a muted trumpet lead with the driver's vibrato: A4 (440 Hz)"
+    },
+    "34": {
+      "program": 54,
+      "reference": [
+        4096,
+        81
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "the title's voice-like lead: A5 (882.5 Hz)"
+    },
+    "43": {
+      "program": 56,
+      "reference": [
+        4096,
+        83
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "a trumpet: B5 (1001 Hz)"
+    },
+    "46": {
+      "program": 19,
+      "reference": [
+        4096,
+        74
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "a pipe organ: D5 (601 Hz), its octave above the strongest partial"
     }
   },
-  "fm_voices_notes": "FM voices of the Mega Drive beside midi2vgm's own, in its PATCH form (operators S1, S3, S2, S4), for parts of rom_songs that name one (`fm`). reed_held: midi2vgm's clar held at its attack level (no decay, no LFO), for a reed sample the source holds at full level until the key-off (sample 7: ADSR $FF $E0); the driver's own vibrato comes as pitch bends (2026-11-26: the user chose clar's timbre and asked for the source's level, which does not fall)."
+  "rom_samples_notes": "Parts by the ROM sample table's ID for the songs of rom_songs (a song's own parts come first). 2026-11-26: references are the samples' fundamentals at pitch 4096 (autocorrelation of the rendered sample), rounded on the semitone grid that each song's pitch values fall on; programs follow the instruments that the fan-made MIDI arrangements give the matching parts (the user allowed them as a reference for instruments and expression, not for notes). hold: the sample holds its level until the key-off (flat envelope, ADSR2 $E0). level attack: the sample dies away while held."
 }
