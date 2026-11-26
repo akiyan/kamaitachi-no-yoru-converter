@@ -696,6 +696,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                     while len(steps) > 1 and steps[0][1] == 0:
                         steps = steps[1:]
                     if not steps or steps[0][1] == 0:
+                        at = start                  # its rest is written: the part has reached its start
                         continue
                     if steps[0][0]:                 # the quiet start is a rest
                         out.append(_length('r', steps[0][0]))
@@ -829,7 +830,10 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                            for i, other in enumerate(line))
             end = min(end, following, total)
             if end <= start:
-                end = start + 1
+                # No length: the line's next note starts at the same clock (two voices keyed at once, merged on
+                # one channel). Giving it a clock anyway put every later note a clock late: the title's square 2
+                # ran 15 clocks past the song (2026-11-27).
+                continue
             if start > at:
                 out.append(_length('r', start - at))
             if not psg:

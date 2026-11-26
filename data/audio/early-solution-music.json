@@ -655,6 +655,10 @@
         "S2": "arpeggio",
         "S3": "fold"
       },
+      "gg_gains": {
+        "3": -3.0,
+        "4": -4.4
+      },
       "notes": "The melody (the flute-like sample 0) goes on voices 0 and 1 in turn, an FM channel each; the bass (sample 1) on voice 3; the guitar's two strings (sample 2) on voices 4 and 5; voice 2 plays all the drums, one at a time: the PCM of FM channel 6.",
       "gg_notes": "Game Gear (2026-11-27): the flute-like melody (voices 0 and 1 in turn) on square 1; the guitar's two strings (voices 4 and 5, strummed 28 ms apart and ringing together) as an arpeggio on square 2; the bass (voice 3, F1-A#2) on square 3, each note folded into the octave above A2 (lifting the whole line two octaves would have put it in the guitar's register); the drums (voice 2: kick, toms, hi-hat, snare) on the noise, which therefore cannot carry the bass."
     },
@@ -778,7 +782,9 @@
         "S3": "fold"
       },
       "gg_gains": {
-        "5": 4
+        "3": -4.1,
+        "5": 4,
+        "6": 4.4
       },
       "notes": "The bass (sample 1) on voice 0; the sax melody (sample 7, with the driver's vibrato) on voices 2 and 3 in turn; the electric piano's chords (sample 8) on voices 4 and 5; voice 1 plays all the drums one at a time: the kick (3) and the snare (6) on the DAC, the hi-hat (5) on the PSG's noise, since its sound lies at 4-10 kHz.",
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 47.9401 s (1,536,000 DSP samples); the first note comes 0.604 s after the command.",
