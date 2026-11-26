@@ -64,6 +64,8 @@ class MusicTest(unittest.TestCase):
         song = [{1: 15, 2: 0x120, 3: 15, 6: 4, 7: 15}, {1: 2}, {1: 15}, {5: 0}]
         self.assertEqual(gg_music.channels(song), 0b0101)
         self.assertEqual(gg_music.channels([{0: 0x100}, {7: 14}]), 0b1000)
+        # The noise at square 3's rate (a bass on the noise) takes square 3 as well, silent as it is.
+        self.assertEqual(gg_music.channels([{4: 0x40, 5: 15, 6: 3, 7: 2}]), 0b1100)
 
     def test_fade_table(self):
         table = gg_music.fade_table()

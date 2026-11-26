@@ -120,8 +120,13 @@ def frames(vgm):
 
 
 def channels(song):
-    """The parts a song (frames()) uses: bit n for channel n whose attenuation is ever below 15."""
-    return sum(1 << c for c in range(4) if any(changed.get(2 * c + 1, 15) < 15 for changed in song))
+    """The parts a song (frames()) uses: bit n for channel n whose attenuation is ever below 15, and square 3
+    where the noise runs at its rate (rom_mml's noise bass: square 3 silent, its period the noise's), so that
+    an effect does not take square 3 and retune the noise."""
+    used = sum(1 << c for c in range(4) if any(changed.get(2 * c + 1, 15) < 15 for changed in song))
+    if used & 8 and any(changed.get(NOISE, 0) & 3 == 3 for changed in song):
+        used |= 4
+    return used
 
 
 def psg_bytes(register, value):
