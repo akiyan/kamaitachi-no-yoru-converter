@@ -110,6 +110,9 @@ class RomMmlTest(unittest.TestCase):
     def test_psg_volume_steps_and_a_pitch_move_on_the_tone_period(self):
         # A volume moves at most every CURVE_CLOCKS clocks.
         self.assertEqual(rom_mml._steps([15, 14, 13, 12, 12, 11, 11, 11, 10]), [(0, 15), (3, 12), (6, 11)])
+        # A level hovering between two steps keeps its volume; two voices at one level sound 3 dB (1.5 steps) up.
+        self.assertEqual(rom_mml._steps([10.4, 10.6, 10.4, 10.6, 10.5, 10.6, 10.4]), [(0, 10)])
+        self.assertAlmostEqual(rom_mml._power_sum(10, 10), 11.505, places=2)
         # A pitch a tenth of a semitone up is a shorter period: mml2vgm's shift is negative on the SN76489.
         part = dict(reference=[1000, 69])
         segments = rom_mml._segments(part, 1000, [(R // 10, round(1000 * 2 ** (0.1 / 12)))], 0, 100, psg_lift=0)
