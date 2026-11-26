@@ -336,6 +336,57 @@ def pcm_levels(levels):
     return [sum(group) / len(group) for group in (levels[:cut], levels[cut:])]
 
 
+_TONE = {}
+
+
+def tonality(rom, sample, pitch, tools=ROOT / 'decoder/tools'):
+    """How well the ROM's sample at `pitch` fits one pitch: the share of its power that sits on the
+    harmonics of the fundamental that fits best (1.0 a clean harmonic series, near 0 noise or partials
+    at ratios no fundamental explains).
+
+    A sample under TONELESS has no pitch to put on an FM voice, which makes a whistle of it: it belongs
+    on the PSG's noise, its volume following the source's envelope (`noise_samples`). The sample's own
+    autocorrelation is not the measure: one strong partial makes it high while the sound has no pitch
+    (the breathy sample 18 reads 0.86 there and its partials are at 180, 203, 309 and 332 Hz).
+    """
+    import sys
+    key = (sample, round(12 * math.log2(max(pitch, 1)) / 6))             # by half octaves
+    if key not in _TONE:
+        import numpy as np
+        if str(tools) not in sys.path:
+            sys.path.insert(0, str(tools))
+        from render_sample import render_sample
+        wave_ = np.array(render_sample(rom, sample, pitch, seconds=0.5), dtype=float)
+        if len(wave_) < 4096:
+            _TONE[key] = 0.0
+            return _TONE[key]
+        size = len(wave_) // 2 * 2
+        power = np.abs(np.fft.rfft(wave_[:size] * np.hanning(size))) ** 2
+        frequency = np.fft.rfftfreq(size, 1 / rom_song.DSP_RATE)
+        total = power[frequency > 30].sum()
+        if not total:
+            _TONE[key] = 0.0
+            return _TONE[key]
+        best = 0.0
+        for step in range(0, 97):                     # 40 Hz to 3.2 kHz, a twelfth of an octave a step
+            base = 40 * 2 ** (step / 12)
+            share = 0.0
+            for harmonic in range(1, 11):
+                middle = base * harmonic
+                if middle > frequency[-1]:
+                    break
+                share += power[(frequency > middle * 0.97) & (frequency < middle * 1.03)].sum()
+            best = max(best, share / total)
+        _TONE[key] = float(best)
+    return _TONE[key]
+
+
+# Under this a sample has no pitch for an FM voice to play. Measured at the pitches the songs use: the
+# breathy sample 18 is 0.39-0.45 and the low drone 22 is 0.23-0.52, where every instrument-like sample is
+# 0.76 or more (a flute, a piano, bells and the reeds reach 1.00).
+TONELESS = 0.6
+
+
 def sample_highs(rom, sample, pitch, above, tools=ROOT / 'decoder/tools'):
     """dB of the sample's power that sits above `above` Hz, played at `pitch` under its own envelope."""
     import sys
@@ -365,7 +416,8 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
     output: 'VGM', 'XGM' or 'XGM2' (mml2vgm's Format). drums: a list that receives the PCM instruments
     the text names: (number, sample ID, pitch, dB under the song's loudest note, file name); compile_vgm()
     renders them from the ROM. lifted: a dict that receives the octaves a PSG part plays up (PSG_LOWEST).
-    left_out: a list that receives the parts this format has no channel for (the second PCM line in a VGM)."""
+    left_out: a list that receives a line for whatever this format has no channel for (the second PCM line
+    in a VGM) or merges into one note (a line the driver doubles on two voices, on the one noise)."""
     voices = voices or json.loads(VOICES.read_text())['voices']
     form = FORMATS[output]
     parts = song['parts']
@@ -513,7 +565,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             # A plain VGM is the chip alone, which has one DAC: the second PCM line only exists under the
             # XGM drivers, which mix it on the Z80. The VGM `check` then measures the song without it.
             if left_out is not None:
-                left_out.append(name)
+                left_out.append(f'{name}, the second PCM line (this format has one DAC)')
             continue
         drum_part = name in pcm_names and role is None
         line = sorted((note for voice in group for note in by_voice.get(voice, []) if is_drum(note) == drum_part),
@@ -535,6 +587,23 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                 name = form['pcm2'] if on_part[0] == PCM_PARTS[1] else form['pcm']
             else:
                 name = form['fm'] % int(name[1:])
+        if struck and name == 'S4' and on_noise:
+            # The driver doubles a line on two voices a moment apart (309's breathy line: the same note
+            # 0.12 s later). The chip has one noise, so the pair becomes one note: the later one is left
+            # out where it says the same thing, and the first keeps its own length.
+            thinned, dropped = [], 0
+            for note in struck:
+                same = (thinned and str(note[3]) in on_noise and thinned[-1][3] == note[3]
+                        and note[0] < shape_of(thinned[-1])[2] and note[4] == thinned[-1][4]
+                        and peak_of(note) <= peak_of(thinned[-1]) + 1.0)
+                if same:
+                    dropped += 1
+                    continue
+                thinned.append(note)
+            if dropped and left_out is not None:
+                left_out.append(f'{dropped} notes the driver doubled a moment apart on another voice '
+                                f'(the chip has one noise, so the pair is one note)')
+            struck = line = thinned
         if struck and name == 'S4':
             # The PSG's noise: a hit is a note at one of the three fixed rates (w4, w5, w6 in mml2vgm:
             # the highest, half and a quarter of it), chosen by the pitch the driver plays the sample at.

@@ -53,7 +53,8 @@ class RomMmlTest(unittest.TestCase):
         text = rom_mml.gwi(events, entry, VOICES, drums=[], left_out=left_out)
         self.assertIn("'F6 T250 m1", text)
         self.assertNotIn("'F7", text)
-        self.assertEqual(left_out, ['F7'])
+        self.assertEqual(len(left_out), 1)
+        self.assertIn('F7', left_out[0])
 
     def test_a_melodic_line_on_a_pcm_part_stops_the_build(self):
         # As for F6: a line named only in a PCM part has no part of its own to play on.
