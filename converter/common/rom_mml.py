@@ -22,7 +22,9 @@ part is a channel of the sound chip and plays one note at a time as well:
 - the pitch moves the driver makes within a note (vibrato, slides) are tied notes with a pitch
   shift, which mml2vgm writes as frequency changes without a key-off;
 - time is 5 ms clocks (ClockCount 192, tempo 250); the conductor part holds the song's length and
-  the point it loops from.
+  the point it loops from. A note that sounds across the end of the turn is left keyed on there, and
+  a note across the loop point is split at it, so that the sound goes on through the jump and ends
+  where the same note ended a turn before.
 
 No notes are kept in the repository: the MML is made from the user's ROM at build time.
 """
@@ -177,7 +179,8 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
     instruments = {}
     # Levels are under the song's loudest note; a drum hit counts by its first 60 ms.
     def heard(note):
-        return note[7] if 'drums' in parts[str(note[3])] and note[7] > -100 else note[5]
+        return note[7] if ('drums' in parts[str(note[3])] or parts[str(note[3])].get('level') == 'attack') \
+            and note[7] > -100 else note[5]
     loudest = top_level = max(heard(note) for note in played)
     # "F6" takes the drum notes of its voices (the PCM); the other parts take their voices' other notes, so a
     # voice that plays drums and, now and then, a melodic sample is named in both.
@@ -193,6 +196,9 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
     numbers, lines, envelopes = {}, [], {}
 
     def level_of(note, part):
+        # The mean over the note, except for a part the source lets die away (`level`: "attack"), where the
+        # first 60 ms is what is heard. (Measured on every note: taking the attack everywhere made the
+        # slowly rising notes far too loud and the song's loudness over time fit the source worse.)
         level = note[7] if part.get('level') == 'attack' and note[7] > -100 else note[5]
         return level + part.get('gain', 0.0) - loudest
 
@@ -258,6 +264,19 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
             start, end = clock(note[0]), clock(audible)
             # A line plays one note at a time: the next note of the line ends this one.
             following = clock(line[index + 1][0]) if index + 1 < len(line) else total
+            # A note that sounds past the end of the song's turn is not keyed off there: after the jump back it
+            # sounds on, and the key-off of the same note a turn earlier, which lies after the loop point,
+            # ends it (a note across the loop point is split there for that).
+            # (rom_song.notes() ends at the song's end a note that still sounds there.)
+            over = min(end, following) >= total and audible >= round(song['seconds'] * rom_song.DSP_RATE) - 64
+            if over:
+                # Only where the same key crosses the loop point in this part: its key-off after the loop
+                # point is what ends the note after the jump. Without one the note would sound on and on.
+                key_now = round(rom_song.semitones(part, note[4]))
+                over = any(clock(other[0]) < loop < min(clock(shape_of(other)[2]),
+                                                        clock(line[i + 1][0]) if i + 1 < len(line) else total)
+                           and round(rom_song.semitones(parts[str(other[3])], other[4])) == key_now
+                           for i, other in enumerate(line))
             end = min(end, following, total)
             if end <= start:
                 end = start + 1
@@ -298,6 +317,9 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
                 out.append(f'v{volume}')
                 volume_now = volume
             segments = _segments(part, note[4], note[6], start, end)
+            if start < loop < end and all(at != loop for at, _, _ in segments):
+                before = [segment for segment in segments if segment[0] < loop][-1]
+                segments = sorted(segments + [(loop, before[1], before[2])])
             text = []
             for (begin, key, shift), until in zip(segments, [s[0] for s in segments[1:]] + [end]):
                 if until <= begin:
@@ -309,7 +331,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
                 if shift and not psg:
                     name_text += f'\\{shift}\\'
                 text.append(_length(name_text, until - begin))
-            out.append('&'.join(text))
+            out.append('&'.join(text) + ('&' if over else ''))
             at = end
         if total > at:
             out.append(_length('r', total - at))
