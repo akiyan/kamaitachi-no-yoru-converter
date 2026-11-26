@@ -629,7 +629,31 @@
       "flags": [
         "--no-bass"
       ],
-      "skip": 0.044
+      "skip": 0.044,
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "S1": [
+          1
+        ],
+        "F2": [
+          2
+        ],
+        "F3": [
+          3
+        ],
+        "F4": [
+          4
+        ],
+        "F5": [
+          5
+        ]
+      },
+      "fm_voices": {
+        "19": "bell4_md"
+      },
+      "notes": "A music box (sample 19) ticks on voices 0 and 1 from the start (one FM channel, one PSG square); low strings (sample 10) hold four-second notes on voices 2 and 3 from 4 s; the breathy voice (sample 18) enters on voices 4 and 5 at 20 and 24 s. No drums."
     },
     "301": {
       "title": "花のOL三人組（ROMの曲データから変換）",
@@ -1034,7 +1058,7 @@
       "voices": "auto",
       "hold": true,
       "name": "a breathy voice: E4 at pitch 306",
-      "fm": "strings"
+      "fm": "breath_md"
     },
     "19": {
       "program": 10,
