@@ -888,8 +888,7 @@
       ],
       "voices": "auto",
       "name": "strings, slow to rise: E5 (663 Hz)",
-      "gain": -4.0,
-      "fm": "strings"
+      "fm": "strings_md"
     },
     "11": {
       "program": 22,
@@ -900,7 +899,7 @@
       "voices": "auto",
       "hold": true,
       "name": "a harmonica-like reed: B5 (1001 Hz)",
-      "fm": "organ"
+      "fm": "reed_md"
     },
     "12": {
       "program": 48,
@@ -910,7 +909,7 @@
       ],
       "voices": "auto",
       "name": "slow strings: A4 (441 Hz)",
-      "fm": "strings"
+      "fm": "strings_md"
     },
     "13": {
       "program": 38,
@@ -1023,7 +1022,7 @@
       ],
       "voices": "auto",
       "name": "low strings: A#3 (234 Hz)",
-      "fm": "strings"
+      "fm": "strings_md"
     },
     "27": {
       "program": 59,
@@ -1056,7 +1055,7 @@
       "voices": "auto",
       "hold": true,
       "name": "a trumpet: B5 (1001 Hz)",
-      "fm": "softlead"
+      "fm": "brass"
     },
     "46": {
       "program": 19,
@@ -1070,5 +1069,5 @@
       "fm": "organ"
     }
   },
-  "rom_samples_notes": "Parts by the ROM sample table's ID for the songs of rom_songs (a song's own parts come first). 2026-11-26: references are the samples' fundamentals at pitch 4096 (autocorrelation of the rendered sample), rounded on the semitone grid that each song's pitch values fall on; programs follow the instruments that the fan-made MIDI arrangements give the matching parts (the user allowed them as a reference for instruments and expression, not for notes). hold: the sample holds its level until the key-off (flat envelope, ADSR2 $E0). level attack: the sample dies away while held. 2026-11-26, after the user's listening (accompaniment came out in front of the melody): hold is for the lead samples only; strings and pads take midi2vgm's own voices, which swell and fall as FM strings do, and the string pad (10) plays 4 dB softer. The user asked for the Mega Drive's own character over closeness to the source. fm: the sample's YM2612 voice by name (data/audio/md-fm-voices.json) in the MML for mml2vgm (converter/common/rom_mml.py)."
+  "rom_samples_notes": "Parts by the ROM sample table's ID for the songs of rom_songs (a song's own parts come first). 2026-11-26: references are the samples' fundamentals at pitch 4096 (autocorrelation of the rendered sample), rounded on the semitone grid that each song's pitch values fall on; programs follow the instruments that the fan-made MIDI arrangements give the matching parts (the user allowed them as a reference for instruments and expression, not for notes). hold: the sample holds its level until the key-off (flat envelope, ADSR2 $E0). level attack: the sample dies away while held. 2026-11-26, after the user's listening (accompaniment came out in front of the melody): hold is for the lead samples only; strings and pads take midi2vgm's own voices, which swell and fall as FM strings do, and the string pad (10) plays 4 dB softer. The user asked for the Mega Drive's own character over closeness to the source. fm: the sample's YM2612 voice by name (data/audio/md-fm-voices.json) in the MML for mml2vgm (converter/common/rom_mml.py). 2026-11-26: the user chose the modulating voices (reed_md, strings_md, brass: candidate B) and asked for FM modulation from now on. The pad's 4 dB cut is gone: it stood out because every note was held to the voice's next key-on, not to the gate time where the driver lets it fall."
 }

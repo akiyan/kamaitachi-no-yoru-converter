@@ -55,6 +55,7 @@ def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools', clock='render'):
     sample under its envelope, before the volume) since the voice's last key-on, and ('head', mean square),
     the same over the note's first HEAD samples; ('loud', mean square, mean square of the head) is the
     voice's output under its volume as well, so it follows the volume the driver moves within a note.
+    ('env', ADSR1, ADSR2, GAIN, mean square so far) is each write of a voice's envelope registers.
 
     clock: 'dsp' stamps the events with the DSP samples since the play command, so the notes the driver
     plays while the CPU still sends the song's samples keep their times; 'render' (the first songs
@@ -125,6 +126,12 @@ def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools', clock='render'):
                         events.append((now[0], 'off', voice))
         elif address < 0x80 and address & 0x0F in (0, 1):
             events.append((now[0], 'vol', address >> 4, volume(address >> 4)))
+        elif address < 0x80 and address & 0x0F in (5, 6, 7):
+            # The envelope the driver sets as a note sounds: it ends a note by a faster sustain rate (ADSR2)
+            # at the note's gate time, not by the key-off, which only comes just before the voice's next note.
+            voice, base = address >> 4, address & 0x70
+            events.append((now[0], 'env', voice, dsp.regs[base + 5], dsp.regs[base + 6], dsp.regs[base + 7],
+                           loud[voice] / count[voice] if count[voice] else 0.0))
         elif address < 0x80 and address & 0x0F == 3:
             base = address & 0x70
             events.append((now[0], 'pitch', address >> 4, dsp.regs[base + 2] | (dsp.regs[base + 3] & 0x3F) << 8))
@@ -146,14 +153,20 @@ def notes(events, seconds, output=False):
     note's output in dB of full scale, its envelope's mean square times its loudest volume; moves: the
     [(DSP sample, pitch)] the driver sets while the note sounds (a slide). output: both levels are the
     voice's output under the volume the driver sets as the note sounds (the trace's 'loud'), instead of
-    the envelope's times the loudest volume."""
+    the envelope's times the loudest volume, and a ninth value gives the note's envelope: `adsr` (ADSR1, ADSR2)
+    at its key-on and `release` (DSP sample, sustain rate) where the driver sets a faster sustain rate as the
+    note sounds: the note's audible end, from which it falls at that rate."""
     end_of_song = round(seconds * DSP_RATE)
+    closed, shaped = [], {}
     playing, out, measured, moves, heads, louds = {}, [], {}, {}, {}, {}
+    envelope, release = {}, {}       # voice -> (ADSR1, ADSR2) at the key-on; (at, sustain rate, level) of its release
 
     def close(voice, at):
         start, sample, pitch, loudest = playing.pop(voice)
+        closed.append((envelope.get(voice), release.pop(voice, None)))
         if start < end_of_song:
             out.append([start, min(at, end_of_song), voice, sample, pitch, loudest, moves.pop(voice, [])])
+            shaped[id(out[-1])] = closed[-1]
     for at, kind, voice, *values in events:
         if kind == 'level':
             measured[voice] = values[0]
@@ -162,6 +175,15 @@ def notes(events, seconds, output=False):
             heads[voice] = values[0]
         elif kind == 'loud':
             louds[voice] = values
+        elif kind == 'env':
+            adsr1, adsr2, _gain, so_far = values
+            if voice in playing and at > playing[voice][0] + 64 and voice not in release:
+                # A sustain rate set after the key-on, faster than the note began with: the note's release.
+                before = envelope.get(voice, (adsr1, adsr2))
+                if adsr1 & 0x80 and adsr2 & 0x1F > before[1] & 0x1F:
+                    release[voice] = (at, adsr2 & 0x1F, so_far)
+            else:
+                envelope[voice] = (adsr1, adsr2)
         elif kind == 'on':
             if voice in playing:
                 close(voice, at)
@@ -184,9 +206,21 @@ def notes(events, seconds, output=False):
             out[-1].append(10 * math.log10(max(start * (volume / 128) ** 2 / 32768 ** 2, 1e-12)))
             if output and voice in louds:
                 out[-1][7:9] = [10 * math.log10(max(value / 32768 ** 2, 1e-12)) for value in louds.pop(voice)]
+                _envelope, released = shaped.get(id(out[-1]), (None, None))
+                if released and released[2] > 0:
+                    # The note's level is its output up to its release, not over the fall that follows.
+                    out[-1][7] = 10 * math.log10(max(released[2] / 32768 ** 2, 1e-12))
     for voice in list(playing):
         close(voice, end_of_song)
-    return sorted(tuple(n[:5]) + (n[7] if len(n) > 7 else -120.0, n[6], n[8] if len(n) > 8 else -120.0) for n in out)
+    done = []
+    for n in out:
+        first, released = shaped.get(id(n), (None, None))
+        if released and released[0] >= end_of_song:
+            released = None
+        shape = dict(adsr=first, release=released[:2] if released else None) if output else None
+        done.append(tuple(n[:5]) + (n[7] if len(n) > 7 else -120.0, n[6], n[8] if len(n) > 8 else -120.0)
+                    + ((shape,) if output else ()))
+    return sorted(done, key=lambda n: n[:5])
 
 
 def semitones(part, pitch):

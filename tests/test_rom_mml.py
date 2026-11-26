@@ -13,7 +13,7 @@ VOICES = {'lead': dict(alg=7, fb=0, op=[dict(ar=31, dr=5, sr=2, rr=7, sl=3, tl=1
 
 
 def note(start, end, voice, sample, pitch, loud=1e6):
-    return [(start, 'level', voice, 0.0), (start, 'on', voice, sample, pitch, 100),
+    return [(start, 'env', voice, 0xFF, 0xE0, 0, 0.0), (start, 'level', voice, 0.0), (start, 'on', voice, sample, pitch, 100),
             (end, 'level', voice, loud), (end, 'head', voice, loud), (end, 'loud', voice, loud, loud), (end, 'off', voice)]
 
 
@@ -40,6 +40,14 @@ class RomMmlTest(unittest.TestCase):
         text = rom_mml.gwi(events, song(loop_from=0.5), VOICES)
         self.assertIn('o4c#100&c\\4\\#100', text)       # 1006/1000 on the table's c: 643 x 0.6 % = 4
         self.assertIn("'Cn1 T250 r#100 L r#300", text)
+
+    def test_a_note_ends_where_the_driver_sets_a_faster_sustain_rate_and_falls_at_that_rate(self):
+        # ADSR2 $F6 a quarter of a second into a one-second note: sustain rate 22, a fall of 68 dB a second.
+        events = sorted(note(0, R, 0, 1, 1000) + [(R // 4, 'env', 0, 0xFF, 0xF6, 0, 1e6)], key=lambda e: e[0])
+        text = rom_mml.gwi(events, song(), VOICES)
+        self.assertIn("'F1 @1v127o4c#50r#350", text)
+        self.assertEqual(rom_mml.release_rate(22), 7)
+        self.assertIn("'@ 031,000,000,007,000,010,000,001,000", text)
 
     def test_a_voice_without_a_part_stops_the_conversion(self):
         with self.assertRaisesRegex(ValueError, 'voices \\[2\\]'):
