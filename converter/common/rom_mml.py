@@ -509,7 +509,10 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in {form.get("parts", "md_parts")}')
     # `drums_on` can only send a sample where the song has a part: a sample sent to a part that is not
     # in md_parts would be left out without a word (305 悪夢: "F6+S4" played on the noise alone).
-    for sample, where in song.get('drums_on', {}).items():
+    # The Mega Drive's `drums_on` names its channels; the Game Gear has its own (`gg_drums_on`), or none:
+    # there every drum goes to the noise.
+    drums_on = song.get(form.get('parts', 'md_parts').replace('_parts', '_drums_on').replace('md_drums_on', 'drums_on'), {})
+    for sample, where in drums_on.items():
         nowhere = [part for part in str(where).split('+') if part not in chip_parts]
         if nowhere:
             raise ValueError(f'Sound {song["logical"]}: drums_on sends sample {sample} to {nowhere}, '
@@ -616,10 +619,10 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         drum_part = name in pcm_names and role is None
         line = sorted((note for voice in group for note in by_voice.get(voice, []) if is_drum(note) == drum_part),
                       key=lambda n: n[:5])
-        if drum_part and song.get('drums_on'):
+        if drum_part and drums_on:
             # `drums_on` sends each drum sample to the DAC ("F6"), the PSG's noise ("S4") or both ("F6+S4"):
             # a hi-hat's 4-10 kHz wants the noise where the kick and the snare want the DAC.
-            where = {str(sample): str(part) for sample, part in song['drums_on'].items()}
+            where = {str(sample): str(part) for sample, part in drums_on.items()}
             line = [note for note in line if name in where.get(str(note[3]), name).split('+')]
         if drum_part:
             # The driver keys a drum voice again at no volume between the hits (the title's tambourine: two
@@ -767,8 +770,6 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         out, at, voice_now, volume_now, octave_now = [], 0, None, None, None
         lift = {'clock': 48, 'bass': 0}.get(role, lift_of(line) if psg else 0)
         tail = None              # the note before in the line: (its end, its last level, its gate, its fall a clock)
-        if lift and lifted is not None and role is None:
-            lifted[name] = lift // 12
         if role == 'bass':
             out.append('w3')                   # periodic noise at square 3's rate
         # `gg_arrange` (by part): "fold" puts each note of a line below the PSG's A2 into its lowest octave instead
@@ -787,6 +788,8 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             folded = sum(1 for n in line if round(rom_song.semitones(parts[str(n[3])], n[4])) < PSG_LOWEST)
             if folded and left_out is not None:
                 left_out.append(f'{name}: {folded} notes folded into the octave above A2, one by one')
+        if lift and lifted is not None and role is None:
+            lifted[name] = lift // 12
         if arrange == 'arpeggio':
             line, chords = _chords(line, lambda n: clock(shape_of(n)[2]), clock)
             if left_out is not None:
