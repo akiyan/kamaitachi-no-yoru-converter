@@ -140,14 +140,46 @@ def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools', clock='render', c
             events.append((now[0], 'pitch', address >> 4, dsp.regs[base + 2] | (dsp.regs[base + 3] & 0x3F) << 8))
     dsp.write = watched
     host.play(sequence, control)
+
+    def last_levels():
+        """A level for every voice still sounding at the end: a note the driver never keys off inside the
+        window would otherwise have none, and notes() would read it as silence. 308 うろつく殺人犯 holds
+        its pad for the whole turn, and that note - the loudest thing between the drum hits - was being
+        rendered silent on every port (2026-11-27)."""
+        for voice in range(8):
+            if count[voice]:
+                level(voice)
     if by_dsp:
         while now[0] < seconds * DSP_RATE:
             host.render(STEP)
+        last_levels()
         return events
     for _ in range(math.ceil(seconds * DSP_RATE / STEP)):
         host.render(STEP)
         now[0] += STEP
+    last_levels()
     return events
+
+
+def echo_of(rom, logical, tools=ROOT / 'decoder/tools', control=None, seconds=2.5):
+    """{evol, efb, edl, fir, voices}: the echo the driver sets for a sound, read from the S-DSP after
+    `seconds` of play. Every song of this ROM runs through it (80 ms and near unity for most), and no
+    port's chip has an echo of its own, so a port can only bake it into what it renders itself.
+    """
+    if str(tools) not in sys.path:
+        sys.path.insert(0, str(tools))
+    from spc_host import Host
+    import render_route_sfx
+    sequence, first = render_route_sfx.sound_descriptor(rom, logical)
+    host = Host(rom)
+    host.boot()
+    host.play(sequence, first if control is None else control)
+    for _ in range(round(seconds * DSP_RATE / STEP / 64)):
+        host.render(STEP * 64)
+    regs = host.dsp.regs
+    return dict(evol=s8(regs[0x2C]), efb=s8(regs[0x0D]), edl=regs[0x7D] & 0x0F,
+                fir=[s8(regs[0x0F | voice << 4]) for voice in range(8)],
+                voices=[voice for voice in range(8) if regs[0x4D] >> voice & 1])
 
 
 def notes(events, seconds, output=False):
@@ -215,6 +247,16 @@ def notes(events, seconds, output=False):
                     out[-1][7] = 10 * math.log10(max(released[2] / 32768 ** 2, 1e-12))
     for voice in list(playing):
         close(voice, end_of_song)
+        # The trace's last levels (rom_song.trace: last_levels) belong to these notes, which no key event
+        # closed: without this a note held to the end of the window reads as silence.
+        if out and out[-1][2] == voice and len(out[-1]) == 7:
+            volume = out[-1][5]
+            power = measured.get(voice, 0.0)
+            out[-1].append(10 * math.log10(max(power * (volume / 128) ** 2 / 32768 ** 2, 1e-12)))
+            start = heads.get(voice, power)
+            out[-1].append(10 * math.log10(max(start * (volume / 128) ** 2 / 32768 ** 2, 1e-12)))
+            if output and voice in louds:
+                out[-1][7:9] = [10 * math.log10(max(value / 32768 ** 2, 1e-12)) for value in louds.pop(voice)]
     done = []
     for n in out:
         first, released = shaped.get(id(n), (None, None))
