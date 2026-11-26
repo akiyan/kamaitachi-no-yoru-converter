@@ -613,6 +613,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 emit('PORT_BG_LATENCY', latency)
             scene['palette_mode'] = 0
             scene['red'] = 0
+            scene['lines_black'] = 0
             palette_full = False
             raw_bg = event['arguments'][1]['value']
             scene['bg'] = mapping[raw_bg]
@@ -667,10 +668,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); scene['text_y'] = event['arguments'][0]['value'] & 0xF8
             emit('PORT_CURY', scene['text_y'])
         elif token == 0x103A and event['arguments'][0]['value'] == 6:
-            flush(); emit('PORT_STRETCH'); black = True; fade_resume = None
+            flush(); emit('PORT_STRETCH'); black = True; fade_resume = None; scene['lines_black'] = 1
         elif token == 0x103A and event['arguments'][0]['value'] == 7:
             # Venetian blinds closing from the bottom ($03:A6E4): the screen ends black.
-            flush(); emit('PORT_SHUTTER'); black = True; fade_resume = None
+            flush(); emit('PORT_SHUTTER'); black = True; fade_resume = None; scene['lines_black'] = 1
         elif token == 0x103A and event['arguments'][0]['value'] == 17:
             flush(); emit('PORT_FLASH')
         elif token == 0x103A and event['arguments'][0]['value'] == 1:
@@ -773,7 +774,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             value = event['arguments'][0]['value']
             frames = effect_frames.get(str(value))
             flush(); input_delay(event)
-            emit('FADEOUT', 0x2000 | frames if frames else 1 if value == 69 else 0); black = True; fade_resume = None
+            if scene.get('lines_black'):
+                # The stretch or the blinds left the screen black with the picture's colours as they
+                # were: the source's fade shows nothing and only takes its time. A fade here would
+                # bring the picture back first.
+                if frames: emit('WAIT', frames)
+            else:
+                emit('FADEOUT', 0x2000 | frames if frames else 1 if value == 69 else 0)
+            black = True; fade_resume = None
             silhouette_slots[:] = [None]*4
         elif audio and event.get('arguments') and event['arguments'][-1]['value'] in music and (
                 token in (0x1041, 0x1042, 0x1043, 0x1044) or
