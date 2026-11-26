@@ -585,9 +585,27 @@
           6
         ]
       },
+      "gg_parts": {
+        "S1": [
+          2,
+          3
+        ],
+        "S2": [
+          4,
+          5
+        ],
+        "S3N": [
+          0,
+          1
+        ]
+      },
+      "gg_left_out": {
+        "6": "doubles the counter-melody (voices 4 and 5) a fifth below in the same rhythm, overlapping it 101 s of 104, and is the quietest line (median -39 dB): with the bass on the noise, square 3 is the noise's clock, and two squares are left for the melody and the counter-melody"
+      },
       "fm_voices": {
         "24": "bass_md"
-      }
+      },
+      "gg_notes": "Game Gear (2026-11-26): the melody (voices 2 and 3: harmonica-like reed with the driver's vibrato, trumpet, strings) on square 1, the counter-melody (voices 4 and 5, strings) on square 2, the bass (voices 0 and 1, sample 24, 46-65 Hz) on the noise in its periodic mode at square 3's rate (\"S3N\": square 3 four octaves up without a sound, the noise 16 times lower), so the bass keeps its own octave below the squares' 110 Hz."
     },
     "300": {
       "title": "ペンション・シュプール（ROMの曲データから変換）",
@@ -886,9 +904,39 @@
       "timing": "exact",
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 91.8851 s (2944000 DSP samples); the first note comes 1.302 s after the command, and every later turn has the notes from 1.302 s on.",
       "skip": 1.282,
-      "md_parts": {"F1": [2], "F2": [0], "F3": [1], "F4": [4], "F5": [5], "F6": [3], "S4": [3]},
-      "drums_on": {"5": "F6+S4", "14": "F6+S4"},
-      "gains": {"5@S4": 1, "14@S4": 1, "5@F6": 6, "14@F6": 6},
+      "md_parts": {
+        "F1": [
+          2
+        ],
+        "F2": [
+          0
+        ],
+        "F3": [
+          1
+        ],
+        "F4": [
+          4
+        ],
+        "F5": [
+          5
+        ],
+        "F6": [
+          3
+        ],
+        "S4": [
+          3
+        ]
+      },
+      "drums_on": {
+        "5": "F6+S4",
+        "14": "F6+S4"
+      },
+      "gains": {
+        "5@S4": 1,
+        "14@S4": 1,
+        "5@F6": 6,
+        "14@F6": 6
+      },
       "notes": "The synth bass's figure (sample 13) on voice 2; the slow strings (12) on voices 0 and 1; the mallet's fast pair (15) on voices 4 and 5; voice 3 plays the two hi-hats (5 and 14), which go to the PSG's noise. No kick or snare, so the DAC stays free."
     },
     "348": {
@@ -964,9 +1012,33 @@
         "--no-bass"
       ],
       "skip": 1.077,
-      "md_parts": {"F1": [0, 3], "F2": [1, 4], "F6": [2], "F7": [5], "S4": [2]},
-      "drums_on": {"3": "F6", "4": "F6", "5": "S4"},
-      "pcm_samples": [18],
+      "md_parts": {
+        "F1": [
+          0,
+          3
+        ],
+        "F2": [
+          1,
+          4
+        ],
+        "F6": [
+          2
+        ],
+        "S4": [
+          5
+        ]
+      },
+      "drums_on": {
+        "3": "F6",
+        "4": "F6",
+        "5": "F6"
+      },
+      "noise_samples": [
+        18
+      ],
+      "gains": {
+        "18": 8
+      },
       "notes": "Voice 2 plays all the percussion: the kick (3), the toms (4) and the closed hi-hat (5), so the kick and the toms go to the DAC and the hi-hat to the PSG's noise. Voices 3 and 4 carry the two lines - the harmonica-like reed (11, the driver bends it), the soft pad (20) and the vibraphone (21) - and voices 0 and 1 hold the same pad at the start at no volume, so they share those parts. Voice 5 is the breathy voice (18)."
     },
     "310": {

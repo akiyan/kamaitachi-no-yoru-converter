@@ -53,6 +53,11 @@ FM_STEP_DB, PSG_STEP_DB = 0.75, 2.0
 # The SN76489's lowest tone: a 10-bit period at 3.58 MHz / 32 goes down to 109 Hz, so A2 (110 Hz, period
 # 1017). A line that goes lower plays whole octaves up (the bass of a Game Gear song, say).
 PSG_LOWEST = 45
+# A gg_parts line named "S3N" is a bass on the noise: periodic noise clocked by square 3, which sounds 16 times
+# lower than square 3's tone (the Game Gear's 16-bit noise register; measured in libvgm 2026-11-26: square 3 at
+# 1748 Hz, the noise at 109.2 Hz). Square 3 plays the line four octaves up without a sound, so the bass goes
+# below A2 without being lifted; the line takes square 3 and the noise. Its tone is a pulse of 1/16.
+NOISE_BASS = 'S3N'
 PSG_LEVEL_DB = -6.0           # a square wave stands out against an FM voice at the same level: the PSG plays this much lower
 
 
@@ -161,24 +166,28 @@ def note_curve(rom, sample, pitch, adsr, clocks, period, tools=ROOT / 'decoder/t
     return have
 
 
-def a_weighting(wave_, rate):
-    """dB the A-weighting takes off a sound (its weighted power against its power)."""
+def ear_weighting(wave_, rate):
+    """dB the ear takes off a sound at an ordinary listening level: its B-weighted power against its power.
+    B is the curve for medium levels (about 70 phon). A (40 phon) takes far more off low sounds and left the
+    noise bass of song 342 10 dB under its melody where the source has them even (2026-11-26: A, B and K
+    for the bass took off 9.8, 5.0 and 2.2 dB more than for the sample); K (LUFS) is near flat down to 40 Hz."""
     import numpy as np
     x = np.asarray(wave_, float)
     x = x - x.mean()
     power = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
-    f2 = np.maximum(np.fft.rfftfreq(len(x), 1 / rate), 1e-3) ** 2
-    gain = 12194 ** 2 * f2 * f2 / ((f2 + 20.6 ** 2) * np.sqrt((f2 + 107.7 ** 2) * (f2 + 737.9 ** 2)) * (f2 + 12194 ** 2))
-    return 10 * math.log10(max((power * (gain * 10 ** 0.1) ** 2).sum(), 1e-12) / max(power.sum(), 1e-12))
+    f = np.maximum(np.fft.rfftfreq(len(x), 1 / rate), 1e-3)
+    gain = 12194 ** 2 * f ** 3 / ((f * f + 20.6 ** 2) * np.sqrt(f * f + 158.5 ** 2) * (f * f + 12194 ** 2))
+    return 10 * math.log10(max((power * (gain * 10 ** (0.17 / 20)) ** 2).sum(), 1e-12) / max(power.sum(), 1e-12))
 
 
-def square_weight(rom, sample, pitch, adsr, played, tools=ROOT / 'decoder/tools'):
-    """dB a square wave at MIDI key `played` sounds louder to the ear (A-weighted) than the sample at its
+def square_weight(rom, sample, pitch, adsr, played, duty=0.5, tools=ROOT / 'decoder/tools'):
+    """dB a square wave at MIDI key `played` sounds louder to the ear (ear_weighting) than the sample at its
     pitch, at the same power: the Game Gear's notes are that much lower. A low pad lifted an octave onto
-    a square (the title's 62 Hz pad: +4.6 dB) is far brighter than the sample; a near-sine lead is even."""
+    a square (the title's 62 Hz pad: +3.7 dB) is far brighter than the sample; a near-sine lead is even.
+    duty: of a pulse instead of a square (the periodic noise is a pulse of 1/16)."""
     import sys
     import numpy as np
-    key = (sample, round(12 * math.log2(max(pitch, 1))), played)
+    key = (sample, round(12 * math.log2(max(pitch, 1))), played, duty)
     if key not in _WEIGHTS:
         if str(tools) not in sys.path:
             sys.path.insert(0, str(tools))
@@ -188,8 +197,8 @@ def square_weight(rom, sample, pitch, adsr, played, tools=ROOT / 'decoder/tools'
             wave_ = wave_.mean(1)
         body = wave_[len(wave_) // 6:]
         t = np.arange(16384) / rom_song.DSP_RATE
-        square = np.sign(np.sin(2 * math.pi * 440 * 2 ** ((played - 69) / 12) * t))
-        _WEIGHTS[key] = a_weighting(square, rom_song.DSP_RATE) - a_weighting(body, rom_song.DSP_RATE) \
+        square = ((440 * 2 ** ((played - 69) / 12) * t) % 1 < duty).astype(float)
+        _WEIGHTS[key] = ear_weighting(square, rom_song.DSP_RATE) - ear_weighting(body, rom_song.DSP_RATE) \
             if np.abs(body).max() > 1 else 0.0
     return _WEIGHTS[key]
 
@@ -256,13 +265,92 @@ def _segments(part, pitch, moves, start, end, psg_lift=None):
 # the XGM drivers mix on the Z80 (mml2vgm's "fmpcm" channels: XGM has 4 PCM channels, XGM2 three, and the
 # game's effects take the rest). A plain VGM is the chip alone, which has one DAC, so it has no second line
 # and the parts named for it are left out of the VGM `check` measures.
-FORMATS = {'VGM': dict(fm='F%d', pcm='F6', pcm2=None, chip='OPN2', rate=8000, head=[]),
+# `half`: the driver plays a sample at half the rate where it is told to (XGM2 has 13.3 and 6.65 kHz, and a
+# VGM is written sample by sample); XGM (v1) plays all its PCM at one rate, so there a sample that would be
+# halved keeps the rate and is only band-limited, to sound as the game's does.
+FORMATS = {'VGM': dict(fm='F%d', pcm='F6', pcm2=None, chip='OPN2', rate=8000, half=True, head=[]),
            'GG': dict(fm=None, pcm=None, pcm2=None, chip=None, rate=None, head=[], parts='gg_parts', psg_db=0.0,
-                      gains='gg_gains', curves=True),
-           'XGM': dict(fm='E%02d', pcm='E06', pcm2='E10', chip='OPN2X', rate=14000, head=['\tXGMBaseFrame =NTSC']),
-           'XGM2': dict(fm='E%02d', pcm='E06', pcm2='E10', chip='OPN2X2', rate=13300, head=['\tXGMBaseFrame =NTSC'])}
+                      gains='gg_gains'),
+           'XGM': dict(fm='E%02d', pcm='E06', pcm2='E10', chip='OPN2X', rate=14000, half=False,
+                       head=['\tXGMBaseFrame =NTSC']),
+           'XGM2': dict(fm='E%02d', pcm='E06', pcm2='E10', chip='OPN2X2', rate=13300, half=True,
+                        head=['\tXGMBaseFrame =NTSC'])}
 PCM_PARTS = ('F6', 'F7')      # md_parts names for the PCM lines: the DAC, and the driver's second channel
+# The mean frequency of the PSG's white noise at mml2vgm's three rates (w4, w5, w6), measured on the
+# Mega Drive's SN76489 (libvgm, 2026-11-26): its energy sits between about 100 Hz and 4 kHz.
+NOISE_CENTRES = (2493.0, 1507.0, 911.0)
+_CENTROID = {}
+
+
+def noise_centroid(rom, sample, pitch, adsr, tools=ROOT / 'decoder/tools'):
+    """The power-weighted mean frequency of the ROM's sample played at `pitch` under `adsr`."""
+    import sys
+    key = (sample, round(12 * math.log2(max(pitch, 1)) / 6), adsr)       # by half octaves
+    if key not in _CENTROID:
+        import numpy as np
+        if str(tools) not in sys.path:
+            sys.path.insert(0, str(tools))
+        from render_sample import render_sample
+        wave_ = np.array(render_sample(rom, sample, pitch, *(adsr or (None, None)), None, seconds=0.5), dtype=float)
+        if len(wave_) < 256:
+            _CENTROID[key] = NOISE_CENTRES[0]
+        else:
+            size = len(wave_) // 2 * 2
+            power = np.abs(np.fft.rfft(wave_[:size] * np.hanning(size))) ** 2
+            frequency = np.fft.rfftfreq(size, 1 / rom_song.DSP_RATE)
+            keep = frequency > 30
+            total_power = power[keep].sum()
+            _CENTROID[key] = float((power[keep] * frequency[keep]).sum() / total_power) if total_power else NOISE_CENTRES[0]
+    return _CENTROID[key]
+
+
+def noise_mode(rom, sample, pitch, adsr):
+    """mml2vgm's noise rate (4 to 6) whose band sits closest to the sample's own."""
+    centroid = max(noise_centroid(rom, sample, pitch, adsr), 1.0)
+    return 4 + min(range(3), key=lambda index: abs(math.log2(NOISE_CENTRES[index] / centroid)))
 PCM_STEP_DB = 2.0             # drum hits of one sample and pitch share a PCM instrument within this
+# The DAC has no volume of its own, so each level of a sample is a PCM instrument of its own. The user's
+# rule (2026-11-26): hits of one sample and pitch take one instrument, and two only where their levels are
+# far apart (PCM_LEVEL_SPREAD), never more. PCM_HIGHS_DB: a sample with less than this much of its power
+# above the half rate's Nyquist plays at half the rate, which halves its bytes.
+PCM_LEVEL_SPREAD = 6.0
+PCM_HIGHS_DB = -20.0
+_HIGHS = {}
+
+
+def pcm_levels(levels):
+    """The one or two levels (dB) that stand for the hits of one sample and pitch."""
+    levels = sorted(levels)
+    if len(levels) < 2 or levels[-1] - levels[0] <= PCM_LEVEL_SPREAD:
+        return [sum(levels) / len(levels)] if levels else []
+
+    def spread(group):
+        middle = sum(group) / len(group)
+        return sum((value - middle) ** 2 for value in group)
+    cut = min(range(1, len(levels)), key=lambda index: spread(levels[:index]) + spread(levels[index:]))
+    return [sum(group) / len(group) for group in (levels[:cut], levels[cut:])]
+
+
+def sample_highs(rom, sample, pitch, above, tools=ROOT / 'decoder/tools'):
+    """dB of the sample's power that sits above `above` Hz, played at `pitch` under its own envelope."""
+    import sys
+    key = (sample, pitch, round(above))
+    if key not in _HIGHS:
+        import numpy as np
+        if str(tools) not in sys.path:
+            sys.path.insert(0, str(tools))
+        from render_sample import render_sample
+        wave_ = np.array(render_sample(rom, sample, pitch, seconds=1.0), dtype=float)
+        if len(wave_) < 256:
+            _HIGHS[key] = 0.0
+        else:
+            size = len(wave_) // 2 * 2
+            power = np.abs(np.fft.rfft(wave_[:size] * np.hanning(size))) ** 2
+            frequency = np.fft.rfftfreq(size, 1 / rom_song.DSP_RATE)
+            total = power[frequency > 30].sum()
+            highs = power[frequency > above].sum()
+            _HIGHS[key] = 10 * math.log10(highs / total) if total and highs else -99.0
+    return _HIGHS[key]
 SILENT_DB = 20.0              # a drum hit this far under the part's loudest hit is left out: it is not heard
 
 
@@ -304,15 +392,26 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
     # A song's `pcm_samples` play on a PCM line as the drums do, at their own pitch: for a sample no FM
     # voice comes near (the breathy, pitchless texture of sounds 9 and 8, say).
     on_pcm = {str(sample) for sample in song.get('pcm_samples', [])}
+    # A song's `noise_samples` play on the PSG's noise ("S4") as one line, the volume following the
+    # source's envelope: for a sample with no pitch of its own, which an FM voice turns into a whistle
+    # (2026-11-26, the user's idea for the breathy sample of 308 うろつく殺人犯).
+    on_noise = {str(sample) for sample in song.get('noise_samples', [])}
     pcm_names = tuple(name for name in PCM_PARTS if form.get('pcm2') or name == PCM_PARTS[0]) + ('S4',)
 
     def is_drum(note):
         part = parts[str(note[3])]
-        return bool('drums' in part or part.get('pcm') or str(note[3]) in on_pcm)
+        return bool('drums' in part or part.get('pcm') or str(note[3]) in on_pcm or str(note[3]) in on_noise)
+    # A voice the chip has no channel for is left out only by name and with a reason (`gg_left_out`, say:
+    # {"6": "doubles the counter-melody a fifth below"}): any other voice without a part stops the build.
+    left_key = form.get('parts', 'md_parts').replace('_parts', '_left_out')
+    left_voices = {int(voice): str(why) for voice, why in song.get(left_key, {}).items()}
+    if any(not why.strip() for why in left_voices.values()):
+        raise ValueError(f'Sound {song["logical"]}: {left_key} needs a reason for each voice it leaves out')
     for drum in (True, False):
         assigned = {voice for name, group in chip_parts.items() if (name in (*PCM_PARTS, 'S4')) == drum
                     for voice in group}
-        missing = sorted({voice for voice, notes in by_voice.items() if any(is_drum(n) == drum for n in notes)} - assigned)
+        missing = sorted({voice for voice, notes in by_voice.items() if any(is_drum(n) == drum for n in notes)}
+                         - assigned - set(left_voices))
         if missing and drum:
             raise ValueError(f'Sound {song["logical"]}: voices {missing} play drums or PCM: name them in '
                              f'{form.get("parts", "md_parts")} "F6", "F7" or "S4"')
@@ -363,31 +462,44 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
     curves = rom is not None
     weigh = curves and bool(form.get('parts'))        # the PSG alone: the Game Gear's gg_parts
 
-    def contour(note, length, played=None):
-        """(dB of each clock against the note's level, dB to take off for the square) for `length` clocks."""
+    def contour(note, length, played=None, toneless=False, duty=0.5):
+        """(dB of each clock against the note's level, dB to take off for the square) for `length` clocks.
+
+        toneless: the sample has no tone of its own (it plays on the noise), so its level is measured over
+        the same 20 ms windows as a drum's: at the note's own pitch the windows are a millisecond, and the
+        volume then flickers with the noise instead of following the swell."""
         part = parts[str(note[3])]
         adsr = tuple((note[8] or {}).get('adsr') or ()) or None
         # A drum sample has no tone: its level over 20 ms windows (two periods of 50 Hz).
-        frequency = 440 * 2 ** ((rom_song.semitones(part, note[4]) - 69) / 12) if 'reference' in part else 50.0
+        frequency = 440 * 2 ** ((rom_song.semitones(part, note[4]) - 69) / 12) \
+            if 'reference' in part and not toneless else 50.0
         curve = note_curve(rom, note[3], note[4], adsr, max(1, length), rom_song.DSP_RATE / frequency)[:max(1, length)]
         power = [10 ** (c / 10) for c in curve]
         reference = 10 * math.log10(max(sum(power) / len(power), sum(power[:12]) / len(power[:12]), 1e-3))
-        weight = square_weight(rom, note[3], note[4], adsr, played) if played is not None else 0.0
+        weight = square_weight(rom, note[3], note[4], adsr, played, duty) if played is not None else 0.0
         return [c - reference for c in curve], weight
     if weigh:
         tops = []
         for name, group in chip_parts.items():
             drum_part = name == 'S4'
             line = sorted((n for v in group for n in by_voice.get(v, []) if is_drum(n) == drum_part), key=lambda n: n[:5])
-            lift = 0 if drum_part else lift_of(line)
+            lift = 0 if drum_part or name == NOISE_BASS else lift_of(line)
             for index, note in enumerate(line):
                 length = clock(note[1] if drum_part else shape_of(note)[2]) - clock(note[0])
                 played = None if drum_part else round(rom_song.semitones(parts[str(note[3])], note[4])) + lift
-                relative, weight = contour(note, length, played)
+                relative, weight = contour(note, length, played, duty=1 / 16 if name == NOISE_BASS else 0.5)
                 tops.append(peak_of(note) - weight + max(relative))
         loudest = max(tops)
 
+    if NOISE_BASS in chip_parts and 'S4' in chip_parts:
+        raise ValueError(f'Sound {song["logical"]}: the noise cannot play the drums ("S4") and the bass ("S3N") at once')
+    if NOISE_BASS in chip_parts and 'S3' in chip_parts:
+        raise ValueError(f'Sound {song["logical"]}: square 3 clocks the noise bass ("S3N"): it has no line of its own')
+    # The noise bass is two parts: square 3 four octaves up without a sound, and the noise at its rate.
+    plan = []
     for name, group in chip_parts.items():
+        plan += [('S3', group, 'clock'), ('S4', group, 'bass')] if name == NOISE_BASS else [(name, group, None)]
+    for name, group, role in plan:
         psg = name.startswith('S')
         on_part[0] = name
         if name == PCM_PARTS[1] and not form.get('pcm2'):
@@ -396,7 +508,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             if left_out is not None:
                 left_out.append(name)
             continue
-        drum_part = name in pcm_names
+        drum_part = name in pcm_names and role is None
         line = sorted((note for voice in group for note in by_voice.get(voice, []) if is_drum(note) == drum_part),
                       key=lambda n: n[:5])
         if drum_part and song.get('drums_on'):
@@ -428,22 +540,35 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                     continue
                 if start > at:
                     out.append(_length('r', start - at))
-                mode = 4 + min(2, max(0, round(-math.log2(note[4] / top))))
+                sustained = str(note[3]) in on_noise and rom is not None
+                if sustained:
+                    # A line, not a hit: the rate is the one whose band sits closest to the sample's own.
+                    mode = noise_mode(rom, note[3], note[4], tuple((note[8] or {}).get('adsr') or ()) or None)
+                else:
+                    mode = 4 + min(2, max(0, round(-math.log2(note[4] / top))))
                 if mode != mode_now:
                     out.append(f'w{mode}')
                     mode_now = mode
                 length = min(following - start, max(2, clock(shape_of(note)[2]) - start))
                 if curves:
-                    # The hit dies away as the drum sample does (a noise held at one level hissed on).
-                    relative, _ = contour(note, length)
+                    # The noise follows the sample's own envelope (held at one level it hissed on): a hit
+                    # dies away, and a line can rise from silence first (the breathy sample's slow attack),
+                    # so the note ends at the first silence after its loudest step and begins at the last
+                    # silence before it.
+                    relative, _ = contour(note, length, toneless=sustained)
                     base = 15 + (level_of(note, parts[str(note[3])]) + psg_db) / PSG_STEP_DB
                     steps = _steps([max(0, min(15, round(base + r / PSG_STEP_DB))) for r in relative])
-                    silent = next((begin for begin, volume in steps if volume == 0), None)
-                    if silent is not None:          # the hit has died away: a rest from there
+                    peak = max(range(len(steps)), key=lambda index: steps[index][1])
+                    silent = next((begin for begin, volume in steps[peak:] if volume == 0), None)
+                    if silent is not None:
                         steps = [step for step in steps if step[0] < silent]
                         length = min(length, silent)
-                    if not steps:
+                    while len(steps) > 1 and steps[0][1] == 0:
+                        steps = steps[1:]
+                    if not steps or steps[0][1] == 0:
                         continue
+                    if steps[0][0]:                 # the quiet start is a rest
+                        out.append(_length('r', steps[0][0]))
                     if steps[0][1] != volume_now:
                         out.append(f'v{steps[0][1]}')
                     pieces = []
@@ -475,12 +600,20 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         if struck:
             # The drums: the YM2612's sixth channel as a DAC, a PCM instrument for each sample, pitch and level.
             out, at, now = [], 0, None
+            # The hits of one sample and pitch share an instrument: one level, or two where they are far
+            # apart (pcm_levels). Each hit takes the nearer of them, since the DAC has no volume.
+            spread = {}
+            for note in struck:
+                spread.setdefault((note[3], note[4]), []).append(level_of(note, parts[str(note[3])]))
+            spread = {where: pcm_levels(values) for where, values in spread.items()}
             for index, note in enumerate(struck):
                 start = clock(note[0])
                 following = clock(struck[index + 1][0]) if index + 1 < len(struck) else total
                 if following <= start:
                     continue
-                under = min(0.0, round(level_of(note, parts[str(note[3])]) / PCM_STEP_DB) * PCM_STEP_DB)
+                level = level_of(note, parts[str(note[3])])
+                nearest = min(spread[note[3], note[4]], key=lambda value: abs(value - level))
+                under = min(0.0, round(nearest / PCM_STEP_DB) * PCM_STEP_DB)
                 key = (note[3], note[4], under)
                 number = instruments.setdefault(key, len(instruments) + 1)     # mml2vgm takes no PCM number 0
                 lengths[key] = max(lengths.get(key, 0.0), (following - start) / CLOCKS)
@@ -510,9 +643,11 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             raise ValueError(f'Sound {song["logical"]}: {on_part[0]} is a PCM line (FM channel 6 is the DAC); '
                              f'put the line on FM 1-5 or the PSG')
         out, at, voice_now, volume_now, octave_now = [], 0, None, None, None
-        lift = lift_of(line) if psg else 0
-        if lift and lifted is not None:
+        lift = {'clock': 48, 'bass': 0}.get(role, lift_of(line) if psg else 0)
+        if lift and lifted is not None and role is None:
             lifted[name] = lift // 12
+        if role == 'bass':
+            out.append('w3')                   # periodic noise at square 3's rate
         for index, note in enumerate(line):
             part = parts[str(note[3])]
             held, release, audible = shape_of(note)
@@ -571,9 +706,12 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             step, top = (PSG_STEP_DB, 15) if psg else (FM_STEP_DB, 127)
             volume = max(1, min(top, round(top + (level_of(note, part) + (psg_db if psg else 0.0)) / step)))
             moves = {}
-            if psg and curves:
+            if role == 'clock':
+                volume = 0                     # square 3 only sets the noise's rate
+            elif psg and curves:
                 key_played = round(rom_song.semitones(part, note[4])) + lift
-                relative, weight = contour(note, end - start, key_played if weigh else None)
+                relative, weight = contour(note, end - start, key_played if weigh else None,
+                                           duty=1 / 16 if role == 'bass' else 0.5)
                 base = 15 + (level_of(note, part) - weight + psg_db) / PSG_STEP_DB
                 steps = _steps([max(0, min(15, round(base + r / PSG_STEP_DB))) for r in relative])
                 volume = steps[0][1]
@@ -581,7 +719,8 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             if volume != volume_now:
                 out.append(f'v{volume}')
                 volume_now = volume
-            segments = _segments(part, note[4], note[6], start, end, psg_lift=lift if psg and curves else None)
+            segments = _segments(part, note[4], note[6], start, end,
+                                 psg_lift=lift if psg and curves and role != 'bass' else None)
             for begin in moves:
                 if start < begin < end and all(at != begin for at, _, _ in segments):
                     before = [segment for segment in segments if segment[0] < begin][-1]
@@ -595,6 +734,8 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                     continue
                 # mml2vgm's octaves against MIDI's: the YM2612's o4a is 220 Hz, the SN76489's o3a 440 Hz.
                 key += lift
+                if role == 'bass':
+                    key, shift = 60, 0                 # the noise's own note does not matter: square 3 sets it
                 octave = key // 12 - 2 if psg else key // 12
                 name_text = (f'o{octave}' if octave != octave_now else '')
                 if begin in moves and moves[begin] != volume_now:
@@ -643,10 +784,16 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
     for number in sorted(set(instruments.values()) - set(numbers.values())):
         defined.append(voice_text(number, stand_in, False))
     for (sample, pitch, under), number in sorted(instruments.items(), key=lambda item: item[1]):
-        file = f'drum-{sample}-{pitch}-{round(-under)}.wav'
-        pcm.append(f"'@ P {number},\"{file}\",{form['rate']},100,{form['chip']}")
+        # A sample with next to nothing above the half rate's Nyquist plays at half the rate (half the
+        # bytes); where the driver plays all its PCM at one rate, it keeps the rate and is band-limited
+        # there instead, so the player sounds as the game does.
+        half = rom is not None and sample_highs(rom, sample, pitch, form['rate'] / 4) < PCM_HIGHS_DB
+        rate = form['rate'] // 2 if half and form.get('half') else form['rate']
+        band = form['rate'] / 4 if half and not form.get('half') else None
+        file = f'drum-{sample}-{pitch}-{round(-under)}-{rate}.wav'
+        pcm.append(f"'@ P {number},\"{file}\",{rate},100,{form['chip']}")
         if drums is not None:
-            drums.append((number, sample, pitch, under, file, longest.get((sample, pitch, under), 2.0)))
+            drums.append((number, sample, pitch, under, file, longest.get((sample, pitch, under), 2.0), rate, band))
     conductor = "'Cn1 T250 " + (_length('r', loop) if loop else '') + ' L ' + _length('r', total - loop)
     return '\n'.join(head + defined + shaped + pcm + ['', conductor] + lines) + '\n'
 
@@ -673,21 +820,25 @@ def _pieces(text):
     return out
 
 
-def render_drums(rom, drums, directory, rate, tools=ROOT / 'decoder/tools'):
-    """The PCM instruments of gwi() as WAV files (8 bit, `rate` Hz) from the ROM's samples: each at the
-    driver's pitch under the sample's own envelope, as long as its longest note, its peak the note's level
-    under the song's loudest note."""
+def render_drums(rom, drums, directory, rate=None, tools=ROOT / 'decoder/tools'):
+    """The PCM instruments of gwi() as WAV files (8 bit) from the ROM's samples: each at the driver's pitch
+    under the sample's own envelope, as long as its longest note, its peak the note's level under the song's
+    loudest note, at the rate gwi() chose for it (`rate` stands in for an instrument that names none)."""
     import sys
     if str(tools) not in sys.path:
         sys.path.insert(0, str(tools))
     from render_sample import render_sample
-    for _number, sample, pitch, under, file, length in drums:
+    for instrument in drums:
+        _number, sample, pitch, under, file, length = instrument[:6]
+        own_rate = instrument[6] if len(instrument) > 6 and instrument[6] else rate
+        band = instrument[7] if len(instrument) > 7 else None
         wave_ = render_sample(rom, sample, pitch, seconds=min(length + 0.1, 8.0))
         peak = max(1, max(abs(v) for v in wave_))
         scale = 32000 / peak * 10 ** (under / 20)
         raw = b''.join(int(max(-32768, min(32767, v * scale))).to_bytes(2, 'little', signed=True) for v in wave_)
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 's16le', '-ar', str(rom_song.DSP_RATE), '-ac', '1', '-i', '-',
-                        '-ar', str(rate), '-c:a', 'pcm_u8', str(Path(directory) / file)], input=raw, check=True)
+                        *(['-af', f'lowpass=f={band:.0f}'] if band else []),
+                        '-ar', str(own_rate), '-c:a', 'pcm_u8', str(Path(directory) / file)], input=raw, check=True)
 
 
 def compile_vgm(text, output, compiler, rom=None, drums=(), rate=8000):
