@@ -38,6 +38,29 @@ class RomMmlTest(unittest.TestCase):
         self.assertEqual(rom_mml.KEY_OFF_RELEASE, 11)
         self.assertIn("'@ 031,000,000,011,000,010,000,001,000", text)
 
+    def test_a_second_pcm_line_plays_under_the_xgm_drivers_but_not_in_a_vgm(self):
+        # The XGM drivers mix several PCM channels on the Z80 (mml2vgm's E10 and up), so a pitchless sample
+        # can sound beside the drums; a plain VGM is the chip alone, which has one DAC.
+        events = sorted(note(0, R, 0, 1, 1000) + note(0, R, 1, 2, 1000))
+        parts = {'1': dict(drums={'1000': 42}), '2': dict(program=0, reference=[1000, 60])}
+        entry = song(parts=parts, md_parts={'F6': [0], 'F7': [1]}, pcm_samples=[2])
+        left_out = []
+        text = rom_mml.gwi(events, entry, VOICES, output='XGM', drums=[], left_out=left_out)
+        self.assertIn("'E06 T250 m1", text)
+        self.assertIn("'E10 T250 m1", text)
+        self.assertEqual(left_out, [])
+        left_out = []
+        text = rom_mml.gwi(events, entry, VOICES, drums=[], left_out=left_out)
+        self.assertIn("'F6 T250 m1", text)
+        self.assertNotIn("'F7", text)
+        self.assertEqual(left_out, ['F7'])
+
+    def test_a_melodic_line_on_a_pcm_part_stops_the_build(self):
+        # As for F6: a line named only in a PCM part has no part of its own to play on.
+        events = sorted(note(0, R, 0, 1, 1000))
+        with self.assertRaisesRegex(ValueError, 'no part in md_parts'):
+            rom_mml.gwi(events, song(md_parts={'F7': [0]}), VOICES, output='XGM')
+
     def test_drums_sent_to_a_part_the_song_does_not_have_stop_the_build(self):
         events = sorted(note(0, R, 0, 1, 1000))
         drums = {'1': dict(drums={'1000': 42})}

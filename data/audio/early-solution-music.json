@@ -651,8 +651,7 @@
         ]
       },
       "fm_voices": {
-        "19": "bell4_md",
-        "18": "breath_c"
+        "19": "bell4_md"
       },
       "notes": "A music box (sample 19) ticks on voices 0 and 1 from the start (one FM channel, one PSG square); low strings (sample 10) hold four-second notes on voices 2 and 3 from 4 s; the breathy voice (sample 18) enters on voices 4 and 5 at 20 and 24 s. That sample has no pitch of its own (no period in its autocorrelation; partials at 180, 203, 309 and 332 Hz), so it takes breath_c, whose modulators at five and seven times the carrier put its partials off the harmonic grid (2026-11-26, the user's choice from four candidates, over the ROM's own sample on the DAC). No drums."
     },
@@ -965,8 +964,9 @@
         "--no-bass"
       ],
       "skip": 1.077,
-      "md_parts": {"F1": [0, 3], "F2": [1, 4], "F3": [5], "F6": [2], "S4": [2]},
+      "md_parts": {"F1": [0, 3], "F2": [1, 4], "F6": [2], "F7": [5], "S4": [2]},
       "drums_on": {"3": "F6", "4": "F6", "5": "S4"},
+      "pcm_samples": [18],
       "notes": "Voice 2 plays all the percussion: the kick (3), the toms (4) and the closed hi-hat (5), so the kick and the toms go to the DAC and the hi-hat to the PSG's noise. Voices 3 and 4 carry the two lines - the harmonica-like reed (11, the driver bends it), the soft pad (20) and the vibraphone (21) - and voices 0 and 1 hold the same pad at the start at no volume, so they share those parts. Voice 5 is the breathy voice (18)."
     },
     "310": {
@@ -1277,7 +1277,7 @@
       "voices": "auto",
       "hold": true,
       "name": "a breathy voice: E4 at pitch 306",
-      "fm": "breath_md"
+      "fm": "breath_c"
     },
     "19": {
       "program": 10,
