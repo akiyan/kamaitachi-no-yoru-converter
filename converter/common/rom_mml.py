@@ -135,7 +135,10 @@ def gwi(events, song, voices=None, output='VGM', drums=None):
     for note in played:
         by_voice.setdefault(note[2], []).append(note)
     instruments = {}
-    loudest = max(note[5] for note in played)
+    # Levels are under the song's loudest note; a drum hit counts by its first 60 ms.
+    def heard(note):
+        return note[7] if 'drums' in parts[str(note[3])] and note[7] > -100 else note[5]
+    loudest = top_level = max(heard(note) for note in played)
     assigned = {voice for group in song['md_parts'].values() for voice in group}
     missing = sorted(set(by_voice) - assigned)
     if missing:
@@ -171,9 +174,12 @@ def gwi(events, song, voices=None, output='VGM', drums=None):
                 following = clock(struck[index + 1][0]) if index + 1 < len(struck) else total
                 if following <= start:
                     continue
-                under = round((note[5] + parts[str(note[3])].get('gain', 0.0) - loudest) / PCM_STEP_DB) * PCM_STEP_DB
+                # A hit's level is its first 60 ms: its mean to the next key-on falls with the silence after it.
+                level = note[7] if note[7] > -100 else note[5]
+                under = min(0.0, round((level + parts[str(note[3])].get('gain', 0.0) - top_level) / PCM_STEP_DB)
+                            * PCM_STEP_DB)
                 key = (note[3], note[4], under)
-                number = instruments.setdefault(key, len(instruments))
+                number = instruments.setdefault(key, len(instruments) + 1)     # mml2vgm takes no PCM number 0
                 if start > at:
                     out.append(_length('r', start - at))
                 if number != now:
@@ -267,17 +273,22 @@ def gwi(events, song, voices=None, output='VGM', drums=None):
     # The title in ASCII: players on the console show it with their own font.
     head = ["'{", f'\tTitleName    =sound {song["logical"]}', f'\tFormat       ={output}', *form['head'],
             '\tClockCount   =192', '}', '']
+    defined = [voice_text(number, voices[name], held, release)
+               for (name, held, release), number in sorted(numbers.items(), key=lambda item: item[1])]
     # '@ E': start volume, AR, DR, SL, SR (a step each 255 clocks: 0 would end the envelope), RR, step.
     shaped = [f"'@ E {number}, 15, 0, 0, 15, 255, {clocks}, 1"
               for clocks, number in sorted(envelopes.items(), key=lambda item: item[1])]
     pcm = []
+    # mml2vgm takes '@n' on the YM2612's PCM channel only where an FM voice of that number is defined as
+    # well (MMLAnalyze.cs checks instFM whatever the channel's mode): a stand-in voice for each PCM number.
+    stand_in = next(iter(voices.values()))
+    for number in sorted(set(instruments.values()) - set(numbers.values())):
+        defined.append(voice_text(number, stand_in, False))
     for (sample, pitch, under), number in sorted(instruments.items(), key=lambda item: item[1]):
         file = f'drum-{sample}-{pitch}-{round(-under)}.wav'
         pcm.append(f"'@ P {number},\"{file}\",{form['rate']},100,{form['chip']}")
         if drums is not None:
             drums.append((number, sample, pitch, under, file))
-    defined = [voice_text(number, voices[name], held, release)
-               for (name, held, release), number in sorted(numbers.items(), key=lambda item: item[1])]
     conductor = "'Cn1 T250 " + (_length('r', loop) if loop else '') + ' L ' + _length('r', total - loop)
     return '\n'.join(head + defined + shaped + pcm + ['', conductor] + lines) + '\n'
 
