@@ -399,7 +399,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     if route_mode:
         if not backgrounds or prefix: raise ValueError("Resolved route needs backgrounds and no synthetic prefix")
         from port_route import extract as extract_route
-        pages, deferred, route_program, route_pcs, chapters = extract_route(ir, json.loads(backgrounds.read_text()), OPS, PUNCT, key, json.loads(silhouettes.read_text()) if silhouettes else None, audio_config)
+        pages, deferred, route_program, route_pcs, chapters = extract_route(ir, json.loads(backgrounds.read_text()), OPS, PUNCT, key, json.loads(silhouettes.read_text()) if silhouettes else None, audio_config, strict=True)
         from port_route import boot_program
         boot_ops = boot_program(ir['boot'], json.loads(backgrounds.read_text()), OPS) if 'boot' in ir else None
     else:

@@ -98,6 +98,23 @@ class RouteCompiler(unittest.TestCase):
                 self.assertEqual(program[pcs[-1] - 1], 17)
             self.assertEqual(pages[-1]['choice_intro_runs'], [] if trailing == 0x1025 else [[1]] + (['\x01'] if trailing == 0x100E else []))
 
+    def test_strict_stops_at_a_command_without_code(self):
+        # A command the compiler has no code for is listed; with strict it stops the build unless
+        # LEFT_OUT says why it is left out ($1015 is, $1099 is not; $103A by its first argument).
+        import port_route
+        def route(token, *args):
+            cursor = dict(bank=1, address=0x8000, bit_buffer=1)
+            return dict(names=dict(protagonist='透', heroine='真理'), events=[dict(node='test', event=dict(
+                op='control', token=token, name='X', source_ready_cursor=cursor, arguments=[dict(value=v) for v in args]))])
+        def compile_(r, strict):
+            return extract(r, dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT,
+                           compile_port.key, strict=strict)
+        self.assertEqual(len(compile_(route(0x1099), False)[1]), 1)
+        self.assertEqual(len(compile_(route(0x1015), True)[1]), 1)
+        with self.assertRaisesRegex(ValueError, r'\$1099'): compile_(route(0x1099), True)
+        self.assertEqual(port_route.not_left_out(compile_(route(0x103A, 0), False)[1]), [])
+        with self.assertRaisesRegex(ValueError, r'\$103A'): compile_(route(0x103A, 99), True)
+
     def test_effect_order_hidden_text_continuation_and_endpoint(self):
         events = []
         def add(op, **kwargs):

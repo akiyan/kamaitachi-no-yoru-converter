@@ -159,7 +159,42 @@ def boot_program(boot, backgrounds, ops):
     raise ValueError('The power-on launcher does not reach the title')
 
 
-def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=None):
+# Commands the compiler leaves out on purpose, by token and, where it matters, first argument:
+# why nothing is lost. With `strict`, any other command it has no code for stops the build, so a
+# command new to a way is seen when the way is added and not in a recording afterwards.
+LEFT_OUT = {
+    0x1015: 'puts the last argument into the palette override\'s blue again ($00:B405): no change on the ways so far',
+    0x1017: 'keeps the state for the restart from a chapter (state service $29); there is no such restart here',
+    0x1018: 'the page break a way ends at',
+    0x103A: {0: 'ends an effect; the effects here end by themselves',
+             36: 'takes drawing state down; the picture does not change (docs/branches.md)',
+             48: 'the curtain flaps with its picture (PORT_CURTAIN_BG)'},
+    0x103B: {7: 'waits for the pending effect; the effects here are done when their command returns',
+             33: 'asks for the culprit\'s name (PORT_CULPRIT shows the entry)',
+             38: 'cleans up after an effect'},
+    0x1040: 'chooses the sound slots of the next commands; no sound of its own',
+    0x1041: {22: 'sound 22 is silent on the source'},
+    0x1046: {18: 'the marker of the opening\'s sound; the way waits as the source does without it',
+             45: 'as 18', 68: 'as 18'},
+    0x104D: 'keeps sound data resident: no sound (docs/branches.md)',
+    0x104E: 'keeps sound data resident: no sound (docs/branches.md)',
+    0x104F: 'frees resident sound data: no sound (docs/branches.md)',
+    0x1053: 'the branch on the culprit\'s name (PORT_CULPRIT)',
+}
+
+
+def not_left_out(deferred):
+    """The commands without code that LEFT_OUT does not list."""
+    out = []
+    for item in deferred:
+        known = LEFT_OUT.get(item['token'])
+        first = item['arguments'][0].get('value') if item.get('arguments') else None
+        if known is None or isinstance(known, dict) and first not in known:
+            out.append(item)
+    return out
+
+
+def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=None, strict=False):
     current_effects = {}
     mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
     # The flashback lens of a picture: its number in the lens data (converter/md/background_lens.py).
@@ -424,6 +459,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     skip_echo = False
     glyph_frames = 1
     title = False   # the hidden block collects a new chapter title
+    def section_start(event):
+        control, raw_id = (a['value'] for a in event['arguments'])
+        return raw_id in sections and sections[raw_id][1]['control'] == control
+
     def compile_event(index, item):
         nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, fade_resume, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
         event = item['event']
@@ -785,13 +824,15 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             silhouette_slots[:] = [None]*4
         elif audio and event.get('arguments') and event['arguments'][-1]['value'] in music and (
                 token in (0x1041, 0x1042, 0x1043, 0x1044) or
-                token == 0x1048 and tuple(a['value'] for a in event['arguments']) in selections):
+                token == 0x1048 and (tuple(a['value'] for a in event['arguments']) in selections or section_start(event))):
             flush()
             raw_id = event['arguments'][-1]['value']
             if token in (0x1041, 0x1043, 0x1048):
                 if scene['ambience_layer'] != 0xFFFF:
                     raise ValueError('Layered ambience requires the music PCM slot to be free')
-                song = selections[(event['arguments'][0]['value'], raw_id)] if token == 0x1048 else \
+                # $1048 at a song's section control starts the song from that section (its theme).
+                song = sections[raw_id][1]['theme']['song'] if token == 0x1048 and section_start(event) else \
+                    selections[(event['arguments'][0]['value'], raw_id)] if token == 0x1048 else \
                     sections[raw_id][1]['intro']['song'] if raw_id in sections else music[raw_id]
                 scene['bgm'] = song; scene['bgm_level'] = 128; active_sound = raw_id
                 song_marker_reads[raw_id] = 0
@@ -1029,4 +1070,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     ids = [tuple(p['key']) for p in pages]
     if len(ids) != len(set(ids)): raise ValueError('Duplicate route resume key')
     if len(program) >= 65536: raise ValueError('Program exceeds u16 word PC')
+    unknown = not_left_out(deferred) if strict else []
+    if unknown:
+        raise ValueError('Commands without code on the ways: ' + '; '.join(
+            f"${u['token']:04X} {[a.get('value') for a in u.get('arguments', [])]} at {u['cursor'].get('lorom', u['cursor'])} ({u['node']})"
+            for u in unknown[:20]))
     return pages, deferred, program, pcs, chapters
