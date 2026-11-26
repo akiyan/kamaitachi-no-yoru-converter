@@ -126,6 +126,78 @@ def measured_decay(rom, sample, pitch, adsr, tools=ROOT / 'decoder/tools'):
     return _MEASURED[key]
 
 
+PSG_CLOCK = 3579545
+CURVE_CLOCKS = 3              # a PSG volume step at most every 15 ms (the Game Gear plays a frame each 16.7 ms)
+_CURVES = {}
+_WEIGHTS = {}
+
+
+def note_curve(rom, sample, pitch, adsr, clocks, period, tools=ROOT / 'decoder/tools'):
+    """The note's level in dB for each clock (5 ms) from its key-on, at least `clocks` of them: the ROM's
+    sample rendered at the note's pitch under the driver's ADSR (held), the RMS over two of its periods
+    (`period` in DSP samples). The source's notes are not flat: the title's low pad swells by 10 dB every
+    4.4 s inside one 85 s note, a music box or a piano dies away."""
+    import sys
+    import numpy as np
+    key = (sample, pitch, adsr)
+    have = _CURVES.get(key)
+    if have is None or len(have) < clocks:
+        if str(tools) not in sys.path:
+            sys.path.insert(0, str(tools))
+        from render_sample import render_sample
+        seconds = min(120.0, max(0.3, clocks * 1.25 / CLOCKS + 0.1))
+        wave_ = np.asarray(render_sample(rom, sample, pitch, *(adsr or (None, None)), None, seconds=seconds), float)
+        if wave_.ndim > 1:
+            wave_ = wave_.mean(1)
+        hop = rom_song.DSP_RATE // CLOCKS
+        width = int(max(hop, min(4 * hop, 2 * period)))
+        power = np.concatenate([[0.0], np.cumsum(wave_ * wave_)])
+        out = []
+        for k in range(len(wave_) // hop):
+            lo = max(0, k * hop + hop // 2 - width // 2)
+            hi = min(len(wave_), lo + width)
+            out.append(10 * math.log10(max((power[hi] - power[lo]) / max(1, hi - lo), 1e-3)))
+        have = _CURVES[key] = out
+    return have
+
+
+def a_weighting(wave_, rate):
+    """dB the A-weighting takes off a sound (its weighted power against its power)."""
+    import numpy as np
+    x = np.asarray(wave_, float)
+    x = x - x.mean()
+    power = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+    f2 = np.maximum(np.fft.rfftfreq(len(x), 1 / rate), 1e-3) ** 2
+    gain = 12194 ** 2 * f2 * f2 / ((f2 + 20.6 ** 2) * np.sqrt((f2 + 107.7 ** 2) * (f2 + 737.9 ** 2)) * (f2 + 12194 ** 2))
+    return 10 * math.log10(max((power * (gain * 10 ** 0.1) ** 2).sum(), 1e-12) / max(power.sum(), 1e-12))
+
+
+def square_weight(rom, sample, pitch, adsr, played, tools=ROOT / 'decoder/tools'):
+    """dB a square wave at MIDI key `played` sounds louder to the ear (A-weighted) than the sample at its
+    pitch, at the same power: the Game Gear's notes are that much lower. A low pad lifted an octave onto
+    a square (the title's 62 Hz pad: +4.6 dB) is far brighter than the sample; a near-sine lead is even."""
+    import sys
+    import numpy as np
+    key = (sample, round(12 * math.log2(max(pitch, 1))), played)
+    if key not in _WEIGHTS:
+        if str(tools) not in sys.path:
+            sys.path.insert(0, str(tools))
+        from render_sample import render_sample
+        wave_ = np.asarray(render_sample(rom, sample, pitch, *(adsr or (None, None)), None, seconds=0.6), float)
+        if wave_.ndim > 1:
+            wave_ = wave_.mean(1)
+        body = wave_[len(wave_) // 6:]
+        t = np.arange(16384) / rom_song.DSP_RATE
+        square = np.sign(np.sin(2 * math.pi * 440 * 2 ** ((played - 69) / 12) * t))
+        _WEIGHTS[key] = a_weighting(square, rom_song.DSP_RATE) - a_weighting(body, rom_song.DSP_RATE) \
+            if np.abs(body).max() > 1 else 0.0
+    return _WEIGHTS[key]
+
+
+def psg_period(key):
+    return PSG_CLOCK / (32 * 440 * 2 ** ((key - 69) / 12))
+
+
 def voice_text(number, voice, held, release=None, decay=None):
     """An '@ F' definition. held: no decay while the key is down; release: the release rate of the
     operators that sound (the others keep theirs), or the voice's own; decay: (DR, SR, SL) of the
@@ -153,8 +225,10 @@ def _length(text, clocks):
     return ('' if text == 'r' else '&').join(out)
 
 
-def _segments(part, pitch, moves, start, end):
-    """[(clock, key, F-number shift)] of a note: its pitch at the key-on and after each move."""
+def _segments(part, pitch, moves, start, end, psg_lift=None):
+    """[(clock, key, F-number shift)] of a note: its pitch at the key-on and after each move. psg_lift: the
+    shift is the SN76489's tone period's instead (mml2vgm adds it to the period: up is lower), the line
+    played that many semitones up."""
     out = []
     for at, value in [(start, pitch)] + [(clock(t), p) for t, p in moves]:
         at = max(start, min(at, end))
@@ -162,8 +236,12 @@ def _segments(part, pitch, moves, start, end):
         key = round(heard)
         if out and abs(heard - out[0][1]) < 1.0:
             key = out[0][1]                   # a vibrato stays on the note's key; a slide moves to the next
-        base = FNUM[key % 12]
-        shift = round(base * (2 ** ((heard - key) / 12) - 1))
+        if psg_lift is not None:
+            base = psg_period(key + psg_lift)
+            shift = round(base * (2 ** (-(heard - key) / 12) - 1))
+        else:
+            base = FNUM[key % 12]
+            shift = round(base * (2 ** ((heard - key) / 12) - 1))
         if out and out[-1][0] == at:
             out.pop()
         if not out or (key, shift) != out[-1][1:]:
@@ -175,7 +253,8 @@ def _segments(part, pitch, moves, start, end):
 # 'GG': the Game Gear's SN76489 alone (gg_parts: squares "S1" to "S3", the noise "S4"); a VGM that
 # converter/gg/gg_music.py turns into the runtime's PSG stream.
 FORMATS = {'VGM': dict(fm='F%d', pcm='F6', chip='OPN2', rate=8000, head=[]),
-           'GG': dict(fm=None, pcm=None, chip=None, rate=None, head=[], parts='gg_parts', psg_db=0.0, gains='gg_gains'),
+           'GG': dict(fm=None, pcm=None, chip=None, rate=None, head=[], parts='gg_parts', psg_db=0.0, gains='gg_gains',
+                      curves=True),
            'XGM': dict(fm='E%02d', pcm='E06', chip='OPN2X', rate=14000, head=['\tXGMBaseFrame =NTSC']),
            'XGM2': dict(fm='E%02d', pcm='E06', chip='OPN2X2', rate=13300, head=['\tXGMBaseFrame =NTSC'])}
 PCM_STEP_DB = 2.0             # drum hits of one sample and pitch share a PCM instrument within this
@@ -260,6 +339,43 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         # the voice at once (305 悪夢: the bass's short notes rang on for seconds past the source's).
         return held, KEY_OFF_RELEASE, note[1]
 
+    def lift_of(line):
+        """Semitones a PSG line plays up: whole octaves, so that its lowest note is no lower than A2."""
+        if not line:
+            return 0
+        lowest = min(round(rom_song.semitones(parts[str(n[3])], n[4])) for n in line)
+        return 12 * max(0, -((lowest - PSG_LOWEST) // 12))
+
+    # The Game Gear's notes follow the source's (note_curve): within a note the PSG's volume moves as the
+    # sample under its ADSR does, the level measured as for any note (peak_of: the greater of the mean and
+    # the first 60 ms), less what a square sounds louder than the sample (square_weight). The song's loudest
+    # moment then sets the top volume.
+    curves = bool(form.get('curves')) and rom is not None
+
+    def contour(note, length, played=None):
+        """(dB of each clock against the note's level, dB to take off for the square) for `length` clocks."""
+        part = parts[str(note[3])]
+        adsr = tuple((note[8] or {}).get('adsr') or ()) or None
+        # A drum sample has no tone: its level over 20 ms windows (two periods of 50 Hz).
+        frequency = 440 * 2 ** ((rom_song.semitones(part, note[4]) - 69) / 12) if 'reference' in part else 50.0
+        curve = note_curve(rom, note[3], note[4], adsr, max(1, length), rom_song.DSP_RATE / frequency)[:max(1, length)]
+        power = [10 ** (c / 10) for c in curve]
+        reference = 10 * math.log10(max(sum(power) / len(power), sum(power[:12]) / len(power[:12]), 1e-3))
+        weight = square_weight(rom, note[3], note[4], adsr, played) if played is not None else 0.0
+        return [c - reference for c in curve], weight
+    if curves:
+        tops = []
+        for name, group in chip_parts.items():
+            drum_part = name == 'S4'
+            line = sorted((n for v in group for n in by_voice.get(v, []) if is_drum(n) == drum_part), key=lambda n: n[:5])
+            lift = 0 if drum_part else lift_of(line)
+            for index, note in enumerate(line):
+                length = clock(note[1] if drum_part else shape_of(note)[2]) - clock(note[0])
+                played = None if drum_part else round(rom_song.semitones(parts[str(note[3])], note[4])) + lift
+                relative, weight = contour(note, length, played)
+                tops.append(peak_of(note) - weight + max(relative))
+        loudest = max(tops)
+
     for name, group in chip_parts.items():
         psg = name.startswith('S')
         on_part[0] = name
@@ -296,12 +412,34 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                 if mode != mode_now:
                     out.append(f'w{mode}')
                     mode_now = mode
+                length = min(following - start, max(2, clock(shape_of(note)[2]) - start))
+                if curves:
+                    # The hit dies away as the drum sample does (a noise held at one level hissed on).
+                    relative, _ = contour(note, length)
+                    base = 15 + (level_of(note, parts[str(note[3])]) + psg_db) / PSG_STEP_DB
+                    steps = _steps([max(0, min(15, round(base + r / PSG_STEP_DB))) for r in relative])
+                    silent = next((begin for begin, volume in steps if volume == 0), None)
+                    if silent is not None:          # the hit has died away: a rest from there
+                        steps = [step for step in steps if step[0] < silent]
+                        length = min(length, silent)
+                    if not steps:
+                        continue
+                    if steps[0][1] != volume_now:
+                        out.append(f'v{steps[0][1]}')
+                    pieces = []
+                    for (begin, volume), until in zip(steps, [s[0] for s in steps[1:]] + [length]):
+                        if until > begin:
+                            pieces.append((f'v{volume}' if pieces else '') + _length('o4c', until - begin))
+                            volume_now = volume
+                    out.append('&'.join(pieces))
+                    at = start + length
+                    continue
                 volume = max(1, min(15, round(15 + (level_of(note, parts[str(note[3])]) + psg_db) / PSG_STEP_DB)))
                 if volume != volume_now:
                     out.append(f'v{volume}')
                     volume_now = volume
-                out.append(_length('o4c', min(following - start, max(2, clock(shape_of(note)[2]) - start))))
-                at = min(following, start + max(2, clock(shape_of(note)[2]) - start))
+                out.append(_length('o4c', length))
+                at = start + length
             if total > at:
                 out.append(_length('r', total - at))
             lines.append(f"'{name} T250 q0")
@@ -350,12 +488,9 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             # The YM2612's sixth channel is the DAC: the game's PCM effects and the drums play there.
             raise ValueError(f'Sound {song["logical"]}: FM channel 6 is kept for PCM; put the line on FM 1-5 or the PSG')
         out, at, voice_now, volume_now, octave_now = [], 0, None, None, None
-        lift = 0
-        if psg and line:
-            lowest = min(round(rom_song.semitones(parts[str(n[3])], n[4])) for n in line)
-            lift = 12 * max(0, -((lowest - PSG_LOWEST) // 12))
-            if lift and lifted is not None:
-                lifted[name] = lift // 12
+        lift = lift_of(line) if psg else 0
+        if lift and lifted is not None:
+            lifted[name] = lift // 12
         for index, note in enumerate(line):
             part = parts[str(note[3])]
             held, release, audible = shape_of(note)
@@ -413,10 +548,22 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                     voice_now = number
             step, top = (PSG_STEP_DB, 15) if psg else (FM_STEP_DB, 127)
             volume = max(1, min(top, round(top + (level_of(note, part) + (psg_db if psg else 0.0)) / step)))
+            moves = {}
+            if psg and curves:
+                key_played = round(rom_song.semitones(part, note[4])) + lift
+                relative, weight = contour(note, end - start, key_played)
+                base = 15 + (level_of(note, part) - weight + psg_db) / PSG_STEP_DB
+                steps = _steps([max(0, min(15, round(base + r / PSG_STEP_DB))) for r in relative])
+                volume = steps[0][1]
+                moves = {start + begin: v for begin, v in steps[1:]}
             if volume != volume_now:
                 out.append(f'v{volume}')
                 volume_now = volume
-            segments = _segments(part, note[4], note[6], start, end)
+            segments = _segments(part, note[4], note[6], start, end, psg_lift=lift if psg and curves else None)
+            for begin in moves:
+                if start < begin < end and all(at != begin for at, _, _ in segments):
+                    before = [segment for segment in segments if segment[0] < begin][-1]
+                    segments = sorted(segments + [(begin, before[1], before[2])])
             if start < loop < end and all(at != loop for at, _, _ in segments):
                 before = [segment for segment in segments if segment[0] < loop][-1]
                 segments = sorted(segments + [(loop, before[1], before[2])])
@@ -427,9 +574,13 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                 # mml2vgm's octaves against MIDI's: the YM2612's o4a is 220 Hz, the SN76489's o3a 440 Hz.
                 key += lift
                 octave = key // 12 - 2 if psg else key // 12
-                name_text = (f'o{octave}' if octave != octave_now else '') + NAMES[key % 12]
+                name_text = (f'o{octave}' if octave != octave_now else '')
+                if begin in moves and moves[begin] != volume_now:
+                    name_text += f'v{moves[begin]}'      # after the octave: a row breaks only before one
+                    volume_now = moves[begin]
+                name_text += NAMES[key % 12]
                 octave_now = octave
-                if shift and not psg:
+                if shift and (not psg or curves):
                     name_text += f'\\{shift}\\'
                 text.append(_length(name_text, until - begin))
             out.append('&'.join(text) + ('&' if over else ''))
@@ -476,6 +627,15 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             drums.append((number, sample, pitch, under, file, longest.get((sample, pitch, under), 2.0)))
     conductor = "'Cn1 T250 " + (_length('r', loop) if loop else '') + ' L ' + _length('r', total - loop)
     return '\n'.join(head + defined + shaped + pcm + ['', conductor] + lines) + '\n'
+
+
+def _steps(volumes):
+    """[(clock, volume)] where a PSG volume (one a clock) changes, at most every CURVE_CLOCKS clocks."""
+    out = [(0, volumes[0])]
+    for k, volume in enumerate(volumes):
+        if volume != out[-1][1] and k - out[-1][0] >= CURVE_CLOCKS:
+            out.append((k, volume))
+    return out
 
 
 def _pieces(text):
