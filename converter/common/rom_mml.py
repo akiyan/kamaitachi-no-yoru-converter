@@ -101,9 +101,21 @@ def _segments(part, pitch, moves, start, end):
     return out
 
 
-def gwi(events, song, voices=None):
-    """The MML text of a table entry (rom_songs, with its parts by sample) from its trace."""
+# The output formats: the YM2612's part names, the chip's name in a PCM definition, the PCM's sampling rate.
+FORMATS = {'VGM': dict(fm='F%d', pcm='F6', chip='OPN2', rate=8000, head=[]),
+           'XGM': dict(fm='E%02d', pcm='E06', chip='OPN2X', rate=14000, head=['\tXGMBaseFrame =NTSC']),
+           'XGM2': dict(fm='E%02d', pcm='E06', chip='OPN2X2', rate=13300, head=['\tXGMBaseFrame =NTSC'])}
+PCM_STEP_DB = 2.0             # drum hits of one sample and pitch share a PCM instrument within this
+
+
+def gwi(events, song, voices=None, output='VGM', drums=None):
+    """The MML text of a table entry (rom_songs, with its parts by sample) from its trace.
+
+    output: 'VGM', 'XGM' or 'XGM2' (mml2vgm's Format). drums: a list that receives the PCM instruments
+    the text names: (number, sample ID, pitch, dB under the song's loudest note, file name); compile_vgm()
+    renders them from the ROM."""
     voices = voices or json.loads(VOICES.read_text())['voices']
+    form = FORMATS[output]
     parts = song['parts']
     if song.get('skip'):
         skip = round(song['skip'] * rom_song.DSP_RATE)
@@ -113,8 +125,8 @@ def gwi(events, song, voices=None):
     loop = clock(song.get('loop_from', 0.0) * rom_song.DSP_RATE)
     by_voice = {}
     for note in played:
-        if 'drums' not in parts[str(note[3])]:
-            by_voice.setdefault(note[2], []).append(note)
+        by_voice.setdefault(note[2], []).append(note)
+    instruments = {}
     loudest = max(note[5] for note in played)
     assigned = {voice for group in song['md_parts'].values() for voice in group}
     missing = sorted(set(by_voice) - assigned)
@@ -137,7 +149,43 @@ def gwi(events, song, voices=None):
 
     for name, group in song['md_parts'].items():
         psg = name.startswith('S')
-        line = sorted(note for voice in group for note in by_voice.get(voice, []))
+        line = sorted((note for voice in group for note in by_voice.get(voice, [])), key=lambda n: n[:5])
+        struck = [note for note in line if 'drums' in parts[str(note[3])]]
+        if struck and len(struck) != len(line):
+            raise ValueError(f'Sound {song["logical"]}: part {name} mixes drum samples with others')
+        if not psg:
+            name = form['pcm'] if struck else form['fm'] % int(name[1:])
+        if struck:
+            # The drums: the YM2612's sixth channel as a DAC, a PCM instrument for each sample, pitch and level.
+            out, at, now = [], 0, None
+            for index, note in enumerate(struck):
+                start = clock(note[0])
+                following = clock(struck[index + 1][0]) if index + 1 < len(struck) else total
+                if following <= start:
+                    continue
+                under = round((note[5] + parts[str(note[3])].get('gain', 0.0) - loudest) / PCM_STEP_DB) * PCM_STEP_DB
+                key = (note[3], note[4], under)
+                number = instruments.setdefault(key, len(instruments))
+                if start > at:
+                    out.append(_length('r', start - at))
+                if number != now:
+                    out.append(f'@{number}')
+                    now = number
+                out.append(_length('c', following - start).replace('&', ''))
+                at = following
+            if total > at:
+                out.append(_length('r', total - at))
+            lines.append(f"'{name} T250 m1 o4")
+            body = ''.join(out)
+            chunk = ''
+            for token in body.replace('@', ' @').split(' '):
+                if len(chunk) + len(token) > 180 and chunk:
+                    lines.append(f"'{name} {chunk}")
+                    chunk = ''
+                chunk += token
+            if chunk:
+                lines.append(f"'{name} {chunk}")
+            continue
         out, at, voice_now, volume_now, octave_now = [], 0, None, None, None
         for index, note in enumerate(line):
             part = parts[str(note[3])]
@@ -196,11 +244,18 @@ def gwi(events, song, voices=None):
                 width += len(piece)
         if row:
             lines.append(f"'{name} " + ''.join(row))
-    head = ["'{", f'\tTitleName    ={song["title"]}', '\tFormat       =VGM', '\tClockCount   =192', '}', '']
+    head = ["'{", f'\tTitleName    ={song["title"]}', f'\tFormat       ={output}', *form['head'],
+            '\tClockCount   =192', '}', '']
+    pcm = []
+    for (sample, pitch, under), number in sorted(instruments.items(), key=lambda item: item[1]):
+        file = f'drum-{sample}-{pitch}-{round(-under)}.wav'
+        pcm.append(f"'@ P {number},\"{file}\",{form['rate']},100,{form['chip']}")
+        if drums is not None:
+            drums.append((number, sample, pitch, under, file))
     defined = [voice_text(number, voices[name], held, release)
                for (name, held, release), number in sorted(numbers.items(), key=lambda item: item[1])]
     conductor = "'Cn1 T250 " + (_length('r', loop) if loop else '') + ' L ' + _length('r', total - loop)
-    return '\n'.join(head + defined + ['', conductor] + lines) + '\n'
+    return '\n'.join(head + defined + pcm + ['', conductor] + lines) + '\n'
 
 
 def _pieces(text):
@@ -216,15 +271,35 @@ def _pieces(text):
     return out
 
 
-def compile_vgm(text, output, compiler):
-    """Write OUTPUT.gwi and run mml2vgm's console compiler (mvcx64) on it: OUTPUT.vgm."""
+def render_drums(rom, drums, directory, rate, tools=ROOT / 'decoder/tools'):
+    """The PCM instruments of gwi() as WAV files (8 bit, `rate` Hz) from the ROM's samples: each at the
+    driver's pitch under the sample's own envelope, its peak the hit's level under the song's loudest note."""
+    import sys
+    if str(tools) not in sys.path:
+        sys.path.insert(0, str(tools))
+    from render_sample import render_sample
+    for _number, sample, pitch, under, file in drums:
+        wave_ = render_sample(rom, sample, pitch)
+        peak = max(1, max(abs(v) for v in wave_))
+        scale = 32000 / peak * 10 ** (under / 20)
+        raw = b''.join(int(max(-32768, min(32767, v * scale))).to_bytes(2, 'little', signed=True) for v in wave_)
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 's16le', '-ar', str(rom_song.DSP_RATE), '-ac', '1', '-i', '-',
+                        '-ar', str(rate), '-c:a', 'pcm_u8', str(Path(directory) / file)], input=raw, check=True)
+
+
+def compile_vgm(text, output, compiler, rom=None, drums=(), rate=8000):
+    """Write OUTPUT.gwi (and its drums' WAV files beside it) and run mml2vgm's console compiler (mvcx64)
+    on it: OUTPUT.vgm, or .xgm for the XGM formats."""
     output = Path(output)
     source = output.with_suffix('.gwi')
     source.write_text(text, encoding='utf-8-sig')
+    if drums:
+        render_drums(rom, drums, source.parent, rate)
     result = subprocess.run([str(compiler), source.name], cwd=source.parent, capture_output=True, text=True,
                             env={'DOTNET_CLI_TELEMETRY_OPTOUT': '1', 'DOTNET_NOLOGO': '1', 'PATH': '/usr/bin:/bin',
                                  'HOME': str(Path.home())})
     report = result.stdout + result.stderr
-    if result.returncode or ' Errors : 0' not in report or not output.with_suffix('.vgm').is_file():
+    made = [output.with_suffix(suffix) for suffix in ('.vgm', '.xgm') if output.with_suffix(suffix).is_file()]
+    if result.returncode or ' Errors : 0' not in report or not made:
         raise ValueError(f'mml2vgm failed on {source}:\n{report[-2000:]}')
     return report
