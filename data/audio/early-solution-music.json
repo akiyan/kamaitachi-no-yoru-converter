@@ -757,8 +757,32 @@
       "gains": {
         "5@S4": 10
       },
+      "gg_parts": {
+        "S1": [
+          2,
+          3
+        ],
+        "S2": [
+          4,
+          5
+        ],
+        "S3": [
+          0
+        ],
+        "S4": [
+          1
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio",
+        "S3": "fold"
+      },
+      "gg_gains": {
+        "5": 4
+      },
       "notes": "The bass (sample 1) on voice 0; the sax melody (sample 7, with the driver's vibrato) on voices 2 and 3 in turn; the electric piano's chords (sample 8) on voices 4 and 5; voice 1 plays all the drums one at a time: the kick (3) and the snare (6) on the DAC, the hi-hat (5) on the PSG's noise, since its sound lies at 4-10 kHz.",
-      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 47.9401 s (1,536,000 DSP samples); the first note comes 0.604 s after the command."
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 47.9401 s (1,536,000 DSP samples); the first note comes 0.604 s after the command.",
+      "gg_notes": "Game Gear (2026-11-27): the sax melody (voices 2 and 3 in turn, with the driver's vibrato) on square 1; the electric piano's chords (voices 4 and 5, held together) as an arpeggio on square 2; the bass (voice 0, G1-C3) on square 3, its notes below A2 folded into the octave above; the drums (voice 1: kick, snare, hi-hat) on the noise, the hi-hat 4 dB over the source's level as the Mega Drive's +10 under its PSG's -6."
     },
     "303": {
       "title": "わしが香山や！～男の大往生～（ROMの曲データから変換）",
