@@ -964,7 +964,10 @@
       "flags": [
         "--no-bass"
       ],
-      "skip": 1.077
+      "skip": 1.077,
+      "md_parts": {"F1": [0, 3], "F2": [1, 4], "F3": [5], "F6": [2], "S4": [2]},
+      "drums_on": {"3": "F6", "4": "F6", "5": "S4"},
+      "notes": "Voice 2 plays all the percussion: the kick (3), the toms (4) and the closed hi-hat (5), so the kick and the toms go to the DAC and the hi-hat to the PSG's noise. Voices 3 and 4 carry the two lines - the harmonica-like reed (11, the driver bends it), the soft pad (20) and the vibraphone (21) - and voices 0 and 1 hold the same pad at the start at no volume, so they share those parts. Voice 5 is the breathy voice (18)."
     },
     "310": {
       "title": "変な場面（ROMの曲データから変換）",
