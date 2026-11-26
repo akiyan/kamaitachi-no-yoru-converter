@@ -15,7 +15,10 @@ uses (the sample table's ID, $10:8000), how it plays:
   note is the reference's plus 12 log2 of the pitches' ratio. `chord` lists the notes a sample
   holding a chord sounds (semitones from the reference). `voices`: "apart" gives each of the driver's
   voices playing the part its own MIDI channel, for a part whose voices bend apart (a vibrato on a
-  melody played by two voices in turn). `fm`: the Mega Drive's FM voice by name (midi2vgm's own or one
+  melody played by two voices in turn; "auto": apart where more than one voice plays the sample and
+  the driver moves the pitch of a quarter of its notes or more). `vibrato`: false leaves out the driver's
+  small pitch moves (under a semitone over a note) and keeps slides. `hold`: the sample is held at its level until the key-off, so the Mega
+  Drive's FM voice must not decay (midi2vgm --fm-hold). `fm`: the Mega Drive's FM voice by name (midi2vgm's own or one
   of the table's "fm_voices"), instead of midi2vgm's choice by GM program.
 - drums: GM drum notes by pitch; the table's `drums` renders each from the same ROM sample at
   that pitch (prepare_music), so the hits keep the source's own sound.
@@ -28,6 +31,7 @@ note together (a detuned pair) play it once. Notes are cut at `seconds`, the son
 midi2vgm loops back to the start.
 """
 import math
+import os
 from pathlib import Path
 import struct
 import sys
@@ -209,9 +213,26 @@ def midi(events, song, lines=None):
             measured.setdefault(n[3], []).append(n[5])
     median = {sample: sorted(v)[len(v) // 2] for sample, v in measured.items()}
     played_moves = {(n[0], n[2]): n[6] for n in played}
+    # A part without the driver's vibrato (`vibrato`: false, a plucked or struck sample whose voices share
+    # a channel) keeps only its slides: moves over a semitone or more.
+    for n in played:
+        part = parts.get(str(n[3]))
+        if part and part.get('vibrato') is False and n[6]:
+            heard = [12 * math.log2(p / n[4]) for _, p in n[6]] + [0.0]
+            if max(heard) - min(heard) < 1.0:
+                played_moves[n[0], n[2]] = []
     attacks = {(n[0], n[2]): n[7] for n in played if n[7] > -100}
     played = [n[:5] + (n[5] if n[5] > -100 else median.get(n[3], -100.0),) for n in played]
     loudest = max(n[5] for n in played)
+    # `voices`: "auto" takes the voices apart where more than one plays the sample and the driver moves the
+    # pitch of a quarter of its notes or more (a vibrato; a few slides stay on the shared channel).
+    voices, moved, count = {}, {}, {}
+    for n in played:
+        voices.setdefault(n[3], set()).add(n[2])
+        count[n[3]] = count.get(n[3], 0) + 1
+        if played_moves.get((n[0], n[2])):
+            moved[n[3]] = moved.get(n[3], 0) + 1
+    moving = {sample for sample, n in moved.items() if n * 4 >= count[sample]}
     for start, end, voice, sample, pitch, level in played:
         part = parts.get(str(sample))
         moves = played_moves.get((start, voice), [])
@@ -228,7 +249,9 @@ def midi(events, song, lines=None):
             end = start + DSP_RATE // 20
         else:
             # A part's voices share a channel, or take one each (`voices`: "apart") where each bends its own way.
-            line = f'{sample}/{voice}' if part.get('voices') == 'apart' else str(sample)
+            apart = part.get('voices') == 'apart' or (part.get('voices') == 'auto' and sample in moving
+                                                      and len(voices[sample]) > 1)
+            line = f'{sample}/{voice}' if apart else str(sample)
             if line not in channels:
                 channels[line] = len(channels) + (len(channels) >= DRUM_CHANNEL)
             channel = channels[line]
@@ -257,6 +280,56 @@ def midi(events, song, lines=None):
     return head + tempo + b''.join(_track(tracks[c]) for c in sorted(tracks))
 
 
-def convert(rom, song, lines=None):
-    """The MIDI file of a table entry (rom_songs) from the ROM."""
-    return midi(trace(rom, song['logical'], song['seconds']), song, lines)
+def with_samples(table, song):
+    """The table entry `song` with the table's parts by sample (rom_samples) under its own parts."""
+    return dict(song, parts={**table.get('rom_samples', {}), **song.get('parts', {})})
+
+
+def _digest(rom, tools):
+    import hashlib
+    digest = hashlib.sha256(rom)
+    for path in [Path(__file__), *sorted(Path(tools).glob('*.py'))]:
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:24]
+
+
+def _traced(job):
+    rom, logical, seconds, path = job
+    events = trace(rom, logical, seconds)
+    if path:
+        import pickle
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(f'.{os.getpid()}.tmp')
+        temporary.write_bytes(pickle.dumps(events))
+        temporary.replace(path)
+    return events
+
+
+def traces(rom, songs, cache=None, jobs=1, tools=ROOT / 'decoder/tools'):
+    """{(logical, seconds): events} of the table entries `songs`, traced in `jobs` processes. A trace runs
+    at about the song's own speed, so `cache` (a directory) keeps each by the ROM, the driver model and
+    this file."""
+    import pickle
+    wanted = sorted({(song['logical'], song['seconds']) for song in songs})
+    key = _digest(rom, tools) if cache else None
+    out, todo = {}, []
+    for logical, seconds in wanted:
+        path = Path(cache) / f'rom-song-{key}-{logical}-{seconds}.pickle' if cache else None
+        if path and path.is_file():
+            out[logical, seconds] = pickle.loads(path.read_bytes())
+        else:
+            todo.append((rom, logical, seconds, path))
+    if len(todo) > 1 and jobs > 1:
+        from multiprocessing import Pool
+        with Pool(min(jobs, len(todo))) as pool:
+            for job, events in zip(todo, pool.map(_traced, todo, chunksize=1)):
+                out[job[1], job[2]] = events
+    else:
+        for job in todo:
+            out[job[1], job[2]] = _traced(job)
+    return out
+
+
+def convert(rom, song, lines=None, events=None):
+    """The MIDI file of a table entry (rom_songs) from the ROM, or from its trace `events`."""
+    return midi(trace(rom, song['logical'], song['seconds']) if events is None else events, song, lines)

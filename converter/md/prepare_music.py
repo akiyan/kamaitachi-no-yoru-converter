@@ -10,6 +10,7 @@ PCM drums are rendered from the original percussion samples in the SFC ROM.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -105,17 +106,30 @@ def prepare(output, converter=DEFAULT_CONVERTER, mapping=MAPPING, cache=None, fe
     for song in table.get('rom_songs', {}):
         if song in songs:
             raise ValueError(f'Song number {song} is mapped twice')
-    for song, entry in sorted(table.get('rom_songs', {}).items(), key=lambda item: int(item[0])):
-        # A song the source starts as an effect, converted from the ROM's own sequence (rom_song.py).
-        if fetch_only:
-            continue
+    rom_songs = {song: rom_song.with_samples(table, entry) for song, entry in table.get('rom_songs', {}).items()}
+    traced = {}
+    if rom_songs and not fetch_only:
         if rom is None:
             raise ValueError('The SFC ROM is required to convert the songs of rom_songs')
+        traced = rom_song.traces(rom, rom_songs.values(), cache, jobs=os.cpu_count() or 1)
+    for song, entry in sorted(rom_songs.items(), key=lambda item: int(item[0])):
+        # A song converted from the ROM's own sequence (rom_song.py).
+        if fetch_only:
+            continue
         identity = f'{int(song):02d}'
         source = output / f'{identity}.mid'
         lines = {}
-        source.write_bytes(rom_song.convert(rom, entry, lines))
+        source.write_bytes(rom_song.convert(rom, entry, lines, traced[entry['logical'], entry['seconds']]))
         options = flags + entry.get('flags', [])
+        if entry.get('timing') == 'exact':
+            # The song's turn to the sample: MIDI time from 0, and the loop from where the source's repeats.
+            options.append(f'--length={entry["seconds"]}')
+            if entry.get('loop_from'):
+                options.append(f'--loop-start={entry["loop_from"]}')
+        held = [str(channel + 1) for line, channel in sorted(lines.items(), key=lambda item: item[1])
+                if entry['parts'][line.split('/')[0]].get('hold')]
+        if held:
+            options.append(f'--fm-hold={",".join(held)}')
         # A part's FM voice by name (`fm`), from midi2vgm's own or the table's fm_voices.
         named = [f'{channel + 1}:{entry["parts"][line.split("/")[0]]["fm"]}' for line, channel in sorted(lines.items())
                  if 'fm' in entry['parts'][line.split('/')[0]]]
