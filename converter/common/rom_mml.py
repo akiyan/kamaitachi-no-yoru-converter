@@ -252,21 +252,27 @@ def _segments(part, pitch, moves, start, end, psg_lift=None):
 # The output formats: the YM2612's part names, the chip's name in a PCM definition, the PCM's sampling rate.
 # 'GG': the Game Gear's SN76489 alone (gg_parts: squares "S1" to "S3", the noise "S4"); a VGM that
 # converter/gg/gg_music.py turns into the runtime's PSG stream.
-FORMATS = {'VGM': dict(fm='F%d', pcm='F6', chip='OPN2', rate=8000, head=[]),
-           'GG': dict(fm=None, pcm=None, chip=None, rate=None, head=[], parts='gg_parts', psg_db=0.0, gains='gg_gains',
-                      curves=True),
-           'XGM': dict(fm='E%02d', pcm='E06', chip='OPN2X', rate=14000, head=['\tXGMBaseFrame =NTSC']),
-           'XGM2': dict(fm='E%02d', pcm='E06', chip='OPN2X2', rate=13300, head=['\tXGMBaseFrame =NTSC'])}
+# `pcm` is the song's first PCM line (the YM2612's sixth channel, its DAC) and `pcm2` a second one, which
+# the XGM drivers mix on the Z80 (mml2vgm's "fmpcm" channels: XGM has 4 PCM channels, XGM2 three, and the
+# game's effects take the rest). A plain VGM is the chip alone, which has one DAC, so it has no second line
+# and the parts named for it are left out of the VGM `check` measures.
+FORMATS = {'VGM': dict(fm='F%d', pcm='F6', pcm2=None, chip='OPN2', rate=8000, head=[]),
+           'GG': dict(fm=None, pcm=None, pcm2=None, chip=None, rate=None, head=[], parts='gg_parts', psg_db=0.0,
+                      gains='gg_gains', curves=True),
+           'XGM': dict(fm='E%02d', pcm='E06', pcm2='E10', chip='OPN2X', rate=14000, head=['\tXGMBaseFrame =NTSC']),
+           'XGM2': dict(fm='E%02d', pcm='E06', pcm2='E10', chip='OPN2X2', rate=13300, head=['\tXGMBaseFrame =NTSC'])}
+PCM_PARTS = ('F6', 'F7')      # md_parts names for the PCM lines: the DAC, and the driver's second channel
 PCM_STEP_DB = 2.0             # drum hits of one sample and pitch share a PCM instrument within this
 SILENT_DB = 20.0              # a drum hit this far under the part's loudest hit is left out: it is not heard
 
 
-def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=None):
+def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=None, left_out=None):
     """The MML text of a table entry (rom_songs, with its parts by sample) from its trace.
 
     output: 'VGM', 'XGM' or 'XGM2' (mml2vgm's Format). drums: a list that receives the PCM instruments
     the text names: (number, sample ID, pitch, dB under the song's loudest note, file name); compile_vgm()
-    renders them from the ROM. lifted: a dict that receives the octaves a PSG part plays up (PSG_LOWEST)."""
+    renders them from the ROM. lifted: a dict that receives the octaves a PSG part plays up (PSG_LOWEST).
+    left_out: a list that receives the parts this format has no channel for (the second PCM line in a VGM)."""
     voices = voices or json.loads(VOICES.read_text())['voices']
     form = FORMATS[output]
     parts = song['parts']
@@ -295,19 +301,21 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
     loudest = top_level = max(peak_of(note) for note in played)
     # "F6" takes the drum notes of its voices (the PCM); the other parts take their voices' other notes, so a
     # voice that plays drums and, now and then, a melodic sample is named in both.
-    # A song's `pcm_samples` play on the DAC as the drums do, at their own pitch: for a sample no FM voice
-    # comes near (the breathy, pitchless texture of sound 9, say).
+    # A song's `pcm_samples` play on a PCM line as the drums do, at their own pitch: for a sample no FM
+    # voice comes near (the breathy, pitchless texture of sounds 9 and 8, say).
     on_pcm = {str(sample) for sample in song.get('pcm_samples', [])}
+    pcm_names = tuple(name for name in PCM_PARTS if form.get('pcm2') or name == PCM_PARTS[0]) + ('S4',)
 
     def is_drum(note):
         part = parts[str(note[3])]
         return bool('drums' in part or part.get('pcm') or str(note[3]) in on_pcm)
     for drum in (True, False):
-        assigned = {voice for name, group in chip_parts.items() if (name in ('F6', 'S4')) == drum
+        assigned = {voice for name, group in chip_parts.items() if (name in (*PCM_PARTS, 'S4')) == drum
                     for voice in group}
         missing = sorted({voice for voice, notes in by_voice.items() if any(is_drum(n) == drum for n in notes)} - assigned)
         if missing and drum:
-            raise ValueError(f'Sound {song["logical"]}: voices {missing} play drums: name them in {form.get("parts", "md_parts")} "F6" or "S4"')
+            raise ValueError(f'Sound {song["logical"]}: voices {missing} play drums or PCM: name them in '
+                             f'{form.get("parts", "md_parts")} "F6", "F7" or "S4"')
         if missing:
             raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in {form.get("parts", "md_parts")}')
     # `drums_on` can only send a sample where the song has a part: a sample sent to a part that is not
@@ -382,7 +390,13 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
     for name, group in chip_parts.items():
         psg = name.startswith('S')
         on_part[0] = name
-        drum_part = name in ('F6', 'S4')
+        if name == PCM_PARTS[1] and not form.get('pcm2'):
+            # A plain VGM is the chip alone, which has one DAC: the second PCM line only exists under the
+            # XGM drivers, which mix it on the Z80. The VGM `check` then measures the song without it.
+            if left_out is not None:
+                left_out.append(name)
+            continue
+        drum_part = name in pcm_names
         line = sorted((note for voice in group for note in by_voice.get(voice, []) if is_drum(note) == drum_part),
                       key=lambda n: n[:5])
         if drum_part and song.get('drums_on'):
@@ -398,7 +412,10 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             line = [note for note in line if peak_of(note) > loudest_hit - SILENT_DB]
         struck = line if drum_part else []
         if not psg:
-            name = form['pcm'] if struck else form['fm'] % int(name[1:])
+            if struck:
+                name = form['pcm2'] if on_part[0] == PCM_PARTS[1] else form['pcm']
+            else:
+                name = form['fm'] % int(name[1:])
         if struck and name == 'S4':
             # The PSG's noise: a hit is a note at one of the three fixed rates (w4, w5, w6 in mml2vgm:
             # the highest, half and a quarter of it), chosen by the pitch the driver plays the sample at.
@@ -487,9 +504,11 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             if chunk:
                 lines.append(f"'{name} {chunk}")
             continue
-        if not psg and name == form['pcm'] and not struck:
-            # The YM2612's sixth channel is the DAC: the game's PCM effects and the drums play there.
-            raise ValueError(f'Sound {song["logical"]}: FM channel 6 is kept for PCM; put the line on FM 1-5 or the PSG')
+        if not psg and on_part[0] in PCM_PARTS and not struck:
+            # The YM2612's sixth channel is the DAC, and "F7" the driver's second PCM line: the game's PCM
+            # effects and the song's drums play there, never a melodic line.
+            raise ValueError(f'Sound {song["logical"]}: {on_part[0]} is a PCM line (FM channel 6 is the DAC); '
+                             f'put the line on FM 1-5 or the PSG')
         out, at, voice_now, volume_now, octave_now = [], 0, None, None, None
         lift = lift_of(line) if psg else 0
         if lift and lifted is not None:
