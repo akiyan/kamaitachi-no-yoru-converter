@@ -58,6 +58,11 @@ PSG_LOWEST = 45
 # 1748 Hz, the noise at 109.2 Hz). Square 3 plays the line four octaves up without a sound, so the bass goes
 # below A2 without being lifted; the line takes square 3 and the noise. Its tone is a pulse of 1/16.
 NOISE_BASS = 'S3N'
+# The Game Gear's songs share one scale, so that they keep the source's balance with each other (each scaled
+# to its own loudest moment, song 342 came out 4 dB over the title against the source): this level of a
+# note, on the trace's scale, plays at the PSG's full volume. The title's loudest moment is at -18.6 dB; a
+# song that goes over it is reported (levels['over']), not left to clip unseen.
+GG_TOP_DB = -18.0
 PSG_LEVEL_DB = -6.0           # a square wave stands out against an FM voice at the same level: the PSG plays this much lower
 
 
@@ -354,7 +359,7 @@ def sample_highs(rom, sample, pitch, above, tools=ROOT / 'decoder/tools'):
 SILENT_DB = 20.0              # a drum hit this far under the part's loudest hit is left out: it is not heard
 
 
-def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=None, left_out=None):
+def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=None, left_out=None, levels=None):
     """The MML text of a table entry (rom_songs, with its parts by sample) from its trace.
 
     output: 'VGM', 'XGM' or 'XGM2' (mml2vgm's Format). drums: a list that receives the PCM instruments
@@ -489,7 +494,9 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                 played = None if drum_part else round(rom_song.semitones(parts[str(note[3])], note[4])) + lift
                 relative, weight = contour(note, length, played, duty=1 / 16 if name == NOISE_BASS else 0.5)
                 tops.append(peak_of(note) - weight + max(relative))
-        loudest = max(tops)
+        loudest = GG_TOP_DB
+        if levels is not None:
+            levels.update(loudest=max(tops), over=max(0.0, max(tops) - GG_TOP_DB))
 
     if NOISE_BASS in chip_parts and 'S4' in chip_parts:
         raise ValueError(f'Sound {song["logical"]}: the noise cannot play the drums ("S4") and the bass ("S3N") at once')
