@@ -26,7 +26,14 @@ def sample_record(rom, sample_id):
                 gain=header[4], brr=bytes(rom[start + 7:start + length]))
 
 
-def render_sample(rom, sample_id, pitch, adsr1=None, adsr2=None, gain=None, seconds=2.0):
+def render_sample(rom, sample_id, pitch, adsr1=None, adsr2=None, gain=None, seconds=2.0, echo=None):
+    """The left output of one voice playing the sample, until it goes silent or `seconds` run out.
+
+    echo: {evol, efb, edl, fir} as the driver sets them for a song (rom_song.echo_of). The S-DSP's echo
+    then runs as well, so the rendered sound carries the tail the source has, and the render goes on past
+    the voice's own silence to let that tail ring. A port whose chip has no echo can bake this into the
+    PCM it renders from the ROM.
+    """
     record = sample_record(rom, sample_id)
     brr = record['brr']
     if len(brr) % 9 or BRR_START + len(brr) > 0x10000:
@@ -42,6 +49,15 @@ def render_sample(rom, sample_id, pitch, adsr1=None, adsr2=None, gain=None, seco
                 0x05: record['adsr1'] if adsr1 is None else adsr1,
                 0x06: record['adsr2'] if adsr2 is None else adsr2,
                 0x07: record['gain'] if gain is None else gain}
+    if echo:
+        # The echo buffer sits above the sample, aligned to a page as the chip wants (ESA counts pages).
+        start = (BRR_START + len(brr) + 0xFF) >> 8
+        if (start << 8) + (echo['edl'] & 0x0F) * 0x800 > 0x10000:
+            raise ValueError(f'No room for the echo buffer after sample {sample_id}')
+        settings.update({0x6C: 0x00, 0x6D: start, 0x7D: echo['edl'] & 0x0F, 0x0D: echo['efb'] & 0xFF,
+                         0x2C: echo['evol'] & 0xFF, 0x3C: echo['evol'] & 0xFF, 0x4D: 1})
+        for index, value in enumerate(echo['fir']):
+            settings[0x0F | index << 4] = value & 0xFF
     for address, value in settings.items():
         dsp.write(address, value)
     dsp.write(0x4C, 1)
@@ -50,7 +66,7 @@ def render_sample(rom, sample_id, pitch, adsr1=None, adsr2=None, gain=None, seco
     for _ in range(round(seconds * DSP_RATE)):
         dsp.sample()
         started = started or voice.env > 0
-        if started and voice.env == 0:
+        if started and voice.env == 0 and not echo:
             break
     left = dsp.samples[0::2]
     while left and left[-1] == 0:

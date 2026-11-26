@@ -628,8 +628,13 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             # The driver keys a drum voice again at no volume between the hits (the title's tambourine: two
             # silent re-keys after each hit). On the chip those would cut the hit short, where the source's
             # echo carries it on, so a hit that cannot be heard is left out and the one before it rings.
-            loudest_hit = max((peak_of(note) for note in line), default=0.0)
-            line = [note for note in line if peak_of(note) > loudest_hit - SILENT_DB]
+            # The measure is the loudest hit OF THAT SAMPLE: against the loudest of the whole part, a quiet
+            # instrument sharing the line goes silently missing (308's hi-hats, 21 dB under its kick, all
+            # disappeared when they moved from the noise to the DAC).
+            loudest_hit = {}
+            for note in line:
+                loudest_hit[note[3]] = max(loudest_hit.get(note[3], -200.0), peak_of(note))
+            line = [note for note in line if peak_of(note) > loudest_hit[note[3]] - SILENT_DB]
         struck = line if drum_part else []
         if not psg:
             if struck:
@@ -1044,10 +1049,13 @@ def _pieces(text):
     return out
 
 
-def render_drums(rom, drums, directory, rate=None, tools=ROOT / 'decoder/tools'):
+def render_drums(rom, drums, directory, rate=None, tools=ROOT / 'decoder/tools', echo=None):
     """The PCM instruments of gwi() as WAV files (8 bit) from the ROM's samples: each at the driver's pitch
     under the sample's own envelope, as long as its longest note, its peak the note's level under the song's
-    loudest note, at the rate gwi() chose for it (`rate` stands in for an instrument that names none)."""
+    loudest note, at the rate gwi() chose for it (`rate` stands in for an instrument that names none).
+
+    echo: the song's S-DSP echo (rom_song.echo_of), baked into each hit as far as its own note reaches.
+    The chip has no echo, and in a sparse song the source's body between the hits is mostly this tail."""
     import sys
     if str(tools) not in sys.path:
         sys.path.insert(0, str(tools))
@@ -1056,7 +1064,7 @@ def render_drums(rom, drums, directory, rate=None, tools=ROOT / 'decoder/tools')
         _number, sample, pitch, under, file, length = instrument[:6]
         own_rate = instrument[6] if len(instrument) > 6 and instrument[6] else rate
         band = instrument[7] if len(instrument) > 7 else None
-        wave_ = render_sample(rom, sample, pitch, seconds=min(length + 0.1, 8.0))
+        wave_ = render_sample(rom, sample, pitch, seconds=min(length + 0.1, 8.0), echo=echo)
         peak = max(1, max(abs(v) for v in wave_))
         scale = 32000 / peak * 10 ** (under / 20)
         raw = b''.join(int(max(-32768, min(32767, v * scale))).to_bytes(2, 'little', signed=True) for v in wave_)
@@ -1065,14 +1073,14 @@ def render_drums(rom, drums, directory, rate=None, tools=ROOT / 'decoder/tools')
                         '-ar', str(own_rate), '-c:a', 'pcm_u8', str(Path(directory) / file)], input=raw, check=True)
 
 
-def compile_vgm(text, output, compiler, rom=None, drums=(), rate=8000):
+def compile_vgm(text, output, compiler, rom=None, drums=(), rate=8000, echo=None):
     """Write OUTPUT.gwi (and its drums' WAV files beside it) and run mml2vgm's console compiler (mvcx64)
     on it: OUTPUT.vgm, or .xgm for the XGM formats."""
     output = Path(output)
     source = output.with_suffix('.gwi')
     source.write_text(text, encoding='utf-8-sig')
     if drums:
-        render_drums(rom, drums, source.parent, rate)
+        render_drums(rom, drums, source.parent, rate, echo=echo)
     result = subprocess.run([str(compiler), source.name], cwd=source.parent, capture_output=True, text=True,
                             env={'DOTNET_CLI_TELEMETRY_OPTOUT': '1', 'DOTNET_NOLOGO': '1', 'PATH': '/usr/bin:/bin',
                                  'HOME': str(Path.home())})
