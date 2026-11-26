@@ -130,6 +130,9 @@ def prepare(output, converter=DEFAULT_CONVERTER, mapping=MAPPING, cache=None, fe
                 if entry['parts'][line.split('/')[0]].get('hold')]
         if held:
             options.append(f'--fm-hold={",".join(held)}')
+        if entry.get('psg'):
+            # The lines (a sample, or 'sample/voice' of voices apart) that play on the PSG's square waves.
+            options.append('--psg=' + ','.join(str(lines[line] + 1) for line in entry['psg']))
         # A part's FM voice by name (`fm`), from midi2vgm's own or the table's fm_voices.
         named = [f'{channel + 1}:{entry["parts"][line.split("/")[0]]["fm"]}' for line, channel in sorted(lines.items())
                  if 'fm' in entry['parts'][line.split('/')[0]]]
