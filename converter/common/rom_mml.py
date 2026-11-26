@@ -7,8 +7,9 @@ lines take two voices in turn so that a note rings on under the next. rom_song.t
 each voice does; gwi() writes it as mml2vgm's MML (https://github.com/kuma4649/mml2vgm), where a
 part is a channel of the sound chip and plays one note at a time as well:
 
-- the song's `gains` lift or lower a sample's notes in dB, where a chip's voice carries it differently
-  from the source's;
+- the song's `gains` lift or lower a sample's notes in dB, by sample or by "sample@part", where a
+  chip's voice carries it differently from the source's (a tambourine may sound on the PSG's noise and
+  on the DAC at once, each at its own level);
 - the song's `pcm_samples` are the samples it plays on the DAC at their own pitch, beside the drums;
   a drum part named "S4" plays on the PSG's noise instead, where the chip's PCM cannot carry the sound
   (a tambourine's 6-12 kHz lies above what 13-14 kHz PCM holds);
@@ -161,6 +162,7 @@ FORMATS = {'VGM': dict(fm='F%d', pcm='F6', chip='OPN2', rate=8000, head=[]),
            'XGM': dict(fm='E%02d', pcm='E06', chip='OPN2X', rate=14000, head=['\tXGMBaseFrame =NTSC']),
            'XGM2': dict(fm='E%02d', pcm='E06', chip='OPN2X2', rate=13300, head=['\tXGMBaseFrame =NTSC'])}
 PCM_STEP_DB = 2.0             # drum hits of one sample and pitch share a PCM instrument within this
+SILENT_DB = 20.0              # a drum hit this far under the part's loudest hit is left out: it is not heard
 
 
 def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
@@ -209,10 +211,13 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
             raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in md_parts')
     numbers, lines, envelopes = {}, [], {}
 
-    gains = {str(sample): float(db) for sample, db in song.get('gains', {}).items()}
+    # `gains`: dB by sample, or by "sample@part" where a sample sounds on two channels at once.
+    gains = {str(where): float(db) for where, db in song.get('gains', {}).items()}
+    on_part = ['']
 
     def level_of(note, part):
-        return peak_of(note) + part.get('gain', 0.0) + gains.get(str(note[3]), 0.0) - loudest
+        lift = gains.get(f'{note[3]}@{on_part[0]}', gains.get(str(note[3]), 0.0))
+        return peak_of(note) + part.get('gain', 0.0) + lift - loudest
 
     def shape_of(note):
         """(held, release rate, the note's audible end): the envelope the driver gives the note."""
@@ -225,9 +230,16 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
 
     for name, group in song['md_parts'].items():
         psg = name.startswith('S')
+        on_part[0] = name
         drum_part = name in ('F6', 'S4')
         line = sorted((note for voice in group for note in by_voice.get(voice, []) if is_drum(note) == drum_part),
                       key=lambda n: n[:5])
+        if drum_part:
+            # The driver keys a drum voice again at no volume between the hits (the title's tambourine: two
+            # silent re-keys after each hit). On the chip those would cut the hit short, where the source's
+            # echo carries it on, so a hit that cannot be heard is left out and the one before it rings.
+            loudest_hit = max((peak_of(note) for note in line), default=0.0)
+            line = [note for note in line if peak_of(note) > loudest_hit - SILENT_DB]
         struck = line if drum_part else []
         if not psg:
             name = form['pcm'] if struck else form['fm'] % int(name[1:])
