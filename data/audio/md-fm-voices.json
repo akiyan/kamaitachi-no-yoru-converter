@@ -1,7 +1,7 @@
 {
   "format": "kamaitachi-md-fm-voices",
   "version": 1,
-  "notes": "YM2612 voices of the Mega Drive's songs, by name, for the MML that converter/common/rom_mml.py writes for mml2vgm: operators 1 to 4 with AR, DR, SR, RR, SL, TL, KS, ML, DT, then the algorithm and feedback. 2026-11-26: taken over from midi2vgm's voices (akiyan/midi2vgm scripts/genvgm.py, whose operator order is S1, S3, S2, S4), which the user had tuned by ear. own_envelope: the voice keeps its own decay whatever the source's envelope (a plucked FM bass under a line the source holds). bass_md (2026-11-26): midi2vgm's bass with the modulation it had there, where the volume also went to the modulators (about 10 steps); on mml2vgm the volume goes to the operators that sound only, and the unchanged voice was far more modulated (the user: an eerie low end). flute_md (2026-11-26): a breathy lead with light modulation, for the flute-like sample 0. guitar_md: midi2vgm's guitar with the modulation it had there (as bass_md).",
+  "notes": "YM2612 voices of the Mega Drive's songs, by name, for the MML that converter/common/rom_mml.py writes for mml2vgm: operators 1 to 4 with AR, DR, SR, RR, SL, TL, KS, ML, DT, then the algorithm and feedback. 2026-11-26: taken over from midi2vgm's voices (akiyan/midi2vgm scripts/genvgm.py, whose operator order is S1, S3, S2, S4), which the user had tuned by ear. own_envelope: the voice keeps its own decay whatever the source's envelope (a plucked FM bass under a line the source holds). bass_md (2026-11-26): midi2vgm's bass with the modulation it had there, where the volume also went to the modulators (about 10 steps); on mml2vgm the volume goes to the operators that sound only, and the unchanged voice was far more modulated (the user: an eerie low end). flute_md (2026-11-26): a breathy lead with light modulation, for the flute-like sample 0. guitar_md: midi2vgm's guitar with the modulation it had there (as bass_md). piano_md: midi2vgm's electric piano with the modulation it had there. voice_md (2026-11-26): the title's voice-like lead (sample 34 is close to a sine with its octave 11 dB under it): two operators that sound, lightly modulated. pad_md: a low pad that rises slowly (sample 20). envelope: \"source\" gives the operators that sound the decay of the S-DSP's ADSR (rom_mml.decay_of). bell_md (2026-11-26): the music box, midi2vgm's bell with more modulation and a louder octave (sample 19 is bright: -8 dB at 2-4 kHz), falling as the source's envelope does.",
   "voices": {
     "flute": {
       "alg": 7,
@@ -1102,6 +1102,207 @@
           "dt": 0
         }
       ]
+    },
+    "piano_md": {
+      "alg": 4,
+      "fb": 4,
+      "op": [
+        {
+          "ar": 31,
+          "dr": 16,
+          "sr": 5,
+          "rr": 7,
+          "sl": 12,
+          "tl": 52,
+          "ks": 0,
+          "ml": 1,
+          "dt": 1
+        },
+        {
+          "ar": 31,
+          "dr": 9,
+          "sr": 3,
+          "rr": 6,
+          "sl": 6,
+          "tl": 5,
+          "ks": 1,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 24,
+          "sr": 9,
+          "rr": 8,
+          "sl": 15,
+          "tl": 93,
+          "ks": 1,
+          "ml": 14,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 12,
+          "sr": 4,
+          "rr": 6,
+          "sl": 9,
+          "tl": 32,
+          "ks": 1,
+          "ml": 1,
+          "dt": 0
+        }
+      ]
+    },
+    "voice_md": {
+      "alg": 4,
+      "fb": 1,
+      "op": [
+        {
+          "ar": 20,
+          "dr": 0,
+          "sr": 0,
+          "rr": 7,
+          "sl": 0,
+          "tl": 46,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 20,
+          "dr": 0,
+          "sr": 0,
+          "rr": 7,
+          "sl": 0,
+          "tl": 4,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 20,
+          "dr": 0,
+          "sr": 0,
+          "rr": 7,
+          "sl": 0,
+          "tl": 56,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 20,
+          "dr": 0,
+          "sr": 0,
+          "rr": 7,
+          "sl": 0,
+          "tl": 20,
+          "ks": 0,
+          "ml": 2,
+          "dt": 0
+        }
+      ]
+    },
+    "pad_md": {
+      "alg": 4,
+      "fb": 2,
+      "op": [
+        {
+          "ar": 10,
+          "dr": 0,
+          "sr": 0,
+          "rr": 7,
+          "sl": 0,
+          "tl": 44,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 10,
+          "dr": 0,
+          "sr": 0,
+          "rr": 7,
+          "sl": 0,
+          "tl": 6,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 10,
+          "dr": 0,
+          "sr": 0,
+          "rr": 7,
+          "sl": 0,
+          "tl": 54,
+          "ks": 0,
+          "ml": 2,
+          "dt": 0
+        },
+        {
+          "ar": 10,
+          "dr": 0,
+          "sr": 0,
+          "rr": 7,
+          "sl": 0,
+          "tl": 26,
+          "ks": 0,
+          "ml": 1,
+          "dt": 2
+        }
+      ]
+    },
+    "bell_md": {
+      "alg": 4,
+      "fb": 5,
+      "op": [
+        {
+          "ar": 31,
+          "dr": 20,
+          "sr": 8,
+          "rr": 8,
+          "sl": 15,
+          "tl": 36,
+          "ks": 0,
+          "ml": 7,
+          "dt": 1
+        },
+        {
+          "ar": 31,
+          "dr": 12,
+          "sr": 4,
+          "rr": 6,
+          "sl": 9,
+          "tl": 6,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 20,
+          "sr": 8,
+          "rr": 8,
+          "sl": 15,
+          "tl": 46,
+          "ks": 0,
+          "ml": 4,
+          "dt": 5
+        },
+        {
+          "ar": 31,
+          "dr": 12,
+          "sr": 4,
+          "rr": 6,
+          "sl": 9,
+          "tl": 14,
+          "ks": 0,
+          "ml": 2,
+          "dt": 0
+        }
+      ],
+      "envelope": "source"
     }
   }
 }
