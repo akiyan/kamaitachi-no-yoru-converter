@@ -1656,6 +1656,57 @@
         }
       ],
       "notes": "A pipe organ with the modulation to match the ROM's sample, whose partials run to 16 kHz: modulators at three and four times the carriers (351 俊夫の怒り, 2026-11-27; the plain organ left 2-16 kHz 11 to 24 dB under the source, four and seven times put 4-16 kHz 7 to 9 dB over it)."
+    },
+    "strings_soft": {
+      "alg": 4,
+      "fb": 2,
+      "op": [
+        {
+          "ar": 22,
+          "dr": 3,
+          "sr": 1,
+          "rr": 7,
+          "sl": 2,
+          "tl": 44,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 13,
+          "dr": 2,
+          "sr": 1,
+          "rr": 6,
+          "sl": 1,
+          "tl": 10,
+          "ks": 0,
+          "ml": 1,
+          "dt": 2
+        },
+        {
+          "ar": 22,
+          "dr": 3,
+          "sr": 1,
+          "rr": 7,
+          "sl": 2,
+          "tl": 46,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 13,
+          "dr": 2,
+          "sr": 1,
+          "rr": 6,
+          "sl": 1,
+          "tl": 14,
+          "ks": 0,
+          "ml": 1,
+          "dt": 6
+        }
+      ],
+      "notes": "A softer strings voice: the feedback down to 2 and the modulators 12 dB lower, since the ROM's slow strings are nearly a sine (its 2nd partial 25 dB down, its 3rd 19 dB). 316 長い夜の始まり, 2026-11-27: strings_md put 1-4 kHz 10 dB over the source."
     }
   }
 }

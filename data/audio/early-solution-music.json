@@ -873,19 +873,17 @@
           0
         ],
         "F2": [
-          2
+          2,
+          3
         ],
         "F3": [
-          3
+          6
         ],
         "F4": [
           4
         ],
         "F5": [
           5
-        ],
-        "S1": [
-          6
         ],
         "F6": [
           1
@@ -1037,6 +1035,17 @@
       },
       "notes": "The synth bass's figure (sample 13) on voice 2; the slow strings (12) on voices 0 and 1; the mallet's fast pair (15) on voices 4 and 5; voice 3 plays the two hi-hats (5 and 14), which go to the PSG's noise. No kick or snare, so the DAC stays free."
     },
+    "316": {
+      "title": "長い夜の始まり（ROMの曲データから変換）",
+      "logical": 16,
+      "seconds": 76.3572,
+      "timing": "exact",
+      "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 76.3572 s (2,446,484 DSP samples); the first note comes 0.748 s after the command.",
+      "skip": 0.728,
+      "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4, 5]},
+      "fm_voices": {"12": "strings_soft"},
+      "notes": "Three lines of slow strings (12), each played by two voices in turn as this driver does: voices 0 and 1 the high line, 2 and 3 the middle one, 4 and 5 the low one with its 2.7 s notes. Each pair hands over where the other's note ends, so a pair is one FM channel and nothing needs the PSG. No drums."
+    },
     "348": {
       "title": "かまいたちの夜（ROMの曲データから変換）",
       "logical": 48,
@@ -1168,7 +1177,7 @@
       "loop_from": 33.335,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 83.3741 s (2671305 DSP samples); the first note comes 0.527 s after the command, and every later turn has the notes from 33.852 s on.",
       "skip": 0.507,
-      "md_parts": {"F1": [2], "F2": [0], "F3": [5], "F4": [3], "F5": [4], "S1": [1], "F6": [2], "S4": [2]},
+      "md_parts": {"F1": [2], "F2": [0, 1], "F3": [5], "F4": [3], "F5": [4], "F6": [2], "S4": [2]},
       "drums_on": {"17": "F6", "18": "S4"},
       "noise_samples": [18],
       "fm_voices": {"19": "bell4_md"},
@@ -1185,7 +1194,7 @@
         "--no-bass"
       ],
       "skip": 1.646,
-      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "S1": [5]},
+      "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4], "F4": [5]},
       "fm_voices": {"10": "strings_bright"},
       "notes": "Three pairs and no drums: the low strings (24) on voices 0 and 1 (two lines, a moving one and a pedal note), the strings (10) on voices 2 and 3, and the brass (23) on voices 4 and 5, which play a chord in parallel thirds. Six lines for five FM channels, so the brass chord's lower note (voice 5, the quietest line, MIDI 65 and up) plays on a PSG square."
     },
@@ -1215,7 +1224,7 @@
         "--no-bass"
       ],
       "skip": 0.287,
-      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "S1": [5]},
+      "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4, 5]},
       "fm_voices": {"19": "bell4_md"},
       "notes": "Every voice plays the music box (19) in three registers: voices 0 and 1 high, 2 and 3 in the middle, 4 and 5 low with 1.5 s gates. Six lines for five FM channels, so the quietest line (voice 5, 237 to 473 Hz) plays on a PSG square. No drums."
     },
