@@ -692,7 +692,27 @@
       },
       "noise_samples": [18],
       "gains": {"18": 8},
-      "notes": "A music box (sample 19) ticks on voices 0 and 1 from the start (one FM channel, one PSG square); low strings (sample 10) hold four-second notes on voices 2 and 3 from 4 s; the breathy voice (sample 18) enters on voices 4 and 5 at 20 and 24 s. That sample has no pitch of its own (no period in its autocorrelation; partials at 180, 203, 309 and 332 Hz), so it takes breath_c, whose modulators at five and seven times the carrier put its partials off the harmonic grid (2026-11-26, the user's choice from four candidates, over the ROM's own sample on the DAC). No drums."
+      "gg_parts": {
+        "S1": [
+          0
+        ],
+        "S2": [
+          1
+        ],
+        "S3": [
+          2,
+          3
+        ],
+        "S4": [
+          4,
+          5
+        ]
+      },
+      "gg_gains": {
+        "18": 2
+      },
+      "notes": "A music box (sample 19) ticks on voices 0 and 1 from the start (one FM channel, one PSG square); low strings (sample 10) hold four-second notes on voices 2 and 3 from 4 s; the breathy voice (sample 18) enters on voices 4 and 5 at 20 and 24 s. That sample has no pitch of its own (no period in its autocorrelation; partials at 180, 203, 309 and 332 Hz), so it takes breath_c, whose modulators at five and seven times the carrier put its partials off the harmonic grid (2026-11-26, the user's choice from four candidates, over the ROM's own sample on the DAC). No drums.",
+      "gg_notes": "Game Gear (2026-11-27): the music box on squares 1 and 2 (voice 1 echoes voice 0's note before, a step behind and softer: two lines at once); the low strings (voices 2 and 3, C2 and F#1 in four-second turns) two octaves up on square 3, keeping F#1 under C2 (folding would turn them over); the breathy voice (sample 18, no pitch) on the noise, which therefore cannot carry the strings. The noise plays it 2 dB over the source's level, as the Mega Drive's +8 under its PSG's -6."
     },
     "301": {
       "title": "花のOL三人組（ROMの曲データから変換）",
