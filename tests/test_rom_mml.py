@@ -59,6 +59,12 @@ class RomMmlTest(unittest.TestCase):
         self.assertIn("'S1 T250 q0 EON", text)
         self.assertIn("'S1 @0v12o3c#50r#350", text)
 
+    def test_a_note_across_the_end_of_the_turn_stays_keyed_on_and_one_across_the_loop_point_is_split(self):
+        # A note from 1.5 s to 2.5 s in a 2 s song that loops from 0.25 s, and one from 0 to 0.5 s.
+        events = sorted(note(0, R // 2, 0, 1, 1000) + note(R * 3 // 2, R * 5 // 2, 0, 1, 1000), key=lambda e: e[0])
+        text = rom_mml.gwi(events, song(loop_from=0.25, md_parts={'F1': [0]}), VOICES)
+        self.assertIn("'F1 @1v127o5c#50&c#50r#200c#100&", text)
+
     def test_a_voice_without_a_part_stops_the_conversion(self):
         with self.assertRaisesRegex(ValueError, 'voices \\[2\\]'):
             rom_mml.gwi(sorted(note(0, R, 2, 1, 1000)), song(), VOICES)
