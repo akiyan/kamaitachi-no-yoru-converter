@@ -276,11 +276,72 @@ static void drawCardText(u16 book, const SaveRecord *record)
 #error "Bookmark tiles exceed the background tile area"
 #endif
 
-/* The card edges next to the card above use the darker colors for some selections. */
+/* A bookmark's colour, as the source's (SRAM +$05): gold with every item of every choice taken
+ * (persistent flag 54), pink with the endings 1-20 and 43 seen (flag 52), else plain. */
+enum { BOOK_PLAIN, BOOK_PINK, BOOK_GOLD };
+static u8 bookColour[SAVE_BOOKS];
+
+static u8 colourOf(enum SaveStatus status, const SaveRecord *record)
+{
+    if (status != SAVE_VALID) return BOOK_PLAIN;
+    if (record->persistent[54 >> 3] & (1 << (54 & 7))) return BOOK_GOLD;
+    if (record->persistent[52 >> 3] & (1 << (52 & 7))) return BOOK_PINK;
+    return BOOK_PLAIN;
+}
+
+/* The card edges next to the card above use the darker colors for some selections; an edge has its
+ * bookmark's colour (PAL2: the first bookmark's, PAL3: the second's). */
+static const u16 *edgeColors(u16 book, u16 edge)
+{
+    return PRF_STACK_PALS[bookColour[edge]][(PRF_EDGE_SHADOW[book] >> edge) & 1];
+}
+
 static void setEdges(u16 book)
 {
-    PAL_setColors(32, (PRF_EDGE_SHADOW[book] & 1) ? PRF_STACK_SHADOW : PRF_STACK_PAL, 16, DMA_QUEUE);
-    PAL_setColors(48, (PRF_EDGE_SHADOW[book] & 2) ? PRF_STACK_SHADOW : PRF_STACK_PAL, 16, DMA_QUEUE);
+    PAL_setColors(32, edgeColors(book, 0), 16, DMA_QUEUE);
+    PAL_setColors(48, edgeColors(book, 1), 16, DMA_QUEUE);
+}
+
+/* The three cards of the stack share PAL1, each in a band of lines of its own. With bookmarks of
+ * different colours, colors 6-15 change between the bands, 5 in each of the two lines before a
+ * band (in their horizontal blanking), and go back to the first card's after the last line. */
+#define BAND_FIRST 6
+#define BAND_COLORS 10
+static bool bandsOn;
+
+static void bandWrite(u16 book, u16 from)
+{
+    const u16 *colors = PRF_STACK_PALS[bookColour[book]][0] + BAND_FIRST + from;
+    vu16 *data = (vu16 *)VDP_DATA_PORT;
+    *(vu32 *)VDP_CTRL_PORT = VDP_WRITE_CRAM_ADDR((u32)(16 + BAND_FIRST + from) * 2);
+    for (u16 i = 0; i < BAND_COLORS / 2; i++) *data = colors[i];
+}
+
+static HINTERRUPT_CALLBACK bandHInt(void)
+{
+    u8 line = GET_VCOUNTER;
+    if (line == PRF_STACK_BANDS[0] - 2) bandWrite(1, 0);
+    else if (line == PRF_STACK_BANDS[0] - 1) bandWrite(1, BAND_COLORS / 2);
+    else if (line == PRF_STACK_BANDS[1] - 2) bandWrite(2, 0);
+    else if (line == PRF_STACK_BANDS[1] - 1) bandWrite(2, BAND_COLORS / 2);
+    else if (line == 222) bandWrite(0, 0);
+    else if (line == 223) bandWrite(0, BAND_COLORS / 2);
+}
+
+static void setBands(bool on)
+{
+    on = on && (bookColour[1] != bookColour[0] || bookColour[2] != bookColour[0]);
+    if (on == bandsOn) return;
+    bandsOn = on;
+    if (on) {
+        SYS_setHIntCallback(bandHInt);
+        VDP_setHIntCounter(0);
+        VDP_setHInterrupt(TRUE);
+    } else {
+        VDP_setHInterrupt(FALSE);
+        SYS_setHIntCallback(NULL);
+        PAL_setColors(16 + BAND_FIRST, PRF_STACK_PALS[bookColour[0]][0] + BAND_FIRST, BAND_COLORS, DMA_QUEUE);
+    }
 }
 
 static void loadBookmarkScreen(u16 book)
@@ -293,21 +354,24 @@ static void loadBookmarkScreen(u16 book)
     VDP_loadTileData((const u32 *)PRF_CARD_TILES, CARD_TILE, PRF_CARD_TILE_COUNT, DMA);
     cardTile = CARD_TILE;
     for (u16 i = 0; i < 16; i++) {
-        target[i] = PRF_STACK_PAL[i];
-        target[16 + i] = (PRF_EDGE_SHADOW[book] & 1) ? PRF_STACK_SHADOW[i] : PRF_STACK_PAL[i];
-        target[32 + i] = (PRF_EDGE_SHADOW[book] & 2) ? PRF_STACK_SHADOW[i] : PRF_STACK_PAL[i];
+        target[i] = PRF_STACK_PALS[bookColour[0]][0][i];
+        target[16 + i] = edgeColors(book, 0)[i];
+        target[32 + i] = edgeColors(book, 1)[i];
     }
+    /* The cards below the first take their own colours when the fade is over. */
     PAL_fadeIn(16, 63, target, FADE_FRAMES, FALSE);
+    setBands(TRUE);
 }
 
 static u16 chooseBookmark(u16 book, enum SaveStatus status[SAVE_BOOKS], SaveRecord record[SAVE_BOOKS])
 {
+    for (u16 b = 0; b < SAVE_BOOKS; b++) bookColour[b] = colourOf(status[b], &record[b]);
     loadBookmarkScreen(book);
-    PAL_setColors(1, PRF_CARD_PAL, PRF_CARD_COLORS, DMA);
     while (TRUE) {
         TFB_clear();
         while (TFB_isClearing()) host->frame();
         setEdges(book);
+        PAL_setColors(1, PRF_CARD_PALS[bookColour[book]], PRF_CARD_COLORS, DMA_QUEUE);
         showCard(book);
         if (status[book] == SAVE_VALID) drawCardText(book, &record[book]);
         u16 previous = book;
@@ -328,6 +392,7 @@ static u16 chooseBookmark(u16 book, enum SaveStatus status[SAVE_BOOKS], SaveReco
                 /* The card used the selected-option and shadow colors too. */
                 PAL_setColor(TFB_CHOICE_PAL_IDX, SELECTED_COLOR);
                 PAL_setColor(TFB_SHADOW_PAL_IDX, SHADOW_COLOR);
+                setBands(FALSE);
                 PAL_fadeOut(16, 63, FADE_FRAMES, FALSE);
                 VDP_clearPlane(BG_B, TRUE);
                 VDP_setVerticalScroll(BG_B, 0);
