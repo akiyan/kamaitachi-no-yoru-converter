@@ -1051,7 +1051,12 @@
       "flags": [
         "--no-bass"
       ],
-      "skip": 0.135
+      "skip": 0.135,
+      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "S4": [0, 1]},
+      "noise_samples": [22],
+      "fm_voices": {"19": "bell4_md"},
+      "gains": {"22": -6},
+      "notes": "Mallets (15) on all five voices, with the music box (19) on voices 0 and 1 and, in the middle, the low drone (22) on the same two. The drone fits one pitch 0.53, so it sounds on the PSG's noise (the voices keep their mallet and music box lines on FM 1 and 2). The music box plays high, so it takes bell4_md as in 309."
     },
     "307": {
       "title": "ひとつの推理（ROMの曲データから変換）",

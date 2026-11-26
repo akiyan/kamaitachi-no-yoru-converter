@@ -99,13 +99,23 @@ def release_rate(sustain_rate):
 KEY_OFF_RELEASE = release_for(8.686 / 0.008)
 
 
+def decay_rate(slope):
+    """The YM2612 decay or sustain rate (0-31) that falls about `slope` dB a second.
+
+    Measured in libvgm (2026-11-27, one note a rate, AR 31 and SL 15, the time to fall 30 dB): the fall
+    doubles every TWO rate steps, not every step - 39 dB/s at rate 12, 75 at 14, 151 at 16, 319 at 18,
+    625 at 20, 1,304 at 22. (A release rate doubles every step, since its own rate counts twice: 11.4 dB/s
+    at RR 4. Taking the release's law for the decay made every note fall 4 to 30 times too slowly, so the
+    mallets of 310 変な場面 rang on where the source plays single notes with silence between them.)
+    """
+    return max(0, min(31, round(12 + 2 * math.log2(max(slope, 1.0) / 39.0))))
+
+
 def decay_of(adsr):
     """(DR, SR, SL) of the YM2612 that fall as the S-DSP's ADSR does: its decay to the sustain level and
-    its sustain rate. A decay or sustain rate R of the YM2612 falls 11.4 x 2 ** (R - 4.5) dB a second (the
-    release's measure, whose rate is 2 RR + 1); its sustain level counts 3 dB steps."""
+    its sustain rate; its sustain level counts 3 dB steps."""
     adsr1, adsr2 = adsr
-    def rate(slope):
-        return max(0, min(31, round(4.5 + math.log2(slope / 11.4))))
+    rate = decay_rate
     decay = rate(sdsp_slope((adsr1 >> 4 & 7) * 2 + 16))
     level = max(0, min(14, round(-20 * math.log10(((adsr2 >> 5) + 1) / 8) / 3)))
     sustain = rate(sdsp_slope(adsr2 & 0x1F)) if adsr2 & 0x1F else 0
@@ -115,24 +125,42 @@ def decay_of(adsr):
 _MEASURED = {}
 
 
+FALL_DB = 30.0                # the fall both sides are measured by: the chip's rates and a sample's own
+
+
 def measured_decay(rom, sample, pitch, adsr, tools=ROOT / 'decoder/tools'):
     """(DR, SR, SL) of the YM2612 for a note as it really falls: the ROM's sample (many fall by themselves,
-    a plucked or struck sound recorded with its decay) under the driver's ADSR, rendered at the note's
-    pitch; the slope from 50 ms to 450 ms, held to silence."""
+    a plucked or struck sound recorded with its decay, and some simply end) under the driver's ADSR,
+    rendered at the note's pitch.
+
+    The measure is the one the chip's rates were measured by: the time from the note's loudest 10 ms to
+    FALL_DB under it. An average slope over a fixed window instead read 515 dB/s for the mallet of 310
+    変な場面, which holds its level for 120 ms and then stops with its sample.
+    """
     import sys
     key = (sample, round(12 * math.log2(pitch) / 6), adsr)       # by half octaves
     if key not in _MEASURED:
         if str(tools) not in sys.path:
             sys.path.insert(0, str(tools))
         from render_sample import render_sample
-        wave_ = render_sample(rom, sample, pitch, adsr[0], adsr[1], None, seconds=0.6)
-
-        def level(at):
-            part = wave_[int(at * rom_song.DSP_RATE):int((at + 0.05) * rom_song.DSP_RATE)]
-            return 10 * math.log10(max(sum(v * v for v in part) / max(1, len(part)), 1e-3))
-        slope = (level(0.05) - level(0.45)) / 0.4 if len(wave_) > 0.5 * rom_song.DSP_RATE else 400.0
-        rate = max(0, min(31, round(4.5 + math.log2(max(slope, 1.0) / 11.4))))
-        _MEASURED[key] = (rate, 0, 15) if slope > 3 else (0, 0, 0)
+        wave_ = render_sample(rom, sample, pitch, adsr[0], adsr[1], None, seconds=2.0)
+        step = round(0.01 * rom_song.DSP_RATE)
+        levels = []
+        for at in range(0, max(1, len(wave_) - step), step):
+            part = wave_[at:at + step]
+            levels.append(10 * math.log10(max(sum(v * v for v in part) / len(part), 1e-3)))
+        if not levels:
+            _MEASURED[key] = (0, 0, 0)
+            return _MEASURED[key]
+        top = max(levels)
+        peak = levels.index(top)
+        fell = next((index for index in range(peak, len(levels)) if levels[index] <= top - FALL_DB), None)
+        if fell is None:
+            # It does not fall that far while it sounds: the slope it does have, or no decay at all.
+            slope = (top - levels[-1]) / max(0.01, (len(levels) - 1 - peak) * 0.01)
+        else:
+            slope = FALL_DB / max(0.01, (fell - peak) * 0.01)
+        _MEASURED[key] = (decay_rate(slope), 0, 15) if slope > 3 else (0, 0, 0)
     return _MEASURED[key]
 
 
