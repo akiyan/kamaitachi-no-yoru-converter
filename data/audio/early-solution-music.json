@@ -509,10 +509,62 @@
         "--no-bass"
       ],
       "evidence": "2026-11-24: the ROM driver plays four voices: sample 16 at one pitch (1.26/3.41/3.41 s), sample 18 the melody (pitches 306, 343, 408, 514, 816: 0, 2, 5, 9, 17 semitones), sample 14 on a detuned pair alternating 1029/687 every 0.428 s. The melody repeats every 23.966 s, the tick 28 times in it; seconds are two turns."
+    },
+    "201": {
+      "title": "1（ROMの曲から変換、試作）",
+      "logical": 1,
+      "seconds": 47.87,
+      "parts": {
+        "1": {
+          "program": 33,
+          "reference": [
+            4096,
+            46
+          ],
+          "name": "the bass: A#2 at pitch 4096 (117.8 Hz)"
+        },
+        "7": {
+          "program": 65,
+          "reference": [
+            4096,
+            71
+          ],
+          "voices": "apart",
+          "name": "the melody with the driver's vibrato, and a second voice repeating it 0.75 s later: B4 at pitch 4096 (500.6 Hz)"
+        },
+        "8": {
+          "program": 4,
+          "reference": [
+            4096,
+            71
+          ],
+          "name": "the chords, two voices: B4 at pitch 4096 (500.6 Hz)"
+        },
+        "3": {
+          "drums": {
+            "1995": 35
+          },
+          "name": "the kick"
+        },
+        "5": {
+          "drums": {
+            "4115": 42
+          },
+          "name": "the closed hi-hat"
+        },
+        "6": {
+          "drums": {
+            "4359": 40
+          },
+          "name": "the snare"
+        }
+      },
+      "evidence": "2026-11-26: a trial of converting a BGM from the ROM's sequence instead of the fan-made MIDI. The driver's notes repeat every 47.870 s (1,533,776 DSP samples) from the start. Programs follow the fan-made MIDI's choice of instruments (alto sax, electric piano, fingered bass)."
     }
   },
   "rom_bgm": {
-    "12": 212
+    "12": 212,
+    "1": 201
   },
   "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before."
 }

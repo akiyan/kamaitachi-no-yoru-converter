@@ -13,7 +13,9 @@ uses (the sample table's ID, $10:8000), how it plays:
 - a melodic part: a GM program (midi2vgm picks the FM voice from it) and a reference, the MIDI note
   that the sample sounds at a pitch register value. The pitch register is the playback rate, so a
   note is the reference's plus 12 log2 of the pitches' ratio. `chord` lists the notes a sample
-  holding a chord sounds (semitones from the reference).
+  holding a chord sounds (semitones from the reference). `voices`: "apart" gives each of the driver's
+  voices playing the part its own MIDI channel, for a part whose voices bend apart (a vibrato on a
+  melody and on the voice that repeats it later).
 - drums: GM drum notes by pitch; the table's `drums` renders each from the same ROM sample at
   that pitch (prepare_music), so the hits keep the source's own sound.
 
@@ -132,7 +134,7 @@ def notes(events, seconds):
             # The level logged at this key event belongs to the note that just closed.
             volume = out[-1][5]
             power = measured.get(voice, 0.0)
-            out[-1].append(10 * math.log10(max(power, 1e-12) * (volume / 128) ** 2 / 32768 ** 2))
+            out[-1].append(10 * math.log10(max(power * (volume / 128) ** 2 / 32768 ** 2, 1e-12)))
     for voice in list(playing):
         close(voice, end_of_song)
     return sorted(tuple(n[:5]) + (n[7] if len(n) > 7 else -120.0, n[6]) for n in out)
@@ -202,9 +204,11 @@ def midi(events, song):
             channel, keys = DRUM_CHANNEL, [drum_of(part, pitch)]
             end = start + DSP_RATE // 20
         else:
-            if str(sample) not in channels:
-                channels[str(sample)] = len(channels) + (len(channels) >= DRUM_CHANNEL)
-            channel = channels[str(sample)]
+            # A part's voices share a channel, or take one each (`voices`: "apart") where each bends its own way.
+            line = f'{sample}/{voice}' if part.get('voices') == 'apart' else str(sample)
+            if line not in channels:
+                channels[line] = len(channels) + (len(channels) >= DRUM_CHANNEL)
+            channel = channels[line]
             # A slide: the note in the middle of its range, the rest as pitch bends (within BEND_RANGE).
             heard = [semitones(part, pitch)] + [semitones(part, p) for _, p in moves]
             root = round((min(heard) + max(heard)) / 2)
