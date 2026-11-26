@@ -18,8 +18,8 @@ def note(start, end, voice, sample, pitch, loud=1e6):
 
 
 def song(**more):
-    return dict(title='t', logical=1, seconds=2.0, timing='exact', md_parts={'F1': [0, 1]},
-                parts={'1': dict(program=0, reference=[1000, 60], fm='lead', hold=True)}, **more)
+    return {**dict(title='t', logical=1, seconds=2.0, timing='exact', md_parts={'F1': [0, 1]},
+                   parts={'1': dict(program=0, reference=[1000, 60], fm='lead', hold=True)}), **more}
 
 
 class RomMmlTest(unittest.TestCase):
@@ -48,6 +48,16 @@ class RomMmlTest(unittest.TestCase):
         self.assertIn("'F1 @1v127o5c#50r#350", text)
         self.assertEqual(rom_mml.release_rate(22), 7)
         self.assertIn("'@ 031,000,000,007,000,010,000,001,000", text)
+
+    def test_fm_channel_6_is_kept_for_pcm_and_a_psg_line_falls_by_a_software_envelope(self):
+        events = sorted(note(0, R, 0, 1, 1000) + [(R // 4, 'env', 0, 0xFF, 0xF4, 0, 1e6)], key=lambda e: e[0])
+        with self.assertRaisesRegex(ValueError, 'kept for PCM'):
+            rom_mml.gwi(events, song(md_parts={'F6': [0]}), VOICES)
+        text = rom_mml.gwi(events, song(md_parts={'S1': [0]}), VOICES)
+        # Sustain rate 20 falls 45 dB a second: a 2 dB step every 9 clocks. MIDI's C4 is the PSG's o3c.
+        self.assertIn("'@ E 0, 15, 0, 0, 15, 255, 9, 1", text)
+        self.assertIn("'S1 T250 q0 EON", text)
+        self.assertIn("'S1 @0v12o3c#50r#350", text)
 
     def test_a_voice_without_a_part_stops_the_conversion(self):
         with self.assertRaisesRegex(ValueError, 'voices \\[2\\]'):
