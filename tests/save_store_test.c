@@ -30,6 +30,8 @@ static SaveRecord make(const ResumeKey *key, uint32_t flags, uint16_t glyph) {
         for (int i = 0; i < SAVE_NAME_MAX; i++) record.names[n][i] = i <= n ? (uint16_t)(glyph + n + i) : SAVE_NAME_END;
     record.clears = 2;
     record.chapter = 3;
+    record.persistent[6] = 0x18;   /* flags 51 and 52 */
+    record.pending[0] = 0x40;      /* flag 6 */
     return record;
 }
 
@@ -64,6 +66,7 @@ int main(void) {
     assert(save_store_load(&io, 2, title, route, &loaded) == SAVE_EMPTY);
     assert(save_store_load(&io, 1, title, route, &loaded) == SAVE_VALID);
     assert(loaded.names[1][1] == 0x102 && loaded.names[1][2] == SAVE_NAME_END && loaded.chapter == 3);
+    assert(loaded.persistent[6] == 0x18 && loaded.persistent[0] == 0 && loaded.pending[0] == 0x40);
     memcpy(checkpoint, storage, sizeof(storage));
     /* Interrupt every individual byte write, including commit marker writes. */
     const unsigned total = 4 + 4 + SAVE_RECORD_SIZE;
@@ -103,6 +106,7 @@ int main(void) {
     assert(save_store_load(&io, 0, title, route, &loaded) == SAVE_VALID);
     assert(loaded.key.address == second.address && loaded.sequence == 5);
     assert(loaded.names[0][0] == SAVE_NAME_END && loaded.names[1][0] == SAVE_NAME_END && loaded.clears == 0);
+    assert(loaded.persistent[6] == 0 && loaded.pending[0] == 0);   /* format 1 has no flags */
     assert(save_store_load(&io, 1, title, route, &loaded) == SAVE_EMPTY);
     /* The next save replaces the older format 1 slot and keeps the sequence. */
     writable();

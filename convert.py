@@ -64,7 +64,7 @@ TARGETS = ('md', 'gg', 'msx')
 
 
 def convert(rom, music, output, target='md', jobs=2, background_art=None, title_art=None, title=True,
-            midi2vgm=DEFAULT_CONVERTER, download_cache=None):
+            midi2vgm=DEFAULT_CONVERTER, download_cache=None, later_plays=False):
     if target not in TARGETS:
         raise ValueError(f'Unsupported target: {target}')
     if output.exists():
@@ -73,7 +73,9 @@ def convert(rom, music, output, target='md', jobs=2, background_art=None, title_
         raise ValueError(f'Prepared music manifest is missing: {music}')
     source = output / 'source'
     # prepare validates the ROM before creating directories.
-    prepare(rom, source, ROOT / 'decoder')
+    if later_plays and target != 'md':
+        raise ValueError('The ways of later plays are for the Mega Drive only')
+    prepare(rom, source, ROOT / 'decoder', later_plays=later_plays)
     report = dict(status='running', target=target, source=source_state())
     if target == 'gg':
         return convert_gg(source, output, report, download_cache)
@@ -263,6 +265,8 @@ if __name__ == '__main__':
                    help='midi2vgm scripts/genvgm.py (default: the pinned revision, data/audio/early-solution-music.json)')
     p.add_argument('--download-cache', type=Path, help='reuse downloaded MIDI archives (default: OUTPUT/music/downloads)')
     p.add_argument('--jobs', type=int, default=2)
+    p.add_argument('--later-plays', action='store_true',
+                   help='md: also the ways of later plays (the pink bookmark; docs/branches.md). Its songs are not mapped yet')
     p.add_argument('--background-art', type=Path, help='Optional user-provided tuned background directory')
     p.add_argument('--title-art', type=Path, help='Optional user-created artwork replacing the converted title')
     p.add_argument('--no-title', action='store_true', help='Start at the menu without the converted title')
@@ -271,5 +275,5 @@ if __name__ == '__main__':
     if a.title_art and a.no_title: p.error('--title-art cannot be combined with --no-title')
     result = convert(a.rom.resolve(), a.music.resolve() if a.music else None, a.output.resolve(), a.target, a.jobs,
                      a.background_art, a.title_art, not a.no_title, a.midi2vgm.resolve() if a.midi2vgm else None,
-                     a.download_cache.resolve() if a.download_cache else None)
+                     a.download_cache.resolve() if a.download_cache else None, a.later_plays)
     print(json.dumps(result['result'], indent=2))

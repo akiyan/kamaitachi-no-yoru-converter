@@ -13,7 +13,7 @@ ROOT=Path(__file__).resolve().parents[2]
 SUPPORTED_SHA1='4c8f357bd86f9ed909d6a89afb0dbe74913fb333'
 
 
-def prepare(rom_path,output,decode):
+def prepare(rom_path,output,decode,later_plays=False):
     raw=rom_path.read_bytes()
     data=raw[512:] if len(raw)==0x300200 else raw
     if len(data)!=0x300000 or hashlib.sha1(data).hexdigest()!=SUPPORTED_SHA1:
@@ -39,7 +39,7 @@ def prepare(rom_path,output,decode):
         run('export_font.py')
         run('export_scenario_ir.py')
         ir=json.loads((output/'docs/scenario/scenario_ir_v000.json').read_text())
-        route=resolve(ir,json.loads((ROOT/'data/routes/early-solution.json').read_text()))
+        route=resolve(ir,json.loads((ROOT/'data/routes/early-solution.json').read_text()),later_plays)
         route_dir=output/'route';route_dir.mkdir()
         (route_dir/'route.json').write_text(json.dumps(route,ensure_ascii=False,indent=2)+'\n')
         (route_dir/'inventory.json').write_text(json.dumps(inventory(route),indent=2)+'\n')
