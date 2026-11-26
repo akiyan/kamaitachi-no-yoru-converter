@@ -1138,7 +1138,10 @@
       "flags": [
         "--no-bass"
       ],
-      "skip": 1.239
+      "skip": 1.239,
+      "md_parts": {"F1": [0], "F2": [3], "F3": [1], "F4": [4], "F5": [5], "S1": [2]},
+      "fm_voices": {"46": "organ_bright"},
+      "notes": "The pipe organ's busy figure (46) on voice 0 and the low strings (24) on voice 3 from the start, with two pairs of strings (10): voices 4 and 5 from the start and voices 1 and 2 from 12 s. Six lines for five FM channels, so the quietest (voice 2, which only enters at 12 s) plays on a PSG square. No drums."
     },
     "327": {
       "title": "すてきな宝物（ROMの曲データから変換）",
