@@ -708,8 +708,42 @@
       "seconds": 83.9431,
       "timing": "exact",
       "loop_from": 0.048,
-      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 83.8951 s (2688000 DSP samples); the first note comes 1.084 s after the command, and every later turn has the notes from 1.122 s on.",
-      "skip": 1.064
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 83.8951 s (2,688,000 DSP samples); the first note comes 1.084 s after the command.",
+      "skip": 1.064,
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          2
+        ],
+        "F3": [
+          3
+        ],
+        "F4": [
+          4
+        ],
+        "F5": [
+          5
+        ],
+        "F6": [
+          1
+        ],
+        "S4": [
+          1
+        ]
+      },
+      "drums_on": {
+        "3": "F6",
+        "4": "F6",
+        "6": "F6",
+        "5": "S4"
+      },
+      "gains": {
+        "5@S4": 10,
+        "3@F6": -6
+      },
+      "notes": "The bass (sample 1) on voice 0; the melody on voices 2 and 3 in turn, taking up a recorder (9), a guitar (2), a sax (7) and strings (10) section by section; a second line of the same on voices 4 and 5; voice 1 plays all the drums one at a time: the kick (3), the tom (4) and the snare (6) on the DAC, the hi-hat (5) on the PSG's noise. The kick plays 6 dB under the level the source's measure gives it: its sample is a short thump whose peak stands far over its mean, so scaling the DAC's sample by its peak made the hit 6 dB too prominent (measured against the source: 15.0 dB over the mix, where the source lifts it 8.6)."
     },
     "345": {
       "title": "琥珀色の三日月（ROMの曲データから変換）",
@@ -1024,7 +1058,7 @@
       "voices": "auto",
       "hold": true,
       "name": "a recorder-like high lead: E6 (1335 Hz)",
-      "fm": "flute"
+      "fm": "flute_md"
     },
     "10": {
       "program": 48,
