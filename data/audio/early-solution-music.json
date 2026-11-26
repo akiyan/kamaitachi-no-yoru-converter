@@ -802,11 +802,21 @@
       "logical": 68,
       "seconds": 9.7678,
       "timing": "exact",
-      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 9.7678 s (312960 DSP samples); the first note comes 0.179 s after the command, and every later turn has the notes from 0.179 s on.",
-      "flags": [
-        "--no-bass"
-      ],
-      "skip": 0.159
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 9.7678 s (312,490 DSP samples) from the first note, 0.179 s after the command.",
+      "skip": 0.159,
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ]
+      },
+      "fm_voices": {
+        "21": "bell4_md",
+        "46": "organ"
+      },
+      "notes": "A vibraphone-like bell (sample 21) on voice 0 and a long organ note (sample 46) under it on voice 1; no drums. The source plays it as a sound effect in the dining room and on the way that leaves the route."
     },
     "362": {
       "title": "疑心暗鬼（ROMの曲データから変換）",
@@ -868,6 +878,23 @@
           5
         ],
         "S1": [
+          5
+        ]
+      },
+      "gg_parts": {
+        "S1": [
+          1,
+          2
+        ],
+        "S2": [
+          3,
+          4
+        ],
+        "S3": [
+          0,
+          5
+        ],
+        "S4": [
           5
         ]
       },
