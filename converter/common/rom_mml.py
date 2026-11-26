@@ -7,7 +7,11 @@ lines take two voices in turn so that a note rings on under the next. rom_song.t
 each voice does; gwi() writes it as mml2vgm's MML (https://github.com/kuma4649/mml2vgm), where a
 part is a channel of the sound chip and plays one note at a time as well:
 
+- the song's `gains` lift or lower a sample's notes in dB, where a chip's voice carries it differently
+  from the source's;
 - the song's `pcm_samples` are the samples it plays on the DAC at their own pitch, beside the drums;
+  a drum part named "S4" plays on the PSG's noise instead, where the chip's PCM cannot carry the sound
+  (a tambourine's 6-12 kHz lies above what 13-14 kHz PCM holds);
 - the table entry's `md_parts` gives the YM2612 channel ("F1" to "F5") or PSG channel ("S1" to "S3")
   of each driver voice, or of the two voices of a line that goes on one channel. The YM2612's sixth
   channel is the DAC and stays free for PCM: the game's sound effects (2026-11-26, the user's rule)
@@ -196,7 +200,8 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
         part = parts[str(note[3])]
         return bool('drums' in part or part.get('pcm') or str(note[3]) in on_pcm)
     for drum in (True, False):
-        assigned = {voice for name, group in song['md_parts'].items() if (name == 'F6') == drum for voice in group}
+        assigned = {voice for name, group in song['md_parts'].items() if (name in ('F6', 'S4')) == drum
+                    for voice in group}
         missing = sorted({voice for voice, notes in by_voice.items() if any(is_drum(n) == drum for n in notes)} - assigned)
         if missing and drum:
             raise ValueError(f'Sound {song["logical"]}: voices {missing} play drums: name them in md_parts "F6"')
@@ -204,8 +209,10 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
             raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in md_parts')
     numbers, lines, envelopes = {}, [], {}
 
+    gains = {str(sample): float(db) for sample, db in song.get('gains', {}).items()}
+
     def level_of(note, part):
-        return peak_of(note) + part.get('gain', 0.0) - loudest
+        return peak_of(note) + part.get('gain', 0.0) + gains.get(str(note[3]), 0.0) - loudest
 
     def shape_of(note):
         """(held, release rate, the note's audible end): the envelope the driver gives the note."""
@@ -218,11 +225,46 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
 
     for name, group in song['md_parts'].items():
         psg = name.startswith('S')
-        line = sorted((note for voice in group for note in by_voice.get(voice, []) if is_drum(note) == (name == 'F6')),
+        drum_part = name in ('F6', 'S4')
+        line = sorted((note for voice in group for note in by_voice.get(voice, []) if is_drum(note) == drum_part),
                       key=lambda n: n[:5])
-        struck = line if name == 'F6' else []
+        struck = line if drum_part else []
         if not psg:
             name = form['pcm'] if struck else form['fm'] % int(name[1:])
+        if struck and name == 'S4':
+            # The PSG's noise: a hit is a note at one of the three fixed rates (w4, w5, w6 in mml2vgm:
+            # the highest, half and a quarter of it), chosen by the pitch the driver plays the sample at.
+            out, at, volume_now, mode_now = [], 0, None, None
+            top = max(note[4] for note in struck)
+            for index, note in enumerate(struck):
+                start = clock(note[0])
+                following = clock(struck[index + 1][0]) if index + 1 < len(struck) else total
+                if following <= start:
+                    continue
+                if start > at:
+                    out.append(_length('r', start - at))
+                mode = 4 + min(2, max(0, round(-math.log2(note[4] / top))))
+                if mode != mode_now:
+                    out.append(f'w{mode}')
+                    mode_now = mode
+                volume = max(1, min(15, round(15 + (level_of(note, parts[str(note[3])]) + PSG_LEVEL_DB) / PSG_STEP_DB)))
+                if volume != volume_now:
+                    out.append(f'v{volume}')
+                    volume_now = volume
+                out.append(_length('o4c', min(following - start, max(2, clock(shape_of(note)[2]) - start))))
+                at = min(following, start + max(2, clock(shape_of(note)[2]) - start))
+            if total > at:
+                out.append(_length('r', total - at))
+            lines.append(f"'{name} T250 q0")
+            chunk = ''
+            for token in ''.join(out).replace('w', ' w').replace('v', ' v').split(' '):
+                if len(chunk) + len(token) > 180 and chunk:
+                    lines.append(f"'{name} {chunk}")
+                    chunk = ''
+                chunk += token
+            if chunk:
+                lines.append(f"'{name} {chunk}")
+            continue
         if struck:
             # The drums: the YM2612's sixth channel as a DAC, a PCM instrument for each sample, pitch and level.
             out, at, now = [], 0, None
@@ -231,8 +273,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
                 following = clock(struck[index + 1][0]) if index + 1 < len(struck) else total
                 if following <= start:
                     continue
-                under = min(0.0, round((peak_of(note) + parts[str(note[3])].get('gain', 0.0) - top_level)
-                                       / PCM_STEP_DB) * PCM_STEP_DB)
+                under = min(0.0, round(level_of(note, parts[str(note[3])]) / PCM_STEP_DB) * PCM_STEP_DB)
                 key = (note[3], note[4], under)
                 number = instruments.setdefault(key, len(instruments) + 1)     # mml2vgm takes no PCM number 0
                 lengths[key] = max(lengths.get(key, 0.0), (following - start) / CLOCKS)
@@ -256,7 +297,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
             if chunk:
                 lines.append(f"'{name} {chunk}")
             continue
-        if not psg and name == form['pcm']:
+        if not psg and name == form['pcm'] and not struck:
             # The YM2612's sixth channel is the DAC: the game's PCM effects and the drums play there.
             raise ValueError(f'Sound {song["logical"]}: FM channel 6 is kept for PCM; put the line on FM 1-5 or the PSG')
         out, at, voice_now, volume_now, octave_now = [], 0, None, None, None
