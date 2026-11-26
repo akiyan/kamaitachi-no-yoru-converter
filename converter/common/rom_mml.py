@@ -176,7 +176,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
     by_voice = {}
     for note in played:
         by_voice.setdefault(note[2], []).append(note)
-    instruments = {}
+    instruments, lengths = {}, {}
     # Levels are under the song's loudest note; a drum hit counts by its first 60 ms.
     def heard(note):
         return note[7] if ('drums' in parts[str(note[3])] or parts[str(note[3])].get('level') == 'attack') \
@@ -185,7 +185,10 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
     # "F6" takes the drum notes of its voices (the PCM); the other parts take their voices' other notes, so a
     # voice that plays drums and, now and then, a melodic sample is named in both.
     def is_drum(note):
-        return 'drums' in parts[str(note[3])]
+        # A part with `pcm` plays on the DAC as the drums do, at its own pitch: for a sample no FM voice
+        # comes near (the breathy, pitchless texture of sound 9, say).
+        part = parts[str(note[3])]
+        return bool('drums' in part or part.get('pcm'))
     for drum in (True, False):
         assigned = {voice for name, group in song['md_parts'].items() if (name == 'F6') == drum for voice in group}
         missing = sorted({voice for voice, notes in by_voice.items() if any(is_drum(n) == drum for n in notes)} - assigned)
@@ -232,6 +235,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
                             * PCM_STEP_DB)
                 key = (note[3], note[4], under)
                 number = instruments.setdefault(key, len(instruments) + 1)     # mml2vgm takes no PCM number 0
+                lengths[key] = max(lengths.get(key, 0.0), (following - start) / CLOCKS)
                 if start > at:
                     out.append(_length('r', start - at))
                 if number != now:
@@ -357,6 +361,9 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
     shaped = [f"'@ E {number}, 15, 0, 0, 15, 255, {clocks}, 1"
               for clocks, number in sorted(envelopes.items(), key=lambda item: item[1])]
     pcm = []
+    longest = {}
+    for (sample, pitch, under), length in lengths.items():
+        longest[sample, pitch, under] = max(2.0, length)
     # mml2vgm takes '@n' on the YM2612's PCM channel only where an FM voice of that number is defined as
     # well (MMLAnalyze.cs checks instFM whatever the channel's mode): a stand-in voice for each PCM number.
     stand_in = next(iter(voices.values()))
@@ -366,7 +373,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
         file = f'drum-{sample}-{pitch}-{round(-under)}.wav'
         pcm.append(f"'@ P {number},\"{file}\",{form['rate']},100,{form['chip']}")
         if drums is not None:
-            drums.append((number, sample, pitch, under, file))
+            drums.append((number, sample, pitch, under, file, longest.get((sample, pitch, under), 2.0)))
     conductor = "'Cn1 T250 " + (_length('r', loop) if loop else '') + ' L ' + _length('r', total - loop)
     return '\n'.join(head + defined + shaped + pcm + ['', conductor] + lines) + '\n'
 
@@ -386,13 +393,14 @@ def _pieces(text):
 
 def render_drums(rom, drums, directory, rate, tools=ROOT / 'decoder/tools'):
     """The PCM instruments of gwi() as WAV files (8 bit, `rate` Hz) from the ROM's samples: each at the
-    driver's pitch under the sample's own envelope, its peak the hit's level under the song's loudest note."""
+    driver's pitch under the sample's own envelope, as long as its longest note, its peak the note's level
+    under the song's loudest note."""
     import sys
     if str(tools) not in sys.path:
         sys.path.insert(0, str(tools))
     from render_sample import render_sample
-    for _number, sample, pitch, under, file in drums:
-        wave_ = render_sample(rom, sample, pitch)
+    for _number, sample, pitch, under, file, length in drums:
+        wave_ = render_sample(rom, sample, pitch, seconds=min(length + 0.1, 8.0))
         peak = max(1, max(abs(v) for v in wave_))
         scale = 32000 / peak * 10 ** (under / 20)
         raw = b''.join(int(max(-32768, min(32767, v * scale))).to_bytes(2, 'little', signed=True) for v in wave_)
