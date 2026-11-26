@@ -886,7 +886,11 @@
       "seconds": 91.8851,
       "timing": "exact",
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 91.8851 s (2944000 DSP samples); the first note comes 1.302 s after the command, and every later turn has the notes from 1.302 s on.",
-      "skip": 1.282
+      "skip": 1.282,
+      "md_parts": {"F1": [2], "F2": [0], "F3": [1], "F4": [4], "F5": [5], "F6": [3], "S4": [3]},
+      "drums_on": {"5": "F6+S4", "14": "F6+S4"},
+      "gains": {"5@S4": 1, "14@S4": 1, "5@F6": 6, "14@F6": 6},
+      "notes": "The synth bass's figure (sample 13) on voice 2; the slow strings (12) on voices 0 and 1; the mallet's fast pair (15) on voices 4 and 5; voice 3 plays the two hi-hats (5 and 14), which go to the PSG's noise. No kick or snare, so the DAC stays free."
     },
     "348": {
       "title": "かまいたちの夜（ROMの曲データから変換）",

@@ -31,9 +31,18 @@ class RomMmlTest(unittest.TestCase):
         self.assertEqual(part, '@1v127o5c#100c#200r#100')
         self.assertIn("'Cn1 T250  L r#400", text)
 
-    def test_a_held_sample_takes_the_voice_without_its_decay(self):
+    def test_a_held_sample_takes_the_voice_without_its_decay_and_stops_at_the_key_off(self):
+        # No faster sustain rate while it sounds: the driver's key-off ends the note, and the S-DSP's
+        # key-off silences a voice in about 8 ms, so the release is that fast (RR 11), not the voice's 7.
         text = rom_mml.gwi(sorted(note(0, R, 0, 1, 1000)), song(), VOICES)
-        self.assertIn("'@ 031,000,000,007,000,010,000,001,000", text)
+        self.assertEqual(rom_mml.KEY_OFF_RELEASE, 11)
+        self.assertIn("'@ 031,000,000,011,000,010,000,001,000", text)
+
+    def test_drums_sent_to_a_part_the_song_does_not_have_stop_the_build(self):
+        events = sorted(note(0, R, 0, 1, 1000))
+        drums = {'1': dict(drums={'1000': 42})}
+        with self.assertRaisesRegex(ValueError, "drums_on sends sample 1 to \\['F6'\\]"):
+            rom_mml.gwi(events, song(parts=drums, md_parts={'S4': [0]}, drums_on={'1': 'F6+S4'}), VOICES)
 
     def test_a_pitch_move_is_a_tied_note_with_an_f_number_shift_and_the_loop_point_is_the_conductors(self):
         events = sorted(note(0, R, 0, 1, 1000) + [(R // 2, 'pitch', 0, 1006)])
