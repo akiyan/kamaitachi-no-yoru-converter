@@ -51,8 +51,8 @@ class RomMmlTest(unittest.TestCase):
 
     def test_fm_channel_6_is_kept_for_pcm_and_a_psg_line_falls_by_a_software_envelope(self):
         events = sorted(note(0, R, 0, 1, 1000) + [(R // 4, 'env', 0, 0xFF, 0xF4, 0, 1e6)], key=lambda e: e[0])
-        with self.assertRaisesRegex(ValueError, 'kept for PCM'):
-            rom_mml.gwi(events, song(md_parts={'F6': [0]}), VOICES)
+        with self.assertRaisesRegex(ValueError, 'no part in md_parts'):
+            rom_mml.gwi(events, song(md_parts={'F6': [0]}), VOICES)      # a melodic voice named only in F6
         text = rom_mml.gwi(events, song(md_parts={'S1': [0]}), VOICES)
         # Sustain rate 20 falls 45 dB a second: a 2 dB step every 9 clocks. MIDI's C4 is the PSG's o3c.
         self.assertIn("'@ E 0, 15, 0, 0, 15, 255, 9, 1", text)

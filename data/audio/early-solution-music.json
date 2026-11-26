@@ -704,10 +704,32 @@
       "timing": "exact",
       "loop_from": 0.078,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 104.1256 s (3336185 DSP samples); the first note comes 1.343 s after the command, and every later turn has the notes from 1.411 s on.",
-      "flags": [
-        "--no-bass"
-      ],
-      "skip": 1.323
+      "skip": 1.323,
+      "control": 32,
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          4
+        ],
+        "S1": [
+          5
+        ],
+        "F6": [
+          5
+        ]
+      },
+      "notes": "The title's voice-like lead (sample 34) goes on voices 1 and 2, a second, softer line of it on voices 3 and 4: an FM channel each. Voice 0 holds a low pad (sample 20) for most of the song and joins the electric piano (sample 8) at the end, as voices 3 to 5 do. Voice 5 plays the tambourine (PCM) and, four times, the electric piano (a PSG square). The screens before the story start the song with control 32."
     },
     "308": {
       "title": "うろつく殺人犯（ROMの曲データから変換）",
@@ -777,6 +799,24 @@
         "--no-bass"
       ],
       "skip": 0.287
+    },
+    "318": {
+      "title": "名前の画面の曲（ROMの曲データから変換）",
+      "logical": 18,
+      "control": 32,
+      "seconds": 5.9925,
+      "skip": 0.114,
+      "timing": "exact",
+      "evidence": "2026-11-26: the source starts sequence $12 with control $20 61 frames after the bookmark is chosen (the CPU's play command, $2141-$2143 = 0C 12 20, seen on MesenCE); sound 18 has the same sequence. On the ROM's driver its key-ons repeat every 5.9925 s (192,000 DSP samples) from the first note, 0.134 s after the command.",
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ]
+      },
+      "notes": "A music box (sample 19) on two voices, an FM channel each."
     }
   },
   "rom_bgm": {
@@ -888,7 +928,7 @@
       "level": "attack",
       "name": "an electric piano: B4 (500.7 Hz); dies away while held (-5 dB at 0.8 s)",
       "vibrato": false,
-      "fm": "piano"
+      "fm": "piano_md"
     },
     "9": {
       "program": 74,
@@ -960,7 +1000,7 @@
       "level": "attack",
       "name": "a mallet (marimba, xylophone): B5 (1001 Hz); dies away",
       "vibrato": false,
-      "fm": "bell"
+      "fm": "bell_md"
     },
     "17": {
       "drums": {
@@ -990,7 +1030,7 @@
       "level": "attack",
       "name": "the music box: B5 (1001 Hz); dies away fast",
       "vibrato": false,
-      "fm": "bell"
+      "fm": "bell_md"
     },
     "20": {
       "program": 48,
@@ -1000,7 +1040,7 @@
       ],
       "voices": "auto",
       "name": "a soft pad, slow to rise: C#5 (562 Hz)",
-      "fm": "strings"
+      "fm": "pad_md"
     },
     "21": {
       "program": 11,
@@ -1012,7 +1052,7 @@
       "level": "attack",
       "name": "a vibraphone-like bell: B5 (1001 Hz); dies away",
       "vibrato": false,
-      "fm": "bell"
+      "fm": "bell_md"
     },
     "22": {
       "program": 89,
@@ -1065,7 +1105,7 @@
       "voices": "auto",
       "hold": true,
       "name": "the title's voice-like lead: A5 (882.5 Hz)",
-      "fm": "strings"
+      "fm": "voice_md"
     },
     "43": {
       "program": 56,

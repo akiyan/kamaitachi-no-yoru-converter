@@ -48,7 +48,7 @@ def s8(value):
     return value - 256 if value & 0x80 else value
 
 
-def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools', clock='render'):
+def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools', clock='render', control=None):
     """[(DSP sample, kind, voice, *values)]: ('on', sample ID, pitch, volume), ('off',), ('vol', volume),
     ('pitch', pitch) when the driver moves a voice's pitch (logged at its high byte, which it writes after
     the low one), and ('level', mean square) before each key-on and key-off: the voice's output (the
@@ -64,7 +64,10 @@ def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools', clock='render'):
         sys.path.insert(0, str(tools))
     from spc_host import Host, sample_lists
     import render_route_sfx
-    sequence, control = render_route_sfx.sound_descriptor(rom, logical)
+    sequence, first = render_route_sfx.sound_descriptor(rom, logical)
+    # control: the value the CPU sends with the play command where it is not the sound's own (the screens
+    # before the story start their songs with 32).
+    control = first if control is None else control
     before, after = sample_lists(rom, sequence)
     ids = before + after                       # the driver's sample numbers (SRCN) in load order
     host = Host(rom)
@@ -414,8 +417,8 @@ def _digest(rom, tools):
 
 
 def _traced(job):
-    rom, logical, seconds, clock, path = job
-    events = trace(rom, logical, seconds, clock=clock)
+    rom, logical, seconds, clock, control, path = job
+    events = trace(rom, logical, seconds, clock=clock, control=control)
     if path:
         import pickle
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -430,15 +433,16 @@ def traces(rom, songs, cache=None, jobs=1, tools=ROOT / 'decoder/tools'):
     at about the song's own speed, so `cache` (a directory) keeps each by the ROM, the driver model and
     this file."""
     import pickle
-    wanted = sorted({(song['logical'], song['seconds'], clock_of(song)) for song in songs})
+    wanted = sorted({(song['logical'], song['seconds'], clock_of(song), song.get('control')) for song in songs},
+                    key=lambda item: (item[0], item[1], item[2], -1 if item[3] is None else item[3]))
     key = _digest(rom, tools) if cache else None
     out, todo = {}, []
-    for logical, seconds, clock in wanted:
-        path = Path(cache) / f'rom-song-{key}-{logical}-{seconds}-{clock}.pickle' if cache else None
+    for logical, seconds, clock, control in wanted:
+        path = Path(cache) / f'rom-song-{key}-{logical}-{seconds}-{clock}-{control}.pickle' if cache else None
         if path and path.is_file():
             out[logical, seconds] = pickle.loads(path.read_bytes())
         else:
-            todo.append((rom, logical, seconds, clock, path))
+            todo.append((rom, logical, seconds, clock, control, path))
     if len(todo) > 1 and jobs > 1:
         from multiprocessing import Pool
         with Pool(min(jobs, len(todo))) as pool:
@@ -453,5 +457,5 @@ def traces(rom, songs, cache=None, jobs=1, tools=ROOT / 'decoder/tools'):
 def convert(rom, song, lines=None, events=None):
     """The MIDI file of a table entry (rom_songs) from the ROM, or from its trace `events`."""
     if events is None:
-        events = trace(rom, song['logical'], song['seconds'], clock=clock_of(song))
+        events = trace(rom, song['logical'], song['seconds'], clock=clock_of(song), control=song.get('control'))
     return midi(events, song, lines)

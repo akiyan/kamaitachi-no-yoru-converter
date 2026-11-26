@@ -67,13 +67,53 @@ def release_rate(sustain_rate):
     return max(1, min(15, round(4 + math.log2(slope / 11.4))))
 
 
-def voice_text(number, voice, held, release=None):
+def decay_of(adsr):
+    """(DR, SR, SL) of the YM2612 that fall as the S-DSP's ADSR does: its decay to the sustain level and
+    its sustain rate. A decay or sustain rate R of the YM2612 falls 11.4 x 2 ** (R - 4.5) dB a second (the
+    release's measure, whose rate is 2 RR + 1); its sustain level counts 3 dB steps."""
+    adsr1, adsr2 = adsr
+    def rate(slope):
+        return max(0, min(31, round(4.5 + math.log2(slope / 11.4))))
+    decay = rate(sdsp_slope((adsr1 >> 4 & 7) * 2 + 16))
+    level = max(0, min(14, round(-20 * math.log10(((adsr2 >> 5) + 1) / 8) / 3)))
+    sustain = rate(sdsp_slope(adsr2 & 0x1F)) if adsr2 & 0x1F else 0
+    return decay, sustain, level
+
+
+_MEASURED = {}
+
+
+def measured_decay(rom, sample, pitch, adsr, tools=ROOT / 'decoder/tools'):
+    """(DR, SR, SL) of the YM2612 for a note as it really falls: the ROM's sample (many fall by themselves,
+    a plucked or struck sound recorded with its decay) under the driver's ADSR, rendered at the note's
+    pitch; the slope from 50 ms to 450 ms, held to silence."""
+    import sys
+    key = (sample, round(12 * math.log2(pitch) / 6), adsr)       # by half octaves
+    if key not in _MEASURED:
+        if str(tools) not in sys.path:
+            sys.path.insert(0, str(tools))
+        from render_sample import render_sample
+        wave_ = render_sample(rom, sample, pitch, adsr[0], adsr[1], None, seconds=0.6)
+
+        def level(at):
+            part = wave_[int(at * rom_song.DSP_RATE):int((at + 0.05) * rom_song.DSP_RATE)]
+            return 10 * math.log10(max(sum(v * v for v in part) / max(1, len(part)), 1e-3))
+        slope = (level(0.05) - level(0.45)) / 0.4 if len(wave_) > 0.5 * rom_song.DSP_RATE else 400.0
+        rate = max(0, min(31, round(4.5 + math.log2(max(slope, 1.0) / 11.4))))
+        _MEASURED[key] = (rate, 0, 15) if slope > 3 else (0, 0, 0)
+    return _MEASURED[key]
+
+
+def voice_text(number, voice, held, release=None, decay=None):
     """An '@ F' definition. held: no decay while the key is down; release: the release rate of the
-    operators that sound (the others keep theirs), or the voice's own."""
+    operators that sound (the others keep theirs), or the voice's own; decay: (DR, SR, SL) of the
+    operators that sound, from the source's envelope."""
     out = [f"'@ F {number}", '   AR  DR  SR  RR  SL  TL  KS  ML  DT']
     carriers = {0: (4,), 1: (4,), 2: (4,), 3: (4,), 4: (2, 4), 5: (2, 3, 4), 6: (2, 3, 4), 7: (1, 2, 3, 4)}[voice['alg']]
     for index, op in enumerate(voice['op'], 1):
         dr, sr, sl = (0, 0, 0) if held else (op['dr'], op['sr'], op['sl'])
+        if decay is not None and not held and index in carriers:
+            dr, sr, sl = decay
         rr = release if release is not None and index in carriers else op['rr']
         out.append("'@ %03d,%03d,%03d,%03d,%03d,%03d,%03d,%03d,%03d" % (
             op['ar'], dr, sr, rr, sl, op['tl'], op['ks'], op['ml'], op['dt']))
@@ -116,7 +156,7 @@ FORMATS = {'VGM': dict(fm='F%d', pcm='F6', chip='OPN2', rate=8000, head=[]),
 PCM_STEP_DB = 2.0             # drum hits of one sample and pitch share a PCM instrument within this
 
 
-def gwi(events, song, voices=None, output='VGM', drums=None):
+def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
     """The MML text of a table entry (rom_songs, with its parts by sample) from its trace.
 
     output: 'VGM', 'XGM' or 'XGM2' (mml2vgm's Format). drums: a list that receives the PCM instruments
@@ -139,10 +179,17 @@ def gwi(events, song, voices=None, output='VGM', drums=None):
     def heard(note):
         return note[7] if 'drums' in parts[str(note[3])] and note[7] > -100 else note[5]
     loudest = top_level = max(heard(note) for note in played)
-    assigned = {voice for group in song['md_parts'].values() for voice in group}
-    missing = sorted(set(by_voice) - assigned)
-    if missing:
-        raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in md_parts')
+    # "F6" takes the drum notes of its voices (the PCM); the other parts take their voices' other notes, so a
+    # voice that plays drums and, now and then, a melodic sample is named in both.
+    def is_drum(note):
+        return 'drums' in parts[str(note[3])]
+    for drum in (True, False):
+        assigned = {voice for name, group in song['md_parts'].items() if (name == 'F6') == drum for voice in group}
+        missing = sorted({voice for voice, notes in by_voice.items() if any(is_drum(n) == drum for n in notes)} - assigned)
+        if missing and drum:
+            raise ValueError(f'Sound {song["logical"]}: voices {missing} play drums: name them in md_parts "F6"')
+        if missing:
+            raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in md_parts')
     numbers, lines, envelopes = {}, [], {}
 
     def level_of(note, part):
@@ -160,10 +207,9 @@ def gwi(events, song, voices=None, output='VGM', drums=None):
 
     for name, group in song['md_parts'].items():
         psg = name.startswith('S')
-        line = sorted((note for voice in group for note in by_voice.get(voice, [])), key=lambda n: n[:5])
-        struck = [note for note in line if 'drums' in parts[str(note[3])]]
-        if struck and len(struck) != len(line):
-            raise ValueError(f'Sound {song["logical"]}: part {name} mixes drum samples with others')
+        line = sorted((note for voice in group for note in by_voice.get(voice, []) if is_drum(note) == (name == 'F6')),
+                      key=lambda n: n[:5])
+        struck = line if name == 'F6' else []
         if not psg:
             name = form['pcm'] if struck else form['fm'] % int(name[1:])
         if struck:
@@ -223,7 +269,17 @@ def gwi(events, song, voices=None, output='VGM', drums=None):
                     raise ValueError(f'Sound {song["logical"]}: sample {note[3]} has no FM voice ({chosen})')
                 if voices[chosen].get('own_envelope'):
                     held = False               # the voice's own decay, whatever the source's envelope
-                key = (chosen, held, release)
+                # A voice with `envelope`: "source" falls while the key is down as the note does in the source:
+                # measured on the ROM's sample under its ADSR, or from the ADSR alone without the ROM.
+                shape = note[8] or {}
+                decay = None
+                if voices[chosen].get('envelope') == 'source' and shape.get('adsr') and shape['adsr'][0] & 0x80:
+                    if rom is not None:
+                        decay = measured_decay(rom, note[3], note[4], shape['adsr'])
+                        held = False
+                    elif not held:
+                        decay = decay_of(shape['adsr'])
+                key = (chosen, held, release, decay)
                 number = numbers.setdefault(key, len(numbers) + 1)
                 if number != voice_now:
                     out.append(f' @{number} ')
@@ -273,8 +329,8 @@ def gwi(events, song, voices=None, output='VGM', drums=None):
     # The title in ASCII: players on the console show it with their own font.
     head = ["'{", f'\tTitleName    =sound {song["logical"]}', f'\tFormat       ={output}', *form['head'],
             '\tClockCount   =192', '}', '']
-    defined = [voice_text(number, voices[name], held, release)
-               for (name, held, release), number in sorted(numbers.items(), key=lambda item: item[1])]
+    defined = [voice_text(number, voices[name], held, release, decay)
+               for (name, held, release, decay), number in sorted(numbers.items(), key=lambda item: item[1])]
     # '@ E': start volume, AR, DR, SL, SR (a step each 255 clocks: 0 would end the envelope), RR, step.
     shaped = [f"'@ E {number}, 15, 0, 0, 15, 255, {clocks}, 1"
               for clocks, number in sorted(envelopes.items(), key=lambda item: item[1])]
