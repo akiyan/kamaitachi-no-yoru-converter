@@ -548,165 +548,185 @@
     "342": {
       "title": "ゲレンデの恋人たち（ROMの曲データから変換）",
       "logical": 42,
-      "seconds": 138.7551,
+      "seconds": 139.1637,
       "timing": "exact",
-      "loop_from": 10.969,
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 127.7861 s (4094266 DSP samples, over 420 s) from 10.969 s.",
-      "flags": [
-        "--no-bass"
+      "loop_from": 11.202,
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 127.9617 s (4099893 DSP samples); the first note comes 1.297 s after the command, and every later turn has the notes from 12.489 s on.",
+      "skip": 1.277,
+      "notes": "The low strings (sample 24, a detuned pair on one line) are the bass: midi2vgm's lowest part, its FM bass. The PSG takes the harmonica's second voice and the two trumpets, the FM the bass, the string pad (three channels) and the harmonica's first voice: the routing of the fan-made MIDI's conversion that the user had tuned.",
+      "psg": [
+        "11/3",
+        "43/2",
+        "43/3"
       ]
     },
     "300": {
       "title": "ペンション・シュプール（ROMの曲データから変換）",
       "logical": 0,
-      "seconds": 59.2733,
+      "seconds": 59.5102,
       "timing": "exact",
-      "loop_from": 0.354,
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 58.9193 s (1887775 DSP samples, over 420 s) from 0.354 s."
+      "loop_from": 0.507,
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 59.0032 s (1890462 DSP samples); the first note comes 0.935 s after the command, and every later turn has the notes from 1.432 s on.",
+      "skip": 0.915
     },
     "309": {
       "title": "疑心暗鬼（ROMの曲データから変換）",
       "logical": 9,
-      "seconds": 16.0624,
+      "seconds": 16.219,
       "timing": "exact",
-      "loop_from": 0.106,
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 15.9564 s (511244 DSP samples, over 420 s) from 0.106 s.",
+      "loop_from": 0.239,
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 15.9800 s (512000 DSP samples); the first note comes 0.064 s after the command, and every later turn has the notes from 0.293 s on.",
       "flags": [
         "--no-bass"
-      ]
+      ],
+      "skip": 0.044
     },
     "301": {
       "title": "花のOL三人組（ROMの曲データから変換）",
       "logical": 1,
-      "seconds": 47.9149,
+      "seconds": 47.9721,
       "timing": "exact",
-      "loop_from": 0.045,
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 47.8699 s (1533750 DSP samples, over 420 s) from 0.045 s."
+      "loop_from": 0.032,
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 47.9401 s (1536000 DSP samples); the first note comes 0.604 s after the command, and every later turn has the notes from 0.626 s on.",
+      "skip": 0.584
     },
     "303": {
       "title": "わしが香山や！～男の大往生～（ROMの曲データから変換）",
       "logical": 3,
-      "seconds": 84.0191,
+      "seconds": 83.9431,
       "timing": "exact",
-      "loop_from": 0.246,
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 83.7731 s (2684089 DSP samples, over 420 s) from 0.246 s."
+      "loop_from": 0.048,
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 83.8951 s (2688000 DSP samples); the first note comes 1.084 s after the command, and every later turn has the notes from 1.122 s on.",
+      "skip": 1.064
     },
     "345": {
       "title": "琥珀色の三日月（ROMの曲データから変換）",
       "logical": 45,
-      "seconds": 152.6375,
+      "seconds": 152.8147,
       "timing": "exact",
-      "loop_from": 15.226,
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 137.4115 s (4402663 DSP samples, over 420 s) from 15.226 s."
+      "loop_from": 15.209,
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 137.6057 s (4408888 DSP samples); the first note comes 1.190 s after the command, and every later turn has the notes from 16.389 s on.",
+      "skip": 1.17
     },
     "368": {
       "title": "似つかわしくない客（ROMの曲データから変換）",
       "logical": 68,
-      "seconds": 9.7531,
+      "seconds": 9.7678,
       "timing": "exact",
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 9.7531 s (312490 DSP samples, over 420 s) from 0.0 s.",
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 9.7678 s (312960 DSP samples); the first note comes 0.179 s after the command, and every later turn has the notes from 0.179 s on.",
       "flags": [
         "--no-bass"
-      ]
+      ],
+      "skip": 0.159
     },
     "362": {
       "title": "疑心暗鬼（ROMの曲データから変換）",
       "logical": 62,
-      "seconds": 3.9891,
+      "seconds": 3.995,
       "timing": "exact",
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 3.9891 s (127811 DSP samples, over 420 s) from 0.0 s.",
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 3.9950 s (128000 DSP samples); the first note comes 0.048 s after the command, and every later turn has the notes from 0.048 s on.",
       "flags": [
         "--no-bass"
-      ]
+      ],
+      "skip": 0.028
     },
     "343": {
       "title": "遅れてきた客 美樹本（ROMの曲データから変換）",
       "logical": 43,
-      "seconds": 55.3726,
+      "seconds": 55.6765,
       "timing": "exact",
-      "loop_from": 0.138,
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 55.2346 s (1769717 DSP samples, over 420 s) from 0.138 s."
+      "loop_from": 0.361,
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 55.3155 s (1772308 DSP samples); the first note comes 0.492 s after the command, and every later turn has the notes from 0.843 s on.",
+      "skip": 0.472
     },
     "305": {
       "title": "悪夢（ROMの曲データから変換）",
       "logical": 5,
-      "seconds": 91.7559,
+      "seconds": 91.8851,
       "timing": "exact",
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 91.7559 s (2939860 DSP samples, over 420 s) from 0.0 s."
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 91.8851 s (2944000 DSP samples); the first note comes 1.302 s after the command, and every later turn has the notes from 1.302 s on.",
+      "skip": 1.282
     },
     "348": {
       "title": "かまいたちの夜（ROMの曲データから変換）",
       "logical": 48,
-      "seconds": 104.0813,
+      "seconds": 104.2036,
       "timing": "exact",
-      "loop_from": 0.1,
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 103.9813 s (3331562 DSP samples, over 420 s) from 0.1 s.",
+      "loop_from": 0.078,
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 104.1256 s (3336185 DSP samples); the first note comes 1.343 s after the command, and every later turn has the notes from 1.411 s on.",
       "flags": [
         "--no-bass"
-      ]
+      ],
+      "skip": 1.323
     },
     "308": {
       "title": "うろつく殺人犯（ROMの曲データから変換）",
       "logical": 8,
-      "seconds": 69.7482,
+      "seconds": 69.755,
       "timing": "exact",
-      "loop_from": 0.113,
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 69.6352 s (2231111 DSP samples, over 420 s) from 0.113 s.",
+      "loop_from": 0.024,
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 69.7310 s (2234182 DSP samples); the first note comes 1.097 s after the command, and every later turn has the notes from 1.111 s on.",
       "flags": [
         "--no-bass"
-      ]
+      ],
+      "skip": 1.077
     },
     "310": {
       "title": "変な場面（ROMの曲データから変換）",
       "logical": 10,
-      "seconds": 114.1055,
+      "seconds": 114.3871,
       "timing": "exact",
-      "loop_from": 0.125,
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 113.9805 s (3651935 DSP samples, over 420 s) from 0.125 s.",
+      "loop_from": 0.244,
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 114.1431 s (3657144 DSP samples); the first note comes 0.155 s after the command, and every later turn has the notes from 0.389 s on.",
       "flags": [
         "--no-bass"
-      ]
+      ],
+      "skip": 0.135
     },
     "307": {
       "title": "ひとつの推理（ROMの曲データから変換）",
       "logical": 7,
-      "seconds": 115.8828,
+      "seconds": 116.7091,
       "timing": "exact",
-      "loop_from": 32.626,
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 83.2568 s (2667547 DSP samples, over 420 s) from 32.626 s."
+      "loop_from": 33.335,
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 83.3741 s (2671305 DSP samples); the first note comes 0.527 s after the command, and every later turn has the notes from 33.852 s on.",
+      "skip": 0.507
     },
     "311": {
       "title": "混乱（ROMの曲データから変換）",
       "logical": 11,
-      "seconds": 50.6368,
+      "seconds": 50.694,
       "timing": "exact",
-      "loop_from": 0.269,
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 50.3678 s (1613784 DSP samples, over 420 s) from 0.269 s.",
+      "loop_from": 0.257,
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 50.4370 s (1616000 DSP samples); the first note comes 1.666 s after the command, and every later turn has the notes from 1.913 s on.",
       "flags": [
         "--no-bass"
-      ]
+      ],
+      "skip": 1.646
     },
     "351": {
       "title": "俊夫の怒り（ROMの曲データから変換）",
       "logical": 51,
-      "seconds": 31.9234,
+      "seconds": 31.9449,
       "timing": "exact",
-      "loop_from": 0.125,
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 31.7984 s (1018822 DSP samples, over 420 s) from 0.125 s.",
+      "loop_from": 0.103,
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 31.8419 s (1020213 DSP samples); the first note comes 1.259 s after the command, and every later turn has the notes from 1.352 s on.",
       "flags": [
         "--no-bass"
-      ]
+      ],
+      "skip": 1.239
     },
     "327": {
       "title": "すてきな宝物（ROMの曲データから変換）",
       "logical": 27,
-      "seconds": 36.2263,
+      "seconds": 36.6417,
       "timing": "exact",
-      "loop_from": 0.149,
-      "evidence": "2026-11-26: on the ROM's driver the key-ons repeat every 36.0773 s (1155918 DSP samples, over 420 s) from 0.149 s.",
+      "loop_from": 0.513,
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 36.1287 s (1157565 DSP samples); the first note comes 0.307 s after the command, and every later turn has the notes from 0.810 s on.",
       "flags": [
         "--no-bass"
-      ]
+      ],
+      "skip": 0.287
     }
   },
   "rom_bgm": {
@@ -729,7 +749,7 @@
     "51": 351,
     "27": 327
   },
-  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before. 2026-11-26 (akiyan/kamaitachi-ops#88): the route's BGM moves from the fan-made MIDI to the ROM's sequences, songs 300 + the logical ID; their parts come from rom_samples. timing exact: the song is its `seconds` long to the sample (midi2vgm --length) and loops from loop_from (--loop-start), where the source's key-ons begin to repeat. --no-bass: the song has no bass sample (1, 13), so midi2vgm must not turn its lowest part into the one-note FM bass.",
+  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before. 2026-11-26 (akiyan/kamaitachi-ops#88): the route's BGM moves from the fan-made MIDI to the ROM's sequences, songs 300 + the logical ID; their parts come from rom_samples. timing exact: the song is its `seconds` long to the sample (midi2vgm --length) and loops from loop_from (--loop-start), where the source's key-ons begin to repeat. --no-bass: the song has no bass sample (1, 13), so midi2vgm must not turn its lowest part into the one-note FM bass. skip: the seconds from the play command to just before the first note, left out (the driver waits for the song's samples).",
   "rom_samples": {
     "0": {
       "program": 73,
@@ -832,8 +852,8 @@
         76
       ],
       "voices": "auto",
-      "hold": true,
-      "name": "strings, slow to rise: E5 (663 Hz)"
+      "name": "strings, slow to rise: E5 (663 Hz)",
+      "gain": -4.0
     },
     "11": {
       "program": 22,
@@ -852,7 +872,6 @@
         69
       ],
       "voices": "auto",
-      "hold": true,
       "name": "slow strings: A4 (441 Hz)"
     },
     "13": {
@@ -918,7 +937,6 @@
         73
       ],
       "voices": "auto",
-      "hold": true,
       "name": "a soft pad, slow to rise: C#5 (562 Hz)"
     },
     "21": {
@@ -939,7 +957,6 @@
         67
       ],
       "voices": "auto",
-      "hold": true,
       "name": "a low drone whose strongest partials are near 400 Hz at pitch 4096 (taken as G4)"
     },
     "23": {
@@ -959,7 +976,6 @@
         58
       ],
       "voices": "auto",
-      "hold": true,
       "name": "low strings: A#3 (234 Hz)"
     },
     "27": {
@@ -1003,5 +1019,5 @@
       "name": "a pipe organ: D5 (601 Hz), its octave above the strongest partial"
     }
   },
-  "rom_samples_notes": "Parts by the ROM sample table's ID for the songs of rom_songs (a song's own parts come first). 2026-11-26: references are the samples' fundamentals at pitch 4096 (autocorrelation of the rendered sample), rounded on the semitone grid that each song's pitch values fall on; programs follow the instruments that the fan-made MIDI arrangements give the matching parts (the user allowed them as a reference for instruments and expression, not for notes). hold: the sample holds its level until the key-off (flat envelope, ADSR2 $E0). level attack: the sample dies away while held."
+  "rom_samples_notes": "Parts by the ROM sample table's ID for the songs of rom_songs (a song's own parts come first). 2026-11-26: references are the samples' fundamentals at pitch 4096 (autocorrelation of the rendered sample), rounded on the semitone grid that each song's pitch values fall on; programs follow the instruments that the fan-made MIDI arrangements give the matching parts (the user allowed them as a reference for instruments and expression, not for notes). hold: the sample holds its level until the key-off (flat envelope, ADSR2 $E0). level attack: the sample dies away while held. 2026-11-26, after the user's listening (accompaniment came out in front of the melody): hold is for the lead samples only; strings and pads take midi2vgm's own voices, which swell and fall as FM strings do, and the string pad (10) plays 4 dB softer. The user asked for the Mega Drive's own character over closeness to the source."
 }

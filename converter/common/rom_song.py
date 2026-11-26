@@ -48,12 +48,17 @@ def s8(value):
     return value - 256 if value & 0x80 else value
 
 
-def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools'):
+def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools', clock='render'):
     """[(DSP sample, kind, voice, *values)]: ('on', sample ID, pitch, volume), ('off',), ('vol', volume),
     ('pitch', pitch) when the driver moves a voice's pitch (logged at its high byte, which it writes after
     the low one), and ('level', mean square) before each key-on and key-off: the voice's output (the
     sample under its envelope, before the volume) since the voice's last key-on, and ('head', mean square),
-    the same over the note's first HEAD samples."""
+    the same over the note's first HEAD samples; ('loud', mean square, mean square of the head) is the
+    voice's output under its volume as well, so it follows the volume the driver moves within a note.
+
+    clock: 'dsp' stamps the events with the DSP samples since the play command, so the notes the driver
+    plays while the CPU still sends the song's samples keep their times; 'render' (the first songs
+    converted) starts the clock after the play command returns, and those notes all fall on 0."""
     if str(tools) not in sys.path:
         sys.path.insert(0, str(tools))
     from spc_host import Host, sample_lists
@@ -68,6 +73,9 @@ def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools'):
     write = dsp.write
     power, count = [0.0] * 8, [0] * 8
     head, heads = [0.0] * 8, [0] * 8
+    loud, loud_head = [0.0] * 8, [0.0] * 8
+    regs = dsp.regs
+    by_dsp = clock == 'dsp'
     original = dsp.sample
 
     def sample():
@@ -76,16 +84,26 @@ def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools'):
             if v.output:
                 power[i] += v.output * v.output
                 count[i] += 1
+                base = i << 4
+                gain = (abs(s8(regs[base])) + abs(s8(regs[base | 1]))) / 256
+                heard = v.output * gain
+                loud[i] += heard * heard
                 if heads[i] < HEAD:
                     head[i] += v.output * v.output
+                    loud_head[i] += heard * heard
                     heads[i] += 1
+        if by_dsp:
+            now[0] += 1
     dsp.sample = sample
 
     def level(voice):
         events.append((now[0], 'level', voice, power[voice] / count[voice] if count[voice] else 0.0))
         events.append((now[0], 'head', voice, head[voice] / heads[voice] if heads[voice] else 0.0))
+        events.append((now[0], 'loud', voice, loud[voice] / count[voice] if count[voice] else 0.0,
+                       loud_head[voice] / heads[voice] if heads[voice] else 0.0))
         power[voice], count[voice] = 0.0, 0
         head[voice], heads[voice] = 0.0, 0
+        loud[voice], loud_head[voice] = 0.0, 0.0
 
     def volume(voice):
         return (abs(s8(dsp.regs[voice << 4])) + abs(s8(dsp.regs[voice << 4 | 1]))) // 2
@@ -112,19 +130,25 @@ def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools'):
             events.append((now[0], 'pitch', address >> 4, dsp.regs[base + 2] | (dsp.regs[base + 3] & 0x3F) << 8))
     dsp.write = watched
     host.play(sequence, control)
+    if by_dsp:
+        while now[0] < seconds * DSP_RATE:
+            host.render(STEP)
+        return events
     for _ in range(math.ceil(seconds * DSP_RATE / STEP)):
         host.render(STEP)
         now[0] += STEP
     return events
 
 
-def notes(events, seconds):
+def notes(events, seconds, output=False):
     """[(start, end, voice, sample ID, pitch, level, moves, attack: the level of the note's first HEAD
     samples)] in DSP samples, cut at `seconds`; level: the
     note's output in dB of full scale, its envelope's mean square times its loudest volume; moves: the
-    [(DSP sample, pitch)] the driver sets while the note sounds (a slide)."""
+    [(DSP sample, pitch)] the driver sets while the note sounds (a slide). output: both levels are the
+    voice's output under the volume the driver sets as the note sounds (the trace's 'loud'), instead of
+    the envelope's times the loudest volume."""
     end_of_song = round(seconds * DSP_RATE)
-    playing, out, measured, moves, heads = {}, [], {}, {}, {}
+    playing, out, measured, moves, heads, louds = {}, [], {}, {}, {}, {}
 
     def close(voice, at):
         start, sample, pitch, loudest = playing.pop(voice)
@@ -136,6 +160,8 @@ def notes(events, seconds):
             heads.pop(voice, None)
         elif kind == 'head':
             heads[voice] = values[0]
+        elif kind == 'loud':
+            louds[voice] = values
         elif kind == 'on':
             if voice in playing:
                 close(voice, at)
@@ -156,6 +182,8 @@ def notes(events, seconds):
             out[-1].append(10 * math.log10(max(power * (volume / 128) ** 2 / 32768 ** 2, 1e-12)))
             start = heads.get(voice, power)
             out[-1].append(10 * math.log10(max(start * (volume / 128) ** 2 / 32768 ** 2, 1e-12)))
+            if output and voice in louds:
+                out[-1][7:9] = [10 * math.log10(max(value / 32768 ** 2, 1e-12)) for value in louds.pop(voice)]
     for voice in list(playing):
         close(voice, end_of_song)
     return sorted(tuple(n[:5]) + (n[7] if len(n) > 7 else -120.0, n[6], n[8] if len(n) > 8 else -120.0) for n in out)
@@ -172,6 +200,7 @@ def note_of(part, pitch):
 
 
 BEND_RANGE = 2.0             # midi2vgm takes the GM default (semitones)
+FM_VELOCITY_DB = 16.5        # midi2vgm's FM: velocity 1 is this far under velocity 127
 
 
 def drum_of(part, pitch):
@@ -205,7 +234,12 @@ def midi(events, song, lines=None):
     tick = lambda at: round(at / DSP_RATE * PPQ * 1_000_000 / TEMPO)
     channels, tracks = {}, {}
     sounding = {}
-    played = notes(events, song['seconds'])
+    exact = song.get('timing') == 'exact'
+    if song.get('skip'):
+        # The wait before the first note (the CPU sends the song's samples) is left out: time starts at .
+        skip = round(song['skip'] * DSP_RATE)
+        events = [(max(0, at - skip), *rest) for at, *rest in events]
+    played = notes(events, song['seconds'], output=exact)
     # A note the cut ends has no level of its own: its sample's median.
     measured = {}
     for n in played:
@@ -233,6 +267,19 @@ def midi(events, song, lines=None):
         if played_moves.get((n[0], n[2])):
             moved[n[3]] = moved.get(n[3], 0) + 1
     moving = {sample for sample, n in moved.items() if n * 4 >= count[sample]}
+
+    def is_apart(sample):
+        part = parts.get(str(sample), {})
+        return part.get('voices') == 'apart' or (part.get('voices') == 'auto' and sample in moving
+                                                 and len(voices[sample]) > 1)
+    # The loudest note of each line (a sample, or one voice of it where its voices are apart).
+    tops = {}
+    for start, end, voice, sample, pitch, level in played:
+        part = parts.get(str(sample), {})
+        if part.get('level') == 'attack':
+            level = attacks.get((start, voice), level)
+        key = (sample, voice if is_apart(sample) else None)
+        tops[key] = max(tops.get(key, -200.0), level + part.get('gain', 0.0))
     for start, end, voice, sample, pitch, level in played:
         part = parts.get(str(sample))
         moves = played_moves.get((start, voice), [])
@@ -244,14 +291,17 @@ def midi(events, song, lines=None):
             level = attacks.get((start, voice), level)
         # MIDI velocity against the song's loudest note, 40 log10 (GM's curve), and the part's gain (dB).
         velocity = max(1, min(127, round(127 * 10 ** ((level - loudest + part.get('gain', 0.0)) / 40))))
+        if exact and 'drums' not in part:
+            # midi2vgm's FM takes (127 - velocity) x 22 / 127 steps of 0.75 dB off: 16.5 dB over the whole range.
+            # The line's loudest note sets its channel volume (CC7, 20 log10); velocities are the notes under it.
+            top = tops[sample, voice if is_apart(sample) else None]
+            velocity = max(1, min(127, round(127 - (top - level - part.get('gain', 0.0)) * 127 / FM_VELOCITY_DB)))
         if 'drums' in part:
             channel, keys = DRUM_CHANNEL, [drum_of(part, pitch)]
             end = start + DSP_RATE // 20
         else:
             # A part's voices share a channel, or take one each (`voices`: "apart") where each bends its own way.
-            apart = part.get('voices') == 'apart' or (part.get('voices') == 'auto' and sample in moving
-                                                      and len(voices[sample]) > 1)
-            line = f'{sample}/{voice}' if apart else str(sample)
+            line = f'{sample}/{voice}' if is_apart(sample) else str(sample)
             if line not in channels:
                 channels[line] = len(channels) + (len(channels) >= DRUM_CHANNEL)
             channel = channels[line]
@@ -262,6 +312,9 @@ def midi(events, song, lines=None):
         track = tracks.setdefault(channel, [])
         if not track and channel != DRUM_CHANNEL:
             track.append((0, bytes([0xC0 | channel, part['program']])))
+            if exact:
+                volume = 10 ** ((tops[sample, voice if is_apart(sample) else None] - loudest) / 20)
+                track.append((0, bytes([0xB0 | channel, 7, max(1, min(127, round(127 * volume)))])))
         if 'drums' not in part:
             for at, bent in [(start, heard[0])] + [(t, semitones(part, p)) for t, p in moves]:
                 value = 8192 + round(max(-1.0, min(1.0, (bent - root) / BEND_RANGE)) * 8191)
@@ -285,6 +338,11 @@ def with_samples(table, song):
     return dict(song, parts={**table.get('rom_samples', {}), **song.get('parts', {})})
 
 
+def clock_of(song):
+    """The trace's clock of a table entry: the songs with their exact turn count from the play command."""
+    return 'dsp' if song.get('timing') == 'exact' else 'render'
+
+
 def _digest(rom, tools):
     import hashlib
     digest = hashlib.sha256(rom)
@@ -294,8 +352,8 @@ def _digest(rom, tools):
 
 
 def _traced(job):
-    rom, logical, seconds, path = job
-    events = trace(rom, logical, seconds)
+    rom, logical, seconds, clock, path = job
+    events = trace(rom, logical, seconds, clock=clock)
     if path:
         import pickle
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -310,15 +368,15 @@ def traces(rom, songs, cache=None, jobs=1, tools=ROOT / 'decoder/tools'):
     at about the song's own speed, so `cache` (a directory) keeps each by the ROM, the driver model and
     this file."""
     import pickle
-    wanted = sorted({(song['logical'], song['seconds']) for song in songs})
+    wanted = sorted({(song['logical'], song['seconds'], clock_of(song)) for song in songs})
     key = _digest(rom, tools) if cache else None
     out, todo = {}, []
-    for logical, seconds in wanted:
-        path = Path(cache) / f'rom-song-{key}-{logical}-{seconds}.pickle' if cache else None
+    for logical, seconds, clock in wanted:
+        path = Path(cache) / f'rom-song-{key}-{logical}-{seconds}-{clock}.pickle' if cache else None
         if path and path.is_file():
             out[logical, seconds] = pickle.loads(path.read_bytes())
         else:
-            todo.append((rom, logical, seconds, path))
+            todo.append((rom, logical, seconds, clock, path))
     if len(todo) > 1 and jobs > 1:
         from multiprocessing import Pool
         with Pool(min(jobs, len(todo))) as pool:
@@ -332,4 +390,6 @@ def traces(rom, songs, cache=None, jobs=1, tools=ROOT / 'decoder/tools'):
 
 def convert(rom, song, lines=None, events=None):
     """The MIDI file of a table entry (rom_songs) from the ROM, or from its trace `events`."""
-    return midi(trace(rom, song['logical'], song['seconds']) if events is None else events, song, lines)
+    if events is None:
+        events = trace(rom, song['logical'], song['seconds'], clock=clock_of(song))
+    return midi(events, song, lines)
