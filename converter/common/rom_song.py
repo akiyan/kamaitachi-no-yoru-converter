@@ -236,7 +236,7 @@ def midi(events, song, lines=None):
     sounding = {}
     exact = song.get('timing') == 'exact'
     if song.get('skip'):
-        # The wait before the first note (the CPU sends the song's samples) is left out: time starts at .
+        # The wait before the first note (the CPU sends the song's samples) is left out: time starts at `skip`.
         skip = round(song['skip'] * DSP_RATE)
         events = [(max(0, at - skip), *rest) for at, *rest in events]
     played = notes(events, song['seconds'], output=exact)
@@ -268,18 +268,30 @@ def midi(events, song, lines=None):
             moved[n[3]] = moved.get(n[3], 0) + 1
     moving = {sample for sample, n in moved.items() if n * 4 >= count[sample]}
 
+    # The song's own choices: `apart`, samples whose voices take a channel each; `lead_voices`, the driver's
+    # voices that carry the melody: each is one line whatever sample it plays, with a program change where
+    # the sample changes (midi2vgm --fm-voice gives it an FM channel of its own).
+    apart_samples = {str(sample) for sample in song.get('apart', [])}
+    lead_voices = set(song.get('lead_voices', [])) if exact else set()
+
     def is_apart(sample):
         part = parts.get(str(sample), {})
-        return part.get('voices') == 'apart' or (part.get('voices') == 'auto' and sample in moving
-                                                 and len(voices[sample]) > 1)
-    # The loudest note of each line (a sample, or one voice of it where its voices are apart).
+        return str(sample) in apart_samples or part.get('voices') == 'apart' or (
+            part.get('voices') == 'auto' and sample in moving and len(voices[sample]) > 1)
+
+    def line_key(sample, voice):
+        if voice in lead_voices and 'drums' not in parts.get(str(sample), {}):
+            return ('voice', voice)
+        return (sample, voice if is_apart(sample) else None)
+    # The loudest note of each line (a sample, one voice of it where its voices are apart, or a lead voice).
     tops = {}
     for start, end, voice, sample, pitch, level in played:
         part = parts.get(str(sample), {})
         if part.get('level') == 'attack':
             level = attacks.get((start, voice), level)
-        key = (sample, voice if is_apart(sample) else None)
+        key = line_key(sample, voice)
         tops[key] = max(tops.get(key, -200.0), level + part.get('gain', 0.0))
+    playing_sample, held_key = {}, {}
     for start, end, voice, sample, pitch, level in played:
         part = parts.get(str(sample))
         moves = played_moves.get((start, voice), [])
@@ -294,14 +306,16 @@ def midi(events, song, lines=None):
         if exact and 'drums' not in part:
             # midi2vgm's FM takes (127 - velocity) x 22 / 127 steps of 0.75 dB off: 16.5 dB over the whole range.
             # The line's loudest note sets its channel volume (CC7, 20 log10); velocities are the notes under it.
-            top = tops[sample, voice if is_apart(sample) else None]
+            top = tops[line_key(sample, voice)]
             velocity = max(1, min(127, round(127 - (top - level - part.get('gain', 0.0)) * 127 / FM_VELOCITY_DB)))
         if 'drums' in part:
             channel, keys = DRUM_CHANNEL, [drum_of(part, pitch)]
             end = start + DSP_RATE // 20
         else:
             # A part's voices share a channel, or take one each (`voices`: "apart") where each bends its own way.
-            line = f'{sample}/{voice}' if is_apart(sample) else str(sample)
+            key_of_line = line_key(sample, voice)
+            line = (f'voice/{voice}' if key_of_line[0] == 'voice' else
+                    f'{sample}/{voice}' if key_of_line[1] is not None else str(sample))
             if line not in channels:
                 channels[line] = len(channels) + (len(channels) >= DRUM_CHANNEL)
             channel = channels[line]
@@ -311,20 +325,34 @@ def midi(events, song, lines=None):
             keys = [root + offset for offset in part.get('chord', [0])]
         track = tracks.setdefault(channel, [])
         if not track and channel != DRUM_CHANNEL:
+            if line.startswith('voice/'):
+                # Bank 1: the sample holds its level (midi2vgm takes the voice without its decay).
+                track.append((0, bytes([0xB0 | channel, 0, 1 if part.get('hold') else 0])))
+                playing_sample[channel] = sample
             track.append((0, bytes([0xC0 | channel, part['program']])))
             if exact:
-                volume = 10 ** ((tops[sample, voice if is_apart(sample) else None] - loudest) / 20)
+                volume = 10 ** ((tops[line_key(sample, voice)] - loudest) / 20)
                 track.append((0, bytes([0xB0 | channel, 7, max(1, min(127, round(127 * volume)))])))
+        if line_key(sample, voice)[0] == 'voice' and 'drums' not in part and playing_sample.get(channel) != sample:
+            # The lead voice takes up another sample: its program from here on.
+            playing_sample[channel] = sample
+            track.append((tick(start), bytes([0xB0 | channel, 0, 1 if part.get('hold') else 0])))
+            track.append((tick(start), bytes([0xC0 | channel, part['program']])))
         if 'drums' not in part:
             for at, bent in [(start, heard[0])] + [(t, semitones(part, p)) for t, p in moves]:
                 value = 8192 + round(max(-1.0, min(1.0, (bent - root) / BEND_RANGE)) * 8191)
                 track.append((tick(at), bytes([0xE0 | channel, value & 0x7F, value >> 7])))
         for key in keys:
-            # A key another voice holds already (a detuned pair) plays once.
             if sounding.get((channel, key), -1) > start:
-                continue
+                if not exact:
+                    continue              # the first songs: a key another voice holds (a detuned pair) plays once
+                # A line that the driver plays on two voices in turn repeats a key while the other voice
+                # still holds it: the held note ends here and the key sounds again.
+                at = held_key[channel, key]
+                track[at] = (tick(start), track[at][1])
             sounding[(channel, key)] = end
             track.append((tick(start), bytes([0x90 | channel, key, velocity])))
+            held_key[channel, key] = len(track)
             track.append((tick(end), bytes([0x80 | channel, key, 0])))
     if lines is not None:
         lines.update(channels)

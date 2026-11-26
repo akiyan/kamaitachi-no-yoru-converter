@@ -553,11 +553,16 @@
       "loop_from": 11.202,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 127.9617 s (4099893 DSP samples); the first note comes 1.297 s after the command, and every later turn has the notes from 12.489 s on.",
       "skip": 1.277,
-      "notes": "The low strings (sample 24, a detuned pair on one line) are the bass: midi2vgm's lowest part, its FM bass. The PSG takes the harmonica's second voice and the two trumpets, the FM the bass, the string pad (three channels) and the harmonica's first voice: the routing of the fan-made MIDI's conversion that the user had tuned.",
+      "notes": "The driver plays each line on two voices in turn: the bass on voices 0 and 1 (the low strings, sample 24: midi2vgm's lowest part, its FM bass), the melody on voices 2 and 3 (harmonica, trumpet and strings by section: lead_voices, an FM channel each), the string pad on voices 4 and 5 (an FM channel each) with voice 6 a fifth below it (the PSG).",
       "psg": [
-        "11/3",
-        "43/2",
-        "43/3"
+        "10/6"
+      ],
+      "lead_voices": [
+        2,
+        3
+      ],
+      "apart": [
+        10
       ]
     },
     "300": {
@@ -749,7 +754,7 @@
     "51": 351,
     "27": 327
   },
-  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before. 2026-11-26 (akiyan/kamaitachi-ops#88): the route's BGM moves from the fan-made MIDI to the ROM's sequences, songs 300 + the logical ID; their parts come from rom_samples. timing exact: the song is its `seconds` long to the sample (midi2vgm --length) and loops from loop_from (--loop-start), where the source's key-ons begin to repeat. --no-bass: the song has no bass sample (1, 13), so midi2vgm must not turn its lowest part into the one-note FM bass. skip: the seconds from the play command to just before the first note, left out (the driver waits for the song's samples).",
+  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before. 2026-11-26 (akiyan/kamaitachi-ops#88): the route's BGM moves from the fan-made MIDI to the ROM's sequences, songs 300 + the logical ID; their parts come from rom_samples. timing exact: the song is its `seconds` long to the sample (midi2vgm --length) and loops from loop_from (--loop-start), where the source's key-ons begin to repeat. --no-bass: the song has no bass sample (1, 13), so midi2vgm must not turn its lowest part into the one-note FM bass. skip: the seconds from the play command to just before the first note, left out (the driver waits for the song's samples). lead_voices: the driver's voices that carry the melody, one line each whatever sample they play (midi2vgm --fm-voice); apart: samples whose voices take a channel each; psg: the lines that play on the PSG.",
   "rom_samples": {
     "0": {
       "program": 73,

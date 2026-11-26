@@ -127,7 +127,12 @@ def prepare(output, converter=DEFAULT_CONVERTER, mapping=MAPPING, cache=None, fe
             if entry.get('loop_from'):
                 options.append(f'--loop-start={entry["loop_from"]}')
         held = [str(channel + 1) for line, channel in sorted(lines.items(), key=lambda item: item[1])
-                if entry['parts'][line.split('/')[0]].get('hold')]
+                if not line.startswith('voice/') and entry['parts'][line.split('/')[0]].get('hold')]
+        voices = [str(channel + 1) for line, channel in sorted(lines.items(), key=lambda item: item[1])
+                  if line.startswith('voice/')]
+        if voices:
+            # The driver's voices that carry the melody: an FM channel each, its voice following the sample.
+            options.append(f'--fm-voice={",".join(voices)}')
         if held:
             options.append(f'--fm-hold={",".join(held)}')
         if entry.get('psg'):
