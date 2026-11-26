@@ -7,7 +7,7 @@ lines take two voices in turn so that a note rings on under the next. rom_song.t
 each voice does; gwi() writes it as mml2vgm's MML (https://github.com/kuma4649/mml2vgm), where a
 part is a channel of the sound chip and plays one note at a time as well:
 
-- the song's `gains` lift or lower a sample's notes in dB, by sample or by "sample@part", where a
+- the song's `gains` (`gg_gains` for the Game Gear) lift or lower a sample's notes in dB, by sample or by "sample@part", where a
   chip's voice carries it differently from the source's (a tambourine may sound on the PSG's noise and
   on the DAC at once, each at its own level);
 - the song's `pcm_samples` are the samples it plays on the DAC at their own pitch, beside the drums;
@@ -50,6 +50,9 @@ NAMES = ('c', 'c+', 'd', 'd+', 'e', 'f', 'f+', 'g', 'g+', 'a', 'a+', 'b')
 # mml2vgm's F-numbers of the YM2612 (fnum/FNUM_YM2612.txt, the table in use), c to b.
 FNUM = (0x283, 0x2A8, 0x2D2, 0x2FD, 0x32A, 0x35B, 0x38E, 0x3C4, 0x3FE, 0x43B, 0x47B, 0x4BF)
 FM_STEP_DB, PSG_STEP_DB = 0.75, 2.0
+# The SN76489's lowest tone: a 10-bit period at 3.58 MHz / 32 goes down to 109 Hz, so A2 (110 Hz, period
+# 1017). A line that goes lower plays whole octaves up (the bass of a Game Gear song, say).
+PSG_LOWEST = 45
 PSG_LEVEL_DB = -6.0           # a square wave stands out against an FM voice at the same level: the PSG plays this much lower
 
 
@@ -159,22 +162,30 @@ def _segments(part, pitch, moves, start, end):
 
 
 # The output formats: the YM2612's part names, the chip's name in a PCM definition, the PCM's sampling rate.
+# 'GG': the Game Gear's SN76489 alone (gg_parts: squares "S1" to "S3", the noise "S4"); a VGM that
+# converter/gg/gg_music.py turns into the runtime's PSG stream.
 FORMATS = {'VGM': dict(fm='F%d', pcm='F6', chip='OPN2', rate=8000, head=[]),
+           'GG': dict(fm=None, pcm=None, chip=None, rate=None, head=[], parts='gg_parts', psg_db=0.0, gains='gg_gains'),
            'XGM': dict(fm='E%02d', pcm='E06', chip='OPN2X', rate=14000, head=['\tXGMBaseFrame =NTSC']),
            'XGM2': dict(fm='E%02d', pcm='E06', chip='OPN2X2', rate=13300, head=['\tXGMBaseFrame =NTSC'])}
 PCM_STEP_DB = 2.0             # drum hits of one sample and pitch share a PCM instrument within this
 SILENT_DB = 20.0              # a drum hit this far under the part's loudest hit is left out: it is not heard
 
 
-def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
+def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=None):
     """The MML text of a table entry (rom_songs, with its parts by sample) from its trace.
 
     output: 'VGM', 'XGM' or 'XGM2' (mml2vgm's Format). drums: a list that receives the PCM instruments
     the text names: (number, sample ID, pitch, dB under the song's loudest note, file name); compile_vgm()
-    renders them from the ROM."""
+    renders them from the ROM. lifted: a dict that receives the octaves a PSG part plays up (PSG_LOWEST)."""
     voices = voices or json.loads(VOICES.read_text())['voices']
     form = FORMATS[output]
     parts = song['parts']
+    chip_parts = song[form.get('parts', 'md_parts')]
+    # A square wave stands out against an FM voice at the same level; with nothing but the PSG it plays at full.
+    psg_db = form.get('psg_db', PSG_LEVEL_DB)
+    if form.get('parts') and any(name[0] != 'S' for name in chip_parts):
+        raise ValueError(f'Sound {song["logical"]}: {form["parts"]} names only PSG parts ("S1" to "S4")')
     if song.get('skip'):
         skip = round(song['skip'] * rom_song.DSP_RATE)
         events = [(max(0, at - skip), *rest) for at, *rest in events]
@@ -203,17 +214,18 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
         part = parts[str(note[3])]
         return bool('drums' in part or part.get('pcm') or str(note[3]) in on_pcm)
     for drum in (True, False):
-        assigned = {voice for name, group in song['md_parts'].items() if (name in ('F6', 'S4')) == drum
+        assigned = {voice for name, group in chip_parts.items() if (name in ('F6', 'S4')) == drum
                     for voice in group}
         missing = sorted({voice for voice, notes in by_voice.items() if any(is_drum(n) == drum for n in notes)} - assigned)
         if missing and drum:
-            raise ValueError(f'Sound {song["logical"]}: voices {missing} play drums: name them in md_parts "F6"')
+            raise ValueError(f'Sound {song["logical"]}: voices {missing} play drums: name them in {form.get("parts", "md_parts")} "F6" or "S4"')
         if missing:
-            raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in md_parts')
+            raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in {form.get("parts", "md_parts")}')
     numbers, lines, envelopes = {}, [], {}
 
     # `gains`: dB by sample, or by "sample@part" where a sample sounds on two channels at once.
-    gains = {str(where): float(db) for where, db in song.get('gains', {}).items()}
+    # The Game Gear's are `gg_gains`: its part names are the Mega Drive's PSG's, but not its balance.
+    gains = {str(where): float(db) for where, db in song.get(form.get('gains', 'gains'), {}).items()}
     on_part = ['']
 
     def level_of(note, part):
@@ -229,7 +241,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
             return held, release_rate(released[1]), released[0]
         return held, None, note[1]
 
-    for name, group in song['md_parts'].items():
+    for name, group in chip_parts.items():
         psg = name.startswith('S')
         on_part[0] = name
         drum_part = name in ('F6', 'S4')
@@ -265,7 +277,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
                 if mode != mode_now:
                     out.append(f'w{mode}')
                     mode_now = mode
-                volume = max(1, min(15, round(15 + (level_of(note, parts[str(note[3])]) + PSG_LEVEL_DB) / PSG_STEP_DB)))
+                volume = max(1, min(15, round(15 + (level_of(note, parts[str(note[3])]) + psg_db) / PSG_STEP_DB)))
                 if volume != volume_now:
                     out.append(f'v{volume}')
                     volume_now = volume
@@ -319,6 +331,12 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
             # The YM2612's sixth channel is the DAC: the game's PCM effects and the drums play there.
             raise ValueError(f'Sound {song["logical"]}: FM channel 6 is kept for PCM; put the line on FM 1-5 or the PSG')
         out, at, voice_now, volume_now, octave_now = [], 0, None, None, None
+        lift = 0
+        if psg and line:
+            lowest = min(round(rom_song.semitones(parts[str(n[3])], n[4])) for n in line)
+            lift = 12 * max(0, -((lowest - PSG_LOWEST) // 12))
+            if lift and lifted is not None:
+                lifted[name] = lift // 12
         for index, note in enumerate(line):
             part = parts[str(note[3])]
             held, release, audible = shape_of(note)
@@ -375,7 +393,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
                     out.append(f' @{number} ')
                     voice_now = number
             step, top = (PSG_STEP_DB, 15) if psg else (FM_STEP_DB, 127)
-            volume = max(1, min(top, round(top + (level_of(note, part) + (PSG_LEVEL_DB if psg else 0.0)) / step)))
+            volume = max(1, min(top, round(top + (level_of(note, part) + (psg_db if psg else 0.0)) / step)))
             if volume != volume_now:
                 out.append(f'v{volume}')
                 volume_now = volume
@@ -388,6 +406,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
                 if until <= begin:
                     continue
                 # mml2vgm's octaves against MIDI's: the YM2612's o4a is 220 Hz, the SN76489's o3a 440 Hz.
+                key += lift
                 octave = key // 12 - 2 if psg else key // 12
                 name_text = (f'o{octave}' if octave != octave_now else '') + NAMES[key % 12]
                 octave_now = octave
@@ -412,12 +431,15 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
         if row:
             lines.append(f"'{name} " + ''.join(row))
     # The title in ASCII: players on the console show it with their own font.
-    head = ["'{", f'\tTitleName    =sound {song["logical"]}', f'\tFormat       ={output}', *form['head'],
+    head = ["'{", f'\tTitleName    =sound {song["logical"]}', f'\tFormat       ={"VGM" if output == "GG" else output}', *form['head'],
             '\tClockCount   =192', '}', '']
     defined = [voice_text(number, voices[name], held, release, decay)
                for (name, held, release, decay), number in sorted(numbers.items(), key=lambda item: item[1])]
-    # '@ E': start volume, AR, DR, SL, SR (a step each 255 clocks: 0 would end the envelope), RR, step.
-    shaped = [f"'@ E {number}, 15, 0, 0, 15, 255, {clocks}, 1"
+    # '@ E' in mml2vgm's long form: start volume, AR, its step, DR, its step, SL, SR, its step, RL, RR, its step.
+    # The sustain's step is 0, so a held note stays at its level however long it is (the short form steps down
+    # in the sustain too, 2 dB every SR clocks: the title's 85 s pad died away within 20 s; SR 0 would end
+    # the envelope at once).
+    shaped = [f"'@ E {number}, 15, 0, 15, 0, 1, 15, 255, 0, 0, {clocks}, 1"
               for clocks, number in sorted(envelopes.items(), key=lambda item: item[1])]
     pcm = []
     longest = {}

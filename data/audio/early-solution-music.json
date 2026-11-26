@@ -844,8 +844,41 @@
       "seconds": 55.6765,
       "timing": "exact",
       "loop_from": 0.361,
-      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 55.3155 s (1772308 DSP samples); the first note comes 0.492 s after the command, and every later turn has the notes from 0.843 s on.",
-      "skip": 0.472
+      "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 55.3155 s (1,772,308 DSP samples); the first note comes 0.492 s after the command.",
+      "skip": 0.472,
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          3
+        ],
+        "F4": [
+          4
+        ],
+        "S4": [
+          2
+        ]
+      },
+      "drums_on": {
+        "5": "S4",
+        "14": "S4"
+      },
+      "gains": {
+        "5@S4": 10,
+        "14@S4": 10
+      },
+      "fm_voices": {
+        "1": "bass_md",
+        "7": "reed_md",
+        "43": "brass",
+        "8": "piano_md",
+        "23": "brass"
+      },
+      "notes": "The bass (sample 1, with the driver's vibrato) on voice 0; the melody on voice 1, a sax (7) and then a trumpet (43); the electric piano's chords (8) and brass (23) on voices 3 and 4; voice 2 plays the two hi-hats (5 and 14), which go to the PSG's noise. No kick or snare."
     },
     "305": {
       "title": "悪夢（ROMの曲データから変換）",

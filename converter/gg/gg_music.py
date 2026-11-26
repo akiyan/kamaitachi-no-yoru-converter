@@ -50,13 +50,18 @@ NOISE = 6                       # register numbers: 0/2/4 tone periods, 1/3/5/7 
 TITLE_SONG, TITLE_MUSIC_AT, TITLE_MUSIC_FADE = '48', 6, 49
 
 
-def vgm_writes(vgm):
-    """[(sample, byte)] of the PSG writes (VGM 0x50) at 44.1 kHz and the sample at the end."""
+def vgm_writes(vgm, loop=None):
+    """[(sample, byte)] of the PSG writes (VGM 0x50) at 44.1 kHz and the sample at the end; loop: a list
+    that receives the sample the VGM loops from (its header's loop offset), if it has one."""
     if vgm[:4] != b'Vgm ':
         raise ValueError('Not a VGM file')
     offset = 0x34 + int.from_bytes(vgm[0x34:0x38], 'little')
+    loop_offset = int.from_bytes(vgm[0x1C:0x20], 'little')
+    loop_offset = 0x1C + loop_offset if loop_offset else None
     time, out = 0, []
     while True:
+        if offset == loop_offset and loop is not None:
+            loop.append(time)
         command = vgm[offset]
         if command == 0x50:
             out.append((time, vgm[offset + 1]))
@@ -88,6 +93,14 @@ def registers(data):
     return out
 
 
+def loop_frame(vgm):
+    """The frame (of frames()) the VGM loops from, or None. mml2vgm's songs from the ROM's sequences
+    (rom_mml.py, 2026-11-26) have an intro and loop from where the source's turn repeats."""
+    loop = []
+    vgm_writes(vgm, loop)
+    return round(loop[0] * FPS / VGM_RATE) if loop and loop[0] else None
+
+
 def frames(vgm):
     """The song as a list of frames, each {register: value} of what changes then (the noise
     register whenever written: writing it restarts the noise)."""
@@ -117,10 +130,22 @@ def psg_bytes(register, value):
     return bytes((0x80 | register << 4 | value,))
 
 
-def items(song):
-    """The stream of one song (frames()) as items: PSG writes (bytes) and waits (int)."""
-    out, wait = [], 0
-    for changed in song:
+def items(song, loop=None):
+    """The stream of one song (frames()) as items: PSG writes (bytes) and waits (int). loop: the frame
+    it plays again from at its end (None: its start), marked with None (pack() records its place); that
+    frame writes every register, so the turn sounds the same after the jump as the first time."""
+    out, wait, state = [], 0, {}
+    for k, changed in enumerate(song):
+        if k == loop and k:
+            while wait > WAIT_MAX:
+                out.append(WAIT_MAX)
+                wait -= WAIT_MAX
+            if wait:
+                out.append(wait)
+            wait = 0
+            out.append(None)
+            changed = {**{r: v for r, v in state.items() if r != NOISE}, **changed}
+        state.update(changed)
         if changed:
             while wait > WAIT_MAX:
                 out.append(WAIT_MAX)
@@ -136,17 +161,24 @@ def items(song):
     return out + [wait, LOOP]
 
 
-def pack(songs):
-    """All songs' items in one run of banks. Returns the bytes and each song's (bank, offset)."""
+def pack(songs, loops=None):
+    """All songs' items in one run of banks. Returns the bytes and each song's (bank, offset); loops: a
+    list that receives each song's loop point (bank, offset), its start where it has no None item."""
     data, starts = bytearray(), []
     for song in songs:
         starts.append(divmod(len(data), BANK))
+        loop = starts[-1]
         for item in song:
+            if item is None:
+                loop = divmod(len(data), BANK)
+                continue
             item = bytes((item,)) if isinstance(item, int) else item
             if len(data) % BANK + len(item) + 1 > BANK:
                 data.append(NEXT_BANK)
                 data += bytes(-len(data) % BANK)
             data += item
+        if loops is not None:
+            loops.append(loop)
     return bytes(data), starts
 
 
