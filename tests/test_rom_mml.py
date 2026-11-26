@@ -1,0 +1,50 @@
+"""The MML for mml2vgm of a song traced from the ROM's driver (converter/common/rom_mml.py), on synthetic traces."""
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'converter/common'))
+import rom_mml  # noqa: E402
+import rom_song  # noqa: E402
+
+R = rom_song.DSP_RATE
+VOICES = {'lead': dict(alg=7, fb=0, op=[dict(ar=31, dr=5, sr=2, rr=7, sl=3, tl=10, ks=0, ml=1, dt=0)] * 4)}
+
+
+def note(start, end, voice, sample, pitch, loud=1e6):
+    return [(start, 'level', voice, 0.0), (start, 'on', voice, sample, pitch, 100),
+            (end, 'level', voice, loud), (end, 'head', voice, loud), (end, 'loud', voice, loud, loud), (end, 'off', voice)]
+
+
+def song(**more):
+    return dict(title='t', logical=1, seconds=2.0, timing='exact', md_parts={'F1': [0, 1]},
+                parts={'1': dict(program=0, reference=[1000, 60], fm='lead', hold=True)}, **more)
+
+
+class RomMmlTest(unittest.TestCase):
+    def test_a_line_on_two_voices_is_one_part_and_every_note_sounds(self):
+        # Voice 1 repeats the key while voice 0 still holds it: both notes are in the part.
+        events = sorted(note(0, R, 0, 1, 1000) + note(R // 2, R * 3 // 2, 1, 1, 1000))
+        text = rom_mml.gwi(events, song(), VOICES)
+        part = ''.join(line[4:] for line in text.splitlines() if line.startswith("'F1 ") and 'T250' not in line)
+        self.assertEqual(part, '@1v127o4c#100c#200r#100')
+        self.assertIn("'Cn1 T250  L r#400", text)
+
+    def test_a_held_sample_takes_the_voice_without_its_decay(self):
+        text = rom_mml.gwi(sorted(note(0, R, 0, 1, 1000)), song(), VOICES)
+        self.assertIn("'@ 031,000,000,007,000,010,000,001,000", text)
+
+    def test_a_pitch_move_is_a_tied_note_with_an_f_number_shift_and_the_loop_point_is_the_conductors(self):
+        events = sorted(note(0, R, 0, 1, 1000) + [(R // 2, 'pitch', 0, 1006)])
+        text = rom_mml.gwi(events, song(loop_from=0.5), VOICES)
+        self.assertIn('o4c#100&c\\4\\#100', text)       # 1006/1000 on the table's c: 643 x 0.6 % = 4
+        self.assertIn("'Cn1 T250 r#100 L r#300", text)
+
+    def test_a_voice_without_a_part_stops_the_conversion(self):
+        with self.assertRaisesRegex(ValueError, 'voices \\[2\\]'):
+            rom_mml.gwi(sorted(note(0, R, 2, 1, 1000)), song(), VOICES)
+
+
+if __name__ == '__main__':
+    unittest.main()

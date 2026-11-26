@@ -553,7 +553,7 @@
       "loop_from": 11.202,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 127.9617 s (4099893 DSP samples); the first note comes 1.297 s after the command, and every later turn has the notes from 12.489 s on.",
       "skip": 1.277,
-      "notes": "The driver plays each line on two voices in turn: the bass on voices 0 and 1 (the low strings, sample 24: midi2vgm's lowest part, its FM bass), the melody on voices 2 and 3 (harmonica, trumpet and strings by section: lead_voices, an FM channel each), the string pad on voices 4 and 5 (an FM channel each) with voice 6 a fifth below it (the PSG).",
+      "notes": "The driver plays each line on two voices in turn: the bass on voices 0 and 1 (the low strings, sample 24: one FM channel, the bass voice), the melody on voices 2 and 3 (harmonica, trumpet and strings by section: an FM channel each), the string pad on voices 4 and 5 (an FM channel each) with voice 6 a fifth below it (the sixth FM channel: the song has no drums).",
       "psg": [
         "10/6"
       ],
@@ -563,7 +563,31 @@
       ],
       "apart": [
         10
-      ]
+      ],
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2
+        ],
+        "F3": [
+          3
+        ],
+        "F4": [
+          4
+        ],
+        "F5": [
+          5
+        ],
+        "F6": [
+          6
+        ]
+      },
+      "fm_voices": {
+        "24": "bass"
+      }
     },
     "300": {
       "title": "ペンション・シュプール（ROMの曲データから変換）",
@@ -754,7 +778,7 @@
     "51": 351,
     "27": 327
   },
-  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before. 2026-11-26 (akiyan/kamaitachi-ops#88): the route's BGM moves from the fan-made MIDI to the ROM's sequences, songs 300 + the logical ID; their parts come from rom_samples. timing exact: the song is its `seconds` long to the sample (midi2vgm --length) and loops from loop_from (--loop-start), where the source's key-ons begin to repeat. --no-bass: the song has no bass sample (1, 13), so midi2vgm must not turn its lowest part into the one-note FM bass. skip: the seconds from the play command to just before the first note, left out (the driver waits for the song's samples). lead_voices: the driver's voices that carry the melody, one line each whatever sample they play (midi2vgm --fm-voice); apart: samples whose voices take a channel each; psg: the lines that play on the PSG.",
+  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before. 2026-11-26 (akiyan/kamaitachi-ops#88): the route's BGM moves from the fan-made MIDI to the ROM's sequences, songs 300 + the logical ID; their parts come from rom_samples. timing exact: the song is its `seconds` long to the sample (midi2vgm --length) and loops from loop_from (--loop-start), where the source's key-ons begin to repeat. --no-bass: the song has no bass sample (1, 13), so midi2vgm must not turn its lowest part into the one-note FM bass. skip: the seconds from the play command to just before the first note, left out (the driver waits for the song's samples). lead_voices: the driver's voices that carry the melody, one line each whatever sample they play (midi2vgm --fm-voice); apart: samples whose voices take a channel each; psg: the lines that play on the PSG. 2026-11-26: the Mega Drive's songs are made with mml2vgm (the user's decision): md_parts gives each of the driver's voices its YM2612 or PSG channel (two voices of one line may share one), fm_voices the song's own choice of a sample's voice.",
   "rom_samples": {
     "0": {
       "program": 73,
@@ -764,7 +788,8 @@
       ],
       "voices": "auto",
       "hold": true,
-      "name": "a flute-like lead with the driver's vibrato: G5 at pitch 4096 (801 Hz)"
+      "name": "a flute-like lead with the driver's vibrato: G5 at pitch 4096 (801 Hz)",
+      "fm": "flute"
     },
     "1": {
       "program": 33,
@@ -775,7 +800,8 @@
       "voices": "auto",
       "level": "attack",
       "name": "the bass: A#2 at pitch 4096 (117.6 Hz); dies away while held",
-      "vibrato": false
+      "vibrato": false,
+      "fm": "bass"
     },
     "2": {
       "program": 24,
@@ -786,7 +812,8 @@
       "voices": "auto",
       "level": "attack",
       "name": "a plucked guitar: A4 (444.8 Hz)",
-      "vibrato": false
+      "vibrato": false,
+      "fm": "guitar"
     },
     "3": {
       "drums": {
@@ -827,7 +854,8 @@
       ],
       "voices": "auto",
       "hold": true,
-      "name": "a reed lead (sax), held at its level, with the driver's vibrato: B4 (500.6 Hz)"
+      "name": "a reed lead (sax), held at its level, with the driver's vibrato: B4 (500.6 Hz)",
+      "fm": "clar"
     },
     "8": {
       "program": 4,
@@ -838,7 +866,8 @@
       "voices": "auto",
       "level": "attack",
       "name": "an electric piano: B4 (500.7 Hz); dies away while held (-5 dB at 0.8 s)",
-      "vibrato": false
+      "vibrato": false,
+      "fm": "piano"
     },
     "9": {
       "program": 74,
@@ -848,7 +877,8 @@
       ],
       "voices": "auto",
       "hold": true,
-      "name": "a recorder-like high lead: E6 (1335 Hz)"
+      "name": "a recorder-like high lead: E6 (1335 Hz)",
+      "fm": "flute"
     },
     "10": {
       "program": 48,
@@ -858,7 +888,8 @@
       ],
       "voices": "auto",
       "name": "strings, slow to rise: E5 (663 Hz)",
-      "gain": -4.0
+      "gain": -4.0,
+      "fm": "strings"
     },
     "11": {
       "program": 22,
@@ -868,7 +899,8 @@
       ],
       "voices": "auto",
       "hold": true,
-      "name": "a harmonica-like reed: B5 (1001 Hz)"
+      "name": "a harmonica-like reed: B5 (1001 Hz)",
+      "fm": "organ"
     },
     "12": {
       "program": 48,
@@ -877,7 +909,8 @@
         69
       ],
       "voices": "auto",
-      "name": "slow strings: A4 (441 Hz)"
+      "name": "slow strings: A4 (441 Hz)",
+      "fm": "strings"
     },
     "13": {
       "program": 38,
@@ -888,7 +921,8 @@
       "voices": "auto",
       "level": "attack",
       "name": "a synth bass: C2 (66.8 Hz); dies away",
-      "vibrato": false
+      "vibrato": false,
+      "fm": "bass"
     },
     "14": {
       "drums": {
@@ -905,7 +939,8 @@
       "voices": "auto",
       "level": "attack",
       "name": "a mallet (marimba, xylophone): B5 (1001 Hz); dies away",
-      "vibrato": false
+      "vibrato": false,
+      "fm": "bell"
     },
     "17": {
       "drums": {
@@ -922,7 +957,8 @@
       ],
       "voices": "auto",
       "hold": true,
-      "name": "a breathy voice: E4 at pitch 306"
+      "name": "a breathy voice: E4 at pitch 306",
+      "fm": "strings"
     },
     "19": {
       "program": 10,
@@ -933,7 +969,8 @@
       "voices": "auto",
       "level": "attack",
       "name": "the music box: B5 (1001 Hz); dies away fast",
-      "vibrato": false
+      "vibrato": false,
+      "fm": "bell"
     },
     "20": {
       "program": 48,
@@ -942,7 +979,8 @@
         73
       ],
       "voices": "auto",
-      "name": "a soft pad, slow to rise: C#5 (562 Hz)"
+      "name": "a soft pad, slow to rise: C#5 (562 Hz)",
+      "fm": "strings"
     },
     "21": {
       "program": 11,
@@ -953,7 +991,8 @@
       "voices": "auto",
       "level": "attack",
       "name": "a vibraphone-like bell: B5 (1001 Hz); dies away",
-      "vibrato": false
+      "vibrato": false,
+      "fm": "bell"
     },
     "22": {
       "program": 89,
@@ -962,7 +1001,8 @@
         67
       ],
       "voices": "auto",
-      "name": "a low drone whose strongest partials are near 400 Hz at pitch 4096 (taken as G4)"
+      "name": "a low drone whose strongest partials are near 400 Hz at pitch 4096 (taken as G4)",
+      "fm": "pad"
     },
     "23": {
       "program": 61,
@@ -972,7 +1012,8 @@
       ],
       "voices": "auto",
       "hold": true,
-      "name": "brass: E5 (660.5 Hz)"
+      "name": "brass: E5 (660.5 Hz)",
+      "fm": "brass"
     },
     "24": {
       "program": 48,
@@ -981,7 +1022,8 @@
         58
       ],
       "voices": "auto",
-      "name": "low strings: A#3 (234 Hz)"
+      "name": "low strings: A#3 (234 Hz)",
+      "fm": "strings"
     },
     "27": {
       "program": 59,
@@ -991,7 +1033,8 @@
       ],
       "voices": "auto",
       "hold": true,
-      "name": "a muted trumpet lead with the driver's vibrato: A4 (440 Hz)"
+      "name": "a muted trumpet lead with the driver's vibrato: A4 (440 Hz)",
+      "fm": "softlead"
     },
     "34": {
       "program": 54,
@@ -1001,7 +1044,8 @@
       ],
       "voices": "auto",
       "hold": true,
-      "name": "the title's voice-like lead: A5 (882.5 Hz)"
+      "name": "the title's voice-like lead: A5 (882.5 Hz)",
+      "fm": "strings"
     },
     "43": {
       "program": 56,
@@ -1011,7 +1055,8 @@
       ],
       "voices": "auto",
       "hold": true,
-      "name": "a trumpet: B5 (1001 Hz)"
+      "name": "a trumpet: B5 (1001 Hz)",
+      "fm": "softlead"
     },
     "46": {
       "program": 19,
@@ -1021,8 +1066,9 @@
       ],
       "voices": "auto",
       "hold": true,
-      "name": "a pipe organ: D5 (601 Hz), its octave above the strongest partial"
+      "name": "a pipe organ: D5 (601 Hz), its octave above the strongest partial",
+      "fm": "organ"
     }
   },
-  "rom_samples_notes": "Parts by the ROM sample table's ID for the songs of rom_songs (a song's own parts come first). 2026-11-26: references are the samples' fundamentals at pitch 4096 (autocorrelation of the rendered sample), rounded on the semitone grid that each song's pitch values fall on; programs follow the instruments that the fan-made MIDI arrangements give the matching parts (the user allowed them as a reference for instruments and expression, not for notes). hold: the sample holds its level until the key-off (flat envelope, ADSR2 $E0). level attack: the sample dies away while held. 2026-11-26, after the user's listening (accompaniment came out in front of the melody): hold is for the lead samples only; strings and pads take midi2vgm's own voices, which swell and fall as FM strings do, and the string pad (10) plays 4 dB softer. The user asked for the Mega Drive's own character over closeness to the source."
+  "rom_samples_notes": "Parts by the ROM sample table's ID for the songs of rom_songs (a song's own parts come first). 2026-11-26: references are the samples' fundamentals at pitch 4096 (autocorrelation of the rendered sample), rounded on the semitone grid that each song's pitch values fall on; programs follow the instruments that the fan-made MIDI arrangements give the matching parts (the user allowed them as a reference for instruments and expression, not for notes). hold: the sample holds its level until the key-off (flat envelope, ADSR2 $E0). level attack: the sample dies away while held. 2026-11-26, after the user's listening (accompaniment came out in front of the melody): hold is for the lead samples only; strings and pads take midi2vgm's own voices, which swell and fall as FM strings do, and the string pad (10) plays 4 dB softer. The user asked for the Mega Drive's own character over closeness to the source. fm: the sample's YM2612 voice by name (data/audio/md-fm-voices.json) in the MML for mml2vgm (converter/common/rom_mml.py)."
 }

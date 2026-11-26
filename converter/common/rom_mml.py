@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""A song of the ROM's driver as MML for mml2vgm, one part for each line the driver plays.
+
+The driver plays every line on a voice of its own: a voice sounds one note at a time, and keeps its
+role (the bass, the melody, the pad) while the sample it plays changes from section to section. Some
+lines take two voices in turn so that a note rings on under the next. rom_song.trace() records what
+each voice does; gwi() writes it as mml2vgm's MML (https://github.com/kuma4649/mml2vgm), where a
+part is a channel of the sound chip and plays one note at a time as well:
+
+- the table entry's `md_parts` gives the YM2612 channel ("F1" to "F6") or PSG channel ("S1" to "S3")
+  of each driver voice, or of the two voices of a line that goes on one channel;
+- a note's voice is its sample's (`fm` in the part, or the song's `fm_voices` by sample), from
+  data/audio/md-fm-voices.json; `hold` takes the voice without its decay, for a sample that the
+  source holds at its level until the key-off;
+- a note's volume is its output under the song's loudest note, 0.75 dB a step as the YM2612's
+  total level (2 dB on the PSG), plus the part's `gain`;
+- the pitch moves the driver makes within a note (vibrato, slides) are tied notes with a pitch
+  shift, which mml2vgm writes as frequency changes without a key-off;
+- time is 5 ms clocks (ClockCount 192, tempo 250); the conductor part holds the song's length and
+  the point it loops from.
+
+No notes are kept in the repository: the MML is made from the user's ROM at build time.
+"""
+import json
+import math
+from pathlib import Path
+import subprocess
+
+import rom_song
+
+ROOT = Path(__file__).resolve().parents[2]
+VOICES = ROOT / 'data/audio/md-fm-voices.json'
+CLOCKS = 200                  # clocks a second: ClockCount 192 at tempo 250 (192 x 250 / 240)
+LONGEST = 768                 # clocks of one note or rest command; longer ones are tied
+NAMES = ('c', 'c+', 'd', 'd+', 'e', 'f', 'f+', 'g', 'g+', 'a', 'a+', 'b')
+# mml2vgm's F-numbers of the YM2612 (fnum/FNUM_YM2612.txt, the table in use), c to b.
+FNUM = (0x283, 0x2A8, 0x2D2, 0x2FD, 0x32A, 0x35B, 0x38E, 0x3C4, 0x3FE, 0x43B, 0x47B, 0x4BF)
+FM_STEP_DB, PSG_STEP_DB = 0.75, 2.0
+
+
+def clock(at):
+    return round(at / rom_song.DSP_RATE * CLOCKS)
+
+
+def voice_text(number, voice, held):
+    """An '@ F' definition. held: no decay, the release as it is."""
+    out = [f"'@ F {number}", '   AR  DR  SR  RR  SL  TL  KS  ML  DT']
+    for op in voice['op']:
+        dr, sr, sl = (0, 0, 0) if held else (op['dr'], op['sr'], op['sl'])
+        out.append("'@ %03d,%03d,%03d,%03d,%03d,%03d,%03d,%03d,%03d" % (
+            op['ar'], dr, sr, op['rr'], sl, op['tl'], op['ks'], op['ml'], op['dt']))
+    out.append("'@ %03d,%03d" % (voice['alg'], voice['fb']))
+    return '\n'.join(out)
+
+
+def _length(text, clocks):
+    """`text` (a note with its shift, or 'r') for `clocks`, tied where it is longer than a command takes."""
+    out = []
+    while clocks > 0:
+        step = min(clocks, LONGEST)
+        out.append(f'{text}#{step}')
+        clocks -= step
+    return ('' if text == 'r' else '&').join(out)
+
+
+def _segments(part, pitch, moves, start, end):
+    """[(clock, key, F-number shift)] of a note: its pitch at the key-on and after each move."""
+    out = []
+    for at, value in [(start, pitch)] + [(clock(t), p) for t, p in moves]:
+        at = max(start, min(at, end))
+        heard = rom_song.semitones(part, value)
+        key = round(heard)
+        if out and abs(heard - out[0][1]) < 1.0:
+            key = out[0][1]                   # a vibrato stays on the note's key; a slide moves to the next
+        base = FNUM[key % 12]
+        shift = round(base * (2 ** ((heard - key) / 12) - 1))
+        if out and out[-1][0] == at:
+            out.pop()
+        if not out or (key, shift) != out[-1][1:]:
+            out.append((at, key, shift))
+    return out
+
+
+def gwi(events, song, voices=None):
+    """The MML text of a table entry (rom_songs, with its parts by sample) from its trace."""
+    voices = voices or json.loads(VOICES.read_text())['voices']
+    parts = song['parts']
+    if song.get('skip'):
+        skip = round(song['skip'] * rom_song.DSP_RATE)
+        events = [(max(0, at - skip), *rest) for at, *rest in events]
+    played = rom_song.notes(events, song['seconds'], output=True)
+    total = clock(song['seconds'] * rom_song.DSP_RATE)
+    loop = clock(song.get('loop_from', 0.0) * rom_song.DSP_RATE)
+    by_voice = {}
+    for note in played:
+        if 'drums' not in parts[str(note[3])]:
+            by_voice.setdefault(note[2], []).append(note)
+    loudest = max(note[5] for note in played)
+    assigned = {voice for group in song['md_parts'].values() for voice in group}
+    missing = sorted(set(by_voice) - assigned)
+    if missing:
+        raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in md_parts')
+    numbers, lines = {}, []
+
+    def level_of(note, part):
+        level = note[7] if part.get('level') == 'attack' and note[7] > -100 else note[5]
+        return level + part.get('gain', 0.0) - loudest
+
+    for name, group in song['md_parts'].items():
+        psg = name.startswith('S')
+        line = sorted(note for voice in group for note in by_voice.get(voice, []))
+        out, at, voice_now, volume_now, octave_now = [], 0, None, None, None
+        for index, note in enumerate(line):
+            start, end = clock(note[0]), clock(note[1])
+            # A line plays one note at a time: the next note of the line ends this one.
+            following = clock(line[index + 1][0]) if index + 1 < len(line) else total
+            end = min(end, following, total)
+            if end <= start:
+                continue
+            part = parts[str(note[3])]
+            if start > at:
+                out.append(_length('r', start - at))
+            if not psg:
+                chosen = song.get('fm_voices', {}).get(str(note[3]), part.get('fm'))
+                if chosen not in voices:
+                    raise ValueError(f'Sound {song["logical"]}: sample {note[3]} has no FM voice ({chosen})')
+                key = (chosen, bool(part.get('hold')))
+                number = numbers.setdefault(key, len(numbers) + 1)
+                if number != voice_now:
+                    out.append(f' @{number} ')
+                    voice_now = number
+            step, top = (PSG_STEP_DB, 15) if psg else (FM_STEP_DB, 127)
+            volume = max(1, min(top, round(top + level_of(note, part) / step)))
+            if volume != volume_now:
+                out.append(f'v{volume}')
+                volume_now = volume
+            segments = _segments(part, note[4], note[6], start, end)
+            text = []
+            for (begin, key, shift), until in zip(segments, [s[0] for s in segments[1:]] + [end]):
+                if until <= begin:
+                    continue
+                octave = key // 12 - 1
+                name_text = (f'o{octave}' if octave != octave_now else '') + NAMES[key % 12]
+                octave_now = octave
+                if shift and not psg:
+                    name_text += f'\\{shift}\\'
+                text.append(_length(name_text, until - begin))
+            out.append('&'.join(text))
+            at = end
+        if total > at:
+            out.append(_length('r', total - at))
+        body, width = ''.join(out), 0
+        lines.append(f"'{name} T250 q0" + ('' if psg else ' p3'))
+        row = []
+        for token in body.replace(' @', '\n@').replace(' v', '\nv').split('\n'):
+            # Break the line between commands; a part's rows continue one another.
+            for piece in _pieces(token):
+                if width + len(piece) > 180 and row:
+                    lines.append(f"'{name} " + ''.join(row))
+                    row, width = [], 0
+                row.append(piece)
+                width += len(piece)
+        if row:
+            lines.append(f"'{name} " + ''.join(row))
+    head = ["'{", f'\tTitleName    ={song["title"]}', '\tFormat       =VGM', '\tClockCount   =192', '}', '']
+    defined = [voice_text(number, voices[name], held)
+               for (name, held), number in sorted(numbers.items(), key=lambda item: item[1])]
+    conductor = "'Cn1 T250 " + (_length('r', loop) if loop else '') + ' L ' + _length('r', total - loop)
+    return '\n'.join(head + defined + ['', conductor] + lines) + '\n'
+
+
+def _pieces(text):
+    """A row's commands, cut where a row may break: before a rest or a note that follows a rest or note end."""
+    out, current = [], ''
+    for index, char in enumerate(text):
+        if char in 'ro' and current and current[-1].isdigit() and (index == 0 or text[index - 1] != '&'):
+            out.append(current)
+            current = ''
+        current += char
+    if current:
+        out.append(current)
+    return out
+
+
+def compile_vgm(text, output, compiler):
+    """Write OUTPUT.gwi and run mml2vgm's console compiler (mvcx64) on it: OUTPUT.vgm."""
+    output = Path(output)
+    source = output.with_suffix('.gwi')
+    source.write_text(text, encoding='utf-8-sig')
+    result = subprocess.run([str(compiler), source.name], cwd=source.parent, capture_output=True, text=True,
+                            env={'DOTNET_CLI_TELEMETRY_OPTOUT': '1', 'DOTNET_NOLOGO': '1', 'PATH': '/usr/bin:/bin',
+                                 'HOME': str(Path.home())})
+    report = result.stdout + result.stderr
+    if result.returncode or ' Errors : 0' not in report or not output.with_suffix('.vgm').is_file():
+        raise ValueError(f'mml2vgm failed on {source}:\n{report[-2000:]}')
+    return report
