@@ -1,7 +1,7 @@
 {
   "format": "kamaitachi-md-fm-voices",
   "version": 1,
-  "notes": "YM2612 voices of the Mega Drive's songs, by name, for the MML that converter/common/rom_mml.py writes for mml2vgm: operators 1 to 4 with AR, DR, SR, RR, SL, TL, KS, ML, DT, then the algorithm and feedback. 2026-11-26: taken over from midi2vgm's voices (akiyan/midi2vgm scripts/genvgm.py, whose operator order is S1, S3, S2, S4), which the user had tuned by ear. own_envelope: the voice keeps its own decay whatever the source's envelope (a plucked FM bass under a line the source holds). bass_md (2026-11-26): midi2vgm's bass with the modulation it had there, where the volume also went to the modulators (about 10 steps); on mml2vgm the volume goes to the operators that sound only, and the unchanged voice was far more modulated (the user: an eerie low end).",
+  "notes": "YM2612 voices of the Mega Drive's songs, by name, for the MML that converter/common/rom_mml.py writes for mml2vgm: operators 1 to 4 with AR, DR, SR, RR, SL, TL, KS, ML, DT, then the algorithm and feedback. 2026-11-26: taken over from midi2vgm's voices (akiyan/midi2vgm scripts/genvgm.py, whose operator order is S1, S3, S2, S4), which the user had tuned by ear. own_envelope: the voice keeps its own decay whatever the source's envelope (a plucked FM bass under a line the source holds). bass_md (2026-11-26): midi2vgm's bass with the modulation it had there, where the volume also went to the modulators (about 10 steps); on mml2vgm the volume goes to the operators that sound only, and the unchanged voice was far more modulated (the user: an eerie low end). flute_md (2026-11-26): a breathy lead with light modulation, for the flute-like sample 0. guitar_md: midi2vgm's guitar with the modulation it had there (as bass_md).",
   "voices": {
     "flute": {
       "alg": 7,
@@ -999,6 +999,106 @@
           "tl": 8,
           "ks": 0,
           "ml": 1,
+          "dt": 0
+        }
+      ]
+    },
+    "flute_md": {
+      "alg": 4,
+      "fb": 3,
+      "op": [
+        {
+          "ar": 22,
+          "dr": 4,
+          "sr": 0,
+          "rr": 7,
+          "sl": 2,
+          "tl": 46,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 18,
+          "dr": 0,
+          "sr": 0,
+          "rr": 8,
+          "sl": 0,
+          "tl": 6,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 24,
+          "dr": 6,
+          "sr": 0,
+          "rr": 7,
+          "sl": 3,
+          "tl": 52,
+          "ks": 0,
+          "ml": 2,
+          "dt": 0
+        },
+        {
+          "ar": 18,
+          "dr": 0,
+          "sr": 0,
+          "rr": 8,
+          "sl": 0,
+          "tl": 20,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        }
+      ]
+    },
+    "guitar_md": {
+      "alg": 4,
+      "fb": 3,
+      "op": [
+        {
+          "ar": 31,
+          "dr": 14,
+          "sr": 5,
+          "rr": 6,
+          "sl": 9,
+          "tl": 44,
+          "ks": 0,
+          "ml": 1,
+          "dt": 1
+        },
+        {
+          "ar": 31,
+          "dr": 11,
+          "sr": 4,
+          "rr": 6,
+          "sl": 7,
+          "tl": 8,
+          "ks": 1,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 16,
+          "sr": 7,
+          "rr": 7,
+          "sl": 11,
+          "tl": 60,
+          "ks": 1,
+          "ml": 3,
+          "dt": 5
+        },
+        {
+          "ar": 31,
+          "dr": 12,
+          "sr": 5,
+          "rr": 6,
+          "sl": 9,
+          "tl": 26,
+          "ks": 1,
+          "ml": 2,
           "dt": 0
         }
       ]

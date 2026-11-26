@@ -596,7 +596,28 @@
       "timing": "exact",
       "loop_from": 0.507,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 59.0032 s (1890462 DSP samples); the first note comes 0.935 s after the command, and every later turn has the notes from 1.432 s on.",
-      "skip": 0.915
+      "skip": 0.915,
+      "md_parts": {
+        "F1": [
+          3
+        ],
+        "F2": [
+          0
+        ],
+        "F3": [
+          1
+        ],
+        "F4": [
+          4
+        ],
+        "F5": [
+          5
+        ],
+        "F6": [
+          2
+        ]
+      },
+      "notes": "The melody (the flute-like sample 0) goes on voices 0 and 1 in turn, an FM channel each; the bass (sample 1) on voice 3; the guitar's two strings (sample 2) on voices 4 and 5; voice 2 plays all the drums, one at a time: the PCM of FM channel 6."
     },
     "309": {
       "title": "疑心暗鬼（ROMの曲データから変換）",
@@ -789,7 +810,7 @@
       "voices": "auto",
       "hold": true,
       "name": "a flute-like lead with the driver's vibrato: G5 at pitch 4096 (801 Hz)",
-      "fm": "flute"
+      "fm": "flute_md"
     },
     "1": {
       "program": 33,
@@ -801,7 +822,7 @@
       "level": "attack",
       "name": "the bass: A#2 at pitch 4096 (117.6 Hz); dies away while held",
       "vibrato": false,
-      "fm": "bass"
+      "fm": "bass_md"
     },
     "2": {
       "program": 24,
@@ -813,7 +834,7 @@
       "level": "attack",
       "name": "a plucked guitar: A4 (444.8 Hz)",
       "vibrato": false,
-      "fm": "guitar"
+      "fm": "guitar_md"
     },
     "3": {
       "drums": {
@@ -921,7 +942,7 @@
       "level": "attack",
       "name": "a synth bass: C2 (66.8 Hz); dies away",
       "vibrato": false,
-      "fm": "bass"
+      "fm": "bass_md"
     },
     "14": {
       "drums": {
