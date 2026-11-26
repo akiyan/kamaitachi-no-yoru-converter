@@ -12,7 +12,8 @@ part is a channel of the sound chip and plays one note at a time as well:
   on the DAC at once, each at its own level);
 - the song's `pcm_samples` are the samples it plays on the DAC at their own pitch, beside the drums;
   a drum part named "S4" plays on the PSG's noise instead, where the chip's PCM cannot carry the sound
-  (a tambourine's 6-12 kHz lies above what 13-14 kHz PCM holds);
+  (a tambourine's 6-12 kHz lies above what 13-14 kHz PCM holds); the song's `drums_on` says, by sample,
+  which of the two (or both) each drum goes to;
 - the table entry's `md_parts` gives the YM2612 channel ("F1" to "F5") or PSG channel ("S1" to "S3")
   of each driver voice, or of the two voices of a line that goes on one channel. The YM2612's sixth
   channel is the DAC and stays free for PCM: the game's sound effects (2026-11-26, the user's rule)
@@ -234,6 +235,11 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None):
         drum_part = name in ('F6', 'S4')
         line = sorted((note for voice in group for note in by_voice.get(voice, []) if is_drum(note) == drum_part),
                       key=lambda n: n[:5])
+        if drum_part and song.get('drums_on'):
+            # `drums_on` sends each drum sample to the DAC ("F6"), the PSG's noise ("S4") or both ("F6+S4"):
+            # a hi-hat's 4-10 kHz wants the noise where the kick and the snare want the DAC.
+            where = {str(sample): str(part) for sample, part in song['drums_on'].items()}
+            line = [note for note in line if name in where.get(str(note[3]), name).split('+')]
         if drum_part:
             # The driver keys a drum voice again at no volume between the hits (the title's tambourine: two
             # silent re-keys after each hit). On the chip those would cut the hit short, where the source's
