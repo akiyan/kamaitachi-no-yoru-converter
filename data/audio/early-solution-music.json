@@ -846,7 +846,10 @@
         "S3": "fold"
       },
       "gg_gains": {
-        "5": 4
+        "3": -1.7,
+        "4": -4.2,
+        "5": 4,
+        "6": 8.0
       },
       "notes": "The bass (sample 1) on voice 0; the melody on voices 2 and 3 in turn, taking up a recorder (9), a guitar (2), a sax (7) and strings (10) section by section; a second line of the same on voices 4 and 5; voice 1 plays all the drums one at a time: the kick (3), the tom (4) and the snare (6) on the DAC, the hi-hat (5) on the PSG's noise. The kick plays 6 dB under the level the source's measure gives it: its sample is a short thump whose peak stands far over its mean, so scaling the DAC's sample by its peak made the hit 6 dB too prominent (measured against the source: 15.0 dB over the mix, where the source lifts it 8.6).",
       "gg_notes": "Game Gear (2026-11-27): the melody (voices 2 and 3 in turn: recorder, guitar, sax, strings by section) on square 1; the second line (voices 4 and 5, strings and a guitar section) on square 2, as an arpeggio where its two voices sound together; the bass (voice 0, E1-B2) on square 3, its notes below A2 folded into the octave above; the drums (voice 1: kick, tom, snare, hi-hat) on the noise, the hi-hat 4 dB over the source's level as in 301. The Mega Drive's -6 dB on the kick is for its PCM (scaled by the sample's peak): the noise follows the hit's measured level."
@@ -1132,7 +1135,7 @@
       "gains": {
         "18": 8
       },
-      "notes": "Voice 2 plays all the percussion: the kick (3), the toms (4) and the closed hi-hat (5), so the kick and the toms go to the DAC and the hi-hat to the PSG's noise. Voices 3 and 4 carry the two lines - the harmonica-like reed (11, the driver bends it), the soft pad (20) and the vibraphone (21) - and voices 0 and 1 hold the same pad at the start at no volume, so they share those parts. Voice 5 is the breathy voice (18)."
+      "notes": "Voice 2 plays all the percussion - the kick (3), the toms (4) and the closed hi-hat (5) - on the DAC, and voice 5's breathy sample (18) sounds on the noise. Voices 0 and 1 hold the soft pad (20) for the whole turn at 58 Hz: the driver never keys those notes off, so no level was measured for them until 2026-11-27 and they were rendered silent, although they are the loudest thing between the drum hits. They have FM 1 and 2 to themselves now; voices 3 and 4, which carry the reed (11), the same pad (20) and the vibraphone (21) from 17.5 s, have FM 3 and 4."
     },
     "310": {
       "title": "変な場面（ROMの曲データから変換）",
