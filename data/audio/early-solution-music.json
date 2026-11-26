@@ -1082,7 +1082,10 @@
       "flags": [
         "--no-bass"
       ],
-      "skip": 1.646
+      "skip": 1.646,
+      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "S1": [5]},
+      "fm_voices": {"10": "strings_bright"},
+      "notes": "Three pairs and no drums: the low strings (24) on voices 0 and 1 (two lines, a moving one and a pedal note), the strings (10) on voices 2 and 3, and the brass (23) on voices 4 and 5, which play a chord in parallel thirds. Six lines for five FM channels, so the brass chord's lower note (voice 5, the quietest line, MIDI 65 and up) plays on a PSG square."
     },
     "351": {
       "title": "俊夫の怒り（ROMの曲データから変換）",
