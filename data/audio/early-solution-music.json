@@ -622,9 +622,9 @@
     "309": {
       "title": "疑心暗鬼（ROMの曲データから変換）",
       "logical": 9,
-      "seconds": 16.219,
+      "seconds": 38.091,
       "timing": "exact",
-      "loop_from": 0.239,
+      "loop_from": 22.111,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 15.9800 s (512000 DSP samples); the first note comes 0.064 s after the command, and every later turn has the notes from 0.293 s on.",
       "flags": [
         "--no-bass"
@@ -652,9 +652,9 @@
     "345": {
       "title": "琥珀色の三日月（ROMの曲データから変換）",
       "logical": 45,
-      "seconds": 152.8147,
+      "seconds": 153.6747,
       "timing": "exact",
-      "loop_from": 15.209,
+      "loop_from": 16.069,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 137.6057 s (4408888 DSP samples); the first note comes 1.190 s after the command, and every later turn has the notes from 16.389 s on.",
       "skip": 1.17
     },
@@ -804,19 +804,32 @@
       "title": "名前の画面の曲（ROMの曲データから変換）",
       "logical": 18,
       "control": 32,
-      "seconds": 5.9925,
+      "seconds": 26.9705,
       "skip": 0.114,
       "timing": "exact",
-      "evidence": "2026-11-26: the source starts sequence $12 with control $20 61 frames after the bookmark is chosen (the CPU's play command, $2141-$2143 = 0C 12 20, seen on MesenCE); sound 18 has the same sequence. On the ROM's driver its key-ons repeat every 5.9925 s (192,000 DSP samples) from the first note, 0.134 s after the command.",
+      "evidence": "2026-11-26: the source starts sequence $12 with control $20 61 frames after the bookmark is chosen (the CPU's play command, $2141-$2143 = 0C 12 20, seen on MesenCE); sound 18 has the same sequence. On the ROM's driver the last line enters 27.07 s after the command, and the key-ons repeat every 5.9925 s (192,000 DSP samples) from 21.08 s on.",
       "md_parts": {
         "F1": [
           0
         ],
         "F2": [
           1
+        ],
+        "F3": [
+          4
+        ],
+        "F4": [
+          2
+        ],
+        "F5": [
+          3
+        ],
+        "F6": [
+          5
         ]
       },
-      "notes": "A music box (sample 19) on two voices, an FM channel each."
+      "notes": "The song builds up on a 6 s figure: a music box (sample 19) on voices 0 and 1 from the start, percussion (sample 17 at four pitches, voice 5: PCM) from 6 s, a pad's pulses (sample 20, voice 4) from 12 s, low strings (sample 10, voices 2 and 3) from 24 and 27 s; then it repeats.",
+      "loop_from": 20.978
     }
   },
   "rom_bgm": {
