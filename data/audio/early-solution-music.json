@@ -530,7 +530,8 @@
             71
           ],
           "voices": "apart",
-          "name": "the melody with the driver's vibrato, and a second voice repeating it 0.75 s later: B4 at pitch 4096 (500.6 Hz)"
+          "name": "the melody, two voices of the same level in turn, each held until its next note, with the driver's vibrato: B4 at pitch 4096 (500.6 Hz)",
+          "fm": "reed_held"
         },
         "8": {
           "program": 4,
@@ -566,5 +567,51 @@
     "12": 212,
     "1": 201
   },
-  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before."
+  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before.",
+  "fm_voices": {
+    "reed_held": {
+      "alg": 4,
+      "fb": 2,
+      "fms": 0,
+      "op": [
+        {
+          "mul": 2,
+          "tl": 36,
+          "ar": 26,
+          "d1r": 0,
+          "d2r": 0,
+          "slrr": 4,
+          "dt": 1
+        },
+        {
+          "mul": 1,
+          "tl": 10,
+          "ar": 27,
+          "d1r": 0,
+          "d2r": 0,
+          "slrr": 4,
+          "rs": 1
+        },
+        {
+          "mul": 3,
+          "tl": 48,
+          "ar": 24,
+          "d1r": 0,
+          "d2r": 0,
+          "slrr": 4,
+          "dt": 5
+        },
+        {
+          "mul": 1,
+          "tl": 18,
+          "ar": 26,
+          "d1r": 0,
+          "d2r": 0,
+          "slrr": 4,
+          "rs": 1
+        }
+      ]
+    }
+  },
+  "fm_voices_notes": "FM voices of the Mega Drive beside midi2vgm's own, in its PATCH form (operators S1, S3, S2, S4), for parts of rom_songs that name one (`fm`). reed_held: midi2vgm's clar held at its attack level (no decay, no LFO), for a reed sample the source holds at full level until the key-off (sample 7: ADSR $FF $E0); the driver's own vibrato comes as pitch bends (2026-11-26: the user chose clar's timbre and asked for the source's level, which does not fall)."
 }
