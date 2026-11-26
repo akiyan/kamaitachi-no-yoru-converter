@@ -771,12 +771,39 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             lifted[name] = lift // 12
         if role == 'bass':
             out.append('w3')                   # periodic noise at square 3's rate
+        # `gg_arrange` (by part): "fold" puts each note of a line below the PSG's A2 into its lowest octave instead
+        # of lifting the whole line (300's bass, F1-A#2, would have gone two octaves up into the guitar's
+        # register); "arpeggio" plays notes that sound together in turn on the one channel (300's guitar strums
+        # two strings 28 ms apart: on one square the second cut the first).
+        arrange = song.get(form.get('parts', 'md_parts').replace('_parts', '_arrange'), {}).get(name) \
+            if role is None else None
+        if arrange not in (None, 'fold', 'arpeggio'):
+            raise ValueError(f'Sound {song["logical"]}: unknown arrangement {arrange!r} for {name}')
+        if arrange and not psg:
+            raise ValueError(f'Sound {song["logical"]}: {arrange} is for a PSG part, not {name}')
+        chords = {}
+        if arrange == 'fold':
+            lift = 0
+            folded = sum(1 for n in line if round(rom_song.semitones(parts[str(n[3])], n[4])) < PSG_LOWEST)
+            if folded and left_out is not None:
+                left_out.append(f'{name}: {folded} notes folded into the octave above A2, one by one')
+        if arrange == 'arpeggio':
+            line, chords = _chords(line, lambda n: clock(shape_of(n)[2]), clock)
+            if left_out is not None:
+                left_out.append(f'{name}: {sum(len(c) for c in chords.values())} notes of {len(chords)} chords '
+                                f'played in turn, {ARP_CLOCKS * 5} ms each')
         for index, note in enumerate(line):
             part = parts[str(note[3])]
             held, release, audible = shape_of(note)
             if held is None:
                 held = bool(part.get('hold'))
             start, end = clock(note[0]), clock(audible)
+            chord = chords.get(id(note))
+            if chord:
+                end = max(member[1] for member in chord)
+            note_lift = lift
+            if arrange == 'fold':
+                note_lift = 12 * max(0, -((round(rom_song.semitones(part, note[4])) - PSG_LOWEST) // 12))
             # A line plays one note at a time: the next note of the line ends this one.
             following = clock(line[index + 1][0]) if index + 1 < len(line) else total
             # A note that sounds past the end of the song's turn is not keyed off there: after the jump back it
@@ -832,11 +859,25 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             if role == 'clock':
                 volume = 0                     # square 3 only sets the noise's rate
             elif psg and curves:
-                key_played = round(rom_song.semitones(part, note[4])) + lift
+                key_played = round(rom_song.semitones(part, note[4])) + note_lift
                 relative, weight = contour(note, end - start, key_played if weigh else None,
                                            duty=1 / 16 if role == 'bass' else 0.5, smooth=SMOOTH_CLOCKS)
                 base = 15 + (level_of(note, part) - weight + psg_db) / PSG_STEP_DB
                 levels_ = [base + r / PSG_STEP_DB for r in relative]
+                if chord:
+                    # The chord's notes sound together in the source, each with its own attack and decay: the
+                    # channel plays at the sum of those that sound at each moment.
+                    power = [0.0] * (end - start)
+                    for m_start, m_end, member in chord:
+                        m_part = parts[str(member[3])]
+                        m_key = round(rom_song.semitones(m_part, member[4])) + note_lift
+                        m_relative, m_weight = contour(member, m_end - m_start, m_key if weigh else None,
+                                                       smooth=SMOOTH_CLOCKS)
+                        m_base = 15 + (level_of(member, m_part) - m_weight + psg_db) / PSG_STEP_DB
+                        for k, r in enumerate(m_relative):
+                            if 0 <= m_start - start + k < len(power):
+                                power[m_start - start + k] += 10 ** ((m_base + r / PSG_STEP_DB) * PSG_STEP_DB / 10)
+                    levels_ = [10 * math.log10(max(x, 1e-9)) / PSG_STEP_DB for x in power]
                 if tail is not None and start - tail[0] <= CURVE_CLOCKS:
                     # The line is two voices in the source: the note before rings on under this one's attack (held
                     # to its gate, then falling at its release). One channel plays their sum, so a legato note
@@ -853,7 +894,9 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                 out.append(f'v{volume}')
                 volume_now = volume
             segments = _segments(part, note[4], note[6], start, end,
-                                 psg_lift=lift if psg and curves and role != 'bass' else None)
+                                 psg_lift=note_lift if psg and curves and role != 'bass' else None)
+            if chord:
+                segments = _arpeggio(chord, parts, start, end, note_lift)
             for begin in moves:
                 if start < begin < end and all(at != begin for at, _, _ in segments):
                     before = [segment for segment in segments if segment[0] < begin][-1]
@@ -866,7 +909,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                 if until <= begin:
                     continue
                 # mml2vgm's octaves against MIDI's: the YM2612's o4a is 220 Hz, the SN76489's o3a 440 Hz.
-                key += lift
+                key += note_lift
                 if role == 'bass':
                     key, shift = 60, 0                 # the noise's own note does not matter: square 3 sets it
                 octave = key // 12 - 2 if psg else key // 12
@@ -929,6 +972,44 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             drums.append((number, sample, pitch, under, file, longest.get((sample, pitch, under), 2.0), rate, band))
     conductor = "'Cn1 T250 " + (_length('r', loop) if loop else '') + ' L ' + _length('r', total - loop)
     return '\n'.join(head + defined + shaped + pcm + ['', conductor] + lines) + '\n'
+
+
+ARP_CLOCKS = 4                # an arpeggio's note lasts 20 ms (a frame or two of the Game Gear's)
+
+
+def _chords(line, gate, clock):
+    """The line with the notes that sound together merged: (line, {id(first note): [(start, end, note)]}),
+    in clocks. A note joins the chord before it where it starts before that chord's last gate."""
+    out, chords, members, until = [], {}, [], -1
+    for note in line:
+        start, end = clock(note[0]), gate(note)
+        if members and start < until:
+            members.append((start, end, note))
+            until = max(until, end)
+            continue
+        if len(members) > 1:
+            chords[id(members[0][2])] = members
+        members, until = [(start, end, note)], end
+        out.append(note)
+    if len(members) > 1:
+        chords[id(members[0][2])] = members
+    return out, chords
+
+
+def _arpeggio(chord, parts, start, end, lift):
+    """[(clock, key, period shift)]: the notes of a chord that sound at each moment, in turn."""
+    out, k = [], 0
+    for at in range(start, end, ARP_CLOCKS):
+        sounding = [m for m in chord if m[0] <= at < m[1]] or [min(chord, key=lambda m: abs(m[0] - at))]
+        member = sounding[k % len(sounding)]
+        heard = rom_song.semitones(parts[str(member[2][3])], member[2][4])
+        key = round(heard)
+        base = psg_period(key + lift)
+        shift = round(base * (2 ** (-(heard - key) / 12) - 1))
+        if not out or out[-1][1:] != (key, shift):
+            out.append((at, key, shift))
+        k += 1
+    return out or [(start, round(rom_song.semitones(parts[str(chord[0][2][3])], chord[0][2][4])), 0)]
 
 
 def _steps(levels):
