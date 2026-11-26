@@ -95,9 +95,12 @@ class RomSongTest(unittest.TestCase):
         table = json.loads((ROOT / 'data/audio/early-solution-music.json').read_text())
         for logical, song in table.get('rom_bgm', {}).items():
             self.assertIn(str(song), table['rom_songs'])
-            self.assertNotIn(logical, table['bgm'])               # other consoles keep it as an effect
+            # A sound may be in `bgm` as well: the route's BGM is moving from the fan-made MIDI to the
+            # ROM's own sequences (akiyan/kamaitachi-ops#88), and the builders merge rom_bgm over bgm.
             self.assertIn(logical, table['tempo'])
-            for part in table['rom_songs'][str(song)]['parts'].values():
+            # A song converted from the ROM's sequence takes its parts from `rom_samples`.
+            entry = rom_song.with_samples(table, table['rom_songs'][str(song)])
+            for part in entry['parts'].values():
                 for drum in part.get('drums', {}).values():
                     self.assertIn(str(drum), table['drums'])
 

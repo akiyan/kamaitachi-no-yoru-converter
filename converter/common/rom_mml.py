@@ -71,12 +71,22 @@ def sdsp_slope(sustain_rate):
     return 8.686 / seconds
 
 
-def release_rate(sustain_rate):
-    """The YM2612 release rate (0-15) that falls about as fast as the S-DSP's sustain rate (1-31)."""
-    slope = sdsp_slope(sustain_rate)
+def release_for(slope):
+    """The YM2612 release rate (1-15) that falls about `slope` dB a second."""
     # Measured on the YM2612 (libvgm, 2026-11-26): a release falls 11.4 dB a second at RR 4 and twice as
     # fast for each step up (23 at 5, 46 at 6, 91 at 7, 181 at 8, 364 at 9).
     return max(1, min(15, round(4 + math.log2(slope / 11.4))))
+
+
+def release_rate(sustain_rate):
+    """The YM2612 release rate (0-15) that falls about as fast as the S-DSP's sustain rate (1-31)."""
+    return release_for(sdsp_slope(sustain_rate))
+
+
+# The S-DSP's key-off is a linear fall to silence in about 8 ms (decoder/tools/sdsp.py: KOFF puts the
+# voice in RELEASE), so a note the driver only keys off - with no faster sustain rate set while it sounds -
+# ends there instead of ringing on at the FM voice's own release.
+KEY_OFF_RELEASE = release_for(8.686 / 0.008)
 
 
 def decay_of(adsr):
@@ -221,6 +231,13 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             raise ValueError(f'Sound {song["logical"]}: voices {missing} play drums: name them in {form.get("parts", "md_parts")} "F6" or "S4"')
         if missing:
             raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in {form.get("parts", "md_parts")}')
+    # `drums_on` can only send a sample where the song has a part: a sample sent to a part that is not
+    # in md_parts would be left out without a word (305 悪夢: "F6+S4" played on the noise alone).
+    for sample, where in song.get('drums_on', {}).items():
+        nowhere = [part for part in str(where).split('+') if part not in chip_parts]
+        if nowhere:
+            raise ValueError(f'Sound {song["logical"]}: drums_on sends sample {sample} to {nowhere}, '
+                             f'which {form.get("parts", "md_parts")} has no part for')
     numbers, lines, envelopes = {}, [], {}
 
     # `gains`: dB by sample, or by "sample@part" where a sample sounds on two channels at once.
@@ -239,7 +256,9 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         held = bool(adsr and adsr[0] & 0x80 and adsr[1] & 0x1F == 0) if adsr else None
         if released:
             return held, release_rate(released[1]), released[0]
-        return held, None, note[1]
+        # No faster sustain rate while it sounds: the note runs to the driver's key-off, which silences
+        # the voice at once (305 悪夢: the bass's short notes rang on for seconds past the source's).
+        return held, KEY_OFF_RELEASE, note[1]
 
     for name, group in chip_parts.items():
         psg = name.startswith('S')
