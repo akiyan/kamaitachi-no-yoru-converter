@@ -10,8 +10,11 @@ part is a channel of the sound chip and plays one note at a time as well:
 - the table entry's `md_parts` gives the YM2612 channel ("F1" to "F6") or PSG channel ("S1" to "S3")
   of each driver voice, or of the two voices of a line that goes on one channel;
 - a note's voice is its sample's (`fm` in the part, or the song's `fm_voices` by sample), from
-  data/audio/md-fm-voices.json; `hold` takes the voice without its decay, for a sample that the
-  source holds at its level until the key-off;
+  data/audio/md-fm-voices.json;
+- a note has the envelope the driver gives it: held at its level while the key is down where the
+  S-DSP's sustain rate is 0 at the key-on, ended where the driver sets a faster sustain rate (the
+  note's gate time: the key-off only comes just before the voice's next note), and released at the
+  YM2612 rate that falls about as fast;
 - a note's volume is its output under the song's loudest note, 0.75 dB a step as the YM2612's
   total level (2 dB on the PSG), plus the part's `gain`;
 - the pitch moves the driver makes within a note (vibrato, slides) are tied notes with a pitch
@@ -42,13 +45,30 @@ def clock(at):
     return round(at / rom_song.DSP_RATE * CLOCKS)
 
 
-def voice_text(number, voice, held):
-    """An '@ F' definition. held: no decay, the release as it is."""
+# DSP samples between the S-DSP envelope's steps at each rate; a falling envelope loses 1/256 of itself a step.
+SDSP_PERIOD = (0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128, 96, 80, 64, 48, 40, 32, 24,
+               20, 16, 12, 10, 8, 6, 5, 4, 3, 2, 1)
+
+
+def release_rate(sustain_rate):
+    """The YM2612 release rate (0-15) that falls about as fast as the S-DSP's sustain rate (1-31)."""
+    seconds = 256 * SDSP_PERIOD[sustain_rate] / 32000           # the time the level takes to fall by 1/e (8.7 dB)
+    slope = 8.686 / seconds                                      # dB a second
+    # Measured on the YM2612 (libvgm, 2026-11-26): a release falls 11.4 dB a second at RR 4 and twice as
+    # fast for each step up (23 at 5, 46 at 6, 91 at 7, 181 at 8, 364 at 9).
+    return max(1, min(15, round(4 + math.log2(slope / 11.4))))
+
+
+def voice_text(number, voice, held, release=None):
+    """An '@ F' definition. held: no decay while the key is down; release: the release rate of the
+    operators that sound (the others keep theirs), or the voice's own."""
     out = [f"'@ F {number}", '   AR  DR  SR  RR  SL  TL  KS  ML  DT']
-    for op in voice['op']:
+    carriers = {0: (4,), 1: (4,), 2: (4,), 3: (4,), 4: (2, 4), 5: (2, 3, 4), 6: (2, 3, 4), 7: (1, 2, 3, 4)}[voice['alg']]
+    for index, op in enumerate(voice['op'], 1):
         dr, sr, sl = (0, 0, 0) if held else (op['dr'], op['sr'], op['sl'])
+        rr = release if release is not None and index in carriers else op['rr']
         out.append("'@ %03d,%03d,%03d,%03d,%03d,%03d,%03d,%03d,%03d" % (
-            op['ar'], dr, sr, op['rr'], sl, op['tl'], op['ks'], op['ml'], op['dt']))
+            op['ar'], dr, sr, rr, sl, op['tl'], op['ks'], op['ml'], op['dt']))
     out.append("'@ %03d,%03d" % (voice['alg'], voice['fb']))
     return '\n'.join(out)
 
@@ -106,25 +126,37 @@ def gwi(events, song, voices=None):
         level = note[7] if part.get('level') == 'attack' and note[7] > -100 else note[5]
         return level + part.get('gain', 0.0) - loudest
 
+    def shape_of(note):
+        """(held, release rate, the note's audible end): the envelope the driver gives the note."""
+        shape = note[8] or {}
+        adsr, released = shape.get('adsr'), shape.get('release')
+        held = bool(adsr and adsr[0] & 0x80 and adsr[1] & 0x1F == 0) if adsr else None
+        if released:
+            return held, release_rate(released[1]), released[0]
+        return held, None, note[1]
+
     for name, group in song['md_parts'].items():
         psg = name.startswith('S')
         line = sorted(note for voice in group for note in by_voice.get(voice, []))
         out, at, voice_now, volume_now, octave_now = [], 0, None, None, None
         for index, note in enumerate(line):
-            start, end = clock(note[0]), clock(note[1])
+            part = parts[str(note[3])]
+            held, release, audible = shape_of(note)
+            if held is None:
+                held = bool(part.get('hold'))
+            start, end = clock(note[0]), clock(audible)
             # A line plays one note at a time: the next note of the line ends this one.
             following = clock(line[index + 1][0]) if index + 1 < len(line) else total
             end = min(end, following, total)
             if end <= start:
-                continue
-            part = parts[str(note[3])]
+                end = start + 1
             if start > at:
                 out.append(_length('r', start - at))
             if not psg:
                 chosen = song.get('fm_voices', {}).get(str(note[3]), part.get('fm'))
                 if chosen not in voices:
                     raise ValueError(f'Sound {song["logical"]}: sample {note[3]} has no FM voice ({chosen})')
-                key = (chosen, bool(part.get('hold')))
+                key = (chosen, held, release)
                 number = numbers.setdefault(key, len(numbers) + 1)
                 if number != voice_now:
                     out.append(f' @{number} ')
@@ -163,8 +195,8 @@ def gwi(events, song, voices=None):
         if row:
             lines.append(f"'{name} " + ''.join(row))
     head = ["'{", f'\tTitleName    ={song["title"]}', '\tFormat       =VGM', '\tClockCount   =192', '}', '']
-    defined = [voice_text(number, voices[name], held)
-               for (name, held), number in sorted(numbers.items(), key=lambda item: item[1])]
+    defined = [voice_text(number, voices[name], held, release)
+               for (name, held, release), number in sorted(numbers.items(), key=lambda item: item[1])]
     conductor = "'Cn1 T250 " + (_length('r', loop) if loop else '') + ' L ' + _length('r', total - loop)
     return '\n'.join(head + defined + ['', conductor] + lines) + '\n'
 
