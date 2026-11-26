@@ -113,8 +113,16 @@ def prepare(output, converter=DEFAULT_CONVERTER, mapping=MAPPING, cache=None, fe
             raise ValueError('The SFC ROM is required to convert the songs of rom_songs')
         identity = f'{int(song):02d}'
         source = output / f'{identity}.mid'
-        source.write_bytes(rom_song.convert(rom, entry))
+        lines = {}
+        source.write_bytes(rom_song.convert(rom, entry, lines))
         options = flags + entry.get('flags', [])
+        # A part's FM voice by name (`fm`), from midi2vgm's own or the table's fm_voices.
+        named = [f'{channel + 1}:{entry["parts"][line.split("/")[0]]["fm"]}' for line, channel in sorted(lines.items())
+                 if 'fm' in entry['parts'][line.split('/')[0]]]
+        if named:
+            voices = output / 'fm-voices.json'
+            voices.write_text(json.dumps(table.get('fm_voices', {})))
+            options += [f'--fm-patches={voices.resolve()}', f'--fm-patch={",".join(named)}']
         vgm = output / f'{identity}.vgm'
         subprocess.run([sys.executable, str(Path(converter).resolve()), str(source.resolve()), str(vgm.resolve()),
                         *options], check=True, stdout=subprocess.DEVNULL)

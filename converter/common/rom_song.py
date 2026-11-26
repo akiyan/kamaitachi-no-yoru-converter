@@ -15,7 +15,8 @@ uses (the sample table's ID, $10:8000), how it plays:
   note is the reference's plus 12 log2 of the pitches' ratio. `chord` lists the notes a sample
   holding a chord sounds (semitones from the reference). `voices`: "apart" gives each of the driver's
   voices playing the part its own MIDI channel, for a part whose voices bend apart (a vibrato on a
-  melody and on the voice that repeats it later).
+  melody played by two voices in turn). `fm`: the Mega Drive's FM voice by name (midi2vgm's own or one
+  of the table's "fm_voices"), instead of midi2vgm's choice by GM program.
 - drums: GM drum notes by pitch; the table's `drums` renders each from the same ROM sample at
   that pitch (prepare_music), so the hits keep the source's own sound.
 
@@ -177,8 +178,9 @@ def _track(events):
     return b'MTrk' + struct.pack('>I', len(data)) + bytes(data)
 
 
-def midi(events, song):
-    """A format 1 MIDI file of the traced song per the table's entry `song`."""
+def midi(events, song, lines=None):
+    """A format 1 MIDI file of the traced song per the table's entry `song`. `lines` (a dict) receives
+    the MIDI channel (0-based) of each melodic part: by sample ID, or 'sample/voice' for voices apart."""
     parts = song['parts']
     tick = lambda at: round(at / DSP_RATE * PPQ * 1_000_000 / TEMPO)
     channels, tracks = {}, {}
@@ -227,11 +229,13 @@ def midi(events, song):
             sounding[(channel, key)] = end
             track.append((tick(start), bytes([0x90 | channel, key, velocity])))
             track.append((tick(end), bytes([0x80 | channel, key, 0])))
+    if lines is not None:
+        lines.update(channels)
     head = struct.pack('>4sIHHH', b'MThd', 6, 1, len(tracks) + 1, PPQ)
     tempo = _track([(0, b'\xff\x51\x03' + TEMPO.to_bytes(3, 'big'))])
     return head + tempo + b''.join(_track(tracks[c]) for c in sorted(tracks))
 
 
-def convert(rom, song):
+def convert(rom, song, lines=None):
     """The MIDI file of a table entry (rom_songs) from the ROM."""
-    return midi(trace(rom, song['logical'], song['seconds']), song)
+    return midi(trace(rom, song['logical'], song['seconds']), song, lines)
