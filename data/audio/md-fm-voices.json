@@ -1,7 +1,7 @@
 {
   "format": "kamaitachi-md-fm-voices",
   "version": 1,
-  "notes": "YM2612 voices of the Mega Drive's songs, by name, for the MML that converter/common/rom_mml.py writes for mml2vgm: operators 1 to 4 with AR, DR, SR, RR, SL, TL, KS, ML, DT, then the algorithm and feedback. 2026-11-26: taken over from midi2vgm's voices (akiyan/midi2vgm scripts/genvgm.py, whose operator order is S1, S3, S2, S4), which the user had tuned by ear.",
+  "notes": "YM2612 voices of the Mega Drive's songs, by name, for the MML that converter/common/rom_mml.py writes for mml2vgm: operators 1 to 4 with AR, DR, SR, RR, SL, TL, KS, ML, DT, then the algorithm and feedback. 2026-11-26: taken over from midi2vgm's voices (akiyan/midi2vgm scripts/genvgm.py, whose operator order is S1, S3, S2, S4), which the user had tuned by ear. own_envelope: the voice keeps its own decay whatever the source's envelope (a plucked FM bass under a line the source holds). bass_md (2026-11-26): midi2vgm's bass with the modulation it had there, where the volume also went to the modulators (about 10 steps); on mml2vgm the volume goes to the operators that sound only, and the unchanged voice was far more modulated (the user: an eerie low end).",
   "voices": {
     "flute": {
       "alg": 7,
@@ -950,6 +950,56 @@
           "ks": 0,
           "ml": 1,
           "dt": 6
+        }
+      ]
+    },
+    "bass_md": {
+      "alg": 4,
+      "fb": 3,
+      "op": [
+        {
+          "ar": 31,
+          "dr": 14,
+          "sr": 4,
+          "rr": 4,
+          "sl": 5,
+          "tl": 28,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 12,
+          "sr": 3,
+          "rr": 4,
+          "sl": 6,
+          "tl": 32,
+          "ks": 0,
+          "ml": 2,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 14,
+          "sr": 4,
+          "rr": 4,
+          "sl": 5,
+          "tl": 14,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 13,
+          "sr": 4,
+          "rr": 4,
+          "sl": 5,
+          "tl": 8,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
         }
       ]
     }

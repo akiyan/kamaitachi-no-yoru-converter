@@ -28,7 +28,7 @@ class RomMmlTest(unittest.TestCase):
         events = sorted(note(0, R, 0, 1, 1000) + note(R // 2, R * 3 // 2, 1, 1, 1000))
         text = rom_mml.gwi(events, song(), VOICES)
         part = ''.join(line[4:] for line in text.splitlines() if line.startswith("'F1 ") and 'T250' not in line)
-        self.assertEqual(part, '@1v127o4c#100c#200r#100')
+        self.assertEqual(part, '@1v127o5c#100c#200r#100')
         self.assertIn("'Cn1 T250  L r#400", text)
 
     def test_a_held_sample_takes_the_voice_without_its_decay(self):
@@ -38,14 +38,14 @@ class RomMmlTest(unittest.TestCase):
     def test_a_pitch_move_is_a_tied_note_with_an_f_number_shift_and_the_loop_point_is_the_conductors(self):
         events = sorted(note(0, R, 0, 1, 1000) + [(R // 2, 'pitch', 0, 1006)])
         text = rom_mml.gwi(events, song(loop_from=0.5), VOICES)
-        self.assertIn('o4c#100&c\\4\\#100', text)       # 1006/1000 on the table's c: 643 x 0.6 % = 4
+        self.assertIn('o5c#100&c\\4\\#100', text)       # 1006/1000 on the table's c: 643 x 0.6 % = 4
         self.assertIn("'Cn1 T250 r#100 L r#300", text)
 
     def test_a_note_ends_where_the_driver_sets_a_faster_sustain_rate_and_falls_at_that_rate(self):
         # ADSR2 $F6 a quarter of a second into a one-second note: sustain rate 22, a fall of 68 dB a second.
         events = sorted(note(0, R, 0, 1, 1000) + [(R // 4, 'env', 0, 0xFF, 0xF6, 0, 1e6)], key=lambda e: e[0])
         text = rom_mml.gwi(events, song(), VOICES)
-        self.assertIn("'F1 @1v127o4c#50r#350", text)
+        self.assertIn("'F1 @1v127o5c#50r#350", text)
         self.assertEqual(rom_mml.release_rate(22), 7)
         self.assertIn("'@ 031,000,000,007,000,010,000,001,000", text)
 

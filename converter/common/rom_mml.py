@@ -156,6 +156,8 @@ def gwi(events, song, voices=None):
                 chosen = song.get('fm_voices', {}).get(str(note[3]), part.get('fm'))
                 if chosen not in voices:
                     raise ValueError(f'Sound {song["logical"]}: sample {note[3]} has no FM voice ({chosen})')
+                if voices[chosen].get('own_envelope'):
+                    held = False               # the voice's own decay, whatever the source's envelope
                 key = (chosen, held, release)
                 number = numbers.setdefault(key, len(numbers) + 1)
                 if number != voice_now:
@@ -171,7 +173,7 @@ def gwi(events, song, voices=None):
             for (begin, key, shift), until in zip(segments, [s[0] for s in segments[1:]] + [end]):
                 if until <= begin:
                     continue
-                octave = key // 12 - 1
+                octave = key // 12            # mml2vgm's o4a is 220 Hz: its octaves are one above MIDI's
                 name_text = (f'o{octave}' if octave != octave_now else '') + NAMES[key % 12]
                 octave_now = octave
                 if shift and not psg:
