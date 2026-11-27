@@ -984,7 +984,9 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         pcm.append(f"'@ P {number},\"{file}\",{rate},100,{form['chip']}")
         if drums is not None:
             drums.append((number, sample, pitch, under, file, longest.get((sample, pitch, under), 2.0), rate, band))
-    conductor = "'Cn1 T250 " + (_length('r', loop) if loop else '') + ' L ' + _length('r', total - loop)
+    # A song that `ends` (21, 遠い日の幻影, plays once and stops) has no loop point.
+    conductor = ("'Cn1 T250 " + _length('r', total)) if song.get('ends') else \
+        ("'Cn1 T250 " + (_length('r', loop) if loop else '') + ' L ' + _length('r', total - loop))
     return '\n'.join(head + defined + shaped + pcm + ['', conductor] + lines) + '\n'
 
 

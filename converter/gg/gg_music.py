@@ -27,6 +27,7 @@ Drive plays them (docs/music.md).
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -227,7 +228,10 @@ def commands(tokens, report):
             command = ('play', selections.get((logical, args[0]), music[logical]), 0)
             active = logical
         elif code in (0x1041, 0x1043) and logical in music:
-            if active is None or music[logical] != music[active]:
+            # The same song: one index, or one song of the fan-made table (report['groups']: the ROM's 9 and 62
+            # are two sequences, one piece the story starts while the other plays).
+            groups = report.get('groups') or music
+            if active is None or groups.get(str(logical), music[logical]) != groups.get(str(active), music[active]):
                 song = sections[logical]['intro'] if logical in sections else music[logical]
                 command = ('play', song, fade_frames(args[0], tempo[logical]) if code == 0x1043 else 0)
             active = logical
@@ -247,6 +251,134 @@ def commands(tokens, report):
 def fade_table():
     """PSG attenuation (2 dB steps) added at each of the source's volume levels 0-128."""
     return [15] + [min(15, round(-20 * math.log10(level / 128) / 2)) for level in range(1, 129)]
+
+
+def rom_plan(table):
+    """The songs the Game Gear plays, from the SFC ROM's own sequences (2026-11-27, the user: every song the
+    game uses, both scenarios): [(key, entry)] in play order, and where each of the game's songs is:
+    {'bgm': {logical: index}, 'screens': {name: index}, 'selections': {'logical:control': index},
+    'sections': {logical: {'intro', 'theme', 'control', 'first_seconds', 'period_seconds'}},
+    'groups': {logical: the fan-made table's song}}.
+
+    A story logical plays its table entry without a `trace` tag (rom_songs, `logical`); the screens' songs,
+    the songs started inside (`selection`) and a song's next part (`section`) are entries that say so. Every
+    one must have its Game Gear parts (`gg_parts`): a song the game plays without one stops the build."""
+    rom = table.get('rom_songs', {})
+    plain = {}
+    for key, entry in rom.items():
+        if 'trace' not in entry and 'selection' not in entry and 'section' not in entry:
+            plain.setdefault(entry['logical'], key)
+    order, index = [], {}
+
+    def take(key, why):
+        if key is None or key not in rom:
+            raise ValueError(f'No ROM song for {why}: add it to rom_songs (rom_song.py trace, loop, voices)')
+        if 'gg_parts' not in rom[key]:
+            raise ValueError(f'ROM song {key} ({why}) has no gg_parts')
+        if key not in index:
+            index[key] = len(order)
+            order.append((key, rom[key]))
+        return index[key]
+    where = dict(bgm={}, screens={}, selections={}, sections={}, groups={})
+    for logical, song in sorted(table['bgm'].items(), key=lambda item: int(item[0])):
+        where['bgm'][logical] = take(plain.get(int(logical)), f'sound {logical}')
+        where['groups'][logical] = song
+    for name in table.get('screens', {}):
+        where['screens'][name] = take(next((k for k, e in rom.items() if e.get('screen') == name), None),
+                                      f'the {name} screen')
+    for selection in table.get('selections', []):
+        key = next((k for k, e in rom.items() if e.get('selection') == dict(logical=selection['logical'],
+                                                                           control=selection['control'])), None)
+        where['selections'][f"{selection['logical']}:{selection['control']}"] = take(
+            key, f"sound {selection['logical']} started with control {selection['control']}")
+    for section in table.get('sections', []):
+        key = next((k for k, e in rom.items() if e.get('section', {}).get('logical') == section['logical']), None)
+        theme = rom.get(key, {}).get('section', {})
+        where['sections'][str(section['logical'])] = dict(
+            intro=take(plain.get(section['logical']), f"sound {section['logical']}'s first part"),
+            theme=take(key, f"sound {section['logical']}'s next part"), control=section['control'],
+            first_seconds=theme.get('first_seconds'), period_seconds=theme.get('period_seconds'))
+    return order, where
+
+
+def _rom_trace(job):
+    import rom_song
+    rom, logical, seconds, control, controls, path = job
+    events = rom_song.trace(rom, logical, seconds, clock='dsp', control=control, controls=controls)
+    if path:
+        import pickle
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(f'.{os.getpid()}.tmp')
+        temporary.write_bytes(pickle.dumps(events))
+        temporary.replace(path)
+    return events
+
+
+def build_rom(output, rom, cache=None, mml2vgm=None, jobs=1):
+    """The songs from the ROM's sequences (rom_plan) as the runtime's streams: each traced on the ROM's driver
+    (cached in `cache` by the ROM and the driver model), written as MML for the SN76489 alone
+    (rom_mml.gwi, the entry's gg_parts) and compiled by mml2vgm's console compiler (`mml2vgm`, default
+    $MML2VGM), then packed with its loop point. Writes music.bin and music.json."""
+    import pickle
+    import rom_mml
+    import rom_song
+    table = json.loads(MAPPING.read_text())
+    order, where = rom_plan(table)
+    compiler = Path(mml2vgm or os.environ.get('MML2VGM', ''))
+    if not compiler.is_file():
+        raise ValueError('mml2vgm\'s console compiler (mvcx64) is required for the Game Gear\'s songs: pass --mml2vgm '
+                         'or set MML2VGM (https://github.com/kuma4649/mml2vgm, mml2vgm/mvcx64)')
+    output.mkdir(parents=True, exist_ok=True)
+    cache = Path(cache or output / 'traces')
+    key = rom_song._digest(rom, ROOT / 'decoder/tools')
+    entries = [rom_song.with_samples(table, entry) for _, entry in order]
+    jobs_ = []
+    for entry in entries:
+        # The trace runs from the play command: the song's skip, its turn and a note's tail past the turn's end.
+        seconds = math.ceil(entry.get('skip', 0.0) + entry['seconds'] + 2)
+        controls = tuple(tuple(c) for c in entry.get('controls', ()))
+        path = cache / f'gg-song-{key}-{entry["logical"]}-{seconds}-{entry.get("control")}-{controls}.pickle'
+        jobs_.append((rom, entry['logical'], seconds, entry.get('control'), controls, path))
+    events = [None] * len(jobs_)
+    todo = []
+    for k, job in enumerate(jobs_):
+        if job[-1].is_file():
+            events[k] = pickle.loads(job[-1].read_bytes())
+        else:
+            todo.append(k)
+    if len(todo) > 1 and jobs > 1:
+        from multiprocessing import Pool
+        with Pool(min(jobs, len(todo))) as pool:
+            for k, traced in zip(todo, pool.map(_rom_trace, [jobs_[k] for k in todo], chunksize=1)):
+                events[k] = traced
+    else:
+        for k in todo:
+            events[k] = _rom_trace(jobs_[k])
+    songs, loops, report = [], [], []
+    for (name, _), entry, traced in zip(order, entries, events):
+        text = rom_mml.gwi(traced, entry, output='GG', rom=rom)
+        rom_mml.compile_vgm(text, output / name, compiler, rom)
+        vgm = (output / f'{name}.vgm').read_bytes()
+        stream = frames(vgm)
+        songs.append(items(stream, loop_frame(vgm)))
+        report.append(dict(song=int(name), title=entry['title'], frames=len(stream), channels=channels(stream),
+                           vgm_sha256=hashlib.sha256(vgm).hexdigest()))
+    data, starts = pack(songs, loops)
+    for row, (bank, offset), (loop_bank, loop_offset) in zip(report, starts, loops):
+        row.update(bank=bank, offset=offset, loop_bank=loop_bank, loop_offset=loop_offset)
+    (output / 'music.bin').write_bytes(data)
+    sections = {}
+    for logical, section in where['sections'].items():
+        if section['first_seconds'] is None or section['period_seconds'] is None:
+            raise ValueError(f'Sound {logical}\'s next part needs first_seconds and period_seconds in its section')
+        sections[logical] = dict(intro=section['intro'], theme=section['theme'], control=section['control'],
+                                 first=round(section['first_seconds'] * FPS * 16),
+                                 period=round(section['period_seconds'] * FPS * 16))
+    result = dict(format='kamaitachi-gg-music', version=2, source='rom', songs=report, bytes=len(data),
+                  bgm=where['bgm'], screens=where['screens'], selections=where['selections'], sections=sections,
+                  groups=where['groups'], tempo=table['tempo'], controls=build_route_sfx.volume_controls(rom))
+    (output / 'music.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
+    return result
 
 
 def build(output, rom, cache=None, genpsg=None):
@@ -315,7 +447,8 @@ def defines(report, title_frame, black_frame):
     """layout.h values: each song's bank (from MUSIC_BANK) and address, the parts it uses and the
     fade table for sound.c; the title's song from power-on frame title_frame + TITLE_MUSIC_AT, fading out from
     black_frame + 1 (the title's first lit and black frames); the name screens' song."""
-    songs = ','.join(f'{{{s["bank"]},{0x8000 + s["offset"]}}}' for s in report['songs'])
+    songs = ','.join(f'{{{s["bank"]},{0x8000 + s["offset"]},{s.get("loop_bank", s["bank"])},'
+                     f'{0x8000 + s.get("loop_offset", s["offset"])}}}' for s in report['songs'])
     return dict(MUSIC_SONGS='{' + songs + '}', MUSIC_COUNT=len(report['songs']),
                 MUSIC_CHANNELS='{' + ','.join(str(s['channels']) for s in report['songs']) + '}',
                 MUSIC_FADE='{' + ','.join(map(str, fade_table())) + '}',

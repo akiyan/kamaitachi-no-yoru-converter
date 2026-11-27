@@ -1,6 +1,6 @@
 /* Game Gear runtime: starting, fading and stopping the songs and the sound effects (the player is psg.s).
  *
- * The song table (MUSIC_SONGS: bank from MUSIC_BANK and address in slot 2;
+ * The song table (MUSIC_SONGS: bank from MUSIC_BANK and address in slot 2, and the same of the loop point;
  * MUSIC_CHANNELS: the parts each song uses), the
  * fade table (MUSIC_FADE: PSG attenuation at each of the source's volume levels
  * 0-128) and the effect table (SFX_SOUNDS: bank from SFX_BANK, address, the loop's
@@ -20,7 +20,7 @@
 enum { L_WAIT, L_BANK, L_PTR, L_LOOP_BANK = 4, L_LOOP_PTR, L_MASK = 7, L_TONE, L_NOISE = 14, L_ATTEN, L_ELAPSED = 19 };
 
 const unsigned char music_fade_table[129] = MUSIC_FADE;
-static const unsigned int songs[MUSIC_COUNT][2] = MUSIC_SONGS;
+static const unsigned int songs[MUSIC_COUNT][4] = MUSIC_SONGS;   /* start bank, address; loop bank, address */
 static const unsigned char song_channels[MUSIC_COUNT] = MUSIC_CHANNELS;
 #define SLOT1 (*(volatile unsigned char *)0xFFFE)
 unsigned char layer_effect[3] = {0xFF, 0xFF, 0xFF};             /* the effect on layers 1 and 2 */
@@ -68,7 +68,7 @@ static void start(unsigned char *layer, unsigned char bank, unsigned int address
 void music_play(unsigned char song, unsigned int fade_in)
 {
     __asm__("di");
-    start(sound_layers, MUSIC_BANK + songs[song][0], songs[song][1], MUSIC_BANK + songs[song][0], songs[song][1],
+    start(sound_layers, MUSIC_BANK + songs[song][0], songs[song][1], MUSIC_BANK + songs[song][2], songs[song][3],
           song_channels[song]);
     music_ramp = 0;
     music_end = 0;

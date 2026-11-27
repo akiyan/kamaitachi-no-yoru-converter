@@ -1056,7 +1056,31 @@
         "5@F6": 6,
         "14@F6": 6
       },
-      "notes": "The synth bass's figure (sample 13) on voice 2; the slow strings (12) on voices 0 and 1; the mallet's fast pair (15) on voices 4 and 5; voice 3 plays the two hi-hats (5 and 14), which go to the PSG's noise. No kick or snare, so the DAC stays free."
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          4,
+          5
+        ],
+        "S3": [
+          2
+        ],
+        "S4": [
+          3
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio",
+        "S3": "fold"
+      },
+      "gg_gains": {
+        "14": 10.3
+      },
+      "notes": "The synth bass's figure (sample 13) on voice 2; the slow strings (12) on voices 0 and 1; the mallet's fast pair (15) on voices 4 and 5; voice 3 plays the two hi-hats (5 and 14), which go to the PSG's noise. No kick or snare, so the DAC stays free.",
+      "gg_notes": "Game Gear (2026-11-27): the slow strings (voices 0 and 1 in turn) on square 1; the mallet's pair (voices 4 and 5) as an arpeggio on square 2; the synth bass (voice 2, G0-C2) on square 3, folded into the octave above A2; the hi-hats (voice 3) on the noise, which therefore cannot carry the bass."
     },
     "320": {
       "title": "レクイエム（ROMの曲データから変換）",
@@ -1067,7 +1091,34 @@
       "skip": 1.347,
       "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4], "F4": [5], "F5": [7], "F6": [6]},
       "fm_voices": {"19": "bell4_md", "1": "bass_body"},
-      "notes": "The driver uses all eight of its voices here. The music box (19) is one line on voices 0 and 1 in turn, the strings (10) one line on 2 and 3; the bass (1) sounds on voices 4 and 7 together, as the source doubles it, so both keep a channel; the pad (20) is voice 5 and the tambourine (17) voice 6, on the DAC. Five FM channels and the DAC, no PSG."
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          2,
+          3
+        ],
+        "S3": [
+          4,
+          7
+        ],
+        "S4": [
+          6
+        ]
+      },
+      "gg_arrange": {
+        "S3": "fold"
+      },
+      "gg_left_out": {
+        "5": "the soft pad's short pulses (sample 20, 180 notes at -33 dB): the music box, the strings and the bass take the three squares and the tambourine the noise"
+      },
+      "gg_gains": {
+        "17": 6.4
+      },
+      "notes": "The driver uses all eight of its voices here. The music box (19) is one line on voices 0 and 1 in turn, the strings (10) one line on 2 and 3; the bass (1) sounds on voices 4 and 7 together, as the source doubles it, so both keep a channel; the pad (20) is voice 5 and the tambourine (17) voice 6, on the DAC. Five FM channels and the DAC, no PSG.",
+      "gg_notes": "Game Gear (2026-11-27): the music box (voices 0 and 1 in turn) on square 1; the strings (voices 2 and 3 in turn) on square 2; the bass, which the source doubles on voices 4 and 7, on square 3, folded into the octave above A2; the tambourine (voice 6) on the noise. The pad's pulses (voice 5) are left out."
     },
     "306": {
       "title": "せまりくる恐怖（ROMの曲データから変換）",
@@ -1081,7 +1132,27 @@
       "drums_on": {"17": "F6"},
       "noise_samples": [18],
       "fm_voices": {"16": "pad_md", "13": "bass_punch"},
-      "notes": "A low pulse of the synth bass (13, 29 to 58 Hz) on voice 0, the tambourine (17) on voice 3 throughout, and three held accents: the metallic sample 16 as an 81 Hz drone (voice 1), the strings (10) once (voice 2) and the breathy sample (18) once on each of voices 4 and 5, which go to the noise. The bass reads 0.53 on the pitch measure because of how low it plays, but it is a pitch and stays on FM."
+      "gg_parts": {
+        "S1": [
+          1
+        ],
+        "S2": [
+          2
+        ],
+        "S3": [
+          0
+        ],
+        "S4": [
+          3,
+          4,
+          5
+        ]
+      },
+      "gg_arrange": {
+        "S3": "fold"
+      },
+      "notes": "A low pulse of the synth bass (13, 29 to 58 Hz) on voice 0, the tambourine (17) on voice 3 throughout, and three held accents: the metallic sample 16 as an 81 Hz drone (voice 1), the strings (10) once (voice 2) and the breathy sample (18) once on each of voices 4 and 5, which go to the noise. The bass reads 0.53 on the pitch measure because of how low it plays, but it is a pitch and stays on FM.",
+      "gg_notes": "Game Gear (2026-11-27): the metallic drone (voice 1, 81 Hz) lifted on square 1; the strings' one note (voice 2) on square 2; the synth bass's low pulse (voice 0, 29-58 Hz) on square 3, folded into the octave above A2; the tambourine (voice 3) and the breathy voice (voices 4 and 5, no pitch) on the noise."
     },
     "316": {
       "title": "長い夜の始まり（ROMの曲データから変換）",
@@ -1092,7 +1163,22 @@
       "skip": 0.728,
       "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4, 5]},
       "fm_voices": {"12": "strings_soft"},
-      "notes": "Three lines of slow strings (12), each played by two voices in turn as this driver does: voices 0 and 1 the high line, 2 and 3 the middle one, 4 and 5 the low one with its 2.7 s notes. Each pair hands over where the other's note ends, so a pair is one FM channel and nothing needs the PSG. No drums."
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          2,
+          3
+        ],
+        "S3": [
+          4,
+          5
+        ]
+      },
+      "notes": "Three lines of slow strings (12), each played by two voices in turn as this driver does: voices 0 and 1 the high line, 2 and 3 the middle one, 4 and 5 the low one with its 2.7 s notes. Each pair hands over where the other's note ends, so a pair is one FM channel and nothing needs the PSG. No drums.",
+      "gg_notes": "Game Gear (2026-11-27): the three lines of slow strings, each a pair of voices in turn, on the three squares (high, middle, low); the low line, which reaches D2, an octave up."
     },
     "348": {
       "title": "かまいたちの夜（ROMの曲データから変換）",
@@ -1173,7 +1259,28 @@
       "gains": {
         "18": 8
       },
-      "notes": "Voice 2 plays all the percussion - the kick (3), the toms (4) and the closed hi-hat (5) - on the DAC, and voice 5's breathy sample (18) sounds on the noise. Voices 0 and 1 hold the soft pad (20) for the whole turn at 58 Hz: the driver never keys those notes off, so no level was measured for them until 2026-11-27 and they were rendered silent, although they are the loudest thing between the drum hits. They have FM 1 and 2 to themselves now; voices 3 and 4, which carry the reed (11), the same pad (20) and the vibraphone (21) from 17.5 s, have FM 3 and 4."
+      "gg_parts": {
+        "S1": [
+          3
+        ],
+        "S2": [
+          4
+        ],
+        "S3": [
+          0,
+          1
+        ],
+        "S4": [
+          2,
+          5
+        ]
+      },
+      "gg_gains": {
+        "3": -2.7,
+        "4": 15.7
+      },
+      "notes": "Voice 2 plays all the percussion - the kick (3), the toms (4) and the closed hi-hat (5) - on the DAC, and voice 5's breathy sample (18) sounds on the noise. Voices 0 and 1 hold the soft pad (20) for the whole turn at 58 Hz: the driver never keys those notes off, so no level was measured for them until 2026-11-27 and they were rendered silent, although they are the loudest thing between the drum hits. They have FM 1 and 2 to themselves now; voices 3 and 4, which carry the reed (11), the same pad (20) and the vibraphone (21) from 17.5 s, have FM 3 and 4.",
+      "gg_notes": "Game Gear (2026-11-27): the reed, pad and vibraphone line (voice 3) on square 1 and its quieter double (voice 4) on square 2; the soft pad held through the turn (voices 0 and 1, 58 Hz) lifted on square 3; the drums (voice 2: kick, toms, hi-hat) and the breathy voice (voice 5, no pitch) on the noise."
     },
     "310": {
       "title": "変な場面（ROMの曲データから変換）",
@@ -1190,7 +1297,29 @@
       "noise_samples": [22],
       "fm_voices": {"19": "bell4_md"},
       "gains": {"22": -6},
-      "notes": "Mallets (15) on all five voices, with the music box (19) on voices 0 and 1 and, in the middle, the low drone (22) on the same two. The drone fits one pitch 0.53, so it sounds on the PSG's noise (the voices keep their mallet and music box lines on FM 1 and 2). The music box plays high, so it takes bell4_md as in 309."
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          2,
+          3
+        ],
+        "S3": [
+          4
+        ],
+        "S4": [
+          0,
+          1
+        ]
+      },
+      "gg_arrange": {
+        "S1": "arpeggio",
+        "S2": "arpeggio"
+      },
+      "notes": "Mallets (15) on all five voices, with the music box (19) on voices 0 and 1 and, in the middle, the low drone (22) on the same two. The drone fits one pitch 0.53, so it sounds on the PSG's noise (the voices keep their mallet and music box lines on FM 1 and 2). The music box plays high, so it takes bell4_md as in 309.",
+      "gg_notes": "Game Gear (2026-11-27): the mallets and the music box of voices 0 and 1 as an arpeggio on square 1; the mallets of voices 2 and 3 as an arpeggio on square 2; the lowest mallet line (voice 4) on square 3; the low drone (sample 22, no pitch) on the noise."
     },
     "307": {
       "title": "ひとつの推理（ROMの曲データから変換）",
@@ -1204,7 +1333,33 @@
       "drums_on": {"17": "F6", "18": "S4"},
       "noise_samples": [18],
       "fm_voices": {"19": "bell4_md"},
-      "notes": "Six lines for five FM channels, so the music box's other half (voice 1) plays on a PSG square as in 309: FM 1 the synth bass (13 on voice 2), FM 2 the music box (19 on voice 0), FM 3 the mallet (15 on voice 5), FM 4 and 5 the slow pad (20 on voices 3 and 4, its notes gated after 8.3 s). Voice 2 also plays the tambourine (17, on the DAC) and the breathy sample (18, fits one pitch 0.45, on the noise)."
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          5
+        ],
+        "S3": [
+          2
+        ],
+        "S4": [
+          2
+        ]
+      },
+      "gg_arrange": {
+        "S3": "fold"
+      },
+      "gg_left_out": {
+        "3": "the slow pad's long notes (sample 20, held 8 s; voices 3 and 4 together): with the music box, the mallet and the bass on the three squares and the tambourine and breath on the noise, the pad has no channel",
+        "4": "the slow pad's other voice, as voice 3"
+      },
+      "gg_gains": {
+        "17": 17.5
+      },
+      "notes": "Six lines for five FM channels, so the music box's other half (voice 1) plays on a PSG square as in 309: FM 1 the synth bass (13 on voice 2), FM 2 the music box (19 on voice 0), FM 3 the mallet (15 on voice 5), FM 4 and 5 the slow pad (20 on voices 3 and 4, its notes gated after 8.3 s). Voice 2 also plays the tambourine (17, on the DAC) and the breathy sample (18, fits one pitch 0.45, on the noise).",
+      "gg_notes": "Game Gear (2026-11-27): the music box (voices 0 and 1 in turn) on square 1; the mallet's figure (voice 5) on square 2; the synth bass (voice 2) on square 3, folded into the octave above A2; voice 2's tambourine and breathy voice on the noise. The slow pad (voices 3 and 4) is left out."
     },
     "311": {
       "title": "混乱（ROMの曲データから変換）",
@@ -1219,7 +1374,25 @@
       "skip": 1.646,
       "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4], "F4": [5]},
       "fm_voices": {"10": "strings_bright"},
-      "notes": "Three pairs and no drums: the low strings (24) on voices 0 and 1 (two lines, a moving one and a pedal note), the strings (10) on voices 2 and 3, and the brass (23) on voices 4 and 5, which play a chord in parallel thirds. Six lines for five FM channels, so the brass chord's lower note (voice 5, the quietest line, MIDI 65 and up) plays on a PSG square."
+      "gg_parts": {
+        "S1": [
+          2,
+          3
+        ],
+        "S2": [
+          4,
+          5
+        ],
+        "S3N": [
+          0,
+          1
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio"
+      },
+      "notes": "Three pairs and no drums: the low strings (24) on voices 0 and 1 (two lines, a moving one and a pedal note), the strings (10) on voices 2 and 3, and the brass (23) on voices 4 and 5, which play a chord in parallel thirds. Six lines for five FM channels, so the brass chord's lower note (voice 5, the quietest line, MIDI 65 and up) plays on a PSG square.",
+      "gg_notes": "Game Gear (2026-11-27): the strings (voices 2 and 3 in turn) on square 1; the brass's chord in parallel thirds (voices 4 and 5) as an arpeggio on square 2; the low strings (voices 0 and 1, down to 35 Hz) on the noise at square 3's rate, so they keep their own octave (no drums take the noise)."
     },
     "351": {
       "title": "俊夫の怒り（ROMの曲データから変換）",
@@ -1234,7 +1407,25 @@
       "skip": 1.239,
       "md_parts": {"F1": [0], "F2": [3], "F3": [1], "F4": [4], "F5": [5], "S1": [2]},
       "fm_voices": {"46": "organ_bright"},
-      "notes": "The pipe organ's busy figure (46) on voice 0 and the low strings (24) on voice 3 from the start, with two pairs of strings (10): voices 4 and 5 from the start and voices 1 and 2 from 12 s. Six lines for five FM channels, so the quietest (voice 2, which only enters at 12 s) plays on a PSG square. No drums."
+      "gg_parts": {
+        "S1": [
+          0
+        ],
+        "S2": [
+          1,
+          2,
+          4,
+          5
+        ],
+        "S3N": [
+          3
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio"
+      },
+      "notes": "The pipe organ's busy figure (46) on voice 0 and the low strings (24) on voice 3 from the start, with two pairs of strings (10): voices 4 and 5 from the start and voices 1 and 2 from 12 s. Six lines for five FM channels, so the quietest (voice 2, which only enters at 12 s) plays on a PSG square. No drums.",
+      "gg_notes": "Game Gear (2026-11-27): the pipe organ's figure (voice 0) on square 1; the strings (voices 1 and 2 in turn, and 4 and 5) as an arpeggio on square 2; the low strings (voice 3, down to 35 Hz) on the noise at square 3's rate, keeping their octave (no drums take the noise)."
     },
     "327": {
       "title": "すてきな宝物（ROMの曲データから変換）",
@@ -1249,7 +1440,22 @@
       "skip": 0.287,
       "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4, 5]},
       "fm_voices": {"19": "bell4_md"},
-      "notes": "Every voice plays the music box (19) in three registers: voices 0 and 1 high, 2 and 3 in the middle, 4 and 5 low with 1.5 s gates. Six lines for five FM channels, so the quietest line (voice 5, 237 to 473 Hz) plays on a PSG square. No drums."
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          2,
+          3
+        ],
+        "S3": [
+          4,
+          5
+        ]
+      },
+      "notes": "Every voice plays the music box (19) in three registers: voices 0 and 1 high, 2 and 3 in the middle, 4 and 5 low with 1.5 s gates. Six lines for five FM channels, so the quietest line (voice 5, 237 to 473 Hz) plays on a PSG square. No drums.",
+      "gg_notes": "Game Gear (2026-11-27): the music box in its three registers, each a pair of voices in turn, on the three squares."
     },
     "318": {
       "title": "名前の画面の曲（ROMの曲データから変換）",
@@ -1295,12 +1501,145 @@
           5
         ]
       },
+      "screen": "profile",
       "notes": "The song builds up on a 6 s figure: a music box (sample 19) on voices 0 and 1 from the start, percussion (sample 17 at four pitches, voice 5: PCM) from 6 s, a pad's pulses (sample 20, voice 4) from 12 s, low strings (sample 10, voices 2 and 3) from 24 and 27 s; then it repeats. The pad's pulses are a tenth of a second long: pad_md rises too slowly for them, so they take voice_md here.",
       "loop_from": 26.95,
       "fm_voices": {
         "20": "voice_md"
       },
       "gg_notes": "Game Gear (2026-11-26): the music box (voices 0 and 1, which play one line in turn) on square 1, the pad's pulses (voice 4) on square 2, the low strings (voices 2 and 3, 52 Hz) two octaves up on square 3, the percussion (sample 17 at four pitches) on the noise."
+    },
+    "321": {
+      "title": "遠い日の幻影（ROMの曲データから変換）",
+      "logical": 21,
+      "seconds": 224.0,
+      "timing": "exact",
+      "skip": 0.125,
+      "ends": true,
+      "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the song plays once, its first note 0.145 s and its last note ending 223.09 s after the command, and then stays silent: it does not loop.",
+      "gg_parts": {
+        "S1": [
+          2,
+          5
+        ],
+        "S2": [
+          0,
+          1
+        ],
+        "S3N": [
+          3,
+          4
+        ]
+      },
+      "gg_arrange": {
+        "S1": "arpeggio",
+        "S2": "arpeggio"
+      },
+      "notes": "A music box (19) on voices 0 and 1, a recorder-like lead (9) and a vibraphone (21) on voice 2, strings (10) on voices 3 and 4, a soft pad (20) and a second recorder-like sample (29) on voice 5. The song ends: the Game Gear stops it at its end (`ends`).",
+      "gg_notes": "Game Gear (2026-11-27): the lead (voice 2: vibraphone, then the recorder-like 9) with voice 5 (the pad's pulses, then 29 doubling the lead) as an arpeggio on square 1; the music box's two voices, which sound together, as an arpeggio on square 2; the low strings (voices 3 and 4, C2-E2) on the noise at square 3's rate (no drums take it)."
+    },
+    "370": {
+      "title": "戦慄（ROMの曲データから変換）",
+      "logical": 70,
+      "seconds": 10.8864,
+      "timing": "exact",
+      "skip": 0.411,
+      "loop_from": 2.17,
+      "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 8.7164 s from 2.591 s on; the first note 0.431 s after the command.",
+      "gg_parts": {
+        "S3N": [
+          0,
+          1
+        ]
+      },
+      "notes": "Low strings (24) on voices 0 and 1 alone.",
+      "gg_notes": "Game Gear (2026-11-27): the low strings (voices 0 and 1, 39-49 Hz) on the noise at square 3's rate, in their own octave."
+    },
+    "407": {
+      "title": "ひとつの推理（制御値1で途中から、ROMの曲データから変換）",
+      "logical": 7,
+      "control": 1,
+      "trace": "c1",
+      "selection": {
+        "logical": 7,
+        "control": 1
+      },
+      "seconds": 100.0341,
+      "timing": "exact",
+      "skip": 0.508,
+      "loop_from": 16.66,
+      "evidence": "2026-11-27: sound 7 started with control 1 ($1048 [1, 7]) begins inside the song; on the ROM's driver its key-ons repeat every 83.3741 s from 17.178 s on, the first note 0.528 s after the command.",
+      "notes": "The song 307 started inside, as the story's $1048 [1, 7] does: the same voices and parts as 307.",
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          5
+        ],
+        "S3": [
+          2
+        ],
+        "S4": [
+          2
+        ]
+      },
+      "gg_arrange": {
+        "S3": "fold"
+      },
+      "gg_gains": {
+        "17": 17.5
+      },
+      "gg_left_out": {
+        "3": "the slow pad's long notes (sample 20, held 8 s; voices 3 and 4 together): with the music box, the mallet and the bass on the three squares and the tambourine and breath on the noise, the pad has no channel",
+        "4": "the slow pad's other voice, as voice 3"
+      }
+    },
+    "427": {
+      "title": "すてきな宝物（主題、ROMの曲データから変換）",
+      "logical": 27,
+      "controls": [
+        [
+          1.0,
+          1
+        ]
+      ],
+      "trace": "theme",
+      "section": {
+        "logical": 27,
+        "control": 1,
+        "first_seconds": 36.119,
+        "period_seconds": 36.115
+      },
+      "seconds": 194.635,
+      "timing": "exact",
+      "skip": 36.386,
+      "loop_from": 158.52,
+      "evidence": "2026-11-27: on the ROM's driver, control 1 sent 1 s after the play command: the music box's pass (36.115 s, its first note at 0.307 s) ends at 36.406 s and the theme starts there (strings 10 on voice 0); the music box comes back at 194.38 s and repeats every 36.115 s from 194.906 s on.",
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          2,
+          3
+        ],
+        "S3": [
+          4,
+          5
+        ],
+        "S4": [
+          5
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio",
+        "S3": "fold"
+      },
+      "notes": "The next part of 27 after its control: the theme, then the music box's loop again. The section's first_seconds is from the start of 327 (its skip 0.287 s), and the theme follows each pass of it.",
+      "gg_notes": "Game Gear (2026-11-27): the strings and music box of voices 0 and 1 (in turn) on square 1; the fast strings of voices 2 and 3 as an arpeggio on square 2; the low strings and the bass of voices 4 and 5 on square 3, folded into the octave above A2; voice 5's drums on the noise."
     }
   },
   "rom_bgm": {
@@ -1622,6 +1961,15 @@
       "hold": true,
       "name": "a pipe organ: D5 (601 Hz), its octave above the strongest partial",
       "fm": "organ"
+    },
+    "29": {
+      "program": 74,
+      "reference": [
+        4096,
+        88
+      ],
+      "voices": "auto",
+      "name": "a recorder-like lead like 9: E6 (1335 Hz) at pitch 4096; 321 遠い日の幻影 plays it on voice 5"
     }
   },
   "rom_samples_notes": "Parts by the ROM sample table's ID for the songs of rom_songs (a song's own parts come first). 2026-11-26: references are the samples' fundamentals at pitch 4096 (autocorrelation of the rendered sample), rounded on the semitone grid that each song's pitch values fall on; programs follow the instruments that the fan-made MIDI arrangements give the matching parts (the user allowed them as a reference for instruments and expression, not for notes). hold: the sample holds its level until the key-off (flat envelope, ADSR2 $E0). level attack: the sample dies away while held. 2026-11-26, after the user's listening (accompaniment came out in front of the melody): hold is for the lead samples only; strings and pads take midi2vgm's own voices, which swell and fall as FM strings do, and the string pad (10) plays 4 dB softer. The user asked for the Mega Drive's own character over closeness to the source. fm: the sample's YM2612 voice by name (data/audio/md-fm-voices.json) in the MML for mml2vgm (converter/common/rom_mml.py). 2026-11-26: the user chose the modulating voices (reed_md, strings_md, brass: candidate B) and asked for FM modulation from now on. The pad's 4 dB cut is gone: it stood out because every note was held to the voice's next key-on, not to the gate time where the driver lets it fall."
