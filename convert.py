@@ -30,6 +30,7 @@ from build_route_silhouettes import build as silhouettes  # noqa: E402
 from build_route_sfx import build as sound_effects  # noqa: E402
 from link_route_music import link  # noqa: E402
 from prepare_music import DEFAULT_CONVERTER, prepare as prepare_music  # noqa: E402
+from md_music import build as md_songs  # noqa: E402
 from build_rom import build as build_md, source_state  # noqa: E402
 import gg_boot  # noqa: E402
 import gg_credits  # noqa: E402
@@ -83,9 +84,15 @@ def convert(rom, music, output, target='md', jobs=2, background_art=None, title_
         return convert_msx(source, output, report, download_cache)
     try:
         if music is None:
-            # Fetch the mapped fan-made MIDI files and convert them with ROM drums.
+            # Fetch the mapped fan-made MIDI files and convert them with ROM drums. The route's own songs
+            # come from the ROM's sequences below; what is left on the MIDI is the cipher story's three
+            # sounds, which have no `md_parts` yet (2026-11-27, akiyan/kamaitachi-ops#88).
             music = output / 'music'
             prepare_music(music, midi2vgm, cache=download_cache, rom=(source / 'original.smc').read_bytes())
+        # The songs the table has `md_parts` for, traced on the ROM's driver and written as MML for
+        # mml2vgm (converter/md/md_music.py): XGM2 files that rescomp compiles for the driver.
+        songs = output / 'songs'
+        md_songs(songs, (source / 'original.smc').read_bytes(), mml2vgm=mml2vgm, jobs=jobs)
         route = source / 'route/route.json'
         assets = output / 'assets'
         profile = profile_data(source, assets / 'profile')
@@ -103,7 +110,7 @@ def convert(rom, music, output, target='md', jobs=2, background_art=None, title_
         for name in ('kamaitachi_rom_font.bdf', 'kamaitachi_font_metadata.json'):
             shutil.copy2(source / 'out/gfx/font' / name, font / name)
         shutil.copy2(ROOT / 'data/routes/ui-glyphs.json', font / 'ui-glyphs.json')
-        link(assets, music)
+        link(assets, music, songs)
         report['result'] = build_md(output / 'build', route, assets, jobs,
                                     title_art=title_art if title else None, title=title)
         report['status'] = 'passed'

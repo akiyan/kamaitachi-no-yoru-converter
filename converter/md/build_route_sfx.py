@@ -190,8 +190,27 @@ def build(route_path,music_path,decode,output,menu=None):
     """menu: {logical ID: name} of the sounds the screens before the story play (the bookmark's
     switch and decision); None takes those marked "menu" in data/audio/early-solution-sfx.json."""
     route=json.loads(route_path.read_text());music=json.loads(music_path.read_text())
-    # The Mega Drive plays the songs converted from the ROM (rom_songs) for these sounds too.
-    music['bgm']={**music['bgm'],**music.get('rom_bgm',{})}
+    # The Mega Drive plays the songs converted from the ROM's own sequences (converter/md/md_music.py)
+    # wherever the table has its `md_parts`: the sound's BGM, the name screens' song, a song started
+    # inside and a song's next part all point at those. A sound without them keeps the fan-made MIDI
+    # (the cipher story's three, 2026-11-27), and `rom_bgm` still names the ones midi2vgm converts.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import md_music
+    _order, where = md_music.plan(music)
+    music['bgm']={**music['bgm'],**music.get('rom_bgm',{}),**{k:v for k,v in where['bgm'].items()}}
+    music['screens']={**music.get('screens',{}),**where['screens']}
+    for selection in music.get('selections',[]):
+        song=where['selections'].get(f"{selection['logical']}:{selection['control']}")
+        if song is not None:selection['song']=song
+    for section in music.get('sections',[]):
+        found=where['sections'].get(str(section['logical']))
+        if found:
+            section['intro']={**section['intro'],'song':found['intro']}
+            section['theme']={**section['theme'],'song':found['theme']}
+            # The ROM's own pass is not the fan-made MIDI's: the engine waits for the intro's pass to end
+            # before the next part, so it takes the traced seconds (27: 36.119 against the MIDI's 35.8125).
+            if found.get('first_seconds'):section['first_seconds']=found['first_seconds']
+            if found.get('period_seconds'):section['period_seconds']=found['period_seconds']
     catalog=json.loads((decode/'docs/scenario/disasm/audio_catalog_v000.json').read_text())
     aliases={int(a['logical_id'][1:],16):r for r in catalog['records'] for a in r['logical_sound_aliases']}
     timing={e['logical_id']: e for e in json.loads((ROOT/'data/audio/early-solution-sfx.json').read_text())['sounds']}

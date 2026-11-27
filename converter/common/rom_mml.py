@@ -442,7 +442,8 @@ def sample_highs(rom, sample, pitch, above, tools=ROOT / 'decoder/tools'):
 SILENT_DB = 20.0              # a drum hit this far under the part's loudest hit is left out: it is not heard
 
 
-def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=None, left_out=None, levels=None):
+def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=None, left_out=None,
+        levels=None, title=None):
     """The MML text of a table entry (rom_songs, with its parts by sample) from its trace.
 
     output: 'VGM', 'XGM' or 'XGM2' (mml2vgm's Format). drums: a list that receives the PCM instruments
@@ -462,6 +463,17 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         skip = round(song['skip'] * rom_song.DSP_RATE)
         events = [(max(0, at - skip), *rest) for at, *rest in events]
     played = rom_song.notes(events, song['seconds'], output=True)
+    if song.get('skip'):
+        # Everything before the song's start was clamped to it above, so the notes of an earlier pass pile up
+        # on the first clock (427's theme begins 36.4 s into sound 27: 176 of its 1289 notes). One of them is
+        # what the voice still sounds there; the others have no length to play in, and left in they made the
+        # driver's first frame overflow (xgm2tool: "max frame size reached at frame #0", 2026-11-27).
+        piled = {}
+        for note in played:
+            if note[0] == 0:
+                piled.setdefault(note[2], []).append(note)
+        dropped = {id(note) for notes in piled.values() for note in notes[:-1]}
+        played = [note for note in played if id(note) not in dropped]
     total = clock(song['seconds'] * rom_song.DSP_RATE)
     loop = clock(song.get('loop_from', 0.0) * rom_song.DSP_RATE)
     by_voice = {}
@@ -608,6 +620,12 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
     if NOISE_BASS in chip_parts and 'S3' in chip_parts:
         raise ValueError(f'Sound {song["logical"]}: square 3 clocks the noise bass ("S3N"): it has no line of its own')
     # The noise bass is two parts: square 3 four octaves up without a sound, and the noise at its rate.
+    # The driver reads a limited amount in each frame (xgm2tool packs 256 bytes a frame), and five FM
+    # channels loading their voices at once went over it: 427's theme opens with a chord on all five and
+    # xgm2tool stopped with "max frame size reached at frame #0" (2026-11-27). The song starts after a short
+    # silence and each FM part writes its voice in a frame of its own there; the conductor waits as long.
+    fm_names = [name for name in chip_parts if name.startswith('F') and name not in PCM_PARTS]
+    lead = LEAD_CLOCKS * len(fm_names) if form.get('fm') else 0
     plan = []
     for name, group in chip_parts.items():
         plan += [('S3', group, 'clock'), ('S4', group, 'bass')] if name == NOISE_BASS else [(name, group, None)]
@@ -669,7 +687,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         if struck and name == 'S4':
             # The PSG's noise: a hit is a note at one of the three fixed rates (w4, w5, w6 in mml2vgm:
             # the highest, half and a quarter of it), chosen by the pitch the driver plays the sample at.
-            out, at, volume_now, mode_now = [], 0, None, None
+            out, at, volume_now, mode_now = [], -lead, None, None
             unreachable, loudest_step = [], 0
             top = max(note[4] for note in struck)
             for index, note in enumerate(struck):
@@ -760,7 +778,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             continue
         if struck:
             # The drums: the YM2612's sixth channel as a DAC, a PCM instrument for each sample, pitch and level.
-            out, at, now = [], 0, None
+            out, at, now = [], -lead, None
             # The hits of one sample and pitch share an instrument: one level, or two where they are far
             # apart (pcm_levels). Each hit takes the nearer of them, since the DAC has no volume.
             spread = {}
@@ -810,7 +828,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             # effects and the song's drums play there, never a melodic line.
             raise ValueError(f'Sound {song["logical"]}: {on_part[0]} is a PCM line (FM channel 6 is the DAC); '
                              f'put the line on FM 1-5 or the PSG')
-        out, at, voice_now, volume_now, octave_now = [], 0, None, None, None
+        out, at, voice_now, volume_now, octave_now = [], -lead, None, None, None
         lift = {'clock': 48, 'bass': 0}.get(role, lift_of(line) if psg else 0)
         tail = None              # the note before in the line: (its end, its last level, its gate, its fall a clock)
         if role == 'bass':
@@ -896,7 +914,13 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                 # one channel). Giving it a clock anyway put every later note a clock late: the title's square 2
                 # ran 15 clocks past the song (2026-11-27).
                 continue
-            if start > at:
+            # The lead-in: this part's voice is written `stagger` clocks in, before the rest that carries
+            # it to its first note, so that the five parts' voices fall in five different frames.
+            opening = index == 0 and lead and not psg and not struck
+            if opening:
+                out.append(_length('r', LEAD_CLOCKS * fm_names.index(on_part[0])))
+                at = -lead + LEAD_CLOCKS * fm_names.index(on_part[0])
+            if not opening and start > at:
                 out.append(_length('r', start - at))
             if not psg:
                 chosen = song.get('fm_voices', {}).get(str(note[3]), part.get('fm'))
@@ -919,6 +943,8 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                 if number != voice_now:
                     out.append(f' @{number} ')
                     voice_now = number
+            if opening and start > at:
+                out.append(_length('r', start - at))
             if psg:
                 # The PSG has no envelope of its own: a software envelope holds the note and lets it fall
                 # after the key-off, a 2 dB step every so many clocks.
@@ -1017,7 +1043,11 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         if row:
             lines.append(f"'{name} " + ''.join(row))
     # The title in ASCII: players on the console show it with their own font.
-    head = ["'{", f'\tTitleName    =sound {song["logical"]}', f'\tFormat       ={"VGM" if output == "GG" else output}', *form['head'],
+    # The title goes into the file's GD3 tag, which SGDK's XGM player shows for the track it plays
+    # (ASCII only, 31 characters: its font has no kana). `title` names it for a listening video.
+    shown = title or f'sound {song["logical"]}'
+    head = ["'{", f'\tTitleName    ={shown}',
+            f'\tFormat       ={"VGM" if output == "GG" else output}', *form['head'],
             '\tClockCount   =192', '}', '']
     defined = [voice_text(number, voices[name], held, release, decay)
                for (name, held, release, decay), number in sorted(numbers.items(), key=lambda item: item[1])]
@@ -1048,11 +1078,12 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         if drums is not None:
             drums.append((number, sample, pitch, under, file, longest.get((sample, pitch, under), 2.0), rate, band))
     # A song that `ends` (21, 遠い日の幻影, plays once and stops) has no loop point.
-    conductor = ("'Cn1 T250 " + _length('r', total)) if song.get('ends') else \
-        ("'Cn1 T250 " + (_length('r', loop) if loop else '') + ' L ' + _length('r', total - loop))
+    conductor = ("'Cn1 T250 " + _length('r', total + lead)) if song.get('ends') else \
+        ("'Cn1 T250 " + _length('r', loop + lead) + ' L ' + _length('r', total - loop))
     return '\n'.join(head + defined + shaped + pcm + ['', conductor] + lines) + '\n'
 
 
+LEAD_CLOCKS = 4               # 20 ms: a frame of the Mega Drive's, so each part's voice lands in its own
 ARP_CLOCKS = 4                # an arpeggio's note lasts 20 ms (a frame or two of the Game Gear's)
 
 
@@ -1141,6 +1172,14 @@ def render_drums(rom, drums, directory, rate=None, tools=ROOT / 'decoder/tools',
         band = instrument[7] if len(instrument) > 7 else None
         wave_ = render_sample(rom, sample, pitch, seconds=min(length + 0.1, 8.0), echo=echo)
         peak = max(1, max(abs(v) for v in wave_))
+        # A hit is rendered as long as the gap to the next one, so that its tail rings on, but the sample's
+        # own envelope dies before that and the rest is silence: in the ROM those are wasted bytes, and the
+        # DAC's eight bits could not hold anything under a 256th of the peak anyway. The tail is cut back in
+        # 2 ms steps (a looping sample, like the breath, never goes quiet and keeps its length).
+        quiet, last = peak / 512, len(wave_)
+        while last > 256 and max(abs(value) for value in wave_[last - 64:last]) <= quiet:
+            last -= 64
+        wave_ = wave_[:last]
         scale = 32000 / peak * 10 ** (under / 20)
         raw = b''.join(int(max(-32768, min(32767, v * scale))).to_bytes(2, 'little', signed=True) for v in wave_)
         # Eight bits leave a noise floor about 48 dB under full scale, so a sample rendered small hisses:

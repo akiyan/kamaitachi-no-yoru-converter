@@ -145,6 +145,22 @@ midi2vgmの通常のPCMドラムと同じ処理です。FluidSynthやSoundFont�
 （2026-11-26。それまでMD版は待たず、スタッフロールに約1,270フレーム早く入っていた。ユーザー指摘）。MD版の曲は仮なので、曲の区切りとは合っていない。
 これらの曲は対応表の `bgm` にあるので、MSX版・GG版の変換でも曲として作られる（鳴らす道はまだない）。
 
+## MD版の曲はROMの曲データから（2026-11-27、akiyan/kamaitachi-ops#88）
+
+早期解決ルートの曲は、ファンメイドMIDIではなく**SFC ROMの曲データ**から作る。`converter/md/md_music.py` が、
+対応表の `md_parts` を持つ曲をすべてROMのドライバでトレースし、`converter/common/rom_mml.py` でmml2vgmのMMLに
+書き、mml2vgmのコンソール版（`mvcx64`、`--mml2vgm` か `$MML2VGM`）でXGM2のファイル（`.xgm`）にする。
+rescompの `XGM2` 資源がその `.xgm` をドライバ用の `.xgc` にするので、エンジン側は今までと同じ。
+
+- `md_music.plan()` が、ゲームのどの音をどの曲にするかを決める：効果音の論理ID（対応表の `bgm` と `rom_bgm`）、
+  名前の画面（`screen`）、途中から始まる曲（`selection`）、区切りで次へ進む曲（`section`）。
+  `md_parts` のない音は**ファンメイドMIDIのまま**残り、ビルドがそれを報告する（暗号編の3つ：29・49・52）。
+- `build_route_sfx.py` が `audio.json` の `bgm`・`screens`・`selections`・`sections` をその曲番号に書き換える
+  （区切りの秒もROMのトレースの値にする）。`link_route_music.py --songs` が `.xgm` を資源へ写す。
+- PCMは本体のXGM2の13.3 kHz（高音のないサンプルは6.65 kHz）。FM 6はDAC、2本目のPCM（`md_parts` の "F7"）は
+  XGM2のドライバがZ80で混ぜる。
+- 1曲ずつの作り方・聴き比べ・測定は ops の `scripts/rom_song.py` と `docs/rom-music.md`。
+
 ## ROMの曲から変換する曲
 
 効果音の命令で鳴る曲のうち配布元に合う曲がないものは、ROMのシーケンスそのものをMIDIに変換し、BGMと同じく
