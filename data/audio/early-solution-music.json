@@ -914,7 +914,16 @@
         "21": "bell4_md",
         "46": "organ"
       },
-      "notes": "A vibraphone-like bell (sample 21) on voice 0 and a long organ note (sample 46) under it on voice 1; no drums. The source plays it as a sound effect in the dining room and on the way that leaves the route."
+      "gg_parts": {
+        "S1": [
+          0
+        ],
+        "S2": [
+          1
+        ]
+      },
+      "notes": "A vibraphone-like bell (sample 21) on voice 0 and a long organ note (sample 46) under it on voice 1; no drums. The source plays it as a sound effect in the dining room and on the way that leaves the route.",
+      "gg_notes": "Game Gear (2026-11-27): the vibraphone-like bell (voice 0) on square 1, the long organ note (voice 1) on square 2."
     },
     "362": {
       "title": "疑心暗鬼（ROMの曲データから変換）",
