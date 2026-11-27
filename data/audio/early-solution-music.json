@@ -1038,6 +1038,17 @@
       },
       "notes": "The synth bass's figure (sample 13) on voice 2; the slow strings (12) on voices 0 and 1; the mallet's fast pair (15) on voices 4 and 5; voice 3 plays the two hi-hats (5 and 14), which go to the PSG's noise. No kick or snare, so the DAC stays free."
     },
+    "320": {
+      "title": "レクイエム（ROMの曲データから変換）",
+      "logical": 20,
+      "seconds": 134.8315,
+      "timing": "exact",
+      "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 134.8315 s (4,320,000 DSP samples); the first note comes 1.367 s after the command.",
+      "skip": 1.347,
+      "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4], "F4": [5], "F5": [7], "F6": [6]},
+      "fm_voices": {"19": "bell4_md", "1": "bass_body"},
+      "notes": "The driver uses all eight of its voices here. The music box (19) is one line on voices 0 and 1 in turn, the strings (10) one line on 2 and 3; the bass (1) sounds on voices 4 and 7 together, as the source doubles it, so both keep a channel; the pad (20) is voice 5 and the tambourine (17) voice 6, on the DAC. Five FM channels and the DAC, no PSG."
+    },
     "306": {
       "title": "せまりくる恐怖（ROMの曲データから変換）",
       "logical": 6,
