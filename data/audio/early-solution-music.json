@@ -1517,6 +1517,10 @@
       "skip": 0.125,
       "ends": true,
       "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the song plays once, its first note 0.145 s and its last note ending 223.09 s after the command, and then stays silent: it does not loop.",
+      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3, 4], "F5": [5]},
+      "fm_voices": {"19": "bell4_md", "21": "bell4_md", "9": "flute_md", "29": "flute_md", "10": "strings_pedal", "20": "pad_pulse"},
+      "gains": {"9": -5, "29": -5, "10": 3},
+      "md_notes": "Mega Drive (2026-11-27): the music box's two voices sound together as a chord, so they take a channel each (FM 1 and 2); the lead (voice 2: the vibraphone, then the recorder-like 9) is FM 3; the low strings (voices 3 and 4, 65-85 Hz) take turns on one line and share FM 4; voice 5 (the pad's taps, then 29 doubling the lead) is FM 5. No percussion, so nothing on FM 6 or the PSG. Measured against the source's own notes, the library already answered three of the five samples (the music box and the vibraphone on bell4_md, 3.1 dB; the recorder-like 9 and 29 on flute_md, 2.5), and two needed a voice of their own: strings_pedal for the strings held as a pedal note at 65-85 Hz, and pad_pulse for the soft pad where the driver taps it in 90 ms instead of holding it. The `gains` are what the balance needed once the voices were chosen: at the same written volume one voice comes out louder than another, and the lead stood 5 dB in front of the source's while the low strings sat 5 dB behind. With them every band of the song sits within 4 dB of the source and the loudness follows it 0.96.",
       "gg_parts": {
         "S1": [
           2,
