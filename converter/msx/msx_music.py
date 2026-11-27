@@ -172,8 +172,11 @@ def build(output, rom, cache=None, genopll=None):
         order.append(str(selection['song']))
     titles = {**{k: v['title'] for k, v in table['songs'].items()},
               **{str(s['song']): s['title'] for s in table.get('selections', [])}}
-    # the songs converted from the ROM's sequences, after the others
-    for song, entry in sorted(table.get('rom_songs', {}).items(), key=lambda item: int(item[0])):
+    # the songs converted from the ROM's sequences, after the others: the ones with a MIDI instrument table
+    # (`parts`; 12 and 29). The Mega Drive's and Game Gear's songs from the ROM (mml2vgm, md_parts and gg_parts,
+    # 2026-11-27) are not the MSX's yet: it keeps the fan-made MIDI until it moves to them too.
+    rom_songs = {k: v for k, v in table.get('rom_songs', {}).items() if 'parts' in v}
+    for song, entry in sorted(rom_songs.items(), key=lambda item: int(item[0])):
         (midi / f'{int(song):02d}.mid').write_bytes(rom_song.convert(rom, entry))
         order.append(song)
         titles[song] = entry['title']
@@ -198,7 +201,8 @@ def build(output, rom, cache=None, genopll=None):
     (output / 'music.bin').write_bytes(data)
     result = dict(format='kamaitachi-msx-music', version=1, songs=report, bytes=len(data),
                   genopll_revision=midi2vgm.revision_of(genopll), expected_revision=table['converter']['revision'],
-                  bgm={k: order.index(str(v)) for k, v in {**table['bgm'], **table.get('rom_bgm', {})}.items()},
+                  bgm={k: order.index(str(v)) for k, v in {**table['bgm'], **{k: v for k, v in table.get('rom_bgm', {}).items()
+                                                                     if str(v) in rom_songs}}.items()},
                   markers=table.get('bgm_markers', {}),
                   screens={k: order.index(str(v)) for k, v in table['screens'].items()}, selections=selected,
                   tempo=table['tempo'], controls=build_route_sfx.volume_controls(rom))
