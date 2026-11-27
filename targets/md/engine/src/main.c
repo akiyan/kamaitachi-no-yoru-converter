@@ -1175,7 +1175,7 @@ static const u8 *bgmTrackById(u16 id)
     {
 #ifdef PORT_BGM_CASES
         PORT_BGM_CASES
-        default: return bgm03;
+        default: return PORT_BGM_DEFAULT;
 #else
         case 1:  return bgm01;   // タイトル
         case 2:  return bgm02;   // 導入

@@ -151,6 +151,9 @@ midi2vgmの通常のPCMドラムと同じ処理です。FluidSynthやSoundFont�
 対応表の `md_parts` を持つ曲をすべてROMのドライバでトレースし、`converter/common/rom_mml.py` でmml2vgmのMMLに
 書き、mml2vgmのコンソール版（`mvcx64`、`--mml2vgm` か `$MML2VGM`）でXGM2のファイル（`.xgm`）にする。
 rescompの `XGM2` 資源がその `.xgm` をドライバ用の `.xgc` にするので、エンジン側は今までと同じ。
+SGDKは[フォーク](https://github.com/akiyan/SGDK/tree/akiyan)を使う：上流のxgm2toolは他のツールが書いたXGMの
+ループ点を読み落とし（VGMから変換したときしかループ開始印を作らない）、曲が1回で止まるため
+（[記録](https://github.com/akiyan/SGDK-ops/blob/main/releases/2026-11-27.md)）。
 
 - `md_music.plan()` が、ゲームのどの音をどの曲にするかを決める：効果音の論理ID（対応表の `bgm` と `rom_bgm`）、
   名前の画面（`screen`）、途中から始まる曲（`selection`）、区切りで次へ進む曲（`section`）。
