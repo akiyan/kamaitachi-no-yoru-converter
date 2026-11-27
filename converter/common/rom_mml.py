@@ -786,19 +786,21 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         # two strings 28 ms apart: on one square the second cut the first).
         arrange = song.get(form.get('parts', 'md_parts').replace('_parts', '_arrange'), {}).get(name) \
             if role is None else None
-        if arrange not in (None, 'fold', 'arpeggio'):
+        # Several at once joined by '+' ("arpeggio+fold": 344's voices 2 and 3 sound together and reach E1).
+        arranged = set(arrange.split('+')) if arrange else set()
+        if arranged - {'fold', 'arpeggio'}:
             raise ValueError(f'Sound {song["logical"]}: unknown arrangement {arrange!r} for {name}')
         if arrange and not psg:
             raise ValueError(f'Sound {song["logical"]}: {arrange} is for a PSG part, not {name}')
         chords = {}
-        if arrange == 'fold':
+        if 'fold' in arranged:
             lift = 0
             folded = sum(1 for n in line if round(rom_song.semitones(parts[str(n[3])], n[4])) < PSG_LOWEST)
             if folded and left_out is not None:
                 left_out.append(f'{name}: {folded} notes folded into the octave above A2, one by one')
         if lift and lifted is not None and role is None:
             lifted[name] = lift // 12
-        if arrange == 'arpeggio':
+        if 'arpeggio' in arranged:
             line, chords = _chords(line, lambda n: clock(shape_of(n)[2]), clock)
             if left_out is not None:
                 left_out.append(f'{name}: {sum(len(c) for c in chords.values())} notes of {len(chords)} chords '
@@ -813,7 +815,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             if chord:
                 end = max(member[1] for member in chord)
             note_lift = lift
-            if arrange == 'fold':
+            if 'fold' in arranged:
                 note_lift = 12 * max(0, -((round(rom_song.semitones(part, note[4])) - PSG_LOWEST) // 12))
             # A line plays one note at a time: the next note of the line ends this one.
             following = clock(line[index + 1][0]) if index + 1 < len(line) else total
@@ -884,7 +886,9 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                     power = [0.0] * (end - start)
                     for m_start, m_end, member in chord:
                         m_part = parts[str(member[3])]
-                        m_key = round(rom_song.semitones(m_part, member[4])) + note_lift
+                        m_key = round(rom_song.semitones(m_part, member[4])) + lift
+                        if 'fold' in arranged:
+                            m_key += 12 * max(0, -((m_key - lift - PSG_LOWEST) // 12))
                         m_relative, m_weight = contour(member, m_end - m_start, m_key if weigh else None,
                                                        smooth=SMOOTH_CLOCKS)
                         m_base = 15 + (level_of(member, m_part) - m_weight + psg_db) / PSG_STEP_DB
@@ -910,7 +914,8 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             segments = _segments(part, note[4], note[6], start, end,
                                  psg_lift=note_lift if psg and curves and role != 'bass' else None)
             if chord:
-                segments = _arpeggio(chord, parts, start, end, note_lift)
+                segments = _arpeggio(chord, parts, start, end, lift, 'fold' in arranged)
+                note_lift = lift                 # the chord's keys come back folded note by note
             for begin in moves:
                 if start < begin < end and all(at != begin for at, _, _ in segments):
                     before = [segment for segment in segments if segment[0] < begin][-1]
@@ -1012,14 +1017,18 @@ def _chords(line, gate, clock):
     return out, chords
 
 
-def _arpeggio(chord, parts, start, end, lift):
-    """[(clock, key, period shift)]: the notes of a chord that sound at each moment, in turn."""
+def _arpeggio(chord, parts, start, end, lift, fold=False):
+    """[(clock, key, period shift)]: the notes of a chord that sound at each moment, in turn. fold: each note
+    below A2 is folded into the octave above it, by itself (its key comes back folded; `lift` is the part's)."""
     out, k = [], 0
     for at in range(start, end, ARP_CLOCKS):
         sounding = [m for m in chord if m[0] <= at < m[1]] or [min(chord, key=lambda m: abs(m[0] - at))]
         member = sounding[k % len(sounding)]
         heard = rom_song.semitones(parts[str(member[2][3])], member[2][4])
         key = round(heard)
+        if fold:
+            folded = 12 * max(0, -((key - PSG_LOWEST) // 12))
+            key, heard = key + folded, heard + folded
         base = psg_period(key + lift)
         shift = round(base * (2 ** (-(heard - key) / 12) - 1))
         if not out or out[-1][1:] != (key, shift):
