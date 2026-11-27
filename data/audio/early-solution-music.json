@@ -1656,6 +1656,9 @@
       "skip": 0.544,
       "ends": true,
       "evidence": "2026-11-27: on the ROM's driver the fanfare's first note comes 0.564 s after the play command and its last ends 2.56 s after it; then silence (no loop).",
+      "md_parts": {"F1": [0], "F2": [1], "F3": [2]},
+      "fm_voices": {"23": "brass_md"},
+      "md_notes": "Mega Drive (2026-11-27): the three voices sound the fanfare's chords together, so each takes a channel (FM 1 to 3), all of them the ROM's brass (23) from 450 Hz down to 90. Nothing in the library came near that sample (brass 6.4 dB from the source's note, organ_bright 6.0, strings_bright 7.9), so brass_md was fitted to it: 2.6 dB at the top voice's 453 Hz, 5.1 at the bottom voice's 90 Hz, where the library's best is 5.5. The song ends, and the shape of it carries: the loudness follows the source 0.98 over a 32 dB range, with every band from 60 Hz to 8 kHz within 3.1 dB (30 Hz is 8.5 dB under, where the source itself is 31 dB down) and 27 of 27 notes keyed.",
       "notes": "Three brass voices (23) in chords, voices 0, 1 and 2.",
       "gg_parts": {
         "S1": [
