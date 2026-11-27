@@ -32,6 +32,11 @@ SFC版『かまいたちの夜』のROMから他機種向けROMを作る変換�
 - 機種に依存しない処理は `converter/common/`、機種固有の処理は `converter/<target>/` と
   `targets/<target>/` に置く。ゲームギアの次にMSX2（MSX-MUSIC前提、[docs/msx.md](docs/msx.md)）を作り始めた。
 
+- 例外的な対応ではなく、汎用的な対応を目指す（2026-11-26のユーザー指示）。場面ごとの条件や定数で合わせる前に原典の仕組みを調べ、
+  同じ命令がどこに出ても正しく動く形にする。コードのない命令は黙って捨てない：MDのコンパイラは、意図して省く命令を理由つきの表
+  （`targets/md/engine/scripts/port_route.py` の `LEFT_OUT`）に持ち、それ以外が道に出たらビルドを止める。表に足すのは、
+  原典の処理を確かめて、省いても何も失われないと言えるときだけにする。
+
 ## 実行確認
 
 - MD版の生成ROMの実行確認は [BlastEMのフォーク](https://github.com/akiyan/blastem)（`akiyan` ブランチ）、

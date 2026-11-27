@@ -16,7 +16,7 @@ NODES = ("n_05_fe6c_0054", "n_05_ff2c_03f4")
 OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
            WAIT=7, TEXT=8, RESTART=9, SILHOUETTE=10, UNSILHOUETTE=11, LABEL=12,
            CLEAR=13, ONTYPED=14, SNOWSTART=15, SNOWSTOP=16, SFX=17, GOTO=18,
-           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48, PORT_MORPH=49, PORT_SHUTTER=50, PORT_WAVE=51, PORT_NOISE=52, PORT_NOISE_SIL=53, PORT_COLLAPSE=54, PORT_COLLAPSE_SIL=55, PORT_END_GLYPH=56, PORT_IRIS=57, PORT_IRIS_BG=58, PORT_IRIS_SIL=59, PORT_BGM_WAIT=60, PORT_COUNT_ENDING=61, PORT_BGM_SECTION=62)
+           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48, PORT_MORPH=49, PORT_SHUTTER=50, PORT_WAVE=51, PORT_NOISE=52, PORT_NOISE_SIL=53, PORT_COLLAPSE=54, PORT_COLLAPSE_SIL=55, PORT_END_GLYPH=56, PORT_IRIS=57, PORT_IRIS_BG=58, PORT_IRIS_SIL=59, PORT_BGM_WAIT=60, PORT_COUNT_ENDING=61, PORT_BGM_SECTION=62, PORT_IF_FLAG=63, PORT_SET_FLAG=64, PORT_CLEAR_FLAG=65, PORT_SLIT=66)
 PUNCT = dict(zip(range(0x1058, 0x1062), "。」』、！？！？「『"))
 NAME_MAX = 6  # source name entry box
 MIN_PCM_SEGMENT_GAP = 4 * 256  # keep enough silence to quantize starts to video frames
@@ -275,8 +275,11 @@ def profile_header(font, profile, chapters, numbers, banked):
     lines += [f'#define PRF_STACK_TILE_COUNT {len(stack_tiles) // 32}',
               f'static const unsigned long PRF_STACK_TILES[] = {longs(stack_tiles)};',
               f'static const unsigned short PRF_STACK_MAP[] = {c_words(stack["tilemap"])};',
-              f'static const unsigned short PRF_STACK_PAL[16] = {c_words(stack["normal"])};',
-              f'static const unsigned short PRF_STACK_SHADOW[16] = {c_words(stack["shadow"])};',
+              # By the bookmark's colour (plain, pink, gold): a card's 16 colors and its darker edge's.
+              'static const unsigned short PRF_STACK_PALS[3][2][16] = {' + ','.join(
+                  '{' + ','.join(c_words(colors) for colors in variant) + '}' for variant in stack['variants']) + '};',
+              # The first line of the second and of the third card's band (PAL1's colors 6-15 change there).
+              f'static const unsigned char PRF_STACK_BANDS[2] = {{{stack["bands"][0]},{stack["bands"][1]}}};',
               # Bit 0: PAL2 (source row 5) and bit 1: PAL3 (row 6) use the darker colors.
               'static const unsigned char PRF_EDGE_SHADOW[3] = {' + ','.join(
                   str((5 in rows) | (6 in rows) << 1) for rows in data['shadow_rows']) + '};']
@@ -313,10 +316,11 @@ def profile_header(font, profile, chapters, numbers, banked):
     card = data['card']
     tiles = bytes.fromhex(card['tiles'])
     lines += [f'#define PRF_CARD_TILE_COUNT {len(tiles) // 32}', f'#define PRF_CARD_TOP {card["top"]}',
-              f'#define PRF_CARD_COLORS {len(card["palette"])}',
+              f'#define PRF_CARD_COLORS {len(card["palettes"][0])}',
               'static const unsigned long PRF_CARD_TILES[] __attribute__((aligned(2))) = {' +
               ','.join(f'0x{int.from_bytes(tiles[i:i + 4], "big"):08x}' for i in range(0, len(tiles), 4)) + '};',
-              f'static const unsigned short PRF_CARD_PAL[] = {c_words(card["palette"])};',
+              'static const unsigned short PRF_CARD_PALS[3][' + str(len(card["palettes"][0])) + '] = {' +
+              ','.join(c_words(colors) for colors in card['palettes']) + '};',
               'typedef struct { short x, y; unsigned short width, height, tile; } PrfSprite;',
               f'#define PRF_CARD_SPRITES {len(card["sprites"])}',
               'static const PrfSprite PRF_CARD_SPRITE[] = {' +
@@ -395,7 +399,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     if route_mode:
         if not backgrounds or prefix: raise ValueError("Resolved route needs backgrounds and no synthetic prefix")
         from port_route import extract as extract_route
-        pages, deferred, route_program, route_pcs, chapters = extract_route(ir, json.loads(backgrounds.read_text()), OPS, PUNCT, key, json.loads(silhouettes.read_text()) if silhouettes else None, audio_config)
+        pages, deferred, route_program, route_pcs, chapters = extract_route(ir, json.loads(backgrounds.read_text()), OPS, PUNCT, key, json.loads(silhouettes.read_text()) if silhouettes else None, audio_config, strict=True)
         from port_route import boot_program
         boot_ops = boot_program(ir['boot'], json.loads(backgrounds.read_text()), OPS) if 'boot' in ir else None
     else:
@@ -649,8 +653,6 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
 
         def assets_of(bg):
             e = entries[bg]
-            if any(lens.get('md_id') == bg for lens in manifest.get('lenses', [])):
-                raise ValueError(f'The iris cannot open or close picture {bg}, which has a lens')
             start = e['tile_offset'] * TILE_BYTES
             return dict(entry=e, tiles=tiles_all[start:start + e['tiles'] * TILE_BYTES],
                         maps=maps_all[bg * MAP_BYTES:(bg + 1) * MAP_BYTES], palette=manifest['palettes'][bg],
@@ -666,8 +668,12 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                 elif op2 == OPS['PORT_IRIS_SIL']: scene['people'].append(arg2)
                 else: break
             scenes.append(scene)
-        banked['IRIS'] = iris_tables.table(manifest['iris'], scenes, assets_of)
+        # A table of its own for each scene: together they exceed a mapper page.
+        for n, scene in enumerate(scenes, 1):
+            banked[f'IRIS{n}'] = iris_tables.table(manifest['iris'], [scene], assets_of)
         lines += iris_tables.header_lines()
+        lines.append('#define PORT_IRIS_PAGES {' + ','.join(
+            f'{{BANK_IRIS{n}, BANK_IRIS{n}_DATA}}' for n in range(1, len(scenes) + 1)) + '}')
     if OPS['PORT_END_GLYPH'] in program[::2]:
         # Picture effect $4B (end_glyph_tables.py): 「終」 as one sprite.
         import end_glyph_tables

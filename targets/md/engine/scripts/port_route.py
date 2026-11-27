@@ -22,7 +22,11 @@ GLYPH_DELAY = "\x12"   # then the number of frames per glyph
 # The source yields $15EF times after a glyph ($00:A373). At zero it can draw within
 # the same frame; our renderer draws at most one glyph each frame. Effect 14 ($00:AED0)
 # yields 2 only in the source's title attract demo ($03D9), so use 1 in gameplay.
-GLYPH_FRAMES = {13: 1, 14: 1, 15: 2, 16: 3, 17: 4}
+# $1003-$100C set the display delay $15EF to 0, 1, 2, 3, 4, 12, 24, 36, 48 and 60 ($00:AEC6-$00:AF11).
+GLYPH_FRAMES = {13: 1, 14: 1, 15: 2, 16: 3, 17: 4, 18: 12, 19: 24, 20: 36, 21: 48, 22: 60}
+# $1019 x puts the pen at x on its line (the source's dots; a line starts at 13): novel.c NVL_PEN_X,
+# then x as two bytes of four bits each above 0x40.
+PEN_X = "\x13"
 # A line wait right before a text choice: the source has the pen at x=16 there
 # (its choice labels start at x=16, $00:A5D5); novel.c NVL_CHOICEWAIT.
 CHOICE_WAIT = "\x11"
@@ -52,6 +56,13 @@ NO_TINT = 0xFFFF    # PORT_SIL_COLOR: the default inks; else the BGR15 color tha
 VIGNETTE_EFFECTS = {11: 0, 55: 1}
 # $1E closes the picture with two blades, $14 opens the next one with them (scripts/blades.py).
 BLADES_CLOSE, BLADES_OPEN = 30, 20
+# $18 closes the picture from both sides to a vertical line in the middle, 8 dots a side a frame
+# ($03:B168: window 1 from n to 255 - n, n = 0, 8, ... 120; the text stays); $17 opens the next
+# picture the other way ($03:B117). 16 frames each. PORT_SLIT: SLIT_OPENS | the frames from the
+# background command to the first opening frame (58 puts it on the source's frame in the cipher
+# story, side by side 2026-11-26), else the frames from the command to the first closing frame.
+SLIT_CLOSE, SLIT_OPEN = 24, 23
+SLIT_OPENS, SLIT_OPEN_DELAY, SLIT_CLOSE_DELAY = 0x8000, 58, 6
 # $0C closes the picture with the round iris, $0D opens the next one with it (scripts/iris_tables.py):
 # PORT_IRIS (the scene, | OPEN), then PORT_IRIS_BG (the picture) and PORT_IRIS_SIL (its people).
 IRIS_CLOSE, IRIS_OPEN = 12, 13
@@ -109,7 +120,9 @@ def branch_context(route, branch):
     """The resume context of a branch, from the source choices and options that lead to it only."""
     way = []
     while True:
-        way.append(f"{','.join(map(str, branch['choice']['cursor']))}:{branch['option']}")
+        # 'p<flag>': the other side of a condition on a persistent flag (extract_route.way_step)
+        step = f"p{branch['condition']['flag']}" if branch.get('condition') else branch['option']
+        way.append(f"{','.join(map(str, branch['choice']['cursor']))}:{step}")
         if branch.get('parent') is None:
             break
         branch = route['branches'][branch['parent']]
@@ -146,7 +159,42 @@ def boot_program(boot, backgrounds, ops):
     raise ValueError('The power-on launcher does not reach the title')
 
 
-def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=None):
+# Commands the compiler leaves out on purpose, by token and, where it matters, first argument:
+# why nothing is lost. With `strict`, any other command it has no code for stops the build, so a
+# command new to a way is seen when the way is added and not in a recording afterwards.
+LEFT_OUT = {
+    0x1015: 'puts the last argument into the palette override\'s blue again ($00:B405): no change on the ways so far',
+    0x1017: 'keeps the state for the restart from a chapter (state service $29); there is no such restart here',
+    0x1018: 'the page break a way ends at',
+    0x103A: {0: 'ends an effect; the effects here end by themselves',
+             36: 'takes drawing state down; the picture does not change (docs/branches.md)',
+             48: 'the curtain flaps with its picture (PORT_CURTAIN_BG)'},
+    0x103B: {7: 'waits for the pending effect; the effects here are done when their command returns',
+             33: 'asks for the culprit\'s name (PORT_CULPRIT shows the entry)',
+             38: 'cleans up after an effect'},
+    0x1040: 'chooses the sound slots of the next commands; no sound of its own',
+    0x1041: {22: 'sound 22 is silent on the source'},
+    0x1046: {18: 'the marker of the opening\'s sound; the way waits as the source does without it',
+             45: 'as 18', 68: 'as 18'},
+    0x104D: 'keeps sound data resident: no sound (docs/branches.md)',
+    0x104E: 'keeps sound data resident: no sound (docs/branches.md)',
+    0x104F: 'frees resident sound data: no sound (docs/branches.md)',
+    0x1053: 'the branch on the culprit\'s name (PORT_CULPRIT)',
+}
+
+
+def not_left_out(deferred):
+    """The commands without code that LEFT_OUT does not list."""
+    out = []
+    for item in deferred:
+        known = LEFT_OUT.get(item['token'])
+        first = item['arguments'][0].get('value') if item.get('arguments') else None
+        if known is None or isinstance(known, dict) and first not in known:
+            out.append(item)
+    return out
+
+
+def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=None, strict=False):
     current_effects = {}
     mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
     # The flashback lens of a picture: its number in the lens data (converter/md/background_lens.py).
@@ -154,6 +202,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     vignette = vignette_ended = None
     blades_open = False                 # $14: the next background opens with the blades
     iris_open = False                   # $0D: the next background opens with the iris
+    slit_open = False                   # $17: the next background opens from a vertical line
     iris_scenes = 0
     morph = MORPH_FULL                  # $103F: the step the next backgrounds fade in to
     noise_scenes = 0                    # PORT_NOISE scenes so far
@@ -410,8 +459,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     skip_echo = False
     glyph_frames = 1
     title = False   # the hidden block collects a new chapter title
+    def section_start(event):
+        control, raw_id = (a['value'] for a in event['arguments'])
+        return raw_id in sections and sections[raw_id][1]['control'] == control
+
     def compile_event(index, item):
-        nonlocal blades_open, iris_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, fade_resume, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
+        nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, fade_resume, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -484,7 +537,23 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 if text_choice(event): pages[-1]['choice_movable'] = sorted(set(jumps) | {event['selected_option']})
                 branch_states[here] = snapshot()
             return
-        if op in ('jump', 'conditional_jump'): return
+        if op == 'conditional_jump':
+            # A condition with a way of a later play: with the persistent flag set (the bookmark's,
+            # docs/save-format.md) the program goes to that way's code after the route (patched below).
+            # The page's text so far is still to come, on both ways.
+            cursor = event['source_ready_cursor']
+            here = (item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer']))
+            later = [b for b in route.get('branches', []) if b.get('condition')
+                     and (b['choice']['node'], tuple(b['choice']['cursor'])) == here]
+            if later and index == later[0]['choice']['index'] and seq is events:
+                jumps = branch_jumps[here]
+                if jumps: raise ValueError('A condition with a later way is compiled twice')
+                emit('PORT_IF_FLAG', later[0]['condition']['flag'])
+                emit('GOTO', 0)
+                jumps[None] = len(program) - 1
+                branch_states[here] = snapshot()
+            return
+        if op == 'jump': return
         if op == 'text':
             if not hidden:
                 unwaited = True
@@ -565,11 +634,15 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # The source's prepass drops this token from the text buffer ($00:99FD).
             # It suppresses the next punctuation's automatic wait and newline.
             suppress = True
-        elif token == 0x1003 or event.get('argument_descriptor', {}).get('effect_id') in (14, 15, 16, 17):
+        elif token == 0x1003 or token in (0x1004, 0x1005, 0x1006, 0x1007, 0x1008, 0x1009, 0x100A, 0x100B, 0x100C):
             # $1003 stays in the buffer and resets the display delay ($00:AEC6).
             # Keep the command as the page's source anchor even when the speed is unchanged.
             glyph_frames = GLYPH_FRAMES[event.get('argument_descriptor', {}).get('effect_id', 13)]
             chars = GLYPH_DELAY + chr(glyph_frames)
+        elif token == 0x1019:
+            x = event['arguments'][0]['value']
+            if not 0 <= x < 256: raise ValueError('Pen x out of the screen')
+            chars = PEN_X + chr(0x40 + (x >> 4)) + chr(0x40 + (x & 15))
         elif token in (0x1027, 0x1029):
             flush()
             take_people_reset()
@@ -579,6 +652,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 emit('PORT_BG_LATENCY', latency)
             scene['palette_mode'] = 0
             scene['red'] = 0
+            scene['lines_black'] = 0
             palette_full = False
             raw_bg = event['arguments'][1]['value']
             scene['bg'] = mapping[raw_bg]
@@ -588,7 +662,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if scene['lens']: emit('PORT_LENS', scene['lens'])
             if blades_open:
                 emit('PORT_BLADES', blades.OPEN | blades.OPEN_DELAY); blades_open = False
+            if slit_open:
+                emit('PORT_SLIT', SLIT_OPENS | SLIT_OPEN_DELAY); slit_open = False
             if iris_open:
+                # The iris's frames are made from the plain picture (a picture that has a lens elsewhere
+                # loads without it here: PORT_LENS follows BG only where it is on).
+                if scene['lens']: raise ValueError(f"The iris cannot open picture {scene['bg']} under a lens")
                 iris_scenes += 1
                 emit('PORT_IRIS', iris_tables.OPEN | iris_scenes); emit('PORT_IRIS_BG', scene['bg'])
                 for raw in pending_sil: emit('PORT_IRIS_SIL', sil_map[raw]['steps'][-1]['md_id'])
@@ -612,7 +691,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             fade_resume = at if token == 0x102A and not black else None; black = True
             silhouette_slots[:] = [None]*4
             overlay_fade_max = 0
-        elif token in (0x1000, 0x1001, 0x1020, 0x1021):
+        elif token in (0x1020, 0x1021):
+            # $1020 n sets and $1021 n clears a persistent flag ($00:AF18, state services $23/$24):
+            # the ending's number before its service $24, which adds it to the bookmark's flags.
+            flush(); emit('PORT_SET_FLAG' if token == 0x1020 else 'PORT_CLEAR_FLAG', event['arguments'][0]['value'])
+        elif token in (0x1000, 0x1001):
             # $1001 waits its argument in frames (the stabbing's poses, 10 frames each).
             flush()
             frames = event['arguments'][0]['value'] * (10 if token == 0x1000 else 1)
@@ -624,10 +707,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); scene['text_y'] = event['arguments'][0]['value'] & 0xF8
             emit('PORT_CURY', scene['text_y'])
         elif token == 0x103A and event['arguments'][0]['value'] == 6:
-            flush(); emit('PORT_STRETCH'); black = True; fade_resume = None
+            flush(); emit('PORT_STRETCH'); black = True; fade_resume = None; scene['lines_black'] = 1
         elif token == 0x103A and event['arguments'][0]['value'] == 7:
             # Venetian blinds closing from the bottom ($03:A6E4): the screen ends black.
-            flush(); emit('PORT_SHUTTER'); black = True; fade_resume = None
+            flush(); emit('PORT_SHUTTER'); black = True; fade_resume = None; scene['lines_black'] = 1
         elif token == 0x103A and event['arguments'][0]['value'] == 17:
             flush(); emit('PORT_FLASH')
         elif token == 0x103A and event['arguments'][0]['value'] == 1:
@@ -706,11 +789,17 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # The text waits until the blades have closed the picture; they start after the
             # command, and no earlier after the input than on the source (from_input).
             flush(); input_delay(event); emit('PORT_BLADES', blades.CLOSE_DELAY)
+        elif token == 0x103A and effect == SLIT_CLOSE:
+            # The text waits until the picture is closed; it stays hidden until the next one.
+            flush(); input_delay(event); emit('PORT_SLIT', SLIT_CLOSE_DELAY)
+        elif token == 0x103A and effect == SLIT_OPEN:
+            slit_open = True
         elif token == 0x103A and effect == BLADES_OPEN:
             blades_open = True
         elif token == 0x103A and effect == IRIS_CLOSE:
             # The text waits until the iris has closed; the picture is then hidden.
             flush(); input_delay(event)
+            if scene.get('lens'): raise ValueError(f"The iris cannot close picture {scene['bg']} under a lens")
             iris_scenes += 1
             emit('PORT_IRIS', iris_scenes); emit('PORT_IRIS_BG', scene['bg'])
             people = [sil_map[raw]['steps'][-1]['md_id'] for raw in pending_sil] if black else list(active_controls.values())
@@ -724,17 +813,26 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             value = event['arguments'][0]['value']
             frames = effect_frames.get(str(value))
             flush(); input_delay(event)
-            emit('FADEOUT', 0x2000 | frames if frames else 1 if value == 69 else 0); black = True; fade_resume = None
+            if scene.get('lines_black'):
+                # The stretch or the blinds left the screen black with the picture's colours as they
+                # were: the source's fade shows nothing and only takes its time. A fade here would
+                # bring the picture back first.
+                if frames: emit('WAIT', frames)
+            else:
+                emit('FADEOUT', 0x2000 | frames if frames else 1 if value == 69 else 0)
+            black = True; fade_resume = None
             silhouette_slots[:] = [None]*4
         elif audio and event.get('arguments') and event['arguments'][-1]['value'] in music and (
                 token in (0x1041, 0x1042, 0x1043, 0x1044) or
-                token == 0x1048 and tuple(a['value'] for a in event['arguments']) in selections):
+                token == 0x1048 and (tuple(a['value'] for a in event['arguments']) in selections or section_start(event))):
             flush()
             raw_id = event['arguments'][-1]['value']
             if token in (0x1041, 0x1043, 0x1048):
                 if scene['ambience_layer'] != 0xFFFF:
                     raise ValueError('Layered ambience requires the music PCM slot to be free')
-                song = selections[(event['arguments'][0]['value'], raw_id)] if token == 0x1048 else \
+                # $1048 at a song's section control starts the song from that section (its theme).
+                song = sections[raw_id][1]['theme']['song'] if token == 0x1048 and section_start(event) else \
+                    selections[(event['arguments'][0]['value'], raw_id)] if token == 0x1048 else \
                     sections[raw_id][1]['intro']['song'] if raw_id in sections else music[raw_id]
                 scene['bgm'] = song; scene['bgm_level'] = 128; active_sound = raw_id
                 song_marker_reads[raw_id] = 0
@@ -880,14 +978,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         if chars is not None:
             text += chars; runs.append(chars)
             sources.append(dict(cursor=event['source_ready_cursor'], control=token))
-    STATE = ('blades_open', 'iris_open', 'morph', 'current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound',
+    STATE = ('blades_open', 'iris_open', 'slit_open', 'morph', 'current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound',
              'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
              'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
              'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'glyph_frames', 'title',
              'next_tint', 'sil_tints', 'noise_people', 'people_reset')
 
     def snapshot():
-        return deepcopy(dict(blades_open=blades_open, iris_open=iris_open, morph=morph, current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
+        return deepcopy(dict(blades_open=blades_open, iris_open=iris_open, slit_open=slit_open, morph=morph, current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
                              fade_runs=fade_runs, active_ambience=active_ambience, active_sound=active_sound,
                              pending_sil=pending_sil, black=black, active_controls=active_controls,
                              overlay_fade_max=overlay_fade_max, picture_effect=picture_effect, palette_full=palette_full,
@@ -899,13 +997,13 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                              people_reset=people_reset))
 
     def restore(state):
-        nonlocal blades_open, iris_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
+        nonlocal blades_open, iris_open, slit_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
             skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume, people_reset
         state = deepcopy(state)
         fade_resume = None
-        (blades_open, iris_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
+        (blades_open, iris_open, slit_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
          skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, people_reset) = (state[name] for name in STATE)
@@ -972,4 +1070,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     ids = [tuple(p['key']) for p in pages]
     if len(ids) != len(set(ids)): raise ValueError('Duplicate route resume key')
     if len(program) >= 65536: raise ValueError('Program exceeds u16 word PC')
+    unknown = not_left_out(deferred) if strict else []
+    if unknown:
+        raise ValueError('Commands without code on the ways: ' + '; '.join(
+            f"${u['token']:04X} {[a.get('value') for a in u.get('arguments', [])]} at {u['cursor'].get('lorom', u['cursor'])} ({u['node']})"
+            for u in unknown[:20]))
     return pages, deferred, program, pcs, chapters

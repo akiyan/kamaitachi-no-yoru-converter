@@ -51,6 +51,26 @@
 
 他の選択肢の行き先とフラグは [branches.md](branches.md) にまとめた。
 
+### 後の周回の道
+
+`choice` の代わりに `condition`（persistentフラグの条件jumpのノードとcursor）と `persistent`（その周回で立っているフラグ）を
+書くと、条件の反対側へ進む道になる（2026-11-26）。ピンクのしおり（フラグ52）の暗号編がこれで、固定ルートが飛び越える
+田中の部屋の選択肢（`$06:BAD2`）から始まる。
+
+- 道は条件jumpの次のイベント（飛ぶ側なら飛び先）から、`choices` の項目を選んで `endpoint` まで進む。
+  中の選択肢の他の項目は入れ子の `branches` に書く。固定ルートへ戻る項目は、workingフラグだけを固定ルートと比べる
+  （persistentフラグは周回の分だけ違う。戻った後の固定ルートは最初の周回の中身）。
+- `extract_route.resolve(later_plays=True)` だけが解く。`convert.py --later-plays`（MD版だけ）で渡し、MSX版・GG版の `route.json` には入らない。
+  暗号編の曲は仮の対応なので（[branches.md](branches.md)）、既定の変換には入れていない。
+- 出力の `branches` では `option` がなく、`condition`（フラグと周回のフラグ）を持つ。再開キーのcontextの道筋には `p<フラグ>` と書く。
+- MDのランタイムでは、条件jumpの位置に `PORT_IF_FLAG n` と `GOTO` を置く。しおりのpersistentフラグnが立っていれば道へ飛ぶ
+  （[save-format.md](save-format.md)）。そのページのそこまでの本文は、どちらの側でも続けて出す。
+
+| 条件 | 周回 | 場面 | 終わり |
+|---|---|---|---|
+| `n_06_b35e_1eb4`（`$06:BACC`、フラグ52） | ピンクのしおり | 選択肢 `$06:BAD2` のB → 暗号編（11ノード・1,974イベント、中の選択肢は A、A、B、B、C） | 結末22（`n_0e_9112_0e34`、スタッフロール） |
+| 〃 の選択肢 `$06:BAD2` | 〃 | A | 固定ルートの `n_06_bade_1534` へ戻る |
+
 ### 結末で終わる分岐
 
 `merge` の代わりに `endpoint`（固定ルートの終点と同じ形：ノード、cursor、token）を書くと、固定ルートへ戻らず、
