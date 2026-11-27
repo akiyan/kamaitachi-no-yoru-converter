@@ -1963,6 +1963,57 @@
         }
       ],
       "notes": "The ROM's soft pad (20) where the driver taps it instead of holding it: 90 ms notes at 359 Hz, which a voice that takes 100 ms to rise (pad_md, 25.5 dB) never sounds at all. Attack at once and two stacks on the pitch, modulated at two and three times it. Fitted from bell4_md by rom_song.py (tone --fit, 472 notes): 1.9 dB from the source's note where bell4_md is 4.3 and voice_md, which 318 uses for the same sample's ticks, is 11.5 (321 遠い日の幻影, 2026-11-27)."
+    },
+    "strings_dark": {
+      "alg": 3,
+      "fb": 1,
+      "op": [
+        {
+          "ar": 31,
+          "dr": 16,
+          "sr": 4,
+          "rr": 4,
+          "sl": 5,
+          "tl": 28,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 0,
+          "sr": 3,
+          "rr": 4,
+          "sl": 6,
+          "tl": 32,
+          "ks": 0,
+          "ml": 2,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 4,
+          "sr": 4,
+          "rr": 4,
+          "sl": 5,
+          "tl": 56,
+          "ks": 0,
+          "ml": 14,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 13,
+          "sr": 4,
+          "rr": 4,
+          "sl": 5,
+          "tl": 8,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        }
+      ],
+      "notes": "The ROM's low strings (24) as the source plays them down at 40-48 Hz, where the sample is a swell with its fundamental and 2nd partial 2 dB apart and a grain running to 640 Hz. The carrier sings the pitch under a stack an octave above it, and a modulator at fourteen times the pitch, far down, is that grain. Fitted from bass_md by rom_song.py (tone --fit, 542 notes): 1.8 dB from the source's note where bass_md is 5.4, strings_md 5.2 and strings_pedal 4.6 (370 戦慄, 2026-11-27)."
     }
   }
 }
