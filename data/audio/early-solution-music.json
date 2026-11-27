@@ -1049,7 +1049,7 @@
       "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F6": [3], "S4": [4, 5]},
       "drums_on": {"17": "F6"},
       "noise_samples": [18],
-      "fm_voices": {"16": "pad_md"},
+      "fm_voices": {"16": "pad_md", "13": "bass_deep"},
       "notes": "A low pulse of the synth bass (13, 29 to 58 Hz) on voice 0, the tambourine (17) on voice 3 throughout, and three held accents: the metallic sample 16 as an 81 Hz drone (voice 1), the strings (10) once (voice 2) and the breathy sample (18) once on each of voices 4 and 5, which go to the noise. The bass reads 0.53 on the pitch measure because of how low it plays, but it is a pitch and stays on FM."
     },
     "316": {

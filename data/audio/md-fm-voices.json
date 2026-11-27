@@ -1707,6 +1707,57 @@
         }
       ],
       "notes": "A softer strings voice: the feedback down to 2 and the modulators 12 dB lower, since the ROM's slow strings are nearly a sine (its 2nd partial 25 dB down, its 3rd 19 dB). 316 長い夜の始まり, 2026-11-27: strings_md put 1-4 kHz 10 dB over the source."
+    },
+    "bass_deep": {
+      "alg": 7,
+      "fb": 0,
+      "op": [
+        {
+          "ar": 31,
+          "dr": 14,
+          "sr": 4,
+          "rr": 4,
+          "sl": 5,
+          "tl": 6,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 14,
+          "sr": 4,
+          "rr": 4,
+          "sl": 5,
+          "tl": 19,
+          "ks": 0,
+          "ml": 2,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 14,
+          "sr": 4,
+          "rr": 4,
+          "sl": 5,
+          "tl": 30,
+          "ks": 0,
+          "ml": 3,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 14,
+          "sr": 4,
+          "rr": 4,
+          "sl": 5,
+          "tl": 18,
+          "ks": 0,
+          "ml": 4,
+          "dt": 0
+        }
+      ],
+      "notes": "A deep bass: four carriers in parallel at one, two, three and four times the pitch, their levels those of the ROM's bass sample at 42 Hz (the 2nd partial 10 dB down, the 3rd 24, the 4th 12). bass_md's modulation put its 3rd and 5th partials above the fundamental, which left the low line of 306 せまりくる恐怖 without a body (2026-11-27)."
     }
   }
 }
