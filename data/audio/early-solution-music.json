@@ -1952,6 +1952,118 @@
         "--no-bass"
       ],
       "evidence": "2026-11-26: the ROM driver plays one voice of drums only (samples 3, 5, 6 and 14), a pattern of 2.995 s (95,840 DSP samples) that repeats; seconds are two turns. Provisional: not yet compared by ear."
+    },
+    "352": {
+      "title": "追跡（ROMの曲データから変換）",
+      "logical": 52,
+      "seconds": 38.0874,
+      "timing": "exact",
+      "skip": 1.327,
+      "loop_from": 0.24,
+      "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 37.8474 s from 1.577 s on; the first note 1.347 s after the command.",
+      "gg_gains": {
+        "3": -3.4
+      },
+      "notes": "The bass (1) on voice 0, all the drums on voice 1 (kick, toms, two hi-hats, snare), slow strings (12) in three-note chords on voices 2, 3 and 4.",
+      "gg_parts": {
+        "S1": [
+          2
+        ],
+        "S2": [
+          3,
+          4
+        ],
+        "S3": [
+          0
+        ],
+        "S4": [
+          1
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio",
+        "S3": "fold"
+      },
+      "gg_notes": "Game Gear (2026-11-27): the strings' chord on squares 1 (voice 2) and 2 (voices 3 and 4 as an arpeggio); the bass (voice 0) on square 3, folded into the octave above A2; the drums (voice 1) on the noise."
+    },
+    "349": {
+      "title": "意外な結末（ROMの曲データから変換）",
+      "logical": 49,
+      "seconds": 30.0,
+      "timing": "exact",
+      "skip": 1.281,
+      "ends": true,
+      "evidence": "2026-11-27: on the ROM's driver the first note comes 1.301 s after the play command and the last ends 30.79 s after it; then silence (no loop).",
+      "gg_parts": {
+        "S1": [
+          2,
+          3
+        ],
+        "S2": [
+          4,
+          5,
+          6
+        ],
+        "S3N": [
+          0,
+          1
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio+fold"
+      },
+      "notes": "Low strings (24) on voices 0 and 1, strings (10) on voices 2 to 6, and sample 41 on voice 6.",
+      "gg_notes": "Game Gear (2026-11-27): the strings of voices 2 and 3 (in turn) on square 1; voices 4, 5 and 6 (strings, and sample 41 low) as an arpeggio on square 2, folded below A2; the low strings (voices 0 and 1) on the noise at square 3's rate (no drums take it)."
+    },
+    "344": {
+      "title": "血のついたメッセージ（ROMの曲データから変換）",
+      "logical": 44,
+      "seconds": 39.0344,
+      "timing": "exact",
+      "skip": 0.297,
+      "loop_from": 0.178,
+      "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 38.8564 s from 0.485 s on; the first note 0.317 s after the command.",
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          2,
+          3
+        ],
+        "S3": [
+          4,
+          5
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio+fold"
+      },
+      "notes": "A recorder-like lead (9) on voices 0 and 1, low strings (24) and sample 44 on voices 2 and 3, a vibraphone (21) on voices 4 and 5.",
+      "gg_notes": "Game Gear (2026-11-27): the recorder-like lead (voices 0 and 1 in turn) on square 1; voices 2 and 3, which sound together (low strings down to E1, and sample 44), as an arpeggio on square 2, each note below A2 folded into the octave above; the vibraphone (voices 4 and 5 in turn) on square 3."
+    },
+    "340": {
+      "title": "お宝発見ファンファーレ（ROMの曲データから変換）",
+      "logical": 40,
+      "seconds": 2.6,
+      "timing": "exact",
+      "skip": 0.544,
+      "ends": true,
+      "evidence": "2026-11-27: on the ROM's driver the fanfare's first note comes 0.564 s after the play command and its last ends 2.56 s after it; then silence (no loop).",
+      "notes": "Three brass voices (23) in chords, voices 0, 1 and 2.",
+      "gg_parts": {
+        "S1": [
+          0
+        ],
+        "S2": [
+          1
+        ],
+        "S3": [
+          2
+        ]
+      },
+      "gg_notes": "Game Gear (2026-11-27): the three brass voices of the fanfare's chords, one a square."
     }
   },
   "rom_bgm": {
@@ -2283,6 +2395,24 @@
       ],
       "voices": "auto",
       "name": "a recorder-like lead like 9: E6 (1335 Hz) at pitch 4096; 321 遠い日の幻影 plays it on voice 5"
+    },
+    "44": {
+      "program": 0,
+      "reference": [
+        4096,
+        73
+      ],
+      "voices": "auto",
+      "name": "a tone at C#5 (552 Hz) at pitch 4096; 344 血のついたメッセージ plays it on voices 2 and 3"
+    },
+    "41": {
+      "program": 0,
+      "reference": [
+        4096,
+        57
+      ],
+      "voices": "auto",
+      "name": "a tone at A3 (222 Hz) at pitch 4096; 349 意外な結末 plays it on voice 6"
     }
   },
   "rom_samples_notes": "Parts by the ROM sample table's ID for the songs of rom_songs (a song's own parts come first). 2026-11-26: references are the samples' fundamentals at pitch 4096 (autocorrelation of the rendered sample), rounded on the semitone grid that each song's pitch values fall on; programs follow the instruments that the fan-made MIDI arrangements give the matching parts (the user allowed them as a reference for instruments and expression, not for notes). hold: the sample holds its level until the key-off (flat envelope, ADSR2 $E0). level attack: the sample dies away while held. 2026-11-26, after the user's listening (accompaniment came out in front of the melody): hold is for the lead samples only; strings and pads take midi2vgm's own voices, which swell and fall as FM strings do, and the string pad (10) plays 4 dB softer. The user asked for the Mega Drive's own character over closeness to the source. fm: the sample's YM2612 voice by name (data/audio/md-fm-voices.json) in the MML for mml2vgm (converter/common/rom_mml.py). 2026-11-26: the user chose the modulating voices (reed_md, strings_md, brass: candidate B) and asked for FM modulation from now on. The pad's 4 dB cut is gone: it stood out because every note was held to the voice's next key-on, not to the gate time where the driver lets it fall.",
