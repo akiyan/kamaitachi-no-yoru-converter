@@ -621,8 +621,12 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                 left_out.append(f'{name}, the second PCM line (this format has one DAC)')
             continue
         drum_part = name in pcm_names and role is None
-        line = sorted((note for voice in group for note in by_voice.get(voice, []) if is_drum(note) == drum_part),
-                      key=lambda n: n[:5])
+        # The noise bass ("S3N", square 3 clocking the noise) is the one part whose notes go to the noise
+        # because the part says so, not because they are drums: with the drum test, a `noise_samples` line
+        # fell out of both of its halves and the part played nothing but rests (212's breathy melody,
+        # 2026-11-27, which the user heard as silence).
+        line = sorted((note for voice in group for note in by_voice.get(voice, [])
+                       if role in ('clock', 'bass') or is_drum(note) == drum_part), key=lambda n: n[:5])
         if drum_part and drums_on:
             # `drums_on` sends each drum sample to the DAC ("F6"), the PSG's noise ("S4") or both ("F6+S4"):
             # a hi-hat's 4-10 kHz wants the noise where the kick and the snare want the DAC.
@@ -666,6 +670,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             # The PSG's noise: a hit is a note at one of the three fixed rates (w4, w5, w6 in mml2vgm:
             # the highest, half and a quarter of it), chosen by the pitch the driver plays the sample at.
             out, at, volume_now, mode_now = [], 0, None, None
+            unreachable, loudest_step = [], 0
             top = max(note[4] for note in struck)
             for index, note in enumerate(struck):
                 start = clock(note[0])
@@ -700,6 +705,12 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                     while len(steps) > 1 and steps[0][1] == 0:
                         steps = steps[1:]
                     if not steps or steps[0][1] == 0:
+                        # The PSG's fifteen steps of 2 dB reach 30 dB under the song's loudest note, less the
+                        # 6 dB a square stands out by: a line further down than that has no volume left and
+                        # comes out as silence. It is counted and said out loud below, because 306 and 307
+                        # played their breathy line at volume 1 or 2 and 212's at none at all, and nothing
+                        # reported it (2026-11-27).
+                        unreachable.append(level_of(note, parts[str(note[3])]) + psg_db)
                         at = start                  # its rest is written: the part has reached its start
                         continue
                     if steps[0][0]:                 # the quiet start is a rest
@@ -711,10 +722,12 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                         if until > begin:
                             pieces.append((f'v{volume}' if pieces else '') + _length('o4c', until - begin))
                             volume_now = volume
+                    loudest_step = max(loudest_step, max(volume for _, volume in steps))
                     out.append('&'.join(pieces))
                     at = start + length
                     continue
                 volume = max(1, min(15, round(15 + (level_of(note, parts[str(note[3])]) + psg_db) / PSG_STEP_DB)))
+                loudest_step = max(loudest_step, volume)
                 if volume != volume_now:
                     out.append(f'v{volume}')
                     volume_now = volume
@@ -722,6 +735,19 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                 at = start + length
             if total > at:
                 out.append(_length('r', total - at))
+            # What the PSG could not hold: notes with no volume left (silence), and a line whose loudest step
+            # is the bottom of its range (2 steps = 4 dB over silence), which is as good as silence in the mix.
+            if unreachable or loudest_step <= 2:
+                under = -min(level_of(note, parts[str(note[3])]) + psg_db for note in struck)
+                why = (f'{name}: {len(unreachable)} of {len(struck)} notes have no volume left on the PSG, and '
+                       f'{"the rest plays" if len(unreachable) < len(struck) else "the part plays"} at step '
+                       f'{loudest_step} of 15: the line\'s quietest note sits {under:.0f} dB under the song\'s '
+                       f'loudest, where the PSG reaches {PSG_STEP_DB * 15:.0f} dB. Lift the sample in `gains`, '
+                       f'or give the line an FM channel')
+                if len(unreachable) >= len(struck):
+                    raise ValueError(f'Sound {song["logical"]}: {why}')
+                if left_out is not None:
+                    left_out.append(why)
             lines.append(f"'{name} T250 q0")
             chunk = ''
             for token in ''.join(out).replace('w', ' w').replace('v', ' v').split(' '):
