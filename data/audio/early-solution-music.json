@@ -1550,6 +1550,9 @@
       "skip": 0.411,
       "loop_from": 2.17,
       "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 8.7164 s from 2.591 s on; the first note 0.431 s after the command.",
+      "md_parts": {"F1": [0], "F2": [1]},
+      "fm_voices": {"24": "strings_dark"},
+      "md_notes": "Mega Drive (2026-11-27): the two voices are a chord of low strings (39-49 Hz), so they take a channel each, with a voice fitted against the source's own note (strings_dark, 1.8 dB where the library's best was 4.6). `tonality` reads 0.52 and 0.64 for the same part as it moves, which on the Game Gear sends it to the noise because the squares cannot reach 40 Hz at all; on the Mega Drive the noise would leave the song with no pitch in it at all, and the bands of the source's note are a harmonic series, so it stays on FM.",
       "gg_parts": {
         "S3N": [
           0,
