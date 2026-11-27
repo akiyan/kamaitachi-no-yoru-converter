@@ -19,7 +19,7 @@ ROMは3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333` の版に対応�
 | 段階 | 処理 | 主なコード |
 |---|---|---|
 | 1. 解析 | `decoder/` のツールを `OUTPUT/source/` へ写し、シナリオIR、フォント、背景、人物をROMから取り出す。固定ルートの選択を照合し、通過するイベントと起動時のシナリオノードを並べる | `converter/common/prepare_source.py`、`converter/common/extract_route.py` |
-| 2. 音楽 | 対応表のMIDIアーカイブを取得・照合し、ROMのドラムでVGMへ変換する | `converter/md/prepare_music.py` |
+| 2. 音楽 | ROMの曲データからMD版の曲をXGM2へ変換する（`md_parts` のない音だけ、対応表のMIDIアーカイブを取得・照合してVGMにする） | `converter/md/md_music.py`、`converter/md/prepare_music.py` |
 | 3. しおりと名前 | 既定の名前、名前入力の文字表、メニューの文字の帯、しおりとペンションの絵をROMから取り出す | `converter/md/build_profile.py` |
 | 4. スタッフロール | 行の並び、文字列、24×24の字をbank `$5E` から取り出し、8×8の1bppタイルにする | `converter/common/staff_roll.py` |
 | 5. 背景 | 39背景、著作権表示、名前の画面のペンションをMDのタイル・パレットへ変換する | `converter/md/build_route_backgrounds.py` |
