@@ -56,7 +56,7 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 - `--music DIR`: 準備済みの音楽ディレクトリ（`converter/md/prepare_music.py` の出力）を使う
 - `--midi2vgm PATH`: `scripts/genvgm.py` の場所を指定する
 - `--no-title` / `--title-art DIR`: タイトル演出を省く、または自作画像に差し替える
-- `--target gg`: ゲームギア用ROM（`build/rom.gg`）を作る。SDCC（`sdcc`、`sdasz80`）が必要で、SGDKは使わない。曲はmidi2vgmの `genpsg.py` でPSGにする
+- `--target gg`: ゲームギア用ROM（`build/rom.gg`）を作る。SDCC（`sdcc`、`sdasz80`）が必要で、SGDKは使わない。曲はSFC ROMの曲データからmml2vgm（`--mml2vgm` に `mvcx64` の場所、または `$MML2VGM`）でPSGだけの曲にする
 - `--target msx`: MSX2（VRAM 128 KiB、MSX-MUSIC前提）用ROM（`build/rom.rom`、ASCII16）を作る。今は起動時のロゴ、著作権表示、タイトル、しおりと名前の確認（名前の入力はまだ）の後、固定ルートの本文を原典の組版で背景とフェードの上に出し、BGMをMSX-MUSICとPSGで、効果音を原典の記録からPSG向けに組み立てて鳴らし、しおりをFM-PACのSRAMに保存するまで（MSX-MIDI版はブランチ `msx-midi`。[docs/msx.md](docs/msx.md)）
 
 生成物はROM由来の内容を含むため、`out/` など管理外の場所に置き、公開しないでください。

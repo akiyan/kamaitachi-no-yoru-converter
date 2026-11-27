@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Game Gear music: the mapped fan-made MIDI songs as PSG register streams (docs/gg.md).
+"""Game Gear music: the songs from the SFC ROM's own sequences as PSG register streams (docs/gg.md).
 
-The songs are the Mega Drive's (data/audio/early-solution-music.json): the
-archives are fetched and checked by converter/md/prepare_music.py. midi2vgm's
-genpsg.py turns each MIDI file into a VGM for the SN76489 alone (three squares
-and the noise), with the parts chosen per song in data/audio/gg-psg.json. The
-drums play on the noise channel; the Game Gear cannot play the ROM's percussion
-samples like the Mega Drive.
+Each song the game plays (rom_plan: the table's sounds, screens, selections and sections in
+data/audio/early-solution-music.json's rom_songs) is traced on the ROM's sound driver (rom_song.py),
+written as MML for the SN76489 alone (three squares and the noise; rom_mml.py, the entry's gg_parts)
+and compiled by mml2vgm (2026-11-27; the fan-made MIDI through midi2vgm's genpsg.py before).
 
 The VGM's writes are grouped by Game Gear frame (59.92 Hz) and only the changed
 registers are kept. Stream bytes (music.s plays them, one group a frame):
@@ -14,32 +12,26 @@ registers are kept. Stream bytes (music.s plays them, one group a frame):
 - 0x80-0xFF: a PSG byte. A tone period (%1cc0pppp, channels 0-2) is followed by
   its data byte (the period's upper 6 bits).
 - 0x01-0x7E: end of the group; the next group plays this many frames later.
-- 0x00: end of the song; play again from its start.
+- 0x00: end of the song; play again from its loop point (a song that ends stops: NO_LOOP).
 - 0x7F: continue at the start of the next bank.
 
-All songs are packed into one run of banks; songs() gives each start. The table's
-"selections" (a song the source starts inside it, with $1048 [control, logical]) come
-after them as songs of their own, made from the MIDI cut at its tick
-(prepare_music.py) with the parts of the whole song. So do the parts of the songs the
-source plays in parts ("sections": 27's music box intro and its theme), as the Mega
-Drive plays them (docs/music.md).
+All songs are packed into one run of banks; pack() gives each start and loop point. The table's
+"selections" (a song the source starts inside it, with $1048 [control, logical]) are songs of their own,
+traced from that control; so is a song's next part ("sections": 27's theme after its music box), traced
+with the control sent while it plays (docs/music.md).
 """
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
-import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'converter/md'), str(ROOT / 'converter/common')]
 import build_route_sfx  # noqa: E402
-import midi2vgm  # noqa: E402
-import prepare_music  # noqa: E402
 
 MAPPING = ROOT / 'data/audio/early-solution-music.json'
-VOICES = ROOT / 'data/audio/gg-psg.json'
 FPS = 3579545 / 59736           # Game Gear frames a second (228 cycles x 262 lines)
 VGM_RATE = 44100
 BANK = 0x4000
@@ -396,68 +388,6 @@ def build_rom(output, rom, cache=None, mml2vgm=None, jobs=1):
     return result
 
 
-def build(output, rom, cache=None, genpsg=None):
-    """Fetch the songs into output/midi, convert them and write music.bin and music.json (with the
-    ROM's volume controls of the songs)."""
-    table = json.loads(MAPPING.read_text())
-    voices = json.loads(VOICES.read_text())['songs']
-    genpsg = genpsg or midi2vgm.script('genpsg.py')
-    midi = output / 'midi'
-    prepare_music.prepare(midi, cache=cache, fetch_only=True)
-    order = sorted(table['songs'], key=int)
-    if set(order) != set(voices):
-        raise ValueError('data/audio/gg-psg.json must give the parts of every song')
-    # A selection is a song of its own after the table's, with the parts of the whole song it starts inside.
-    selected = {}
-    for selection in table.get('selections', []):
-        whole = str(table['bgm'][str(selection['logical'])])
-        selected[f"{selection['logical']}:{selection['control']}"] = len(order) + len(selected)
-        order.append(str(selection['song']))
-        voices[str(selection['song'])] = voices[whole]
-    # A song in parts: its intro and its next part, songs of their own with the parts of the whole song.
-    sections = {}
-    for section in table.get('sections', []):
-        whole = str(table['bgm'][str(section['logical'])])
-        parts = {}
-        for part in ('intro', 'theme'):
-            parts[part] = len(order)
-            order.append(str(section[part]['song']))
-            voices[str(section[part]['song'])] = voices[whole]
-        sections[str(section['logical'])] = dict(
-            parts, control=section['control'], first=round(section['first_seconds'] * FPS * 16),
-            period=round(section['period_seconds'] * FPS * 16))
-    titles = {**{k: v['title'] for k, v in table['songs'].items()},
-              **{str(s['song']): s['title'] for s in table.get('selections', [])},
-              **{str(s[part]['song']): s[part]['title'] for s in table.get('sections', []) for part in ('intro', 'theme')}}
-    songs, report = [], []
-    for song in order:
-        options = [f'--{k}={v}' for k, v in voices[song].items()]
-        vgm = output / f'{int(song):02d}.vgm'
-        subprocess.run([sys.executable, str(genpsg), str(midi / f'{int(song):02d}.mid'), str(vgm), *options],
-                       check=True, stdout=subprocess.DEVNULL)
-        stream = frames(vgm.read_bytes())
-        songs.append(items(stream))
-        report.append(dict(song=int(song), title=titles[song], options=options, frames=len(stream),
-                           channels=channels(stream),
-                           vgm_sha256=hashlib.sha256(vgm.read_bytes()).hexdigest()))
-    data, starts = pack(songs)
-    for row, (bank, offset) in zip(report, starts):
-        row.update(bank=bank, offset=offset)
-    (output / 'music.bin').write_bytes(data)
-    result = dict(format='kamaitachi-gg-music', version=1, songs=report, bytes=len(data),
-                  genpsg_revision=midi2vgm.revision_of(genpsg),
-                  expected_revision=table['converter']['revision'],
-                  bgm={k: order.index(str(v)) for k, v in table['bgm'].items()},
-                  screens={k: order.index(str(v)) for k, v in table['screens'].items()}, selections=selected,
-                  sections=sections,
-                  tempo=table['tempo'], controls=build_route_sfx.volume_controls(rom))
-    (output / 'music.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
-    if result['genpsg_revision'] != result['expected_revision']:
-        print(f'warning: midi2vgm {result["genpsg_revision"]} differs from the tested {result["expected_revision"]}',
-              file=sys.stderr)
-    return result
-
-
 def defines(report, title_frame, black_frame):
     """layout.h values: each song's bank (from MUSIC_BANK) and address, the parts it uses and the
     fade table for sound.c; the title's song from power-on frame title_frame + TITLE_MUSIC_AT, fading out from
@@ -476,9 +406,12 @@ def defines(report, title_frame, black_frame):
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('rom', type=Path, help='the SFC ROM (for the volume controls)')
+    parser.add_argument('rom', type=Path, help='the SFC ROM')
     parser.add_argument('output', type=Path)
-    parser.add_argument('--cache', type=Path, help='directory for downloaded archives')
+    parser.add_argument('--cache', type=Path, help='directory for the songs\' traces')
+    parser.add_argument('--mml2vgm', type=Path, help="mml2vgm's console compiler (mvcx64; default $MML2VGM)")
+    parser.add_argument('--jobs', type=int, default=os.cpu_count() or 1)
     args = parser.parse_args()
     rom = args.rom.read_bytes()
-    print(json.dumps(build(args.output, rom[512:] if len(rom) % 0x8000 == 512 else rom, args.cache), ensure_ascii=False, indent=2))
+    rom = rom[512:] if len(rom) % 0x8000 == 512 else rom
+    print(json.dumps(build_rom(args.output, rom, args.cache, args.mml2vgm, args.jobs), ensure_ascii=False, indent=2))

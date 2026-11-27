@@ -117,7 +117,7 @@ def convert(rom, music, output, target='md', jobs=2, background_art=None, title_
 
 def convert_gg(source, output, report, download_cache=None, mml2vgm=None, jobs=2):
     """The Game Gear ROM: the power-on logo, copyright and title, then the route's text, with
-    the mapped MIDI songs on the PSG (docs/gg.md)."""
+    the songs from the ROM's sequences on the PSG (docs/gg.md)."""
     try:
         # The songs from the SFC ROM's own sequences, through mml2vgm (2026-11-27; the fan-made MIDI before).
         music = gg_music.build_rom(output / 'assets/music', (source / 'original.smc').read_bytes(),

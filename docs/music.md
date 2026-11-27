@@ -213,5 +213,5 @@ ROMの音源ドライバをSPC700/S-DSPのモデルで動かし、各声部の�
 
 ## ゲームギア
 
-ゲームギア版は同じ対応表の曲を、midi2vgmの `genpsg.py` でPSG（矩形3音とノイズ）だけの曲にします。
-パートの割り当ては `data/audio/gg-psg.json`、ドラムはノイズです。仕組みは [gg.md](gg.md#音楽) を参照してください。
+ゲームギア版の曲は、2026-11-27からSFC ROMの曲データ（対応表の `rom_songs`、各曲の `gg_parts`）をmml2vgmでPSG（矩形3音とノイズ）だけの
+曲にします（それまでのファンメイドMIDIとmidi2vgmの `genpsg.py` は外しました）。仕組みは [gg.md](gg.md#bgm2026-11-27からsfc-romの曲データから) を参照してください。
