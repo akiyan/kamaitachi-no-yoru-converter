@@ -998,6 +998,20 @@
       },
       "notes": "The synth bass's figure (sample 13) on voice 2; the slow strings (12) on voices 0 and 1; the mallet's fast pair (15) on voices 4 and 5; voice 3 plays the two hi-hats (5 and 14), which go to the PSG's noise. No kick or snare, so the DAC stays free."
     },
+    "306": {
+      "title": "せまりくる恐怖（ROMの曲データから変換）",
+      "logical": 6,
+      "seconds": 58.3393,
+      "timing": "exact",
+      "loop_from": 38.154,
+      "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 20.1853 s (646,737 DSP samples); the first note comes 0.41 s after the command, and every later turn has the notes from 38.554 s on.",
+      "skip": 0.39,
+      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F6": [3], "S4": [4, 5]},
+      "drums_on": {"17": "F6"},
+      "noise_samples": [18],
+      "fm_voices": {"16": "pad_md"},
+      "notes": "A low pulse of the synth bass (13, 29 to 58 Hz) on voice 0, the tambourine (17) on voice 3 throughout, and three held accents: the metallic sample 16 as an 81 Hz drone (voice 1), the strings (10) once (voice 2) and the breathy sample (18) once on each of voices 4 and 5, which go to the noise. The bass reads 0.53 on the pitch measure because of how low it plays, but it is a pitch and stays on FM."
+    },
     "316": {
       "title": "長い夜の始まり（ROMの曲データから変換）",
       "logical": 16,
@@ -1240,6 +1254,16 @@
   },
   "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before. 2026-11-26 (akiyan/kamaitachi-ops#88): the route's BGM moves from the fan-made MIDI to the ROM's sequences, songs 300 + the logical ID; their parts come from rom_samples. timing exact: the song is its `seconds` long to the sample (midi2vgm --length) and loops from loop_from (--loop-start), where the source's key-ons begin to repeat. --no-bass: the song has no bass sample (1, 13), so midi2vgm must not turn its lowest part into the one-note FM bass. skip: the seconds from the play command to just before the first note, left out (the driver waits for the song's samples). lead_voices: the driver's voices that carry the melody, one line each whatever sample they play (midi2vgm --fm-voice); apart: samples whose voices take a channel each; psg: the lines that play on the PSG. 2026-11-26: the Mega Drive's songs are made with mml2vgm (the user's decision): md_parts gives each of the driver's voices its YM2612 or PSG channel (two voices of one line may share one), fm_voices the song's own choice of a sample's voice. pcm_samples: the samples a song plays on the DAC at their own pitch (a sample no FM voice comes near); the PCM channel then carries no drums. gains: dB added to a sample's notes in this song, where the Mega Drive's voice carries it differently from the source's. drums_on: by sample, whether a drum plays on the DAC (F6), the PSG's noise (S4) or both.",
   "rom_samples": {
+    "16": {
+      "program": 11,
+      "reference": [
+        4096,
+        86
+      ],
+      "voices": "auto",
+      "name": "a metallic tone: D6 (1152 Hz), its power in 0.5-2 kHz; 306 せまりくる恐怖 plays it 50 semitones down as an 81 Hz drone",
+      "fm": "bell4_md"
+    },
     "0": {
       "program": 73,
       "reference": [

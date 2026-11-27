@@ -398,8 +398,10 @@ def tonality(rom, sample, pitch, tools=ROOT / 'decoder/tools'):
             _TONE[key] = 0.0
             return _TONE[key]
         best = 0.0
-        for step in range(0, 97):                     # 40 Hz to 3.2 kHz, a twelfth of an octave a step
-            base = 40 * 2 ** (step / 12)
+        # 20 Hz to 2.6 kHz, a twelfth of an octave a step: a bass played an octave down has its fundamental
+        # under 40 Hz, and a scan that starts there finds only its upper partials and reads as noise.
+        for step in range(0, 121):
+            base = 20 * 2 ** (step / 12)
             share = 0.0
             for harmonic in range(1, 11):
                 middle = base * harmonic
