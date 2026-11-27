@@ -9,6 +9,7 @@
 #define CRC_AT (SAVE_RECORD_SIZE - 8)
 #define COMMIT_AT (SAVE_RECORD_SIZE - 4)
 #define NAMES_AT 44
+#define FLAGS_AT 72   /* persistent flags, then those this play has set */
 
 static uint32_t read32(const uint8_t *p)
 {
@@ -143,6 +144,10 @@ static enum SaveStatus read_slot(const SaveIO *io, uint16_t book, uint16_t slot,
             version == 1 ? SAVE_NAME_END : read16(bytes + NAMES_AT + 2 * i);
     record->clears = version == 1 ? 0 : read16(bytes + 68);
     record->chapter = version == 1 ? 0 : read16(bytes + 70);
+    for (i = 0; i < SAVE_FLAG_BYTES; i++) {
+        record->persistent[i] = version == 1 ? 0 : bytes[FLAGS_AT + i];
+        record->pending[i] = version == 1 ? 0 : bytes[FLAGS_AT + SAVE_FLAG_BYTES + i];
+    }
     return SAVE_VALID;
 }
 
@@ -207,6 +212,10 @@ enum SaveStatus save_store_write(const SaveIO *io, uint16_t book, uint32_t title
         write16(bytes + NAMES_AT + 2 * i, record->names[i / SAVE_NAME_MAX][i % SAVE_NAME_MAX]);
     write16(bytes + 68, record->clears);
     write16(bytes + 70, record->chapter);
+    for (i = 0; i < SAVE_FLAG_BYTES; i++) {
+        bytes[FLAGS_AT + i] = record->persistent[i];
+        bytes[FLAGS_AT + SAVE_FLAG_BYTES + i] = record->pending[i];
+    }
     write32(bytes + CRC_AT, checksum(bytes, CRC_AT)); write32(bytes + COMMIT_AT, COMMIT);
     offset = slot_offset(book, slot);
     /* A stale format 1 commit marker sits inside the new record; clear both. */
@@ -220,6 +229,9 @@ enum SaveStatus save_store_write(const SaveIO *io, uint16_t book, uint32_t title
         return SAVE_WRITE_FAILED;
     for (i = 0; i < 2 * SAVE_NAME_MAX; i++)
         if (check.names[i / SAVE_NAME_MAX][i % SAVE_NAME_MAX] != record->names[i / SAVE_NAME_MAX][i % SAVE_NAME_MAX])
+            return SAVE_WRITE_FAILED;
+    for (i = 0; i < SAVE_FLAG_BYTES; i++)
+        if (check.persistent[i] != record->persistent[i] || check.pending[i] != record->pending[i])
             return SAVE_WRITE_FAILED;
     return SAVE_VALID;
 }

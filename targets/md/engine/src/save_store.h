@@ -21,6 +21,7 @@ typedef struct {
  * SAVE_NAME_END means the default name (format 1 records have no names). */
 #define SAVE_NAME_MAX 6
 #define SAVE_NAME_END 0xFFFFu
+#define SAVE_FLAG_BYTES 8
 
 typedef struct {
     ResumeKey key;
@@ -29,6 +30,10 @@ typedef struct {
     uint16_t names[2][SAVE_NAME_MAX];
     uint16_t clears;    /* completed endings */
     uint16_t chapter;   /* source chapter number of the resume page, 0 if unknown */
+    /* The source's persistent flags 0-63 (SRAM +$18): those of the endings reached, kept across plays.
+     * pending: the flags this play has set ($1020 n, SRAM +$10); an ending adds them to persistent. */
+    uint8_t persistent[SAVE_FLAG_BYTES];
+    uint8_t pending[SAVE_FLAG_BYTES];
 } SaveRecord;
 
 enum SaveStatus { SAVE_EMPTY, SAVE_VALID, SAVE_DAMAGED, SAVE_INCOMPATIBLE, SAVE_WRITE_FAILED, SAVE_DISABLED };

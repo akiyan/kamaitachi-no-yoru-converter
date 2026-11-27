@@ -158,3 +158,36 @@ class RouteTests(unittest.TestCase):
             elif mutation == 'neither': del p['branches'][0]['endpoint']
             else: p['branches'][0]['endpoint']['token'] = 0
             with self.subTest(mutation=mutation), self.assertRaises(ValueError): resolve(self.ir, p)
+
+    def test_later_play_takes_the_other_side_of_a_persistent_condition(self):
+        # The first play jumps over a choice (not flag 7); a later play has the flag and the choice.
+        cur = lambda n: dict(bank=1, address=n, bit_buffer=1)
+        ir = dict(format='kamaitachi-sfc-scenario-ir', version=0, source=dict(rom_sha1='fixture'), edges=[], nodes=[
+            dict(id='a', events=[event('text', 1, text='x', glyph_codes=[1]),
+                event('conditional_jump', 2, token=0x1011, condition_value=7, true_target=dict(target_node_id='main')),
+                event('choice', 3, header_values=[9], options=[dict(option_index=0, target=dict(target_node_id='main')),
+                                                              dict(option_index=1, target=dict(target_node_id='later'))])]),
+            dict(id='main', events=[event('control', 6, token=0x1025, arguments=[])]),
+            dict(id='later', events=[event('control', 9, token=0x1018, arguments=[])]),
+            dict(id='launch', events=[]),
+        ], roots=[dict(role='launcher_path_0', node_id='launch'), dict(role='new_game_story', node_id='a')])
+        profile = dict(format='kamaitachi-fixed-route', version=1, id='test', source_sha1='fixture', root='a',
+            names={}, initial_persistent_flags=[], initial_working_flags=[], choices=[],
+            endpoint=dict(node='main', cursor=cur(6), token=0x1025), expected_nodes=['a', 'main'],
+            branches=[dict(condition=dict(node='a', cursor=cur(2)), persistent=[7],
+                           choices=[dict(node='a', cursor=cur(3), option=1, target='later')],
+                           endpoint=dict(node='later', cursor=cur(9), token=0x1018), expected_nodes=['a', 'later'],
+                           branches=[dict(choice=dict(node='a', cursor=cur(3)), option=0, target='main', merge='main',
+                                          expected_nodes=[])])])
+        self.assertEqual(resolve(ir, profile)['branches'], [])      # the first play only
+        later, back = resolve(ir, profile, later_plays=True)['branches']
+        self.assertEqual(later['condition'], dict(flag=7, persistent=[7]))
+        self.assertEqual((later['choice']['index'], later['option'], later['parent']), (1, None, None))
+        self.assertEqual([e['event']['source_ready_cursor']['address'] for e in later['events']], [3, 9])
+        self.assertEqual((back['parent'], back['option'], back['events'], back['merge']), (0, 0, [], dict(node='main', index=2)))
+        from extract_route import branch_context, way_step
+        self.assertEqual(way_step(later), 'p7')
+        self.assertNotEqual(branch_context(dict(branches=[later, back]), later), branch_context(dict(branches=[later, back]), back))
+        p = copy.deepcopy(profile); p['branches'][0]['persistent'] = [8]
+        with self.assertRaises(ValueError): resolve(ir, p, later_plays=True)
+

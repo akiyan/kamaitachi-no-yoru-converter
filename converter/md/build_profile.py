@@ -24,7 +24,7 @@ from profile_source import (  # noqa: E402,F401
     PENSION_MORPH, STACK_OFFSET, PENSION_OFFSET, CARD_OFFSETS, BOOKMARK_BACKDROP, SHADOW_ROWS, SHADOW_FIRST,
     SHADOW_STEP, CULPRIT_CODE, CULPRIT_DROP, CULPRIT_SUFFIXES, CULPRIT_NAMES, CULPRIT_RESULTS,
     file_offset, words, word_lists, names, table, card_glyphs, strips, gfx_record, palette, culprit,
-    blend, rgb, decoded, draw, bookmark_screens, pension_screen)
+    blend, rgb, decoded, draw, bookmark_screens, pension_screen, bookmark_colours)
 
 CARD_ROWS = (1, 13)              # tilemap rows of the bright card in tilemap 0
 CARD_COLUMNS = 30
@@ -77,6 +77,12 @@ def md_bookmark(color):
     return min(GREEN if green else WARM, key=lambda word: sum((u - v) ** 2 for u, v in zip(MD_LAB[word], target)))
 
 
+def md_variant(color, variant):
+    """MD color word for a color of a bookmark of that colour (0 plain, 1 pink, 2 gold). The pink
+    bookmark's colors are outside the picture's warm colors: they take the nearest MD color."""
+    return md_nearest(color) if variant == 1 and color else md_bookmark(color)
+
+
 def md_tile(tileset, tile, remap=None):
     """A source 4bpp tile as an MD tile, color indices kept or remapped."""
     out = bytearray()
@@ -90,46 +96,79 @@ def md_tile(tileset, tile, remap=None):
     return bytes(out)
 
 
+def tile_colors(tileset, tile):
+    """The color indices a source tile uses."""
+    return {value for byte in md_tile(tileset, tile) for value in (byte >> 4, byte & 15)} - {0}
+
+
 def stack_layer(rom, source):
     """The dim bookmark stack as an MD plane: the source tiles and tilemap.
 
-    Rows 2-4 hold the same colors (PAL1). Rows 5 and 6 are the edges of the
-    first and second card next to the card above (PAL2, PAL3); the runtime
-    gives them the darker colors for the selections in SHADOW_ROWS."""
+    The source gives each bookmark a palette row of its own (2-4), with the bookmark's colour in
+    colors 6-15, and rows 5 and 6 to the edges of the first and second card beside the card above
+    (the runtime gives them the darker colors for the selections in SHADOW_ROWS). The MD has PAL1
+    for the three cards: each has a band of lines of its own, and the runtime changes PAL1's colors
+    6-15 between the bands (`bands`: the first line of the second and of the third card's). The few
+    cells of a card beside the next card's band go to its edge's palette (PAL2, PAL3).
+    variants: for plain, pink and gold, the 16 colors of a card and of its darker edge."""
     rows = palette(rom, BOOKMARK_GFX)
     base = rows[2]
-    shadow = base[:SHADOW_FIRST] + [
-        sum(max(0, (color >> shift & 31) - SHADOW_STEP) << shift for shift in (0, 5, 10))
-        for color in base[SHADOW_FIRST:]]
     if rows[3] != base or rows[4] != base:
         raise ValueError('Bookmark stack rows 2-4 differ')
+    _, dim, dark = bookmark_colours(rom)
+    variants = [[[md_bookmark(c) for c in base[:SHADOW_FIRST]] + [md_variant(c, n) for c in body]
+                 for body in (dim[n], dark[n])] for n in range(3)]
     tileset, stack = decoded(source, BOOKMARK_GFX, 1)
-    md_row = {2: 1, 3: 1, 4: 1, 5: 2, 6: 3}
+    entries = [int.from_bytes(stack[2 * cell:2 * cell + 2], 'little') for cell in range(len(stack) // 2)]
+
+    def body(entry):
+        return any(color >= SHADOW_FIRST for color in tile_colors(tileset, entry & 0x3FF))
+    # The first tile row with the body of the second and of the third card.
+    starts = {row: min(cell // 32 for cell, entry in enumerate(entries)
+                       if entry & 0x3FF and entry >> 10 & 7 == row and body(entry)) for row in (3, 4)}
     used, tiles, words_ = {}, bytearray(32), []      # tile 0 stays blank for the empty cells
-    for cell in range(len(stack) // 2):
-        entry = int.from_bytes(stack[2 * cell:2 * cell + 2], 'little')
-        tile = entry & 0x3FF
+    for cell, entry in enumerate(entries):
+        tile, row, line = entry & 0x3FF, entry >> 10 & 7, cell // 32
         if not tile:
             words_.append(0)
             continue
+        if row in (5, 6):
+            md_row = row - 3
+        elif not body(entry):
+            md_row = 1                                # the ribbon's colors are the same in every row
+        elif row == 2:
+            md_row = 1 if line < starts[3] else 2
+        elif row == 3:
+            if line < starts[3]: raise ValueError('The second bookmark reaches into the first one\'s lines')
+            md_row = 1 if line < starts[4] else 3
+        elif row == 4:
+            if line < starts[4]: raise ValueError('The third bookmark reaches into the second one\'s lines')
+            md_row = 1
+        else:
+            raise ValueError(f'Unexpected palette row {row} in the bookmark stack')
         if tile not in used:
             used[tile] = len(tiles) // 32
             tiles.extend(md_tile(tileset, tile))
-        words_.append(md_row[entry >> 10 & 7] << 13 | (entry & 0xC000) >> 3 | used[tile])
-    return dict(tiles=tiles.hex(), tilemap=words_, normal=[md_bookmark(c) for c in base],
-                shadow=[md_bookmark(c) for c in shadow])
+        words_.append(md_row << 13 | (entry & 0xC000) >> 3 | used[tile])
+    return dict(tiles=tiles.hex(), tilemap=words_, variants=variants,
+                bands=[starts[row] * 8 + STACK_OFFSET[1] for row in (3, 4)])
 
 
 def card_sprites(rom, source):
-    """The bright card as MD sprites: 4bpp tiles in sprite order, one palette, sprite list.
+    """The bright card as MD sprites: 4bpp tiles in sprite order, a palette for each of the
+    bookmark's colours (plain, pink, gold), sprite list.
 
     The MD moves these sprites over the bookmark stack instead of reloading a
-    background, so the selection changes within a frame like the source BG1."""
+    background, so the selection changes within a frame like the source BG1.
+    Source colors share an MD color index where they are the same MD color in all three."""
     rows = palette(rom, BOOKMARK_GFX)
-    colors = sorted({md_bookmark(c) for c in rows[1][1:]})
+    bright, _, _ = bookmark_colours(rom)
+    triples = [(md_bookmark(c),) * 3 for c in rows[1][1:SHADOW_FIRST]] + \
+        [tuple(md_variant(colors[i], n) for n, colors in enumerate(bright)) for i in range(10)]
+    colors = sorted(set(triples))
     if len(colors) > CARD_COLORS:
         raise ValueError(f'Bookmark card needs {len(colors)} MD colors')
-    remap = [0] + [1 + colors.index(md_bookmark(c)) for c in rows[1][1:]]
+    remap = [0] + [1 + colors.index(t) for t in triples]
     tileset, card = decoded(source, BOOKMARK_GFX, 0)
     top, bottom = CARD_ROWS
     width, height = CARD_COLUMNS * 8, (bottom - top) * 8
@@ -154,7 +193,7 @@ def card_sprites(rom, source):
                     for y in range(8):
                         for x in range(0, 8, 2):
                             tiles.append(index[ty * 8 + y][tx * 8 + x] << 4 | index[ty * 8 + y][tx * 8 + x + 1])
-    return dict(tiles=tiles.hex(), palette=colors, sprites=sprites, top=top * 8)
+    return dict(tiles=tiles.hex(), palettes=[[t[n] for t in colors] for n in range(3)], sprites=sprites, top=top * 8)
 
 
 def bookmark_images(rom, source, output):

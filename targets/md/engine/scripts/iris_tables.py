@@ -11,7 +11,7 @@ runtime copies a frame's map and tiles to SGDK's DMA buffer, and the next VBlank
 The source's 64 frames are followed by the end: closing hides the picture (all blank), opening
 shows it whole.
 
-The table (a mapper page, BANK_IRIS; big-endian): u16 scenes, then the u32 byte offset of each
+The table (a mapper page; compile_port.py makes one of each scene, BANK_IRISn; big-endian): u16 scenes, then the u32 byte offset of each
 scene; a scene: u32 byte offsets of its FRAMES frames (from the scene's start), then the frames: u16
 the number of tiles n, the 896 map words of the 32x28 cells, n tiles (32 bytes each) for the slots
 0..n-1 (SLOT_RUNS gives their VRAM tiles).

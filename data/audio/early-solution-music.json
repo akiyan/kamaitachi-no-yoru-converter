@@ -327,6 +327,14 @@
       "member": "kama21-semarikurukyoufu-1.04.mid",
       "midi_sha256": "8af20392fee17bb3a6992d057897d66e27b1f89da4db16db798ad4a2ec41e92c"
     },
+    "26": {
+      "title": "意外な結末",
+      "version": "1.05",
+      "archive": "https://kamamidi.otogirisou.com/kama22-105.lzh",
+      "archive_sha256": "439c527a8b3e78e4184ab6772ff93be0c506cfd61903dd0d2a40ba949ef1e6f4",
+      "member": "kama22-igainaketsumatsu-1.05.mid",
+      "midi_sha256": "b7a8a78b5592f0b7aeb6d1a8c7cd77fb71699bdc972eadab1080aa07c9302c9b"
+    },
     "28": {
       "title": "遠い日の幻影",
       "version": "1.07",
@@ -342,6 +350,22 @@
       "archive_sha256": "d47a7306bda8a70508c27597a30e820e9b836f7e304e71e03f6cc9f27c223aad",
       "member": "kama25-kohakuironomikazuki-1.05.mid",
       "midi_sha256": "0cd2b4d692dd6368beb900bd4031886fa79cd794d2f957ca647cee68a25b0d88"
+    },
+    "33": {
+      "title": "追跡",
+      "version": "1.03",
+      "archive": "https://kamamidi.otogirisou.com/kama29-103.lzh",
+      "archive_sha256": "9418850de074717ee9cd6c0c41b75611247064702a91f91de8a2a22c3ab23d0d",
+      "member": "kama29-tsuiseki-1.03.mid",
+      "midi_sha256": "07b27eb83d84500542dada211c963af4a46e188710f607870b7f91d87637c310"
+    },
+    "41": {
+      "title": "血のついたメッセージ",
+      "version": "1.05",
+      "archive": "https://kamamidi.otogirisou.com/kama37-105.lzh",
+      "archive_sha256": "e901a8284fd558be1910a914423fa9f2253cbcc8e2f7b8d66b7c459bb7324a64",
+      "member": "kama37-chinotsuitamessage-1.05.mid",
+      "midi_sha256": "e2fefa5158ef11975e607f684b317e7fc8bf67d94c89723a174a42add5835614"
     },
     "42": {
       "title": "すてきな宝物",
@@ -366,6 +390,17 @@
       "archive_sha256": "a9a47ae7683873ef7424ff4aa22d945887d94e33c4cfc5c35a4a33459506eef2",
       "member": "kamaex04-senritsu-1.04.mid",
       "midi_sha256": "d07f61a67ba47d0d6e73ce36c709f1b4609d91b29f82fe9fb053918ae50d933c"
+    },
+    "207": {
+      "title": "お宝発見ファンファーレ",
+      "version": "1.02",
+      "archive": "https://kamamidi.otogirisou.com/kamaj07-102.lzh",
+      "archive_sha256": "8ecd842511f68ad7c33fb874cbf121891aaf1d8c24105a14ca70d7fe5bc2217f",
+      "member": "kamaj07-fanfare(brass)-1.02.mid",
+      "midi_sha256": "0b76e64ec1166055d16cedf4507ef641653cb9c3d38b3995d6f53ba5b91f75bd",
+      "flags": [
+        "--no-loop"
+      ]
     }
   },
   "bgm": {
@@ -383,11 +418,15 @@
     "20": 18,
     "21": 28,
     "27": 42,
+    "40": 207,
     "42": 3,
     "43": 9,
+    "44": 41,
     "45": 29,
     "48": 1,
+    "49": 26,
     "51": 20,
+    "52": 33,
     "62": 14,
     "68": 101,
     "70": 104
@@ -487,11 +526,16 @@
     "20": 80,
     "21": 80,
     "27": 80,
+    "29": 80,
+    "40": 67,
     "42": 128,
     "43": 78,
+    "44": 100,
     "45": 108,
     "48": 156,
+    "49": 156,
     "51": 110,
+    "52": 114,
     "62": 60,
     "68": 52,
     "70": 55
@@ -499,9 +543,12 @@
   "bgm_markers": {
     "21": [
       9568
+    ],
+    "49": [
+      1928
     ]
   },
-  "bgm_markers_notes": "$1046 on a sound played as a song waits for the ROM sequence's marker ($E1) and the song goes on. By logical ID, the frames from the $1041 that starts the sound to each marker, measured on the source (MesenCE, 2026-11-25): 21 at the stabbing route's ending ($08:A512), $1041 21 at frame 331,425 and the next command after the wait ($1043 [30, 75], the wind) at 340,993. The Mega Drive waits until the song has played as long; the n-th $1046 after the song starts waits for the n-th marker.",
+  "bgm_markers_notes": "$1046 on a sound played as a song waits for the ROM sequence's marker ($E1) and the song goes on. By logical ID, the frames from the $1041 that starts the sound to each marker, measured on the source (MesenCE, 2026-11-25): 21 at the stabbing route's ending ($08:A512), $1041 21 at frame 331,425 and the next command after the wait ($1043 [30, 75], the wind) at 340,993. The Mega Drive waits until the song has played as long; the n-th $1046 after the song starts waits for the n-th marker. 49 at the cipher story's ending ($0E:9B2C, 2026-11-26): $1041 49 at frame 3,124 of a play from the bookmark before it; after the wait the screen's brightness goes down a step every 8 frames from 5,052 and is back at 5,172, where the staff roll starts. The Mega Drive waits 112 frames for that fade, so the marker is 1,928 (the roll then starts within 8 frames of the source's).",
   "drums_notes": "GM drum notes used by the mapped MIDI files, rendered from one-shot samples in the SFC sample table with their own envelopes. Pitches are the values the SFC music keys these samples with: kick 3, snare 6, hi-hats 5/14 and tambourine 17 from the route BGM; tom sample 4 follows its semitone tuning (1355 = note 45); side stick and claves have no SFC counterpart in these songs and use the short percussion samples 35 (sequence 29) and 33 (sequences 24/25). The name screens' Introduction also uses scratch push/pull (29/30, claves sample 33 at its pitch and four semitones lower), sticks (31, sample 35 like the side stick) and shaker (82, closed hi-hat sample 5); the source plays a different song there, so these have no SFC counterpart either. せまりくる恐怖 (song 25, 2026-11-23) also uses bongos 60/61 (short percussion sample 35 at two pitches), agogos 67/68 (bell-like sample 48) and wood blocks 76/77 (sample 33): provisional choices by role, not compared with the source's percussion of sound 6 by ear yet.",
   "screens_notes": "The source plays a song on the name check and name entry screens that none of the mapped fan-made MIDI files match (likely one of the site's unmade tracks). Introduction is used instead, as chosen by the user on 2026-11-21.",
   "rom_songs": {
@@ -564,7 +611,23 @@
       "apart": [
         10
       ],
-      "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4, 5], "F4": [6]},
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4,
+          5
+        ],
+        "F4": [
+          6
+        ]
+      },
       "gg_parts": {
         "S1": [
           2,
@@ -653,12 +716,31 @@
         "--no-bass"
       ],
       "skip": 0.044,
-      "md_parts": {"F1": [0], "F2": [1], "F3": [2, 3], "S4": [4, 5]},
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2,
+          3
+        ],
+        "S4": [
+          4,
+          5
+        ]
+      },
       "fm_voices": {
         "19": "bell4_md"
       },
-      "noise_samples": [18],
-      "gains": {"18": 8},
+      "noise_samples": [
+        18
+      ],
+      "gains": {
+        "18": 8
+      },
       "gg_parts": {
         "S1": [
           0
@@ -1089,8 +1171,32 @@
       "timing": "exact",
       "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 134.8315 s (4,320,000 DSP samples); the first note comes 1.367 s after the command.",
       "skip": 1.347,
-      "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4], "F4": [5], "F5": [7], "F6": [6]},
-      "fm_voices": {"19": "bell4_md", "1": "bass_body"},
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4
+        ],
+        "F4": [
+          5
+        ],
+        "F5": [
+          7
+        ],
+        "F6": [
+          6
+        ]
+      },
+      "fm_voices": {
+        "19": "bell4_md",
+        "1": "bass_body"
+      },
       "gg_parts": {
         "S1": [
           0,
@@ -1128,10 +1234,34 @@
       "loop_from": 38.154,
       "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 20.1853 s (646,737 DSP samples); the first note comes 0.41 s after the command, and every later turn has the notes from 38.554 s on.",
       "skip": 0.39,
-      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F6": [3], "S4": [4, 5]},
-      "drums_on": {"17": "F6"},
-      "noise_samples": [18],
-      "fm_voices": {"16": "pad_md", "13": "bass_punch"},
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ],
+        "F6": [
+          3
+        ],
+        "S4": [
+          4,
+          5
+        ]
+      },
+      "drums_on": {
+        "17": "F6"
+      },
+      "noise_samples": [
+        18
+      ],
+      "fm_voices": {
+        "16": "pad_md",
+        "13": "bass_punch"
+      },
       "gg_parts": {
         "S1": [
           1
@@ -1161,8 +1291,23 @@
       "timing": "exact",
       "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 76.3572 s (2,446,484 DSP samples); the first note comes 0.748 s after the command.",
       "skip": 0.728,
-      "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4, 5]},
-      "fm_voices": {"12": "strings_soft"},
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4,
+          5
+        ]
+      },
+      "fm_voices": {
+        "12": "strings_soft"
+      },
       "gg_parts": {
         "S1": [
           0,
@@ -1189,7 +1334,30 @@
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 104.1256 s (3336185 DSP samples); the first note comes 1.343 s after the command, and every later turn has the notes from 1.411 s on.",
       "skip": 1.323,
       "control": 32,
-      "md_parts": {"F1": [0], "F2": [1, 2], "F3": [5], "F4": [3], "F5": [4], "F6": [5], "S4": [5]},
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1,
+          2
+        ],
+        "F3": [
+          5
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          4
+        ],
+        "F6": [
+          5
+        ],
+        "S4": [
+          5
+        ]
+      },
       "gg_parts": {
         "S1": [
           1,
@@ -1293,10 +1461,36 @@
         "--no-bass"
       ],
       "skip": 0.135,
-      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "S4": [0, 1]},
-      "noise_samples": [22],
-      "fm_voices": {"19": "bell4_md"},
-      "gains": {"22": -6},
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          4
+        ],
+        "S4": [
+          0,
+          1
+        ]
+      },
+      "noise_samples": [
+        22
+      ],
+      "fm_voices": {
+        "19": "bell4_md"
+      },
+      "gains": {
+        "22": -6
+      },
       "gg_parts": {
         "S1": [
           0,
@@ -1329,10 +1523,40 @@
       "loop_from": 33.335,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 83.3741 s (2671305 DSP samples); the first note comes 0.527 s after the command, and every later turn has the notes from 33.852 s on.",
       "skip": 0.507,
-      "md_parts": {"F1": [2], "F2": [0, 1], "F3": [5], "F4": [3], "F5": [4], "F6": [2], "S4": [2]},
-      "drums_on": {"17": "F6", "18": "S4"},
-      "noise_samples": [18],
-      "fm_voices": {"19": "bell4_md"},
+      "md_parts": {
+        "F1": [
+          2
+        ],
+        "F2": [
+          0,
+          1
+        ],
+        "F3": [
+          5
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          4
+        ],
+        "F6": [
+          2
+        ],
+        "S4": [
+          2
+        ]
+      },
+      "drums_on": {
+        "17": "F6",
+        "18": "S4"
+      },
+      "noise_samples": [
+        18
+      ],
+      "fm_voices": {
+        "19": "bell4_md"
+      },
       "gg_parts": {
         "S1": [
           0,
@@ -1372,8 +1596,25 @@
         "--no-bass"
       ],
       "skip": 1.646,
-      "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4], "F4": [5]},
-      "fm_voices": {"10": "strings_bright"},
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4
+        ],
+        "F4": [
+          5
+        ]
+      },
+      "fm_voices": {
+        "10": "strings_bright"
+      },
       "gg_parts": {
         "S1": [
           2,
@@ -1405,8 +1646,29 @@
         "--no-bass"
       ],
       "skip": 1.239,
-      "md_parts": {"F1": [0], "F2": [3], "F3": [1], "F4": [4], "F5": [5], "S1": [2]},
-      "fm_voices": {"46": "organ_bright"},
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          3
+        ],
+        "F3": [
+          1
+        ],
+        "F4": [
+          4
+        ],
+        "F5": [
+          5
+        ],
+        "S1": [
+          2
+        ]
+      },
+      "fm_voices": {
+        "46": "organ_bright"
+      },
       "gg_parts": {
         "S1": [
           0
@@ -1438,8 +1700,23 @@
         "--no-bass"
       ],
       "skip": 0.287,
-      "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4, 5]},
-      "fm_voices": {"19": "bell4_md"},
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4,
+          5
+        ]
+      },
+      "fm_voices": {
+        "19": "bell4_md"
+      },
       "gg_parts": {
         "S1": [
           0,
@@ -1640,6 +1917,41 @@
       },
       "notes": "The next part of 27 after its control: the theme, then the music box's loop again. The section's first_seconds is from the start of 327 (its skip 0.287 s), and the theme follows each pass of it.",
       "gg_notes": "Game Gear (2026-11-27): the strings and music box of voices 0 and 1 (in turn) on square 1; the fast strings of voices 2 and 3 as an arpeggio on square 2; the low strings and the bass of voices 4 and 5 on square 3, folded into the octave above A2; voice 5's drums on the noise."
+    },
+    "229": {
+      "title": "29（ROMの曲から変換）",
+      "logical": 29,
+      "seconds": 5.99,
+      "parts": {
+        "3": {
+          "drums": {
+            "1678": 35
+          },
+          "name": "bass drum (the table renders it at pitch 1995)"
+        },
+        "5": {
+          "drums": {
+            "4115": 42
+          },
+          "name": "closed hi-hat"
+        },
+        "6": {
+          "drums": {
+            "4115": 40
+          },
+          "name": "snare"
+        },
+        "14": {
+          "drums": {
+            "4115": 46
+          },
+          "name": "open hi-hat"
+        }
+      },
+      "flags": [
+        "--no-bass"
+      ],
+      "evidence": "2026-11-26: the ROM driver plays one voice of drums only (samples 3, 5, 6 and 14), a pattern of 2.995 s (95,840 DSP samples) that repeats; seconds are two turns. Provisional: not yet compared by ear."
     }
   },
   "rom_bgm": {
@@ -1660,7 +1972,8 @@
     "7": 307,
     "11": 311,
     "51": 351,
-    "27": 327
+    "27": 327,
+    "29": 229
   },
   "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before. 2026-11-26 (akiyan/kamaitachi-ops#88): the route's BGM moves from the fan-made MIDI to the ROM's sequences, songs 300 + the logical ID; their parts come from rom_samples. timing exact: the song is its `seconds` long to the sample (midi2vgm --length) and loops from loop_from (--loop-start), where the source's key-ons begin to repeat. --no-bass: the song has no bass sample (1, 13), so midi2vgm must not turn its lowest part into the one-note FM bass. skip: the seconds from the play command to just before the first note, left out (the driver waits for the song's samples). lead_voices: the driver's voices that carry the melody, one line each whatever sample they play (midi2vgm --fm-voice); apart: samples whose voices take a channel each; psg: the lines that play on the PSG. 2026-11-26: the Mega Drive's songs are made with mml2vgm (the user's decision): md_parts gives each of the driver's voices its YM2612 or PSG channel (two voices of one line may share one), fm_voices the song's own choice of a sample's voice. pcm_samples: the samples a song plays on the DAC at their own pitch (a sample no FM voice comes near); the PCM channel then carries no drums. gains: dB added to a sample's notes in this song, where the Mega Drive's voice carries it differently from the source's. drums_on: by sample, whether a drum plays on the DAC (F6), the PSG's noise (S4) or both.",
   "rom_samples": {
@@ -1972,5 +2285,6 @@
       "name": "a recorder-like lead like 9: E6 (1335 Hz) at pitch 4096; 321 遠い日の幻影 plays it on voice 5"
     }
   },
-  "rom_samples_notes": "Parts by the ROM sample table's ID for the songs of rom_songs (a song's own parts come first). 2026-11-26: references are the samples' fundamentals at pitch 4096 (autocorrelation of the rendered sample), rounded on the semitone grid that each song's pitch values fall on; programs follow the instruments that the fan-made MIDI arrangements give the matching parts (the user allowed them as a reference for instruments and expression, not for notes). hold: the sample holds its level until the key-off (flat envelope, ADSR2 $E0). level attack: the sample dies away while held. 2026-11-26, after the user's listening (accompaniment came out in front of the melody): hold is for the lead samples only; strings and pads take midi2vgm's own voices, which swell and fall as FM strings do, and the string pad (10) plays 4 dB softer. The user asked for the Mega Drive's own character over closeness to the source. fm: the sample's YM2612 voice by name (data/audio/md-fm-voices.json) in the MML for mml2vgm (converter/common/rom_mml.py). 2026-11-26: the user chose the modulating voices (reed_md, strings_md, brass: candidate B) and asked for FM modulation from now on. The pad's 4 dB cut is gone: it stood out because every note was held to the voice's next key-on, not to the gate time where the driver lets it fall."
+  "rom_samples_notes": "Parts by the ROM sample table's ID for the songs of rom_songs (a song's own parts come first). 2026-11-26: references are the samples' fundamentals at pitch 4096 (autocorrelation of the rendered sample), rounded on the semitone grid that each song's pitch values fall on; programs follow the instruments that the fan-made MIDI arrangements give the matching parts (the user allowed them as a reference for instruments and expression, not for notes). hold: the sample holds its level until the key-off (flat envelope, ADSR2 $E0). level attack: the sample dies away while held. 2026-11-26, after the user's listening (accompaniment came out in front of the melody): hold is for the lead samples only; strings and pads take midi2vgm's own voices, which swell and fall as FM strings do, and the string pad (10) plays 4 dB softer. The user asked for the Mega Drive's own character over closeness to the source. fm: the sample's YM2612 voice by name (data/audio/md-fm-voices.json) in the MML for mml2vgm (converter/common/rom_mml.py). 2026-11-26: the user chose the modulating voices (reed_md, strings_md, brass: candidate B) and asked for FM modulation from now on. The pad's 4 dB cut is gone: it stood out because every note was held to the voice's next key-on, not to the gate time where the driver lets it fall.",
+  "bgm_notes": "40, 44, 49 and 52 (the cipher story of the pink bookmark, 2026-11-26) are provisional: the first of the ranking by melodic intervals, not yet compared by ear (the user's go-ahead for provisional songs). 44 plays at the title 「血のついたメッセージ」 and 40 where the treasure is found (お宝発見ファンファーレ, played once)."
 }
