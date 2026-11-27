@@ -564,27 +564,7 @@
       "apart": [
         10
       ],
-      "md_parts": {
-        "F1": [
-          0,
-          1
-        ],
-        "F2": [
-          2
-        ],
-        "F3": [
-          3
-        ],
-        "F4": [
-          4
-        ],
-        "F5": [
-          5
-        ],
-        "S1": [
-          6
-        ]
-      },
+      "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4, 5], "F4": [6]},
       "gg_parts": {
         "S1": [
           2,
@@ -673,24 +653,7 @@
         "--no-bass"
       ],
       "skip": 0.044,
-      "md_parts": {
-        "F1": [
-          0
-        ],
-        "S1": [
-          1
-        ],
-        "F2": [
-          2
-        ],
-        "F3": [
-          3
-        ],
-        "S4": [
-          4,
-          5
-        ]
-      },
+      "md_parts": {"F1": [0], "F2": [1], "F3": [2, 3], "S4": [4, 5]},
       "fm_voices": {
         "19": "bell4_md"
       },
@@ -1055,32 +1018,7 @@
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 104.1256 s (3336185 DSP samples); the first note comes 1.343 s after the command, and every later turn has the notes from 1.411 s on.",
       "skip": 1.323,
       "control": 32,
-      "md_parts": {
-        "F1": [
-          0
-        ],
-        "F2": [
-          1
-        ],
-        "F3": [
-          2
-        ],
-        "F4": [
-          3
-        ],
-        "F5": [
-          4
-        ],
-        "F6": [
-          5
-        ],
-        "S4": [
-          5
-        ],
-        "S1": [
-          5
-        ]
-      },
+      "md_parts": {"F1": [0], "F2": [1, 2], "F3": [5], "F4": [3], "F5": [4], "F6": [5], "S4": [5]},
       "gg_parts": {
         "S1": [
           1,
