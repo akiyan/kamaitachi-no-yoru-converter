@@ -451,7 +451,10 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             lines.append(f'#define PORT_TITLE_BGM {track}')
         if 'profile' in audio_config.get('screens', {}):
             lines.append(f"#define PORT_PROFILE_BGM {audio_config['screens']['profile']}")
-        lines += ['#define PORT_BGM_CASES ' + ' '.join(f'case {i}: return bgm{i:02d};' for i in tracks)]
+        lines += ['#define PORT_BGM_CASES ' + ' '.join(f'case {i}: return bgm{i:02d};' for i in tracks),
+                  # The song an id outside the table falls back to: the first track, since which songs
+                  # exist depends on the table (the ROM's own sequences are numbered 300 and up).
+                  f'#define PORT_BGM_DEFAULT bgm{tracks[0]:02d}']
         if sections:
             # Songs in parts (port_route PORT_BGM_SECTION): the next part, and when the intro's passes end.
             lines += [f'#define PORT_BGM_SECTION_COUNT {len(sections)}',
