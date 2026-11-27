@@ -78,7 +78,7 @@ def convert(rom, music, output, target='md', jobs=2, background_art=None, title_
     prepare(rom, source, ROOT / 'decoder', later_plays=later_plays)
     report = dict(status='running', target=target, source=source_state())
     if target == 'gg':
-        return convert_gg(source, output, report, download_cache)
+        return convert_gg(source, output, report, download_cache, mml2vgm, jobs)
     if target == 'msx':
         return convert_msx(source, output, report, download_cache)
     try:
@@ -115,7 +115,7 @@ def convert(rom, music, output, target='md', jobs=2, background_art=None, title_
     return report
 
 
-def convert_gg(source, output, report, download_cache=None):
+def convert_gg(source, output, report, download_cache=None, mml2vgm=None, jobs=2):
     """The Game Gear ROM: the power-on logo, copyright and title, then the route's text, with
     the mapped MIDI songs on the PSG (docs/gg.md)."""
     try:
