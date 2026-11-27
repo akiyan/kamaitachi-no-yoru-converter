@@ -500,13 +500,15 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         left_out += [f'voice {voice} ({sum(1 for n in by_voice.get(voice, []))} notes): {why}'
                      for voice, why in sorted(left_voices.items())]
     for drum in (True, False):
-        assigned = {voice for name, group in chip_parts.items() if (name in (*PCM_PARTS, 'S4')) == drum
-                    for voice in group}
+        # "S3N" is the noise too (square 3 clocks it), so a sample sent to the noise may name it: 212's
+        # breath has its own pitch, which the three fixed noise rates cannot carry (2026-11-27).
+        assigned = {voice for name, group in chip_parts.items()
+                    if (name in (*PCM_PARTS, 'S4', NOISE_BASS)) == drum for voice in group}
         missing = sorted({voice for voice, notes in by_voice.items() if any(is_drum(n) == drum for n in notes)}
                          - assigned - set(left_voices))
         if missing and drum:
             raise ValueError(f'Sound {song["logical"]}: voices {missing} play drums or PCM: name them in '
-                             f'{form.get("parts", "md_parts")} "F6", "F7" or "S4"')
+                             f'{form.get("parts", "md_parts")} "F6", "F7", "S4" or "S3N"')
         if missing:
             raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in {form.get("parts", "md_parts")}')
     # `drums_on` can only send a sample where the song has a part: a sample sent to a part that is not
@@ -792,6 +794,29 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             raise ValueError(f'Sound {song["logical"]}: unknown arrangement {arrange!r} for {name}')
         if arrange and not psg:
             raise ValueError(f'Sound {song["logical"]}: {arrange} is for a PSG part, not {name}')
+        # A sample that holds a chord (the part's `chord`, the notes it sounds: 212's sample 16 is a D major
+        # chord with its fifth two octaves up, where the sample's power lies) cannot come out of one channel.
+        # `md_chord` gives each part the member it plays by its place in that list, so the chord sounds across
+        # as many channels as it has notes; a part with no member would quietly play the root alone, so a
+        # chord-holding sample without one stops the build.
+        voicing = song.get(form.get('parts', 'md_parts').replace('_parts', '_chord'), {}).get(on_part[0]) \
+            if role is None else None
+        holds = sorted({str(note[3]) for note in line if 'chord' in parts[str(note[3])]})
+        if holds and voicing is None:
+            raise ValueError(f'Sound {song["logical"]}: sample {holds[0]} holds a chord '
+                             f'({parts[holds[0]]["chord"]}), so {on_part[0]} needs its member in '
+                             f'{form.get("parts", "md_parts").replace("_parts", "_chord")} (one part a note)')
+        if voicing is not None:
+            if not holds:
+                raise ValueError(f'Sound {song["logical"]}: {on_part[0]} plays no chord-holding sample, '
+                                 f'so it takes no chord member')
+            if psg:
+                raise ValueError(f'Sound {song["logical"]}: a chord member is for an FM part, not {on_part[0]}')
+            for sample in holds:
+                if not 0 <= voicing < len(parts[sample]['chord']):
+                    raise ValueError(f'Sound {song["logical"]}: sample {sample}\'s chord has '
+                                     f'{len(parts[sample]["chord"])} notes, so {on_part[0]} cannot play '
+                                     f'member {voicing}')
         chords = {}
         if 'fold' in arranged:
             lift = 0
@@ -814,7 +839,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             chord = chords.get(id(note))
             if chord:
                 end = max(member[1] for member in chord)
-            note_lift = lift
+            note_lift = lift + (part['chord'][voicing] if voicing is not None and 'chord' in part else 0)
             if 'fold' in arranged:
                 note_lift = 12 * max(0, -((round(rom_song.semitones(part, note[4])) - PSG_LOWEST) // 12))
             # A line plays one note at a time: the next note of the line ends this one.

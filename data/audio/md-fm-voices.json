@@ -2116,6 +2116,57 @@
           }
         ],
         "notes": "The ROM's slow strings (12) as 27's theme plays them around 395 Hz: the sample's body is almost a fundamental alone (its 2nd partial 18 dB under it, the 3rd 42), with a bright band at 2.5 kHz in the first 20 ms. Two stacks on the pitch, one of them modulated at twice it, which is that attack. Fitted from flute_md by rom_song.py (tone --fit, 477 notes): 3.2 dB from the source's note where strings_soft and flute_md are 5.5, strings 6.8 and strings_md 9.6 (427 すてきな宝物の主題, 2026-11-27)."
+      },
+      "breath_lead_md": {
+        "alg": 4,
+        "fb": 0,
+        "op": [
+          {
+            "ar": 14,
+            "dr": 0,
+            "sr": 31,
+            "rr": 8,
+            "sl": 0,
+            "tl": 40,
+            "ks": 0,
+            "ml": 1,
+            "dt": 0
+          },
+          {
+            "ar": 12,
+            "dr": 0,
+            "sr": 0,
+            "rr": 8,
+            "sl": 0,
+            "tl": 0,
+            "ks": 0,
+            "ml": 1,
+            "dt": 3
+          },
+          {
+            "ar": 14,
+            "dr": 0,
+            "sr": 0,
+            "rr": 8,
+            "sl": 0,
+            "tl": 56,
+            "ks": 0,
+            "ml": 3,
+            "dt": 1
+          },
+          {
+            "ar": 12,
+            "dr": 0,
+            "sr": 0,
+            "rr": 8,
+            "sl": 0,
+            "tl": 0,
+            "ks": 0,
+            "ml": 2,
+            "dt": 7
+          }
+        ],
+        "notes": "The breathy sample (18) where a song gives it the melody (212 at about 440 Hz), which the PSG's noise cannot carry: the sample's power sits at 320-640 Hz with as much again below its own pitch and almost nothing over 1.3 kHz. Two stacks, each a carrier an octave under the note (1 and 2 times it), detuned against each other for the breath. Fitted from breath_c1 by rom_song.py (tone --fit): 6.2 dB from the source's note where voice_md is 9.5, breath_md 10.1 and flute_md 11.1 (2026-11-27)."
       }
   }
 }
