@@ -2014,6 +2014,57 @@
         }
       ],
       "notes": "The ROM's low strings (24) as the source plays them down at 40-48 Hz, where the sample is a swell with its fundamental and 2nd partial 2 dB apart and a grain running to 640 Hz. The carrier sings the pitch under a stack an octave above it, and a modulator at fourteen times the pitch, far down, is that grain. Fitted from bass_md by rom_song.py (tone --fit, 542 notes): 1.8 dB from the source's note where bass_md is 5.4, strings_md 5.2 and strings_pedal 4.6 (370 戦慄, 2026-11-27)."
-    }
+    },
+      "brass_md": {
+        "alg": 5,
+        "fb": 0,
+        "op": [
+          {
+            "ar": 31,
+            "dr": 12,
+            "sr": 3,
+            "rr": 5,
+            "sl": 6,
+            "tl": 24,
+            "ks": 0,
+            "ml": 1,
+            "dt": 0
+          },
+          {
+            "ar": 29,
+            "dr": 8,
+            "sr": 2,
+            "rr": 5,
+            "sl": 7,
+            "tl": 24,
+            "ks": 1,
+            "ml": 10,
+            "dt": 5
+          },
+          {
+            "ar": 31,
+            "dr": 10,
+            "sr": 3,
+            "rr": 5,
+            "sl": 6,
+            "tl": 16,
+            "ks": 1,
+            "ml": 3,
+            "dt": 1
+          },
+          {
+            "ar": 31,
+            "dr": 9,
+            "sr": 3,
+            "rr": 5,
+            "sl": 6,
+            "tl": 8,
+            "ks": 1,
+            "ml": 1,
+            "dt": 1
+          }
+        ],
+        "notes": "The ROM's brass (23) as the fanfare plays it at 150-450 Hz: the sample carries 0.6-2.5 kHz as strongly as its fundamental, with a grain to 10 kHz. Algorithm 5 sounds three operators, one of them modulated at ten times the pitch and detuned, which is that grain. Fitted from brass by rom_song.py (tone --fit, 410 notes): 2.6 dB from the source's note where brass is 6.4, organ_bright 6.0 and strings_bright 7.9 (340 お宝発見ファンファーレ, 2026-11-27)."
+      }
   }
 }
