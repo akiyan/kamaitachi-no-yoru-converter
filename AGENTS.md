@@ -17,7 +17,10 @@ SFC版『かまいたちの夜』のROMから他機種向けROMを作る変換�
 - ビルドはSFC ROMだけから素材を作る。音楽以外に、事前に抽出したデータや録音を前提にしない。
 - 変換パイプラインでエミュレーターを実行しない。効果音は `decoder/tools/` のSPC700/S-DSPで
   ROMのサウンドドライバを動かして合成する。録音・録画・Xvfbを依存に加えない。
-- BGMは `data/audio/early-solution-music.json` の対応表に従い、
+- MD版とGG版のBGMは、SFC ROMの曲データからmml2vgmで作る（2026-11-27から。[docs/music.md](docs/music.md)、
+  [docs/gg.md](docs/gg.md)）。MDの曲は `converter/md/`、GGの曲は `converter/gg/gg_mml.py` と機種ごとにコードを分ける。
+  以下のファンメイドMIDIの決まりは、MSX版と、MD版でROMの曲データにまだしていない曲に当てる。
+- ファンメイドMIDIの曲は `data/audio/early-solution-music.json` の対応表に従い、
   [かまいたちの夜MIDIの部屋](https://kamamidi.otogirisou.com/) のアーカイブを取得して
   SHA-256で照合する。表にないMIDIを探して使う処理を加えない。
 - 効果音の命令で鳴る曲のうち配布元に合う曲がないものは、ROMのシーケンスをMIDIに変換してmidi2vgmで鳴らす

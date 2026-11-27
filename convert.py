@@ -5,9 +5,11 @@ Targets: the Mega Drive (md), in progress the Game Gear (gg, the power-on
 logo, copyright, title, bookmarks and name check, the route's text, backgrounds, figures and effects, the
 music and sound effects on the PSG and the staff roll so far; docs/gg.md) and, from its
 first stages, the MSX2 (msx, the fixed route's text in the source's layout over its pictures so far; docs/msx.md). Every asset except music is decoded from the SFC ROM.
-Music is arranged from the fan-made MIDI files named in
-data/audio/early-solution-music.json, with PCM drums taken from the SFC ROM
-(on the Game Gear, PSG only with the drums on the noise channel).
+Music: on the Mega Drive and the Game Gear the songs are converted from the SFC
+ROM's own sequences through mml2vgm (XGM2 on the Mega Drive, the PSG alone on the
+Game Gear; the Mega Drive's few songs without one still come from the fan-made
+MIDI). The MSX2 still arranges the fan-made MIDI files named in
+data/audio/early-solution-music.json, with PCM drums taken from the SFC ROM.
 """
 import argparse
 import json
