@@ -748,6 +748,7 @@
       "gains": {
         "18": 8
       },
+      "gg_noise_samples": [18],
       "gg_parts": {
         "S1": [
           0
@@ -1269,6 +1270,7 @@
         "16": "pad_md",
         "13": "bass_punch"
       },
+      "gg_noise_samples": [18],
       "gg_parts": {
         "S1": [
           1
@@ -1434,6 +1436,7 @@
       "gains": {
         "18": 8
       },
+      "gg_noise_samples": [18],
       "gg_parts": {
         "S1": [
           3
@@ -1498,6 +1501,7 @@
       "gains": {
         "22": -6
       },
+      "gg_noise_samples": [22],
       "gg_parts": {
         "S1": [
           0,
@@ -1564,6 +1568,7 @@
       "fm_voices": {
         "19": "bell4_md"
       },
+      "gg_noise_samples": [18],
       "gg_parts": {
         "S1": [
           0,
@@ -1859,6 +1864,7 @@
       "fm_voices": {"19": "bell4_md"},
       "md_notes": "Mega Drive (2026-11-27): the same music as 307 and the same layout (the synth bass on FM 1, the music box's pair on FM 2, the mallet on FM 3, the slow pad's two voices on FM 4 and 5, the tambourine on the DAC and the breath on the PSG's noise), started where the story's $1048 [1, 7] starts it. Nothing sounds here that 307 has not already been heard for (https://youtu.be/OBQ209fN4EE), so this entry has no listening comparison of its own; its own checks pass: pitch follows the source 0.99, 827 of 827 notes are keyed, the loudness 0.91 over an 18 dB range, every band within 4.1 dB and the tambourine's lift 1.6 dB under the source's.",
       "notes": "The song 307 started inside, as the story's $1048 [1, 7] does: the same voices and parts as 307.",
+      "gg_noise_samples": [18],
       "gg_parts": {
         "S1": [
           0,

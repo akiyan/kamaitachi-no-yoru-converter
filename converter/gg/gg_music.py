@@ -3,7 +3,7 @@
 
 Each song the game plays (rom_plan: the table's sounds, screens, selections and sections in
 data/audio/early-solution-music.json's rom_songs) is traced on the ROM's sound driver (rom_song.py),
-written as MML for the SN76489 alone (three squares and the noise; rom_mml.py, the entry's gg_parts)
+written as MML for the SN76489 alone (three squares and the noise; gg_mml.py, the entry's gg_parts)
 and compiled by mml2vgm (2026-11-27; the fan-made MIDI through midi2vgm's genpsg.py before).
 
 The VGM's writes are grouped by Game Gear frame (59.92 Hz) and only the changed
@@ -89,7 +89,7 @@ def registers(data):
 
 def loop_frame(vgm):
     """The frame (of frames()) the VGM loops from, or None. mml2vgm's songs from the ROM's sequences
-    (rom_mml.py, 2026-11-26) have an intro and loop from where the source's turn repeats."""
+    (gg_mml.py) have an intro and loop from where the source's turn repeats."""
     loop = []
     vgm_writes(vgm, loop)
     return round(loop[0] * FPS / VGM_RATE) if loop and loop[0] else None
@@ -115,7 +115,7 @@ def frames(vgm):
 
 def channels(song):
     """The parts a song (frames()) uses: bit n for channel n whose attenuation is ever below 15, and square 3
-    where the noise runs at its rate (rom_mml's noise bass: square 3 silent, its period the noise's), so that
+    where the noise runs at its rate (gg_mml's noise bass: square 3 silent, its period the noise's), so that
     an effect does not take square 3 and retune the noise."""
     used = sum(1 << c for c in range(4) if any(changed.get(2 * c + 1, 15) < 15 for changed in song))
     if used & 8 and any(changed.get(NOISE, 0) & 3 == 3 for changed in song):
@@ -308,19 +308,18 @@ def _rom_trace(job):
 
 
 def _rom_song_vgm(job):
-    """OUTPUT.vgm of one ROM song for the SN76489 (rom_mml.gwi's 'GG' output, mml2vgm)."""
-    import rom_mml
+    """OUTPUT.vgm of one ROM song for the SN76489 (gg_mml.gwi, mml2vgm)."""
+    import gg_mml
     rom, traced, entry, output, compiler = job
-    rom_mml.compile_vgm(rom_mml.gwi(traced, entry, output='GG', rom=rom), output, compiler, rom)
+    gg_mml.compile_vgm(gg_mml.gwi(traced, entry, rom=rom), output, compiler)
 
 
 def build_rom(output, rom, cache=None, mml2vgm=None, jobs=1):
     """The songs from the ROM's sequences (rom_plan) as the runtime's streams: each traced on the ROM's driver
     (cached in `cache` by the ROM and the driver model), written as MML for the SN76489 alone
-    (rom_mml.gwi, the entry's gg_parts) and compiled by mml2vgm's console compiler (`mml2vgm`, default
+    (gg_mml.gwi, the entry's gg_parts) and compiled by mml2vgm's console compiler (`mml2vgm`, default
     $MML2VGM), then packed with its loop point. Writes music.bin and music.json."""
     import pickle
-    import rom_mml
     import rom_song
     table = json.loads(MAPPING.read_text())
     order, where = rom_plan(table)

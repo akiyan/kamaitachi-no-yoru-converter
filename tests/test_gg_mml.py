@@ -1,0 +1,98 @@
+"""The Game Gear's MML for mml2vgm of a song traced from the ROM's driver (converter/gg/gg_mml.py), on synthetic
+traces."""
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / 'converter/gg'), str(ROOT / 'converter/common')]
+import gg_mml  # noqa: E402
+import rom_song  # noqa: E402
+
+R = rom_song.DSP_RATE
+
+
+def note(start, end, voice, sample, pitch, loud=1e6):
+    return [(start, 'env', voice, 0xFF, 0xE0, 0, 0.0), (start, 'level', voice, 0.0), (start, 'on', voice, sample, pitch, 100),
+            (end, 'level', voice, loud), (end, 'head', voice, loud), (end, 'loud', voice, loud, loud), (end, 'off', voice)]
+
+
+def song(**more):
+    return {**dict(title='t', logical=1, seconds=2.0, timing='exact', gg_parts={'S1': [0, 1]},
+                   parts={'1': dict(program=0, reference=[1000, 60], hold=True)}), **more}
+
+
+def low(**more):
+    return song(parts={'1': dict(program=0, reference=[1000, 36], hold=True)}, **more)
+
+
+class GgMmlTest(unittest.TestCase):
+    def test_a_line_below_a2_plays_octaves_up_at_the_psgs_full_level(self):
+        # MIDI note 36 (C2, 65 Hz): the SN76489 goes no lower than A2, so the line plays an octave up (o2c).
+        events = sorted(note(0, R, 0, 1, 1000), key=lambda e: e[0])
+        lifted = {}
+        text = gg_mml.gwi(events, low(gg_parts={'S3': [0]}), lifted=lifted)
+        self.assertEqual(lifted, {'S3': 1})
+        self.assertIn("'S3 @0v15o2c#200r#200", text)
+        self.assertIn('Format       =VGM', text)
+        with self.assertRaisesRegex(ValueError, 'names only PSG parts'):
+            gg_mml.gwi(events, song(gg_parts={'F1': [0]}))
+
+    def test_a_melodic_line_on_the_noise_bass_has_its_part(self):
+        # S3N is the noise clocked by square 3: a bass line under A2 (311's low strings), so its voices count as
+        # placed though they play notes, not drums. Square 3 sets the rate without a sound.
+        events = sorted(note(0, R, 0, 1, 1000), key=lambda e: e[0])
+        text = gg_mml.gwi(events, low(gg_parts={'S3N': [0]}))
+        self.assertIn("'S3 @0v0o5c", text)
+        self.assertIn("'S4 T250 q0 EON", text)
+        self.assertIn('w3', text)
+
+    def test_the_noise_bass_takes_neither_the_drums_nor_square_3(self):
+        events = sorted(note(0, R, 0, 1, 1000), key=lambda e: e[0])
+        with self.assertRaisesRegex(ValueError, 'drums \\("S4"\\) and the bass'):
+            gg_mml.gwi(events, low(gg_parts={'S3N': [0], 'S4': [1]}))
+        with self.assertRaisesRegex(ValueError, 'square 3 clocks the noise bass'):
+            gg_mml.gwi(events, low(gg_parts={'S3N': [0], 'S3': [1]}))
+
+    def test_a_drum_on_the_noise_bass_has_nowhere_to_go(self):
+        drum = song(parts={'1': dict(program=0, reference=[1000, 36], hold=True), '2': dict(drums={'1000': 38})})
+        events = sorted(note(0, R // 4, 0, 1, 1000) + note(R // 2, R // 2 + 400, 0, 2, 1000), key=lambda e: e[0])
+        with self.assertRaisesRegex(ValueError, 'play drums or gg_noise_samples'):
+            gg_mml.gwi(events, {**drum, 'gg_parts': {'S3N': [0]}})
+
+    def test_volume_steps_and_a_pitch_move_on_the_tone_period(self):
+        # A volume moves at most every CURVE_CLOCKS clocks.
+        self.assertEqual(gg_mml._steps([15, 14, 13, 12, 12, 11, 11, 11, 10]), [(0, 15), (3, 12), (6, 11)])
+        # A level hovering between two steps keeps its volume; two voices at one level sound 3 dB (1.5 steps) up.
+        self.assertEqual(gg_mml._steps([10.4, 10.6, 10.4, 10.6, 10.5, 10.6, 10.4]), [(0, 10)])
+        self.assertAlmostEqual(gg_mml._power_sum(10, 10), 11.505, places=2)
+        # A pitch a tenth of a semitone up is a shorter period: mml2vgm's shift is negative on the SN76489.
+        part = dict(reference=[1000, 69])
+        segments = gg_mml._segments(part, 1000, [(R // 10, round(1000 * 2 ** (0.1 / 12)))], 0, 100, lift=0)
+        self.assertEqual(segments[0][1:], (69, 0))
+        self.assertEqual(segments[1][1], 69)
+        self.assertLess(segments[1][2], 0)
+
+    def test_a_voice_without_a_part_stops_unless_it_is_left_out_with_a_reason(self):
+        events = sorted(note(0, R, 2, 1, 1000), key=lambda e: e[0])
+        with self.assertRaisesRegex(ValueError, 'voices \\[2\\]'):
+            gg_mml.gwi(events, song())
+        with self.assertRaisesRegex(ValueError, 'needs a reason'):
+            gg_mml.gwi(events, song(gg_left_out={'2': ' '}))
+        left = []
+        gg_mml.gwi(events + sorted(note(0, R, 0, 1, 1000), key=lambda e: e[0]),
+                   song(gg_left_out={'2': 'no channel'}), left_out=left)
+        self.assertEqual(left, ['voice 2 (1 notes): no channel'])
+
+    def test_the_mega_drives_keys_do_not_change_the_game_gears_song(self):
+        # noise_samples, drums_on and gains are the Mega Drive's; the Game Gear reads its own (2026-11-27, the user:
+        # the two consoles' code apart).
+        events = sorted(note(0, R, 0, 1, 1000), key=lambda e: e[0])
+        plain = gg_mml.gwi(events, song())
+        self.assertEqual(gg_mml.gwi(events, song(noise_samples=[1], drums_on={'1': 'F6'}, gains={'1': 6},
+                                                 md_parts={'F1': [0, 1]})), plain)
+        self.assertNotEqual(gg_mml.gwi(events, song(gg_gains={'1': -6})), plain)
+
+
+if __name__ == '__main__':
+    unittest.main()

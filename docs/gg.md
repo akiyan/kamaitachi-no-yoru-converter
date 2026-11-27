@@ -756,15 +756,23 @@ GGは背景が1層で、スプライトは1ラインに8個までのため、原
   `screens`、`selections`、`sections`）を対応表の `rom_songs` から選ぶ（`rom_plan`）。その曲の項目がない、`gg_parts` がない曲が本編にあれば
   変換を止める。
 - 各曲は、原典のサウンドドライバをPythonで動かして音符と音量の動きを記録し（`converter/common/rom_song.py`。`--download-cache` に保存、
-  並列）、`converter/common/rom_mml.py` でSN76489だけのMMLにし、mml2vgmのコンソール版（`mvcx64`。`convert.py --mml2vgm`
+  並列）、`converter/gg/gg_mml.py` でSN76489だけのMMLにし、mml2vgmのコンソール版（`mvcx64`。`convert.py --mml2vgm`
   または `$MML2VGM`）でVGMにする。
+- 書き出しはGG版のもの（`gg_mml.py`）で、MD版の `converter/common/rom_mml.py` とは分けてある（2026-11-27のユーザー指示：
+  無理に共通化せず、MDはMD、GGはGGでコードを分ける）。共通なのは原典の読み取り（`rom_song.py`：トレース、音符、サンプルの高さ）と、
+  対応表の曲の事実（`logical`、`seconds`、`skip`、`loop_from`、`ends`、`selection`・`section`・`controls`、サンプルの `parts`）だけ。
+  音の割り当てや大きさはGG版の項目（`gg_*`）だけを読み、MD版の項目（`md_parts`、`drums_on`、`gains`、`noise_samples` など）では変わらない。
 - パートの割り当ては曲の項目に書く。
   - `gg_parts`：矩形波 `S1`〜`S3`、ノイズ `S4`、ノイズのベース `S3N`（周期ノイズを矩形波3の速さで鳴らし、矩形波3の16分の1の高さ。
     矩形波の下限A2より低いベースを原典の高さで鳴らす）。原典の声部の番号を並べる。
   - `gg_arrange`：`fold`（A2より下の音を1音ずつ上の1オクターブへ折り返す）、`arpeggio`（同時に鳴る音を20 msごとに交互に鳴らす）、
     `+` でつなぐ。
   - `gg_left_out`：チャンネルが足りずに省く声部と理由。どこにもない声部が理由なしにあると変換が止まる。
-  - `gg_gains`：声部（サンプル）ごとの音量の補正（dB）。`gg_drums_on`：打楽器をノイズで鳴らすか。
+  - `gg_gains`：サンプルごと（`"サンプル@パート"` も可）の音量の補正（dB）。`gg_drums_on`：打楽器を鳴らすパート。
+  - `gg_noise_samples`：音程を持たないサンプル。ノイズで1本の線として鳴らし、音量を原典のエンベロープで上下させる。
+    ノイズのベース（`S3N`）の声部には置けない（変換が止まる）。
+  - PSGの音量は最大（`GG_TOP_DB`）から15段×2 dBまで。それより小さい音符は鳴らない。その数をパートごとに報告し、パートの音符が
+    すべて鳴らないときは変換を止める（2026-11-27、MD版の同じ検査から）。
 - 1音ごとに、ROMのサンプルをその高さとドライバのADSRで鳴らした音量の動きを、音量の書き換えでなぞる（`rom_mml.note_curve`）。
   大きさは聴感（B特性）で合わせ、矩形波がサンプルより明るく聞こえる分だけ下げる（`rom_mml.square_weight`）。全曲を同じ基準で鳴らす
   （`rom_mml.GG_TOP_DB`）。
