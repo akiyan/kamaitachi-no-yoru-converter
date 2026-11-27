@@ -777,14 +777,21 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                 under = min(0.0, round(nearest / PCM_STEP_DB) * PCM_STEP_DB)
                 key = (note[3], note[4], under)
                 number = instruments.setdefault(key, len(instruments) + 1)     # mml2vgm takes no PCM number 0
-                lengths[key] = max(lengths.get(key, 0.0), (following - start) / CLOCKS)
+                # A drum hit rings until the next one: its tail is the sound, and the source's echo carries
+                # it on. A `pcm_samples` line is a note the source stops, and its sample loops, so holding it
+                # to the next note plays that loop on and on — 212's breath became a hiss that never stopped
+                # (2026-11-27, the user: white noise all the way through). Such a note ends where it ends.
+                held = following - start
+                if str(note[3]) in on_pcm:
+                    held = min(held, max(2, clock(shape_of(note)[2]) - start))
+                lengths[key] = max(lengths.get(key, 0.0), held / CLOCKS)
                 if start > at:
                     out.append(_length('r', start - at))
                 if number != now:
                     out.append(f'@{number}')
                     now = number
-                out.append(_length('c', following - start).replace('&', ''))
-                at = following
+                out.append(_length('c', held).replace('&', ''))
+                at = start + held
             if total > at:
                 out.append(_length('r', total - at))
             lines.append(f"'{name} T250 m1 o4")
@@ -1136,6 +1143,11 @@ def render_drums(rom, drums, directory, rate=None, tools=ROOT / 'decoder/tools',
         peak = max(1, max(abs(v) for v in wave_))
         scale = 32000 / peak * 10 ** (under / 20)
         raw = b''.join(int(max(-32768, min(32767, v * scale))).to_bytes(2, 'little', signed=True) for v in wave_)
+        # Eight bits leave a noise floor about 48 dB under full scale, so a sample rendered small hisses:
+        # 212's breath at a sixth of full scale sat 35 dB under its own sound, where the source's sample is
+        # 69 dB under (2026-11-27). The cure is to render it as loud as the DAC allows (`gains`) and bring
+        # the song's other parts down to meet it. Feeding the rounding error forward was tried and measured
+        # worse: it moves the floor into 4-7 kHz, which is where the ear hears hiss.
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 's16le', '-ar', str(rom_song.DSP_RATE), '-ac', '1', '-i', '-',
                         *(['-af', f'lowpass=f={band:.0f}'] if band else []),
                         '-ar', str(own_rate), '-c:a', 'pcm_u8', str(Path(directory) / file)], input=raw, check=True)
