@@ -314,6 +314,13 @@ def _rom_trace(job):
     return events
 
 
+def _rom_song_vgm(job):
+    """OUTPUT.vgm of one ROM song for the SN76489 (rom_mml.gwi's 'GG' output, mml2vgm)."""
+    import rom_mml
+    rom, traced, entry, output, compiler = job
+    rom_mml.compile_vgm(rom_mml.gwi(traced, entry, output='GG', rom=rom), output, compiler, rom)
+
+
 def build_rom(output, rom, cache=None, mml2vgm=None, jobs=1):
     """The songs from the ROM's sequences (rom_plan) as the runtime's streams: each traced on the ROM's driver
     (cached in `cache` by the ROM and the driver model), written as MML for the SN76489 alone
@@ -355,9 +362,16 @@ def build_rom(output, rom, cache=None, mml2vgm=None, jobs=1):
         for k in todo:
             events[k] = _rom_trace(jobs_[k])
     songs, loops, report = [], [], []
-    for (name, _), entry, traced in zip(order, entries, events):
-        text = rom_mml.gwi(traced, entry, output='GG', rom=rom)
-        rom_mml.compile_vgm(text, output / name, compiler, rom)
+    # Each song's MML and VGM in its own process: the volume curves render the ROM's samples.
+    work = [(rom, traced, entry, output / name, compiler) for (name, _), entry, traced in zip(order, entries, events)]
+    if len(work) > 1 and jobs > 1:
+        from multiprocessing import Pool
+        with Pool(min(jobs, len(work))) as pool:
+            pool.map(_rom_song_vgm, work, chunksize=1)
+    else:
+        for job in work:
+            _rom_song_vgm(job)
+    for (name, _), entry in zip(order, entries):
         vgm = (output / f'{name}.vgm').read_bytes()
         stream = frames(vgm)
         songs.append(items(stream, loop_frame(vgm)))
