@@ -2065,6 +2065,57 @@
           }
         ],
         "notes": "The ROM's brass (23) as the fanfare plays it at 150-450 Hz: the sample carries 0.6-2.5 kHz as strongly as its fundamental, with a grain to 10 kHz. Algorithm 5 sounds three operators, one of them modulated at ten times the pitch and detuned, which is that grain. Fitted from brass by rom_song.py (tone --fit, 410 notes): 2.6 dB from the source's note where brass is 6.4, organ_bright 6.0 and strings_bright 7.9 (340 お宝発見ファンファーレ, 2026-11-27)."
+      },
+      "strings_slow_md": {
+        "alg": 2,
+        "fb": 3,
+        "op": [
+          {
+            "ar": 22,
+            "dr": 4,
+            "sr": 0,
+            "rr": 7,
+            "sl": 2,
+            "tl": 46,
+            "ks": 0,
+            "ml": 1,
+            "dt": 0
+          },
+          {
+            "ar": 18,
+            "dr": 0,
+            "sr": 20,
+            "rr": 8,
+            "sl": 0,
+            "tl": 12,
+            "ks": 0,
+            "ml": 1,
+            "dt": 0
+          },
+          {
+            "ar": 24,
+            "dr": 16,
+            "sr": 0,
+            "rr": 7,
+            "sl": 3,
+            "tl": 48,
+            "ks": 0,
+            "ml": 2,
+            "dt": 0
+          },
+          {
+            "ar": 18,
+            "dr": 0,
+            "sr": 0,
+            "rr": 8,
+            "sl": 0,
+            "tl": 20,
+            "ks": 0,
+            "ml": 1,
+            "dt": 0
+          }
+        ],
+        "notes": "The ROM's slow strings (12) as 27's theme plays them around 395 Hz: the sample's body is almost a fundamental alone (its 2nd partial 18 dB under it, the 3rd 42), with a bright band at 2.5 kHz in the first 20 ms. Two stacks on the pitch, one of them modulated at twice it, which is that attack. Fitted from flute_md by rom_song.py (tone --fit, 477 notes): 3.2 dB from the source's note where strings_soft and flute_md are 5.5, strings 6.8 and strings_md 9.6 (427 すてきな宝物の主題, 2026-11-27)."
       }
   }
 }
