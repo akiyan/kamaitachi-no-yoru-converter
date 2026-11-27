@@ -1678,6 +1678,10 @@
       "skip": 0.297,
       "loop_from": 0.178,
       "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 38.8564 s from 0.485 s on; the first note 0.317 s after the command.",
+      "md_parts": {"F1": [0, 1], "F2": [2], "F3": [3], "F4": [4, 5]},
+      "fm_voices": {"9": "flute_md", "44": "flute_md", "24": "strings_dark", "21": "bell4_md"},
+      "gains": {"24": 5},
+      "md_notes": "Mega Drive (2026-11-27): the recorder-like lead (voices 0 and 1 in turn, one line) is FM 1; voices 2 and 3 sound together, so they take a channel each (FM 2 and 3), each playing the low strings (24) and the held tone (44) as the driver changes sample; the vibraphone (voices 4 and 5 in turn) is FM 4. No percussion, so FM 5, FM 6 and the PSG stay free. Every sample was answered by a voice the library already had, measured against the source's own note (9 at 761 Hz on flute_md, 2.9 dB; 44 at 427 Hz on flute_md, 3.0, where pad_pulse's 3.5 also carried 10 dB more above 8 kHz; 24 at 95 Hz on strings_dark, 4.5, the voice 370 uses for the same sample; 21 at 678 Hz on bell4_md, 3.5), so this song needed no voice of its own. The `gains` lift the low strings 5 dB: with the voices chosen the song sat 6 dB under the source at 30-60 Hz, and with the lift those bands are within 2.1 dB and every band up to 4 kHz within 3.6 dB. Above 8 kHz the song runs 11 dB over the source, which every FM voice in the library does against the source's 16 kHz-limited samples.",
       "gg_parts": {
         "S1": [
           0,
