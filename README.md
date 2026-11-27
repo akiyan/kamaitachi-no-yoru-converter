@@ -63,7 +63,9 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 
 ## 音楽
 
-BGMは [かまいたちの夜MIDIの部屋](https://kamamidi.otogirisou.com/) で配布されている
+MD版とGG版のBGMは、SFC ROMの曲データから変換します（[mml2vgm](https://github.com/kuma4649/mml2vgm) でVGMにし、
+MDはXGM2、GGはPSGだけで鳴らす）。MD版でROMの曲データにまだしていない数曲と、MSX版のBGMは、
+[かまいたちの夜MIDIの部屋](https://kamamidi.otogirisou.com/) で配布されている
 ファンメイドMIDIを使います。原典のBGM制御番号と、配布アーカイブのURL・収録ファイル・
 SHA-256の対応表を [data/audio/early-solution-music.json](data/audio/early-solution-music.json)
 で管理し、変換時に取得したデータが表と一致することを確認します。
