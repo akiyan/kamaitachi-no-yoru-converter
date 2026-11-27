@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """midi2vgm at the one revision the songs are tuned to.
 
-The songs' parts, voices and levels (data/audio/msx-opll.json's levels, gg-psg.json, the effects'
+The songs' parts, voices and levels (data/audio/msx-opll.json's levels, the effects'
 music_balance) are set by ear and by measurement for one revision of midi2vgm; another revision may
 change what they were set for. So the build runs midi2vgm's scripts from a copy of exactly the pinned
 revision (data/audio/early-solution-music.json: converter.revision), whatever the vendor checkout's

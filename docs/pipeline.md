@@ -42,7 +42,6 @@ ROMは3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333` の版に対応�
 | `data/routes/early-solution.json` | 固定ルートの選択（原典のcursor、選択番号、target、終点） |
 | `data/routes/ui-glyphs.json` | UIで使う字形の文字コード |
 | `data/audio/early-solution-music.json` | BGM制御番号とMIDIアーカイブの対応表、ドラムの割り当て |
-| `data/audio/gg-psg.json` | ゲームギア版でMIDIのどのパートをPSGの矩形3音へ当てるか |
 | `data/audio/gg-sfx.json` | ゲームギア版の効果音で和音に使う矩形の数と音量の調整 |
 | `data/audio/early-solution-sfx.json` | 効果音のループ位置、選択音の切り替え時刻 |
 | `data/audio/pcm-levels.json` | 効果音とBGMの音量の釣り合い |
