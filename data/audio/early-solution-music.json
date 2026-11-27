@@ -1894,6 +1894,11 @@
       "skip": 36.386,
       "loop_from": 158.52,
       "evidence": "2026-11-27: on the ROM's driver, control 1 sent 1 s after the play command: the music box's pass (36.115 s, its first note at 0.307 s) ends at 36.406 s and the theme starts there (strings 10 on voice 0); the music box comes back at 194.38 s and repeats every 36.115 s from 194.906 s on.",
+      "md_parts": {"F1": [0, 1], "F2": [2], "F3": [3], "F4": [4], "F5": [5], "F6": [5], "S4": [5]},
+      "drums_on": {"3": "F6", "4": "F6", "6": "F6", "5": "S4"},
+      "fm_voices": {"10": "strings_md2", "12": "strings_slow_md", "24": "strings_dark", "19": "bell4_md", "1": "bass_body"},
+      "gains": {"3": -7, "4": -4},
+      "md_notes": "Mega Drive (2026-11-27): the theme the route's ending plays after 27's music box pass, and the music box's return at the end of it. The melody strings (voices 0 and 1 in turn, one line) are FM 1; voices 2 and 3 sound together and take a channel each (FM 2 and 3), each the strings 10 and then the faster 12; voice 4 (the low strings 24, then the bass 1) is FM 4 and voice 5 (the low strings, and the music box at both ends) FM 5. Voice 5's drums leave the FM: the kick (3), the toms (4) and the snare (6) on the DAC (FM 6), the closed hi-hat (5) on the PSG's noise, which no other line needs here. The voices: strings_md2 for 10 at 658 Hz (3.8 dB from the source's note), bell4_md for the music box (3.3), strings_dark for the low strings at 49 Hz (1.9, the voice 370 uses), bass_body for the bass at 73 Hz (4.1; bass_deep measures 3.6 but bass_body is what 320 plays the same sample with), and a voice of its own for 12, the only sample the library had nothing for: strings_slow_md, fitted from flute_md, 3.2 dB where strings_soft and flute_md are 5.5. The `gains` take 7 dB off the kick and 4 off the toms, from how far each hit lifts the mix against the source's; the kick still stands 2.9 dB prouder than the source's, and another 5 dB took only 0.4 dB off that lift, so it keeps the 7. Pitch follows the source 1.00, 1112 of 1114 notes are keyed, the loudness 0.86 over a 16 dB range, and every band to 2 kHz sits within 1.7 dB (4 kHz +2.4, 8-16 kHz +8.6, where every FM voice runs over the source's 16 kHz-limited samples).",
       "gg_parts": {
         "S1": [
           0,
