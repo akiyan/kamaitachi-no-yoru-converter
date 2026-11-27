@@ -68,7 +68,9 @@ static void start(unsigned char *layer, unsigned char bank, unsigned int address
 void music_play(unsigned char song, unsigned int fade_in)
 {
     __asm__("di");
-    start(sound_layers, MUSIC_BANK + songs[song][0], songs[song][1], MUSIC_BANK + songs[song][2], songs[song][3],
+    /* Loop bank 0xFF: the song ends (gg_music.NO_LOOP); the layer stops at its end. */
+    start(sound_layers, MUSIC_BANK + songs[song][0], songs[song][1],
+          songs[song][2] == 0xFF ? 0 : MUSIC_BANK + songs[song][2], songs[song][3],
           song_channels[song]);
     music_ramp = 0;
     music_end = 0;
