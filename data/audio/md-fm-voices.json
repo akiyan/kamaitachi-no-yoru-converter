@@ -1812,15 +1812,15 @@
     },
     "bass_punch": {
       "alg": 4,
-      "fb": 4,
+      "fb": 6,
       "op": [
         {
           "ar": 31,
           "dr": 8,
-          "sr": 8,
+          "sr": 4,
           "rr": 10,
           "sl": 0,
-          "tl": 16,
+          "tl": 20,
           "ks": 0,
           "ml": 1,
           "dt": 0
@@ -1838,13 +1838,13 @@
         },
         {
           "ar": 31,
-          "dr": 18,
-          "sr": 18,
+          "dr": 20,
+          "sr": 12,
           "rr": 10,
           "sl": 3,
           "tl": 0,
           "ks": 0,
-          "ml": 14,
+          "ml": 7,
           "dt": 0
         },
         {
@@ -1855,11 +1855,11 @@
           "sl": 3,
           "tl": 12,
           "ks": 0,
-          "ml": 12,
+          "ml": 15,
           "dt": 0
         }
       ],
-      "notes": "The ROM's synth bass (13) as the source plays it: the body is its fundamental (40 Hz -1.4 dB of its power, 80 Hz -11.1) and the first 20 ms carry 0.6-5 kHz 14 dB under it, a punch four parallel sines (bass_deep) could not make. So a mild self-modulating index holds the fundamental and a second stack bites at fourteen times the pitch over a carrier on the 12th partial (the 7th sat in the source's null at 300 Hz) and falls to a held buzz. Measured against the source's note at 42 Hz, the eight bands of both windows sit within 4.8 dB (306 せまりくる恐怖, 2026-11-27)."
+      "notes": "The ROM's synth bass (13) as the source plays it at 34 Hz: the first 20 ms carry 0.6-5 kHz only 10 dB under the fundamental (the bite), the body keeps 640-1280 Hz 16-19 dB under it while 320 Hz is a null (-33 dB), and above 5 kHz there is nothing (-28 dB in the attack, -47 in the body). Four parallel sines (bass_deep) miss the bite by 27 dB and sound weak at any level. Here one stack holds the fundamental (a sine on a sine, the channel's feedback 6 giving it its edge) and the other bites, a modulator at seven times the pitch driven to full over a carrier on the 15th partial, falling to a held buzz in 30 ms. Found by rom_song.py's search (tone --fit, 469 notes) from the hand-built version, whose shape it keeps: the nine bands of both windows sit within 6 dB, 3.1 dB in all, where that version is 9.9 and bass_md 6.1 (306 せまりくる恐怖, 2026-11-27)."
     }
   }
 }
