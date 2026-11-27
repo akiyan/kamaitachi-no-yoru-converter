@@ -943,7 +943,16 @@
       "fm_voices": {
         "19": "bell4_md"
       },
-      "notes": "The music box (sample 19) alone, on two voices in turn, an FM channel each: the four-second figure that sound 9 builds its song on. The source plays it as a sound effect."
+      "gg_parts": {
+        "S1": [
+          0
+        ],
+        "S2": [
+          1
+        ]
+      },
+      "notes": "The music box (sample 19) alone, on two voices in turn, an FM channel each: the four-second figure that sound 9 builds its song on. The source plays it as a sound effect.",
+      "gg_notes": "Game Gear (2026-11-27): the music box on squares 1 and 2, as in 309: voice 1 sounds with voice 0, echoing its note before (two lines at once, not turns)."
     },
     "343": {
       "title": "遅れてきた客 美樹本（ROMの曲データから変換）",
