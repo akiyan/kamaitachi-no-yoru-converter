@@ -2049,6 +2049,9 @@
       "skip": 1.281,
       "ends": true,
       "evidence": "2026-11-27: on the ROM's driver the first note comes 1.301 s after the play command and the last ends 30.79 s after it; then silence (no loop).",
+      "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4], "F4": [5], "F5": [6]},
+      "fm_voices": {"24": "strings_dark", "10": "strings_bright", "41": "tone_low_md"},
+      "md_notes": "Mega Drive (2026-11-28): the low strings (24) are FM 1, voices 0 and 1 in turn as one line at 52-147 Hz; the lead strings (10, voices 2 and 3 in turn) are FM 2; voices 4, 5 and 6 sound together, so they take a channel each (FM 3, 4 and 5), and FM 5 also carries the plain low tone (41) that voice 6 holds under them at 58-73 Hz. No percussion, so FM 6 and the PSG stay free. Sample 10's voice was chosen by the song's bands rather than by the fit of one note: strings_md fits a note better (5.1 dB against strings_bright's 6.1) but left the song 15-18 dB dark above 4 kHz, where strings_bright (311's modulated strings) lands within 0.6 dB at 4 kHz. Sample 41 got a voice of its own (tone_low_md, fitted at 2.1 dB where the best in the library was bass_md's 8.3). The song does not loop (`ends`): the source's last note dies 30.79 s after the play command.",
       "gg_parts": {
         "S1": [
           2,

@@ -544,6 +544,20 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         lift = gains.get(f'{note[3]}@{on_part[0]}', gains.get(str(note[3]), 0.0))
         return peak_of(note) + part.get('gain', 0.0) + lift - loudest
 
+    # Every volume is measured under the song's loudest note, and the chips top out there, so a gain cannot
+    # lift a line above it: a positive gain on the loudest line does nothing at all, and said nothing until
+    # 349 意外な結末, where +3 dB on its top sample left the XGM byte for byte the same (2026-11-28).
+    # The cure is to lower the other samples instead.
+    for where, db in gains.items():
+        sample = where.split('@')[0]
+        mine = [note for note in played if str(note[3]) == sample]
+        over = [note for note in mine
+                if peak_of(note) + parts.get(sample, {}).get('gain', 0.0) + db > loudest + 0.01]
+        if db > 0 and over and left_out is not None:
+            left_out.append(f'gains lifts sample {sample} by {db:.1f} dB, but that puts {len(over)} of its '
+                            f'{len(mine)} notes over the song\'s loudest note, where the volumes stop: '
+                            f'that much of the lift is lost. Lower the other samples instead')
+
     def shape_of(note):
         """(held, release rate, the note's audible end): the envelope the driver gives the note."""
         shape = note[8] or {}
