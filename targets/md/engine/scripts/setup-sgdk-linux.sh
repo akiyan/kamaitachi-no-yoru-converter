@@ -18,7 +18,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GDK="${ROOT}/vendor/sgdk"
-SGDK_TAG="${SGDK_TAG:-v2.11}"
+# SGDK 2.11 のフォーク（akiyan/SGDK の akiyan ブランチ）を使う。上流の xgm2tool は、他のツールが書いた
+# XGM ファイルのループ点を読み落とす（VGM から変換したときしかループ開始印を作らない）ため、mml2vgm の
+# XGM2 で作った曲が1回で止まる。その1点だけを直したフォーク（akiyan/SGDK-ops に記録）。
+SGDK_REPO="${SGDK_REPO:-https://github.com/akiyan/SGDK.git}"
+SGDK_TAG="${SGDK_TAG:-akiyan}"
 MARSDEV="${MARSDEV:-$HOME/toolchains/mars}"
 PREFIX="${PREFIX:-m68k-elf-}"
 TC_BIN="${MARSDEV}/m68k-elf/bin"
@@ -49,10 +53,9 @@ else
   echo "    OK（java / make / git は導入済み）"
 fi
 
-echo "==> 3/5 SGDK ${SGDK_TAG} を ${GDK} に用意"
+echo "==> 3/5 SGDK ${SGDK_TAG}（${SGDK_REPO}）を ${GDK} に用意"
 if [ ! -f "${GDK}/makefile.gen" ]; then
-  git clone --depth 1 --branch "${SGDK_TAG}" \
-    https://github.com/Stephane-D/SGDK.git "${GDK}"
+  git clone --depth 1 --branch "${SGDK_TAG}" "${SGDK_REPO}" "${GDK}"
 else
   echo "    既に存在（スキップ）"
 fi

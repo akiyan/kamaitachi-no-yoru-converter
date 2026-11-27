@@ -555,12 +555,13 @@
     "212": {
       "title": "12（ROMの曲から変換）",
       "logical": 12,
-      "md_parts": {"F1": [0], "F2": [0], "F3": [0], "F4": [0], "F5": [1], "F6": [4, 5]},
-      "md_chord": {"F1": 0, "F2": 1, "F3": 2, "F4": 4},
-      "fm_voices": {"16": "pad_md", "18": "breath_lead_md"},
+      "md_parts": {"F1": [0], "F2": [0], "F3": [0], "F4": [0], "F5": [0], "F6": [4, 5], "F7": [1]},
+      "md_chord": {"F1": 0, "F2": 1, "F3": 2, "F4": 3, "F5": 4},
+      "fm_voices": {"16": "pad_md"},
+      "pcm_samples": [18],
       "drums_on": {"14": "F6"},
-      "md_notes": "Mega Drive (2026-11-27): sample 16 is one sample sounding a whole chord, which no single FM channel can play, so `md_chord` gives FM 1 to 4 a note of it each (E1 41 Hz, D2 73, F#2 91, A3 220, with `gains` from how loud each sits in the sample); the breathy melody (voice 1, sample 18 at 440 Hz) is FM 5 and the tick (voices 4 and 5 of the same sample 3 ms apart, so one of each pair sounds) the DAC. The table's chord was [0, 4, 7, 19]; measuring the sample's partials at this pitch found seven notes (E1 -15.5 dB, B1 -10, D2 -5.6, F#2 -2.4, A2 -7.9, B2 -10, A3 0), so it now reads [-10, 0, 4, 7, 19] and the four strongest take the channels. Keeping E1 brings the 30-60 Hz band from 25 dB under the source to within 1.4 dB. The breath could go on the PSG's noise, as `tonality` 0.43 asks and 306 and 307 do, but it carries the melody here and the noise at its loudest leaves 500-1000 Hz 12 dB under the source with no pitch, so it has an FM voice of its own (breath_lead_md). Both were recorded for the user to choose: https://youtu.be/FhLd3iC-TWE. With the FM one every band to 1 kHz is within 2 dB and the tick's lift matches the source.",
-      "gains": {"16@F1": -15, "16@F2": -6, "16@F3": -2, "16@F4": 0, "18": -7},
+      "md_notes": "Mega Drive (2026-11-27): sample 16 is one sample sounding a whole chord, which no single FM channel can play, so `md_chord` gives FM 1 to 5 a note of it each (E1 41 Hz, D2 73, F#2 91, A2 110, A3 220, with `gains` from how loud each sits in the sample); the tick (voices 4 and 5 of the same sample 3 ms apart, so one of each pair sounds) is the DAC, and the breathy melody (voice 1, sample 18 at 440 Hz) the second PCM line, the source's own sample at its own pitch. The table's chord was [0, 4, 7, 19]; measuring the sample's partials at this pitch found seven notes (E1 -15.5 dB, B1 -10, D2 -5.6, F#2 -2.4, A2 -7.9, B2 -10, A3 0), so it now reads [-10, 0, 4, 7, 19] and the five that fit take the channels. Keeping E1 brings the 30-60 Hz band from 25 dB under the source to within 1.4 dB. The breath went to the PCM after the user heard the alternatives (2026-11-27): the PSG's noise cannot carry it (its 500-1000 Hz sits 12 dB under the source and the fixed rates miss its pitch), and an FM voice fitted to it was audible but not the source's sound. It is lifted 8 dB, measured in 500-1000 Hz where the chord is not playing: there the plain level was 6 dB under the source (-23.6 against -17.5) and with the lift it is -18.1. Five samples, one level each, 76 KB at the game's 6.65 kHz.",
+      "gains": {"16@F1": -15, "16@F2": -6, "16@F3": -2, "16@F4": -8, "16@F5": 0, "18": 8},
       "seconds": 47.932,
       "parts": {
         "16": {
@@ -1799,6 +1800,10 @@
       "gg_notes": "Game Gear (2026-11-26): the music box (voices 0 and 1, which play one line in turn) on square 1, the pad's pulses (voice 4) on square 2, the low strings (voices 2 and 3, 52 Hz) two octaves up on square 3, the percussion (sample 17 at four pitches) on the noise."
     },
     "321": {
+      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3, 4], "F5": [5]},
+      "fm_voices": {"19": "bell4_md", "21": "bell4_md", "9": "flute_md", "29": "flute_md", "10": "strings_pedal", "20": "pad_pulse"},
+      "gains": {"9": -5, "29": -5, "10": 3},
+      "md_notes": "Mega Drive (2026-11-27): the music box's two voices sound together as a chord, so they take a channel each (FM 1 and 2); the lead (voice 2: the vibraphone, then the recorder-like 9) is FM 3; the low strings (voices 3 and 4, 65-85 Hz) take turns on one line and share FM 4; voice 5 (the pad's taps, then 29 doubling the lead) is FM 5. No percussion, so nothing on FM 6 or the PSG. Measured against the source's own notes, the library already answered three of the five samples (the music box and the vibraphone on bell4_md, 3.1 dB; the recorder-like 9 and 29 on flute_md, 2.5), and two needed a voice of their own: strings_pedal for the strings held as a pedal note at 65-85 Hz, and pad_pulse for the soft pad where the driver taps it in 90 ms instead of holding it. The `gains` are what the balance needed once the voices were chosen: at the same written volume one voice comes out louder than another, and the lead stood 5 dB in front of the source's while the low strings sat 5 dB behind. With them every band of the song sits within 4 dB of the source and the loudness follows it 0.96.",
       "title": "遠い日の幻影（ROMの曲データから変換）",
       "logical": 21,
       "seconds": 224.0,
@@ -1828,6 +1833,9 @@
       "gg_notes": "Game Gear (2026-11-27): the lead (voice 2: vibraphone, then the recorder-like 9) with voice 5 (the pad's pulses, then 29 doubling the lead) as an arpeggio on square 1; the music box's two voices, which sound together, as an arpeggio on square 2; the low strings (voices 3 and 4, C2-E2) on the noise at square 3's rate (no drums take it)."
     },
     "370": {
+      "md_parts": {"F1": [0], "F2": [1]},
+      "fm_voices": {"24": "strings_dark"},
+      "md_notes": "Mega Drive (2026-11-27): the two voices are a chord of low strings (39-49 Hz), so they take a channel each, with a voice fitted against the source's own note (strings_dark, 1.8 dB where the library's best was 4.6). `tonality` reads 0.52 and 0.64 for the same part as it moves, which on the Game Gear sends it to the noise because the squares cannot reach 40 Hz at all; on the Mega Drive the noise would leave the song with no pitch in it at all, and the bands of the source's note are a harmonic series, so it stays on FM.",
       "title": "戦慄（ROMの曲データから変換）",
       "logical": 70,
       "seconds": 10.8864,
