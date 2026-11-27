@@ -871,7 +871,29 @@
         "8": "piano_md",
         "1": "bass_md"
       },
-      "notes": "The bass (sample 1) on voice 0; the melody on voices 2 and 3 in turn, an electric piano (8) and a muted trumpet (27) by section; the piano's chords on voices 4, 5 and 6 (two FM channels and a PSG square); voice 1 plays all the drums: the kick (3, 6 dB down), the tom (4) and the snare (6) on the DAC, the two hi-hats (5 and 14) on the PSG's noise. The PSG's noise sits below 7 kHz, so the hi-hats cannot reach the 8-16 kHz the source has there; laying the DAC under them added nothing measurable (the PCM's own ceiling is 7 kHz)."
+      "gg_parts": {
+        "S1": [
+          2,
+          3
+        ],
+        "S2": [
+          4,
+          5,
+          6
+        ],
+        "S3": [
+          0
+        ],
+        "S4": [
+          1
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio",
+        "S3": "fold"
+      },
+      "notes": "The bass (sample 1) on voice 0; the melody on voices 2 and 3 in turn, an electric piano (8) and a muted trumpet (27) by section; the piano's chords on voices 4, 5 and 6 (two FM channels and a PSG square); voice 1 plays all the drums: the kick (3, 6 dB down), the tom (4) and the snare (6) on the DAC, the two hi-hats (5 and 14) on the PSG's noise. The PSG's noise sits below 7 kHz, so the hi-hats cannot reach the 8-16 kHz the source has there; laying the DAC under them added nothing measurable (the PCM's own ceiling is 7 kHz).",
+      "gg_notes": "Game Gear (2026-11-27): the melody (voices 2 and 3 in turn: electric piano and a muted trumpet by section) on square 1; the piano's three-note chords (voices 4, 5 and 6) as an arpeggio on square 2; the bass (voice 0, A1-G#3) on square 3, its notes below A2 folded into the octave above; the drums (voice 1: kick, tom, snare and two hi-hats) on the noise. The drums share the one noise, so their gains interact (raising the kick lowered its own lift, its tail reaching the next hit's window); without gains every drum stands out within 2 dB of the source, so none is set."
     },
     "368": {
       "title": "似つかわしくない客（ROMの曲データから変換）",
