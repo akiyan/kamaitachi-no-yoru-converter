@@ -56,6 +56,12 @@ SMOOTH_CLOCKS = 12            # a melodic note's level is averaged over 60 ms: i
 STEP_HOLD = 0.75              # of a volume step the level must move before the volume follows
 ARP_CLOCKS = 4                # an arpeggio's note lasts 20 ms (a frame or two of the Game Gear's)
 SILENT_DB = 20.0              # a drum hit this far under the loudest hit of its sample is left out: not heard
+# The PSG's volume reaches 28 dB under its full volume (15 steps of 2 dB, GG_TOP_DB at the top); the source's
+# reaches far lower. A note whose loudest moment lies under the quietest step but no more than this under it
+# plays at that step (its shape falling from there), so that it is heard rather than gone: 345's hi-hats sit
+# 13-20 dB under its melody in the source, 2-6 dB under the step, and lost 378 of 551 hits (2026-11-27, the
+# user: try it). A note further under (308's quiet double of the lead, 40 dB under the song's top) stays silent.
+FLOOR_REACH_DB = 6.0
 # The mean frequency of the PSG's white noise at mml2vgm's three rates (w4, w5, w6), measured on the
 # SN76489 (libvgm, 2026-11-26): its energy sits between about 100 Hz and 4 kHz.
 NOISE_CENTRES = (2493.0, 1507.0, 911.0)
@@ -350,12 +356,16 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
             # No hit left: the part is a rest the song long, as any part without notes.
         lines += _tone_part(song, name, role, line, parts, total, loop, curves, level_of, audible_of, lift_of,
                             contour, envelopes, lifted, left_out, muted)
-    # The PSG's volume goes 30 dB down (15 steps of 2 dB) from GG_TOP_DB: a note whose level lies under that
-    # throughout sounds nothing. Say how many, and stop where a part loses every note (on the Mega Drive the
-    # breath of 306 and 307 turned out nearly silent this way, 2026-11-27).
-    for name, (quiet, count) in muted.items():
+    # The PSG's quietest step is 28 dB under GG_TOP_DB (volume 1 of 15, 2 dB a step): a note whose level lies
+    # under it throughout sounds nothing unless it is lifted to it (_reach). Say how many of each, and stop
+    # where a part loses every note (on the Mega Drive the breath of 306 and 307 turned out nearly silent this
+    # way, 2026-11-27).
+    for name, (quiet, raised, count) in muted.items():
+        if raised and left_out is not None:
+            left_out.append(f'{name}: {raised} of {count} notes up to the PSG\'s quietest step '
+                            f'(they lay within {FLOOR_REACH_DB:.0f} dB under it)')
         if quiet and left_out is not None:
-            left_out.append(f'{name}: {quiet} of {count} notes under the PSG\'s quietest step (silent)')
+            left_out.append(f'{name}: {quiet} of {count} notes further under the PSG\'s quietest step (silent)')
         if quiet == count:
             raise ValueError(f'Sound {song["logical"]}: every note of {name} is under the PSG\'s quietest step')
     # The title in ASCII: players on the console show it with their own font.
@@ -432,7 +442,8 @@ def _noise_part(song, struck, parts, on_noise, total, rom, curves, peak_of, leve
             # the first silence after its loudest step and begins at the last silence before it.
             relative, _ = contour(note, length, toneless=sustained)
             base = 15 + level_of(note, parts[str(note[3])]) / STEP_DB
-            steps = _steps([max(0, min(15, round(base + r / STEP_DB))) for r in relative])
+            raw = _reach([base + r / STEP_DB for r in relative], 1, 'S4', muted, rounded=True)
+            steps = _steps([max(0, min(15, round(x))) for x in raw])
             peak = max(range(len(steps)), key=lambda index: steps[index][1])
             silent = next((begin for begin, volume in steps[peak:] if volume == 0), None)
             if silent is not None:
@@ -440,8 +451,6 @@ def _noise_part(song, struck, parts, on_noise, total, rom, curves, peak_of, leve
                 length = min(length, silent)
             while len(steps) > 1 and steps[0][1] == 0:
                 steps = steps[1:]
-            quiet, count = muted.get('S4', (0, 0))
-            muted['S4'] = (quiet + (not steps or steps[0][1] == 0), count + 1)
             if not steps or steps[0][1] == 0:
                 at = start                  # its rest is written: the part has reached its start
                 continue
@@ -568,9 +577,8 @@ def _tone_part(song, name, role, line, parts, total, loop, curves, level_of, aud
                 # not restart from silence (every note of 342's melody did: a hiccup per note).
                 levels_ = [_power_sum(x, tail[1] - tail[3] * max(0, start + k - tail[2]))
                            for k, x in enumerate(levels_)]
+            levels_ = _reach(levels_, 1, name if role is None else NOISE_BASS, muted)
             steps = _steps([max(0.0, min(15.0, x)) for x in levels_])
-            quiet, count = muted.get(name if role is None else NOISE_BASS, (0, 0))
-            muted[name if role is None else NOISE_BASS] = (quiet + all(v == 0 for _, v in steps), count + 1)
             volume = steps[0][1]
             moves = {start + begin: v for begin, v in steps[1:]}
             released = note[8]['release'][1] if note[8] and note[8].get('release') else None
@@ -665,6 +673,23 @@ def _arpeggio(chord, parts, start, end, lift, fold=False):
             out.append((at, key, shift))
         k += 1
     return out or [(start, round(rom_song.semitones(parts[str(chord[0][2][3])], chord[0][2][4])), 0)]
+
+
+def _reach(levels, count, name, muted, rounded=False):
+    """The note's levels (in volume steps), with a note under the quietest step lifted to it where it lies within
+    FLOOR_REACH_DB, and counted in muted[name]: [silent, lifted, notes]. rounded: the part rounds each level
+    before it steps them (the noise), so a note is silent as it would play there."""
+    tally = muted.setdefault(name, [0, 0, 0])
+    tally[2] += count
+    top = max(levels) if levels else 0.0
+    played = [max(0, min(15, round(x))) for x in levels] if rounded else [max(0.0, min(15.0, x)) for x in levels]
+    if not levels or any(v for _, v in _steps(played)):
+        return levels
+    if top >= 1 - FLOOR_REACH_DB / STEP_DB:
+        tally[1] += count
+        return [x + 1 - top for x in levels]
+    tally[0] += count
+    return levels
 
 
 def _steps(levels):

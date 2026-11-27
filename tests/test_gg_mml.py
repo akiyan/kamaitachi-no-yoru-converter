@@ -60,6 +60,16 @@ class GgMmlTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'play drums or gg_noise_samples'):
             gg_mml.gwi(events, {**drum, 'gg_parts': {'S3N': [0]}})
 
+    def test_a_note_just_under_the_quietest_step_plays_at_it_and_one_far_under_stays_silent(self):
+        muted = {}
+        # Its loudest moment 0.6 steps under volume 0.5 (2.2 dB under the quietest step): lifted, the shape kept.
+        self.assertEqual(gg_mml._reach([-0.1, -0.5, -1.5], 1, 'S1', muted), [1.0, 0.6, -0.4])
+        # 4 steps (8 dB) under: left silent.
+        self.assertEqual(gg_mml._reach([-3.0, -4.0], 1, 'S1', muted), [-3.0, -4.0])
+        # A note that sounds is left alone.
+        self.assertEqual(gg_mml._reach([3.0, 2.0], 1, 'S1', muted), [3.0, 2.0])
+        self.assertEqual(muted, {'S1': [1, 1, 3]})
+
     def test_volume_steps_and_a_pitch_move_on_the_tone_period(self):
         # A volume moves at most every CURVE_CLOCKS clocks.
         self.assertEqual(gg_mml._steps([15, 14, 13, 12, 12, 11, 11, 11, 10]), [(0, 15), (3, 12), (6, 11)])
