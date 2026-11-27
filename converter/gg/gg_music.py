@@ -44,6 +44,7 @@ FPS = 3579545 / 59736           # Game Gear frames a second (228 cycles x 262 li
 VGM_RATE = 44100
 BANK = 0x4000
 WAIT_MAX, LOOP, NEXT_BANK = 0x7E, 0x00, 0x7F
+NO_LOOP = 0xFF                  # a song table's loop bank: the song ends (sound.c)
 NOISE = 6                       # register numbers: 0/2/4 tone periods, 1/3/5/7 attenuations, 6 noise
 # The title's song (docs/sfc-title-sequence.md): the source's first note 6 frames after
 # the first lit frame; without input its volume falls to 0 in 49 frames from the frame
@@ -376,7 +377,7 @@ def build_rom(output, rom, cache=None, mml2vgm=None, jobs=1):
         stream = frames(vgm)
         songs.append(items(stream, loop_frame(vgm)))
         report.append(dict(song=int(name), title=entry['title'], frames=len(stream), channels=channels(stream),
-                           vgm_sha256=hashlib.sha256(vgm).hexdigest()))
+                           vgm_sha256=hashlib.sha256(vgm).hexdigest(), **({'ends': True} if entry.get('ends') else {})))
     data, starts = pack(songs, loops)
     for row, (bank, offset), (loop_bank, loop_offset) in zip(report, starts, loops):
         row.update(bank=bank, offset=offset, loop_bank=loop_bank, loop_offset=loop_offset)
@@ -461,7 +462,8 @@ def defines(report, title_frame, black_frame):
     """layout.h values: each song's bank (from MUSIC_BANK) and address, the parts it uses and the
     fade table for sound.c; the title's song from power-on frame title_frame + TITLE_MUSIC_AT, fading out from
     black_frame + 1 (the title's first lit and black frames); the name screens' song."""
-    songs = ','.join(f'{{{s["bank"]},{0x8000 + s["offset"]},{s.get("loop_bank", s["bank"])},'
+    # A song that ends (rom_songs `ends`) has the loop bank NO_LOOP: the runtime stops it at its end.
+    songs = ','.join(f'{{{s["bank"]},{0x8000 + s["offset"]},{NO_LOOP if s.get("ends") else s.get("loop_bank", s["bank"])},'
                      f'{0x8000 + s.get("loop_offset", s["offset"])}}}' for s in report['songs'])
     return dict(MUSIC_SONGS='{' + songs + '}', MUSIC_COUNT=len(report['songs']),
                 MUSIC_CHANNELS='{' + ','.join(str(s['channels']) for s in report['songs']) + '}',
