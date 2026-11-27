@@ -1,0 +1,710 @@
+#!/usr/bin/env python3
+"""A song of the ROM's driver as MML for mml2vgm on the Game Gear's SN76489 alone (docs/gg.md).
+
+The Game Gear's own writer (2026-11-27, the user: the Mega Drive's code and the Game Gear's apart rather
+than shared by force). It reads the source the same way as every port (converter/common/rom_song.py: the
+driver's trace, its notes, a sample's pitch) and decides on its own how the PSG plays it; the Mega Drive's
+writer (converter/common/rom_mml.py) and its table keys (md_parts, drums_on, gains, noise_samples, ...) do
+not change it. The table entry's Game Gear keys:
+
+- `gg_parts`: the channel of each of the driver's voices: squares "S1" to "S3", the noise "S4", or "S3N",
+  a bass on the noise clocked by square 3 (16 times lower than square 3's tone: below A2 without a lift);
+- `gg_arrange` (by part): "fold" (each note under A2 into the octave above it), "arpeggio" (notes that sound
+  together in turn, ARP_CLOCKS each), joined by '+';
+- `gg_left_out`: {voice: why} for a voice the chip has no channel for (any other voice without a part stops
+  the build);
+- `gg_gains`: dB by sample, or by "sample@part"; `gg_drums_on`: by drum sample, the parts it plays on;
+- `gg_noise_samples`: samples with no pitch of their own that play on the noise as a line, the volume
+  following the source's envelope (the rule for every port, 2026-11-27).
+
+Every note follows the source note's level (the ROM's sample at its pitch under the driver's ADSR,
+note_curve), weighed by ear against the square that plays it (square_weight: B-weighting), and every song
+shares one scale (GG_TOP_DB). Time is 5 ms clocks (ClockCount 192, tempo 250); the conductor holds the
+song's length and its loop point (none for a song that `ends`).
+
+No notes are kept in the repository: the MML is made from the user's ROM at build time.
+"""
+import math
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / 'converter/common')]
+import rom_song  # noqa: E402
+
+TOOLS = ROOT / 'decoder/tools'
+CLOCKS = 200                  # clocks a second: ClockCount 192 at tempo 250 (192 x 250 / 240)
+LONGEST = 768                 # clocks of one note or rest command; longer ones are tied
+NAMES = ('c', 'c+', 'd', 'd+', 'e', 'f', 'f+', 'g', 'g+', 'a', 'a+', 'b')
+STEP_DB = 2.0                 # the SN76489's volume step
+PSG_CLOCK = 3579545
+# The SN76489's lowest tone: a 10-bit period at 3.58 MHz / 32 goes down to 109 Hz, so A2 (110 Hz, period
+# 1017). A line that goes lower plays whole octaves up.
+PSG_LOWEST = 45
+# "S3N": periodic noise clocked by square 3, which sounds 16 times lower than square 3's tone (the Game
+# Gear's 16-bit noise register; measured in libvgm 2026-11-26: square 3 at 1748 Hz, the noise at 109.2 Hz).
+# Square 3 plays the line four octaves up without a sound; the line takes square 3 and the noise. Its tone
+# is a pulse of 1/16.
+NOISE_BASS = 'S3N'
+# The songs share one scale, so that they keep the source's balance with each other (each scaled to its own
+# loudest moment, song 342 came out 4 dB over the title against the source): this level of a note, on the
+# trace's scale, plays at the PSG's full volume. A song that goes over it is reported (levels['over']).
+GG_TOP_DB = -18.0
+CURVE_CLOCKS = 3              # a volume step at most every 15 ms (the Game Gear plays a frame each 16.7 ms)
+SMOOTH_CLOCKS = 12            # a melodic note's level is averaged over 60 ms: its envelope, not its texture
+STEP_HOLD = 0.75              # of a volume step the level must move before the volume follows
+ARP_CLOCKS = 4                # an arpeggio's note lasts 20 ms (a frame or two of the Game Gear's)
+SILENT_DB = 20.0              # a drum hit this far under the loudest hit of its sample is left out: not heard
+# The mean frequency of the PSG's white noise at mml2vgm's three rates (w4, w5, w6), measured on the
+# SN76489 (libvgm, 2026-11-26): its energy sits between about 100 Hz and 4 kHz.
+NOISE_CENTRES = (2493.0, 1507.0, 911.0)
+# DSP samples between the S-DSP envelope's steps at each rate; a falling envelope loses 1/256 of itself a step.
+SDSP_PERIOD = (0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128, 96, 80, 64, 48, 40, 32, 24,
+               20, 16, 12, 10, 8, 6, 5, 4, 3, 2, 1)
+_CURVES, _WEIGHTS, _CENTROID = {}, {}, {}
+
+
+def clock(at):
+    return round(at / rom_song.DSP_RATE * CLOCKS)
+
+
+def sdsp_slope(sustain_rate):
+    """dB a second that the S-DSP's envelope falls at a sustain rate (1-31)."""
+    seconds = 256 * SDSP_PERIOD[sustain_rate] / 32000           # the time the level takes to fall by 1/e (8.7 dB)
+    return 8.686 / seconds
+
+
+def _render(rom, sample, pitch, adsr=None, seconds=0.5, tools=TOOLS):
+    import numpy as np
+    if str(tools) not in sys.path:
+        sys.path.insert(0, str(tools))
+    from render_sample import render_sample
+    wave_ = np.asarray(render_sample(rom, sample, pitch, *(adsr or (None, None)), None, seconds=seconds), float)
+    return wave_.mean(1) if wave_.ndim > 1 else wave_
+
+
+def note_curve(rom, sample, pitch, adsr, clocks, period, tools=TOOLS):
+    """The note's level in dB for each clock (5 ms) from its key-on, at least `clocks` of them: the ROM's
+    sample rendered at the note's pitch under the driver's ADSR (held), the RMS over two of its periods
+    (`period` in DSP samples). The source's notes are not flat: the title's low pad swells by 10 dB every
+    4.4 s inside one 85 s note, a music box or a piano dies away."""
+    import numpy as np
+    key = (sample, pitch, adsr)
+    have = _CURVES.get(key)
+    if have is None or len(have) < clocks:
+        wave_ = _render(rom, sample, pitch, adsr, min(120.0, max(0.3, clocks * 1.25 / CLOCKS + 0.1)), tools)
+        hop = rom_song.DSP_RATE // CLOCKS
+        width = int(max(hop, min(4 * hop, 2 * period)))
+        power = np.concatenate([[0.0], np.cumsum(wave_ * wave_)])
+        out = []
+        for k in range(len(wave_) // hop):
+            lo = max(0, k * hop + hop // 2 - width // 2)
+            hi = min(len(wave_), lo + width)
+            out.append(10 * math.log10(max((power[hi] - power[lo]) / max(1, hi - lo), 1e-3)))
+        have = _CURVES[key] = out
+    return have
+
+
+def ear_weighting(wave_, rate):
+    """dB the ear takes off a sound at an ordinary listening level: its B-weighted power against its power.
+    B is the curve for medium levels (about 70 phon). A (40 phon) takes far more off low sounds and left the
+    noise bass of song 342 10 dB under its melody where the source has them even (2026-11-26: A, B and K
+    for the bass took off 9.8, 5.0 and 2.2 dB more than for the sample); K (LUFS) is near flat down to 40 Hz."""
+    import numpy as np
+    x = np.asarray(wave_, float)
+    x = x - x.mean()
+    power = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+    f = np.maximum(np.fft.rfftfreq(len(x), 1 / rate), 1e-3)
+    gain = 12194 ** 2 * f ** 3 / ((f * f + 20.6 ** 2) * np.sqrt(f * f + 158.5 ** 2) * (f * f + 12194 ** 2))
+    return 10 * math.log10(max((power * (gain * 10 ** (0.17 / 20)) ** 2).sum(), 1e-12) / max(power.sum(), 1e-12))
+
+
+def square_weight(rom, sample, pitch, adsr, played, duty=0.5, tools=TOOLS):
+    """dB a square wave at MIDI key `played` sounds louder to the ear (ear_weighting) than the sample at its
+    pitch, at the same power: the note is that much lower. A low pad lifted an octave onto a square (the
+    title's 62 Hz pad: +3.7 dB) is far brighter than the sample; a near-sine lead is even.
+    duty: of a pulse instead of a square (the periodic noise is a pulse of 1/16)."""
+    import numpy as np
+    key = (sample, round(12 * math.log2(max(pitch, 1))), played, duty)
+    if key not in _WEIGHTS:
+        wave_ = _render(rom, sample, pitch, adsr, 0.6, tools)
+        body = wave_[len(wave_) // 6:]
+        t = np.arange(16384) / rom_song.DSP_RATE
+        square = ((440 * 2 ** ((played - 69) / 12) * t) % 1 < duty).astype(float)
+        _WEIGHTS[key] = ear_weighting(square, rom_song.DSP_RATE) - ear_weighting(body, rom_song.DSP_RATE) \
+            if np.abs(body).max() > 1 else 0.0
+    return _WEIGHTS[key]
+
+
+def noise_centroid(rom, sample, pitch, adsr, tools=TOOLS):
+    """The power-weighted mean frequency of the ROM's sample played at `pitch` under `adsr`."""
+    key = (sample, round(12 * math.log2(max(pitch, 1)) / 6), adsr)       # by half octaves
+    if key not in _CENTROID:
+        import numpy as np
+        wave_ = _render(rom, sample, pitch, adsr, 0.5, tools)
+        if len(wave_) < 256:
+            _CENTROID[key] = NOISE_CENTRES[0]
+        else:
+            size = len(wave_) // 2 * 2
+            power = np.abs(np.fft.rfft(wave_[:size] * np.hanning(size))) ** 2
+            frequency = np.fft.rfftfreq(size, 1 / rom_song.DSP_RATE)
+            keep = frequency > 30
+            total_power = power[keep].sum()
+            _CENTROID[key] = float((power[keep] * frequency[keep]).sum() / total_power) if total_power else NOISE_CENTRES[0]
+    return _CENTROID[key]
+
+
+def noise_mode(rom, sample, pitch, adsr):
+    """mml2vgm's noise rate (4 to 6) whose band sits closest to the sample's own."""
+    centroid = max(noise_centroid(rom, sample, pitch, adsr), 1.0)
+    return 4 + min(range(3), key=lambda index: abs(math.log2(NOISE_CENTRES[index] / centroid)))
+
+
+def psg_period(key):
+    return PSG_CLOCK / (32 * 440 * 2 ** ((key - 69) / 12))
+
+
+def _length(text, clocks):
+    """`text` (a note with its shift, or 'r') for `clocks`, tied where it is longer than a command takes."""
+    out = []
+    while clocks > 0:
+        step = min(clocks, LONGEST)
+        out.append(f'{text}#{step}')
+        clocks -= step
+    return ('' if text == 'r' else '&').join(out)
+
+
+def _segments(part, pitch, moves, start, end, lift=None):
+    """[(clock, key, period shift)] of a note: its pitch at the key-on and after each move. The shift is the
+    SN76489's tone period's (mml2vgm adds it to the period: up is lower), the line played `lift` semitones
+    up; without `lift` there is no shift."""
+    out = []
+    for at, value in [(start, pitch)] + [(clock(t), p) for t, p in moves]:
+        at = max(start, min(at, end))
+        heard = rom_song.semitones(part, value)
+        key = round(heard)
+        if out and abs(heard - out[0][1]) < 1.0:
+            key = out[0][1]                   # a vibrato stays on the note's key; a slide moves to the next
+        shift = 0
+        if lift is not None:
+            base = psg_period(key + lift)
+            shift = round(base * (2 ** (-(heard - key) / 12) - 1))
+        if out and out[-1][0] == at:
+            out.pop()
+        if not out or (key, shift) != out[-1][1:]:
+            out.append((at, key, shift))
+    return out
+
+
+def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
+    """The MML text of a table entry (rom_songs, with its parts by sample) from its trace, for the SN76489.
+
+    rom: the ROM, for the notes' level curves and the ear's weighting (without it every note is flat).
+    lifted: a dict that receives the octaves a part plays up (PSG_LOWEST). left_out: a list that receives a
+    line for what the chip has no channel for. levels: a dict that receives the song's loudest moment and
+    how far it goes over GG_TOP_DB."""
+    parts = song['parts']
+    chip_parts = song['gg_parts']
+    if any(name[0] != 'S' for name in chip_parts):
+        raise ValueError(f'Sound {song["logical"]}: gg_parts names only PSG parts ("S1" to "S4")')
+    if song.get('skip'):
+        skip = round(song['skip'] * rom_song.DSP_RATE)
+        events = [(max(0, at - skip), *rest) for at, *rest in events]
+    played = rom_song.notes(events, song['seconds'], output=True)
+    total = clock(song['seconds'] * rom_song.DSP_RATE)
+    loop = clock(song.get('loop_from', 0.0) * rom_song.DSP_RATE)
+    by_voice = {}
+    for note in played:
+        by_voice.setdefault(note[2], []).append(note)
+
+    # A note's level is the greater of its mean and of its first 60 ms (a struck note peaks at its start,
+    # one that rises slowly later).
+    def peak_of(note):
+        return max(note[5], note[7]) if note[7] > -100 else note[5]
+    loudest = max(peak_of(note) for note in played)
+    on_noise = {str(sample) for sample in song.get('gg_noise_samples', [])}
+
+    def is_drum(note):
+        return 'drums' in parts[str(note[3])] or str(note[3]) in on_noise
+    left_voices = {int(voice): str(why) for voice, why in song.get('gg_left_out', {}).items()}
+    if any(not why.strip() for why in left_voices.values()):
+        raise ValueError(f'Sound {song["logical"]}: gg_left_out needs a reason for each voice it leaves out')
+    if left_out is not None:
+        left_out += [f'voice {voice} ({sum(1 for n in by_voice.get(voice, []))} notes): {why}'
+                     for voice, why in sorted(left_voices.items())]
+    for drum in (True, False):
+        # "S3N" is a melodic bass (311's low strings): the noise plays its notes at square 3's rate, so a drum
+        # or a line of gg_noise_samples on its voices would have nowhere to go (on the Mega Drive such a line
+        # fell out of both of the bass's parts, 2026-11-27): those voices must be on "S4" too, which the
+        # noise bass excludes.
+        assigned = {voice for name, group in chip_parts.items() if (name == 'S4') == drum for voice in group}
+        missing = sorted({voice for voice, notes in by_voice.items() if any(is_drum(n) == drum for n in notes)}
+                         - assigned - set(left_voices))
+        if missing and drum:
+            raise ValueError(f'Sound {song["logical"]}: voices {missing} play drums or gg_noise_samples: name them '
+                             f'in gg_parts "S4"')
+        if missing:
+            raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in gg_parts')
+    drums_on = song.get('gg_drums_on', {})
+    for sample, where in drums_on.items():
+        nowhere = [part for part in str(where).split('+') if part not in chip_parts]
+        if nowhere:
+            raise ValueError(f'Sound {song["logical"]}: gg_drums_on sends sample {sample} to {nowhere}, '
+                             f'which gg_parts has no part for')
+    lines, envelopes, muted = [], {}, {}
+    gains = {str(where): float(db) for where, db in song.get('gg_gains', {}).items()}
+    on_part = ['']
+
+    def level_of(note, part):
+        lift = gains.get(f'{note[3]}@{on_part[0]}', gains.get(str(note[3]), 0.0))
+        return peak_of(note) + part.get('gain', 0.0) + lift - loudest
+
+    def audible_of(note):
+        """The note's audible end: where the driver sets a faster sustain rate (its gate time), or its key-off."""
+        released = (note[8] or {}).get('release')
+        return released[0] if released else note[1]
+
+    def lift_of(line):
+        """Semitones a line plays up: whole octaves, so that its lowest note is no lower than A2."""
+        if not line:
+            return 0
+        lowest = min(round(rom_song.semitones(parts[str(n[3])], n[4])) for n in line)
+        return 12 * max(0, -((lowest - PSG_LOWEST) // 12))
+
+    curves = rom is not None
+
+    def contour(note, length, played=None, toneless=False, duty=0.5, smooth=0):
+        """(dB of each clock against the note's level, dB to take off for the square) for `length` clocks.
+
+        smooth: clocks to average the power over (centred), so that a melodic note follows its envelope and
+        not its sample's texture (song 342's strings wobble 5 dB within a note: on the SFC an ensemble, on a
+        square a tremolo, which the user heard as too much shape, 2026-11-27).
+
+        toneless: the sample has no tone of its own (it plays on the noise), so its level is measured over
+        the same 20 ms windows as a drum's: at the note's own pitch the windows are a millisecond, and the
+        volume then flickers with the noise instead of following the swell."""
+        part = parts[str(note[3])]
+        adsr = tuple((note[8] or {}).get('adsr') or ()) or None
+        frequency = 440 * 2 ** ((rom_song.semitones(part, note[4]) - 69) / 12) \
+            if 'reference' in part and not toneless else 50.0
+        curve = note_curve(rom, note[3], note[4], adsr, max(1, length), rom_song.DSP_RATE / frequency)[:max(1, length)]
+        power = [10 ** (c / 10) for c in curve]
+        if smooth > 1:
+            half = smooth // 2
+            sums = [0.0]
+            for value in power:
+                sums.append(sums[-1] + value)
+            power = [(sums[min(len(power), k + half + 1)] - sums[max(0, k - half)])
+                     / (min(len(power), k + half + 1) - max(0, k - half)) for k in range(len(power))]
+            curve = [10 * math.log10(max(value, 1e-3)) for value in power]
+        reference = 10 * math.log10(max(sum(power) / len(power), sum(power[:12]) / len(power[:12]), 1e-3))
+        weight = square_weight(rom, note[3], note[4], adsr, played, duty) if played is not None else 0.0
+        return [c - reference for c in curve], weight
+    if curves:
+        # Every song on one scale: the loudest moment of each note's curve, weighed, against GG_TOP_DB.
+        tops = []
+        for name, group in chip_parts.items():
+            drum_part = name == 'S4'
+            line = sorted((n for v in group for n in by_voice.get(v, []) if is_drum(n) == drum_part), key=lambda n: n[:5])
+            lift = 0 if drum_part or name == NOISE_BASS else lift_of(line)
+            for note in line:
+                length = clock(note[1] if drum_part else audible_of(note)) - clock(note[0])
+                key = None if drum_part else round(rom_song.semitones(parts[str(note[3])], note[4])) + lift
+                relative, weight = contour(note, length, key, duty=1 / 16 if name == NOISE_BASS else 0.5,
+                                           smooth=0 if drum_part else SMOOTH_CLOCKS)
+                tops.append(peak_of(note) - weight + max(relative))
+        loudest = GG_TOP_DB
+        if levels is not None:
+            levels.update(loudest=max(tops), over=max(0.0, max(tops) - GG_TOP_DB))
+
+    if NOISE_BASS in chip_parts and 'S4' in chip_parts:
+        raise ValueError(f'Sound {song["logical"]}: the noise cannot play the drums ("S4") and the bass ("S3N") at once')
+    if NOISE_BASS in chip_parts and 'S3' in chip_parts:
+        raise ValueError(f'Sound {song["logical"]}: square 3 clocks the noise bass ("S3N"): it has no line of its own')
+    # The noise bass is two parts: square 3 four octaves up without a sound, and the noise at its rate.
+    plan = []
+    for name, group in chip_parts.items():
+        plan += [('S3', group, 'clock'), ('S4', group, 'bass')] if name == NOISE_BASS else [(name, group, None)]
+    for name, group, role in plan:
+        on_part[0] = name
+        drum_part = name == 'S4' and role is None
+        line = sorted((note for voice in group for note in by_voice.get(voice, []) if is_drum(note) == drum_part),
+                      key=lambda n: n[:5])
+        if drum_part:
+            if drums_on:
+                where = {str(sample): str(part) for sample, part in drums_on.items()}
+                line = [note for note in line if name in where.get(str(note[3]), name).split('+')]
+            # The driver keys a drum voice again at no volume between the hits (the title's tambourine: two
+            # silent re-keys after each hit). On the chip those would cut the hit short, where the source's
+            # echo carries it on, so a hit that cannot be heard is left out and the one before it rings. The
+            # measure is the loudest hit OF THAT SAMPLE (a quiet instrument sharing the line stays).
+            loudest_hit = {}
+            for note in line:
+                loudest_hit[note[3]] = max(loudest_hit.get(note[3], -200.0), peak_of(note))
+            line = [note for note in line if peak_of(note) > loudest_hit[note[3]] - SILENT_DB]
+            if line:
+                lines += _noise_part(song, line, parts, on_noise, total, rom, curves, peak_of, level_of,
+                                     audible_of, contour, left_out, muted)
+                continue
+            # No hit left: the part is a rest the song long, as any part without notes.
+        lines += _tone_part(song, name, role, line, parts, total, loop, curves, level_of, audible_of, lift_of,
+                            contour, envelopes, lifted, left_out, muted)
+    # The PSG's volume goes 30 dB down (15 steps of 2 dB) from GG_TOP_DB: a note whose level lies under that
+    # throughout sounds nothing. Say how many, and stop where a part loses every note (on the Mega Drive the
+    # breath of 306 and 307 turned out nearly silent this way, 2026-11-27).
+    for name, (quiet, count) in muted.items():
+        if quiet and left_out is not None:
+            left_out.append(f'{name}: {quiet} of {count} notes under the PSG\'s quietest step (silent)')
+        if quiet == count:
+            raise ValueError(f'Sound {song["logical"]}: every note of {name} is under the PSG\'s quietest step')
+    # The title in ASCII: players on the console show it with their own font.
+    head = ["'{", f'\tTitleName    =sound {song["logical"]}', '\tFormat       =VGM', '\tClockCount   =192', '}', '']
+    # '@ E' in mml2vgm's long form: start volume, AR, its step, DR, its step, SL, SR, its step, RL, RR, its step.
+    # The sustain's step is 0, so a held note stays at its level however long it is (the short form steps down
+    # in the sustain too, 2 dB every SR clocks: the title's 85 s pad died away within 20 s; SR 0 would end
+    # the envelope at once).
+    shaped = [f"'@ E {number}, 15, 0, 15, 0, 1, 15, 255, 0, 0, {clocks}, 1"
+              for clocks, number in sorted(envelopes.items(), key=lambda item: item[1])]
+    # A song that `ends` (21, 遠い日の幻影, plays once and stops) has no loop point.
+    conductor = ("'Cn1 T250 " + _length('r', total)) if song.get('ends') else \
+        ("'Cn1 T250 " + (_length('r', loop) if loop else '') + ' L ' + _length('r', total - loop))
+    return '\n'.join(head + shaped + ['', conductor] + lines) + '\n'
+
+
+def _rows(name, header, body):
+    """The part's MML rows: the header, then the body broken between commands, 180 characters at most."""
+    out = [f"'{name} {header}"]
+    chunk = ''
+    for token in body.split(' '):
+        if len(chunk) + len(token) > 180 and chunk:
+            out.append(f"'{name} {chunk}")
+            chunk = ''
+        chunk += token
+    if chunk:
+        out.append(f"'{name} {chunk}")
+    return out
+
+
+def _noise_part(song, struck, parts, on_noise, total, rom, curves, peak_of, level_of, audible_of, contour,
+                left_out, muted):
+    """The noise's rows: drum hits at one of the three fixed rates (w4, w5, w6 in mml2vgm: the highest, half
+    and a quarter of it), chosen by the pitch the driver plays the sample at, and the lines of the song's
+    `gg_noise_samples` at the rate closest to the sample's own band."""
+    if on_noise:
+        # The driver doubles a line on two voices a moment apart (309's breathy line: the same note 0.12 s
+        # later). The chip has one noise, so the pair becomes one note: the later one is left out where it
+        # says the same thing, and the first keeps its own length.
+        thinned, dropped = [], 0
+        for note in struck:
+            same = (thinned and str(note[3]) in on_noise and thinned[-1][3] == note[3]
+                    and note[0] < audible_of(thinned[-1]) and note[4] == thinned[-1][4]
+                    and peak_of(note) <= peak_of(thinned[-1]) + 1.0)
+            if same:
+                dropped += 1
+                continue
+            thinned.append(note)
+        if dropped and left_out is not None:
+            left_out.append(f'{dropped} notes the driver doubled a moment apart on another voice '
+                            f'(the chip has one noise, so the pair is one note)')
+        struck = thinned
+    out, at, volume_now, mode_now = [], 0, None, None
+    top = max(note[4] for note in struck)
+    for index, note in enumerate(struck):
+        start = clock(note[0])
+        following = clock(struck[index + 1][0]) if index + 1 < len(struck) else total
+        if following <= start:
+            continue
+        if start > at:
+            out.append(_length('r', start - at))
+        sustained = str(note[3]) in on_noise and rom is not None
+        if sustained:
+            mode = noise_mode(rom, note[3], note[4], tuple((note[8] or {}).get('adsr') or ()) or None)
+        else:
+            mode = 4 + min(2, max(0, round(-math.log2(note[4] / top))))
+        if mode != mode_now:
+            out.append(f'w{mode}')
+            mode_now = mode
+        length = min(following - start, max(2, clock(audible_of(note)) - start))
+        if curves:
+            # The noise follows the sample's own envelope (held at one level it hissed on): a hit dies away,
+            # and a line can rise from silence first (the breathy sample's slow attack), so the note ends at
+            # the first silence after its loudest step and begins at the last silence before it.
+            relative, _ = contour(note, length, toneless=sustained)
+            base = 15 + level_of(note, parts[str(note[3])]) / STEP_DB
+            steps = _steps([max(0, min(15, round(base + r / STEP_DB))) for r in relative])
+            peak = max(range(len(steps)), key=lambda index: steps[index][1])
+            silent = next((begin for begin, volume in steps[peak:] if volume == 0), None)
+            if silent is not None:
+                steps = [step for step in steps if step[0] < silent]
+                length = min(length, silent)
+            while len(steps) > 1 and steps[0][1] == 0:
+                steps = steps[1:]
+            quiet, count = muted.get('S4', (0, 0))
+            muted['S4'] = (quiet + (not steps or steps[0][1] == 0), count + 1)
+            if not steps or steps[0][1] == 0:
+                at = start                  # its rest is written: the part has reached its start
+                continue
+            if steps[0][0]:                 # the quiet start is a rest
+                out.append(_length('r', steps[0][0]))
+            if steps[0][1] != volume_now:
+                out.append(f'v{steps[0][1]}')
+            pieces = []
+            for (begin, volume), until in zip(steps, [s[0] for s in steps[1:]] + [length]):
+                if until > begin:
+                    pieces.append((f'v{volume}' if pieces else '') + _length('o4c', until - begin))
+                    volume_now = volume
+            out.append('&'.join(pieces))
+            at = start + length
+            continue
+        volume = max(1, min(15, round(15 + level_of(note, parts[str(note[3])]) / STEP_DB)))
+        if volume != volume_now:
+            out.append(f'v{volume}')
+            volume_now = volume
+        out.append(_length('o4c', length))
+        at = start + length
+    if total > at:
+        out.append(_length('r', total - at))
+    return _rows('S4', 'T250 q0', ''.join(out).replace('w', ' w').replace('v', ' v'))
+
+
+def _tone_part(song, name, role, line, parts, total, loop, curves, level_of, audible_of, lift_of, contour,
+               envelopes, lifted, left_out, muted):
+    """A square's rows, or the noise bass's two (role 'clock': square 3 silent four octaves up; 'bass': the
+    noise at its rate)."""
+    out, at, voice_now, volume_now, octave_now = [], 0, None, None, None
+    lift = {'clock': 48, 'bass': 0}.get(role, lift_of(line))
+    tail = None              # the note before in the line: (its end, its last level, its gate, its fall a clock)
+    if role == 'bass':
+        out.append('w3')                   # periodic noise at square 3's rate
+    # `gg_arrange` (by part): "fold" puts each note of a line below A2 into its lowest octave instead of lifting
+    # the whole line (300's bass, F1-A#2, would have gone two octaves up into the guitar's register); "arpeggio"
+    # plays notes that sound together in turn on the one channel (300's guitar strums two strings 28 ms apart:
+    # on one square the second cut the first). Several at once joined by '+' ("arpeggio+fold": 344's voices 2
+    # and 3 sound together and reach E1).
+    arrange = song.get('gg_arrange', {}).get(name) if role is None else None
+    arranged = set(arrange.split('+')) if arrange else set()
+    if arranged - {'fold', 'arpeggio'}:
+        raise ValueError(f'Sound {song["logical"]}: unknown arrangement {arrange!r} for {name}')
+    chords = {}
+    if 'fold' in arranged:
+        lift = 0
+        folded = sum(1 for n in line if round(rom_song.semitones(parts[str(n[3])], n[4])) < PSG_LOWEST)
+        if folded and left_out is not None:
+            left_out.append(f'{name}: {folded} notes folded into the octave above A2, one by one')
+    if lift and lifted is not None and role is None:
+        lifted[name] = lift // 12
+    if 'arpeggio' in arranged:
+        line, chords = _chords(line, lambda n: clock(audible_of(n)))
+        if left_out is not None:
+            left_out.append(f'{name}: {sum(len(c) for c in chords.values())} notes of {len(chords)} chords '
+                            f'played in turn, {ARP_CLOCKS * 5} ms each')
+    for index, note in enumerate(line):
+        part = parts[str(note[3])]
+        audible = audible_of(note)
+        start, end = clock(note[0]), clock(audible)
+        chord = chords.get(id(note))
+        if chord:
+            end = max(member[1] for member in chord)
+        note_lift = lift
+        if 'fold' in arranged:
+            note_lift = 12 * max(0, -((round(rom_song.semitones(part, note[4])) - PSG_LOWEST) // 12))
+        # A line plays one note at a time: the next note of the line ends this one.
+        following = clock(line[index + 1][0]) if index + 1 < len(line) else total
+        # A note that sounds past the end of the song's turn is not keyed off there: after the jump back it
+        # sounds on, and the key-off of the same note a turn earlier, which lies after the loop point, ends it
+        # (a note across the loop point is split there for that). Only where the same key crosses the loop
+        # point in this part: without one the note would sound on and on.
+        over = min(end, following) >= total and audible >= round(song['seconds'] * rom_song.DSP_RATE) - 64
+        if over:
+            key_now = round(rom_song.semitones(part, note[4]))
+            over = any(clock(other[0]) < loop < min(clock(audible_of(other)),
+                                                    clock(line[i + 1][0]) if i + 1 < len(line) else total)
+                       and round(rom_song.semitones(parts[str(other[3])], other[4])) == key_now
+                       for i, other in enumerate(line))
+        end = min(end, following, total)
+        if end <= start:
+            # No length: the line's next note starts at the same clock (two voices keyed at once, merged on one
+            # channel). Giving it a clock anyway put every later note a clock late: the title's square 2 ran 15
+            # clocks past the song (2026-11-27).
+            continue
+        if start > at:
+            out.append(_length('r', start - at))
+        # The PSG has no envelope of its own: a software envelope holds the note and lets it fall after the
+        # key-off, a 2 dB step every so many clocks.
+        slope = sdsp_slope(note[8]['release'][1]) if note[8] and note[8]['release'] else 400.0
+        number = envelopes.setdefault(max(1, min(255, round(CLOCKS * STEP_DB / slope))), len(envelopes))
+        if number != voice_now:
+            out.append(f' @{number} ')
+            voice_now = number
+        volume = max(1, min(15, round(15 + level_of(note, part) / STEP_DB)))
+        moves = {}
+        if role == 'clock':
+            volume = 0                     # square 3 only sets the noise's rate
+        elif curves:
+            key_played = round(rom_song.semitones(part, note[4])) + note_lift
+            relative, weight = contour(note, end - start, key_played, duty=1 / 16 if role == 'bass' else 0.5,
+                                       smooth=SMOOTH_CLOCKS)
+            base = 15 + (level_of(note, part) - weight) / STEP_DB
+            levels_ = [base + r / STEP_DB for r in relative]
+            if chord:
+                # The chord's notes sound together in the source, each with its own attack and decay: the
+                # channel plays at the sum of those that sound at each moment.
+                power = [0.0] * (end - start)
+                for m_start, m_end, member in chord:
+                    m_part = parts[str(member[3])]
+                    m_key = round(rom_song.semitones(m_part, member[4])) + lift
+                    if 'fold' in arranged:
+                        m_key += 12 * max(0, -((m_key - lift - PSG_LOWEST) // 12))
+                    m_relative, m_weight = contour(member, m_end - m_start, m_key, smooth=SMOOTH_CLOCKS)
+                    m_base = 15 + (level_of(member, m_part) - m_weight) / STEP_DB
+                    for k, r in enumerate(m_relative):
+                        if 0 <= m_start - start + k < len(power):
+                            power[m_start - start + k] += 10 ** ((m_base + r / STEP_DB) * STEP_DB / 10)
+                levels_ = [10 * math.log10(max(x, 1e-9)) / STEP_DB for x in power]
+            if tail is not None and start - tail[0] <= CURVE_CLOCKS:
+                # The line is two voices in the source: the note before rings on under this one's attack (held
+                # to its gate, then falling at its release). One channel plays their sum, so a legato note does
+                # not restart from silence (every note of 342's melody did: a hiccup per note).
+                levels_ = [_power_sum(x, tail[1] - tail[3] * max(0, start + k - tail[2]))
+                           for k, x in enumerate(levels_)]
+            steps = _steps([max(0.0, min(15.0, x)) for x in levels_])
+            quiet, count = muted.get(name if role is None else NOISE_BASS, (0, 0))
+            muted[name if role is None else NOISE_BASS] = (quiet + all(v == 0 for _, v in steps), count + 1)
+            volume = steps[0][1]
+            moves = {start + begin: v for begin, v in steps[1:]}
+            released = note[8]['release'][1] if note[8] and note[8].get('release') else None
+            tail = (end, levels_[min(len(levels_), end - start) - 1], clock(audible),
+                    sdsp_slope(released) / CLOCKS / STEP_DB if released else 1e9)
+        if volume != volume_now:
+            out.append(f'v{volume}')
+            volume_now = volume
+        segments = _segments(part, note[4], note[6], start, end, lift=note_lift if curves and role != 'bass' else None)
+        if chord:
+            segments = _arpeggio(chord, parts, start, end, lift, 'fold' in arranged)
+            note_lift = lift                 # the chord's keys come back folded note by note
+        for begin in moves:
+            if start < begin < end and all(at != begin for at, _, _ in segments):
+                before = [segment for segment in segments if segment[0] < begin][-1]
+                segments = sorted(segments + [(begin, before[1], before[2])])
+        if start < loop < end and all(at != loop for at, _, _ in segments):
+            before = [segment for segment in segments if segment[0] < loop][-1]
+            segments = sorted(segments + [(loop, before[1], before[2])])
+        text = []
+        for (begin, key, shift), until in zip(segments, [s[0] for s in segments[1:]] + [end]):
+            if until <= begin:
+                continue
+            # mml2vgm's octaves against MIDI's: the SN76489's o3a is 440 Hz.
+            key += note_lift
+            if role == 'bass':
+                key, shift = 60, 0                 # the noise's own note does not matter: square 3 sets it
+            octave = key // 12 - 2
+            name_text = (f'o{octave}' if octave != octave_now else '')
+            if begin in moves and moves[begin] != volume_now:
+                name_text += f'v{moves[begin]}'      # after the octave: a row breaks only before one
+                volume_now = moves[begin]
+            name_text += NAMES[key % 12]
+            octave_now = octave
+            if shift and curves:
+                name_text += f'\\{shift}\\'
+            text.append(_length(name_text, until - begin))
+        out.append('&'.join(text) + ('&' if over else ''))
+        at = end
+    if total > at:
+        out.append(_length('r', total - at))
+    body, width = ''.join(out), 0
+    rows = [f"'{name} T250 q0 EON"]
+    row = []
+    for token in body.replace(' @', '\n@').replace(' v', '\nv').split('\n'):
+        # Break the line between commands; a part's rows continue one another.
+        for piece in _pieces(token):
+            if width + len(piece) > 180 and row:
+                rows.append(f"'{name} " + ''.join(row))
+                row, width = [], 0
+            row.append(piece)
+            width += len(piece)
+    if row:
+        rows.append(f"'{name} " + ''.join(row))
+    return rows
+
+
+def _chords(line, gate):
+    """The line with the notes that sound together merged: (line, {id(first note): [(start, end, note)]}),
+    in clocks. A note joins the chord before it where it starts before that chord's last gate."""
+    out, chords, members, until = [], {}, [], -1
+    for note in line:
+        start, end = clock(note[0]), gate(note)
+        if members and start < until:
+            members.append((start, end, note))
+            until = max(until, end)
+            continue
+        if len(members) > 1:
+            chords[id(members[0][2])] = members
+        members, until = [(start, end, note)], end
+        out.append(note)
+    if len(members) > 1:
+        chords[id(members[0][2])] = members
+    return out, chords
+
+
+def _arpeggio(chord, parts, start, end, lift, fold=False):
+    """[(clock, key, period shift)]: the notes of a chord that sound at each moment, in turn. fold: each note
+    below A2 is folded into the octave above it, by itself (its key comes back folded; `lift` is the part's)."""
+    out, k = [], 0
+    for at in range(start, end, ARP_CLOCKS):
+        sounding = [m for m in chord if m[0] <= at < m[1]] or [min(chord, key=lambda m: abs(m[0] - at))]
+        member = sounding[k % len(sounding)]
+        heard = rom_song.semitones(parts[str(member[2][3])], member[2][4])
+        key = round(heard)
+        if fold:
+            folded = 12 * max(0, -((key - PSG_LOWEST) // 12))
+            key, heard = key + folded, heard + folded
+        base = psg_period(key + lift)
+        shift = round(base * (2 ** (-(heard - key) / 12) - 1))
+        if not out or out[-1][1:] != (key, shift):
+            out.append((at, key, shift))
+        k += 1
+    return out or [(start, round(rom_song.semitones(parts[str(chord[0][2][3])], chord[0][2][4])), 0)]
+
+
+def _steps(levels):
+    """[(clock, volume)] where a volume changes, from a level (in volume steps) a clock: at most every
+    CURVE_CLOCKS clocks, and only where the level has moved STEP_HOLD of a step past the volume (a level
+    hovering between two steps would flicker between them)."""
+    out = [(0, round(levels[0]))]
+    for k, level in enumerate(levels):
+        if abs(level - out[-1][1]) >= STEP_HOLD and round(level) != out[-1][1] and k - out[-1][0] >= CURVE_CLOCKS:
+            out.append((k, round(level)))
+    return out
+
+
+def _power_sum(a, b):
+    """Two levels in volume steps (2 dB each) sounding together."""
+    return 10 * math.log10(10 ** (a * STEP_DB / 10) + 10 ** (b * STEP_DB / 10)) / STEP_DB
+
+
+def _pieces(text):
+    """A row's commands, cut where a row may break: before a rest or a note that follows a rest or note end."""
+    out, current = [], ''
+    for index, char in enumerate(text):
+        if char in 'ro' and current and current[-1].isdigit() and (index == 0 or text[index - 1] != '&'):
+            out.append(current)
+            current = ''
+        current += char
+    if current:
+        out.append(current)
+    return out
+
+
+def compile_vgm(text, output, compiler):
+    """Write OUTPUT.gwi and run mml2vgm's console compiler (mvcx64) on it: OUTPUT.vgm. Returns its report."""
+    output = Path(output)
+    source = output.with_suffix('.gwi')
+    source.write_text(text, encoding='utf-8-sig')
+    result = subprocess.run([str(compiler), source.name], cwd=source.parent, capture_output=True, text=True,
+                            env={'DOTNET_CLI_TELEMETRY_OPTOUT': '1', 'DOTNET_NOLOGO': '1', 'PATH': '/usr/bin:/bin',
+                                 'HOME': str(Path.home())})
+    report = result.stdout + result.stderr
+    if result.returncode or ' Errors : 0' not in report or not output.with_suffix('.vgm').is_file():
+        raise ValueError(f'mml2vgm failed on {source}:\n{report[-2000:]}')
+    return report
