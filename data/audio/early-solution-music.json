@@ -994,7 +994,27 @@
         "8": "piano_md",
         "23": "brass"
       },
-      "notes": "The bass (sample 1, with the driver's vibrato) on voice 0; the melody on voice 1, a sax (7) and then a trumpet (43); the electric piano's chords (8) and brass (23) on voices 3 and 4; voice 2 plays the two hi-hats (5 and 14), which go to the PSG's noise. No kick or snare."
+      "gg_parts": {
+        "S1": [
+          1
+        ],
+        "S2": [
+          3,
+          4
+        ],
+        "S3": [
+          0
+        ],
+        "S4": [
+          2
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio",
+        "S3": "fold"
+      },
+      "notes": "The bass (sample 1, with the driver's vibrato) on voice 0; the melody on voice 1, a sax (7) and then a trumpet (43); the electric piano's chords (8) and brass (23) on voices 3 and 4; voice 2 plays the two hi-hats (5 and 14), which go to the PSG's noise. No kick or snare.",
+      "gg_notes": "Game Gear (2026-11-27): the melody (voice 1: a sax, then a trumpet) on square 1; the electric piano's and the brass's chords (voices 3 and 4) as an arpeggio on square 2; the bass (voice 0, with the driver's vibrato) on square 3, its notes below A2 folded into the octave above; the two hi-hats (voice 2) on the noise."
     },
     "305": {
       "title": "悪夢（ROMの曲データから変換）",
