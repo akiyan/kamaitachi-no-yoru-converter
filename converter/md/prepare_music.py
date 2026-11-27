@@ -138,9 +138,13 @@ def prepare(output, converter=DEFAULT_CONVERTER, mapping=MAPPING, cache=None, fe
         if entry.get('psg'):
             # The lines (a sample, or 'sample/voice' of voices apart) that play on the PSG's square waves.
             options.append('--psg=' + ','.join(str(lines[line] + 1) for line in entry['psg']))
-        # A part's FM voice by name (`fm`), from midi2vgm's own or the table's fm_voices.
-        named = [f'{channel + 1}:{entry["parts"][line.split("/")[0]]["fm"]}' for line, channel in sorted(lines.items())
-                 if 'fm' in entry['parts'][line.split('/')[0]]]
+        # A part's FM voice by name (`fm`), from midi2vgm's own or the table's fm_voices. A "voice/N" line is
+        # one of the driver's voices carrying whatever samples it plays, so it has no single sample to take
+        # the name from, as the held lines above (2026-11-27: it was looked up as a part and stopped the
+        # Mega Drive's conversion with KeyError 'voice').
+        named = [f'{channel + 1}:{entry["parts"][line.split("/")[0]]["fm"]}'
+                 for line, channel in sorted(lines.items())
+                 if not line.startswith('voice/') and 'fm' in entry['parts'][line.split('/')[0]]]
         if named:
             voices = output / 'fm-voices.json'
             voices.write_text(json.dumps(table.get('fm_voices', {})))
