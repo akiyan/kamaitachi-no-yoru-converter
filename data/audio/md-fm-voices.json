@@ -1812,15 +1812,15 @@
     },
     "bass_punch": {
       "alg": 4,
-      "fb": 4,
+      "fb": 6,
       "op": [
         {
           "ar": 31,
           "dr": 8,
-          "sr": 8,
+          "sr": 4,
           "rr": 10,
           "sl": 0,
-          "tl": 16,
+          "tl": 20,
           "ks": 0,
           "ml": 1,
           "dt": 0
@@ -1838,13 +1838,13 @@
         },
         {
           "ar": 31,
-          "dr": 18,
-          "sr": 18,
+          "dr": 20,
+          "sr": 12,
           "rr": 10,
           "sl": 3,
           "tl": 0,
           "ks": 0,
-          "ml": 14,
+          "ml": 7,
           "dt": 0
         },
         {
@@ -1855,11 +1855,216 @@
           "sl": 3,
           "tl": 12,
           "ks": 0,
-          "ml": 12,
+          "ml": 15,
           "dt": 0
         }
       ],
-      "notes": "The ROM's synth bass (13) as the source plays it: the body is its fundamental (40 Hz -1.4 dB of its power, 80 Hz -11.1) and the first 20 ms carry 0.6-5 kHz 14 dB under it, a punch four parallel sines (bass_deep) could not make. So a mild self-modulating index holds the fundamental and a second stack bites at fourteen times the pitch over a carrier on the 12th partial (the 7th sat in the source's null at 300 Hz) and falls to a held buzz. Measured against the source's note at 42 Hz, the eight bands of both windows sit within 4.8 dB (306 せまりくる恐怖, 2026-11-27)."
-    }
+      "notes": "The ROM's synth bass (13) as the source plays it at 34 Hz: the first 20 ms carry 0.6-5 kHz only 10 dB under the fundamental (the bite), the body keeps 640-1280 Hz 16-19 dB under it while 320 Hz is a null (-33 dB), and above 5 kHz there is nothing (-28 dB in the attack, -47 in the body). Four parallel sines (bass_deep) miss the bite by 27 dB and sound weak at any level. Here one stack holds the fundamental (a sine on a sine, the channel's feedback 6 giving it its edge) and the other bites, a modulator at seven times the pitch driven to full over a carrier on the 15th partial, falling to a held buzz in 30 ms. Found by rom_song.py's search (tone --fit, 469 notes) from the hand-built version, whose shape it keeps: the nine bands of both windows sit within 6 dB, 3.1 dB in all, where that version is 9.9 and bass_md 6.1 (306 せまりくる恐怖, 2026-11-27)."
+    },
+    "strings_pedal": {
+      "alg": 3,
+      "fb": 7,
+      "op": [
+        {
+          "ar": 22,
+          "dr": 0,
+          "sr": 1,
+          "rr": 7,
+          "sl": 2,
+          "tl": 40,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 13,
+          "dr": 2,
+          "sr": 1,
+          "rr": 6,
+          "sl": 1,
+          "tl": 20,
+          "ks": 0,
+          "ml": 1,
+          "dt": 2
+        },
+        {
+          "ar": 22,
+          "dr": 3,
+          "sr": 1,
+          "rr": 7,
+          "sl": 2,
+          "tl": 32,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 13,
+          "dr": 2,
+          "sr": 1,
+          "rr": 6,
+          "sl": 1,
+          "tl": 14,
+          "ks": 0,
+          "ml": 1,
+          "dt": 6
+        }
+      ],
+      "notes": "The ROM's strings (10) where the driver plays them as a pedal note, 65-85 Hz: there the sample's 2nd to 4th partials carry more than its fundamental (at 85 Hz the 80, 160 and 320 Hz bands are -3.7 to -7.6 dB), which is why `tonality` reads 0.53 and why the noise cannot stand in for it. Every operator on the pitch, two of them detuned apart, so it is a unison of four that beats slowly, and it keeps strings_md's slow rise, which the sample has too. Fitted from strings_md by rom_song.py (tone --fit, 552 notes): 2.9 dB from the source's note where bass_md is 4.1 and strings_md 4.9 (321 遠い日の幻影, 2026-11-27)."
+    },
+    "pad_pulse": {
+      "alg": 4,
+      "fb": 7,
+      "envelope": "source",
+      "op": [
+        {
+          "ar": 31,
+          "dr": 0,
+          "sr": 8,
+          "rr": 8,
+          "sl": 0,
+          "tl": 16,
+          "ks": 0,
+          "ml": 2,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 0,
+          "sr": 0,
+          "rr": 8,
+          "sl": 0,
+          "tl": 20,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 0,
+          "sr": 8,
+          "rr": 8,
+          "sl": 0,
+          "tl": 48,
+          "ks": 0,
+          "ml": 3,
+          "dt": 1
+        },
+        {
+          "ar": 31,
+          "dr": 0,
+          "sr": 0,
+          "rr": 8,
+          "sl": 0,
+          "tl": 8,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        }
+      ],
+      "notes": "The ROM's soft pad (20) where the driver taps it instead of holding it: 90 ms notes at 359 Hz, which a voice that takes 100 ms to rise (pad_md, 25.5 dB) never sounds at all. Attack at once and two stacks on the pitch, modulated at two and three times it. Fitted from bell4_md by rom_song.py (tone --fit, 472 notes): 1.9 dB from the source's note where bell4_md is 4.3 and voice_md, which 318 uses for the same sample's ticks, is 11.5 (321 遠い日の幻影, 2026-11-27)."
+    },
+    "strings_dark": {
+      "alg": 3,
+      "fb": 1,
+      "op": [
+        {
+          "ar": 31,
+          "dr": 16,
+          "sr": 4,
+          "rr": 4,
+          "sl": 5,
+          "tl": 28,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 0,
+          "sr": 3,
+          "rr": 4,
+          "sl": 6,
+          "tl": 32,
+          "ks": 0,
+          "ml": 2,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 4,
+          "sr": 4,
+          "rr": 4,
+          "sl": 5,
+          "tl": 56,
+          "ks": 0,
+          "ml": 14,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 13,
+          "sr": 4,
+          "rr": 4,
+          "sl": 5,
+          "tl": 8,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        }
+      ],
+      "notes": "The ROM's low strings (24) as the source plays them down at 40-48 Hz, where the sample is a swell with its fundamental and 2nd partial 2 dB apart and a grain running to 640 Hz. The carrier sings the pitch under a stack an octave above it, and a modulator at fourteen times the pitch, far down, is that grain. Fitted from bass_md by rom_song.py (tone --fit, 542 notes): 1.8 dB from the source's note where bass_md is 5.4, strings_md 5.2 and strings_pedal 4.6 (370 戦慄, 2026-11-27)."
+    },
+      "brass_md": {
+        "alg": 5,
+        "fb": 0,
+        "op": [
+          {
+            "ar": 31,
+            "dr": 12,
+            "sr": 3,
+            "rr": 5,
+            "sl": 6,
+            "tl": 24,
+            "ks": 0,
+            "ml": 1,
+            "dt": 0
+          },
+          {
+            "ar": 29,
+            "dr": 8,
+            "sr": 2,
+            "rr": 5,
+            "sl": 7,
+            "tl": 24,
+            "ks": 1,
+            "ml": 10,
+            "dt": 5
+          },
+          {
+            "ar": 31,
+            "dr": 10,
+            "sr": 3,
+            "rr": 5,
+            "sl": 6,
+            "tl": 16,
+            "ks": 1,
+            "ml": 3,
+            "dt": 1
+          },
+          {
+            "ar": 31,
+            "dr": 9,
+            "sr": 3,
+            "rr": 5,
+            "sl": 6,
+            "tl": 8,
+            "ks": 1,
+            "ml": 1,
+            "dt": 1
+          }
+        ],
+        "notes": "The ROM's brass (23) as the fanfare plays it at 150-450 Hz: the sample carries 0.6-2.5 kHz as strongly as its fundamental, with a grain to 10 kHz. Algorithm 5 sounds three operators, one of them modulated at ten times the pitch and detuned, which is that grain. Fitted from brass by rom_song.py (tone --fit, 410 notes): 2.6 dB from the source's note where brass is 6.4, organ_bright 6.0 and strings_bright 7.9 (340 お宝発見ファンファーレ, 2026-11-27)."
+      }
   }
 }

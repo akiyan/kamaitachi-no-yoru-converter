@@ -1953,6 +1953,92 @@
       ],
       "evidence": "2026-11-26: the ROM driver plays one voice of drums only (samples 3, 5, 6 and 14), a pattern of 2.995 s (95,840 DSP samples) that repeats; seconds are two turns. Provisional: not yet compared by ear."
     },
+    "340": {
+      "title": "お宝発見ファンファーレ（ROMの曲データから変換）",
+      "logical": 40,
+      "seconds": 2.6,
+      "timing": "exact",
+      "skip": 0.544,
+      "ends": true,
+      "evidence": "2026-11-27: on the ROM's driver the fanfare's first note comes 0.564 s after the play command and its last ends 2.56 s after it; then silence (no loop).",
+      "md_parts": {"F1": [0], "F2": [1], "F3": [2]},
+      "fm_voices": {"23": "brass_md"},
+      "md_notes": "Mega Drive (2026-11-27): the three voices sound the fanfare's chords together, so each takes a channel (FM 1 to 3), all of them the ROM's brass (23) from 450 Hz down to 90. Nothing in the library came near that sample (brass 6.4 dB from the source's note, organ_bright 6.0, strings_bright 7.9), so brass_md was fitted to it: 2.6 dB at the top voice's 453 Hz, 5.1 at the bottom voice's 90 Hz, where the library's best is 5.5. The song ends, and the shape of it carries: the loudness follows the source 0.98 over a 32 dB range, with every band from 60 Hz to 8 kHz within 3.1 dB (30 Hz is 8.5 dB under, where the source itself is 31 dB down) and 27 of 27 notes keyed.",
+      "notes": "Three brass voices (23) in chords, voices 0, 1 and 2.",
+      "gg_parts": {
+        "S1": [
+          0
+        ],
+        "S2": [
+          1
+        ],
+        "S3": [
+          2
+        ]
+      },
+      "gg_notes": "Game Gear (2026-11-27): the three brass voices of the fanfare's chords, one a square."
+    },
+    "344": {
+      "title": "血のついたメッセージ（ROMの曲データから変換）",
+      "logical": 44,
+      "seconds": 39.0344,
+      "timing": "exact",
+      "skip": 0.297,
+      "loop_from": 0.178,
+      "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 38.8564 s from 0.485 s on; the first note 0.317 s after the command.",
+      "md_parts": {"F1": [0, 1], "F2": [2], "F3": [3], "F4": [4, 5]},
+      "fm_voices": {"9": "flute_md", "44": "flute_md", "24": "strings_dark", "21": "bell4_md"},
+      "gains": {"24": 5},
+      "md_notes": "Mega Drive (2026-11-27): the recorder-like lead (voices 0 and 1 in turn, one line) is FM 1; voices 2 and 3 sound together, so they take a channel each (FM 2 and 3), each playing the low strings (24) and the held tone (44) as the driver changes sample; the vibraphone (voices 4 and 5 in turn) is FM 4. No percussion, so FM 5, FM 6 and the PSG stay free. Every sample was answered by a voice the library already had, measured against the source's own note (9 at 761 Hz on flute_md, 2.9 dB; 44 at 427 Hz on flute_md, 3.0, where pad_pulse's 3.5 also carried 10 dB more above 8 kHz; 24 at 95 Hz on strings_dark, 4.5, the voice 370 uses for the same sample; 21 at 678 Hz on bell4_md, 3.5), so this song needed no voice of its own. The `gains` lift the low strings 5 dB: with the voices chosen the song sat 6 dB under the source at 30-60 Hz, and with the lift those bands are within 2.1 dB and every band up to 4 kHz within 3.6 dB. Above 8 kHz the song runs 11 dB over the source, which every FM voice in the library does against the source's 16 kHz-limited samples.",
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          2,
+          3
+        ],
+        "S3": [
+          4,
+          5
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio+fold"
+      },
+      "notes": "A recorder-like lead (9) on voices 0 and 1, low strings (24) and sample 44 on voices 2 and 3, a vibraphone (21) on voices 4 and 5.",
+      "gg_notes": "Game Gear (2026-11-27): the recorder-like lead (voices 0 and 1 in turn) on square 1; voices 2 and 3, which sound together (low strings down to E1, and sample 44), as an arpeggio on square 2, each note below A2 folded into the octave above; the vibraphone (voices 4 and 5 in turn) on square 3."
+    },
+    "349": {
+      "title": "意外な結末（ROMの曲データから変換）",
+      "logical": 49,
+      "seconds": 30.0,
+      "timing": "exact",
+      "skip": 1.281,
+      "ends": true,
+      "evidence": "2026-11-27: on the ROM's driver the first note comes 1.301 s after the play command and the last ends 30.79 s after it; then silence (no loop).",
+      "gg_parts": {
+        "S1": [
+          2,
+          3
+        ],
+        "S2": [
+          4,
+          5,
+          6
+        ],
+        "S3N": [
+          0,
+          1
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio+fold"
+      },
+      "notes": "Low strings (24) on voices 0 and 1, strings (10) on voices 2 to 6, and sample 41 on voice 6.",
+      "gg_notes": "Game Gear (2026-11-27): the strings of voices 2 and 3 (in turn) on square 1; voices 4, 5 and 6 (strings, and sample 41 low) as an arpeggio on square 2, folded below A2; the low strings (voices 0 and 1) on the noise at square 3's rate (no drums take it)."
+    },
     "352": {
       "title": "追跡（ROMの曲データから変換）",
       "logical": 52,
@@ -1985,85 +2071,6 @@
         "S3": "fold"
       },
       "gg_notes": "Game Gear (2026-11-27): the strings' chord on squares 1 (voice 2) and 2 (voices 3 and 4 as an arpeggio); the bass (voice 0) on square 3, folded into the octave above A2; the drums (voice 1) on the noise."
-    },
-    "349": {
-      "title": "意外な結末（ROMの曲データから変換）",
-      "logical": 49,
-      "seconds": 30.0,
-      "timing": "exact",
-      "skip": 1.281,
-      "ends": true,
-      "evidence": "2026-11-27: on the ROM's driver the first note comes 1.301 s after the play command and the last ends 30.79 s after it; then silence (no loop).",
-      "gg_parts": {
-        "S1": [
-          2,
-          3
-        ],
-        "S2": [
-          4,
-          5,
-          6
-        ],
-        "S3N": [
-          0,
-          1
-        ]
-      },
-      "gg_arrange": {
-        "S2": "arpeggio+fold"
-      },
-      "notes": "Low strings (24) on voices 0 and 1, strings (10) on voices 2 to 6, and sample 41 on voice 6.",
-      "gg_notes": "Game Gear (2026-11-27): the strings of voices 2 and 3 (in turn) on square 1; voices 4, 5 and 6 (strings, and sample 41 low) as an arpeggio on square 2, folded below A2; the low strings (voices 0 and 1) on the noise at square 3's rate (no drums take it)."
-    },
-    "344": {
-      "title": "血のついたメッセージ（ROMの曲データから変換）",
-      "logical": 44,
-      "seconds": 39.0344,
-      "timing": "exact",
-      "skip": 0.297,
-      "loop_from": 0.178,
-      "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 38.8564 s from 0.485 s on; the first note 0.317 s after the command.",
-      "gg_parts": {
-        "S1": [
-          0,
-          1
-        ],
-        "S2": [
-          2,
-          3
-        ],
-        "S3": [
-          4,
-          5
-        ]
-      },
-      "gg_arrange": {
-        "S2": "arpeggio+fold"
-      },
-      "notes": "A recorder-like lead (9) on voices 0 and 1, low strings (24) and sample 44 on voices 2 and 3, a vibraphone (21) on voices 4 and 5.",
-      "gg_notes": "Game Gear (2026-11-27): the recorder-like lead (voices 0 and 1 in turn) on square 1; voices 2 and 3, which sound together (low strings down to E1, and sample 44), as an arpeggio on square 2, each note below A2 folded into the octave above; the vibraphone (voices 4 and 5 in turn) on square 3."
-    },
-    "340": {
-      "title": "お宝発見ファンファーレ（ROMの曲データから変換）",
-      "logical": 40,
-      "seconds": 2.6,
-      "timing": "exact",
-      "skip": 0.544,
-      "ends": true,
-      "evidence": "2026-11-27: on the ROM's driver the fanfare's first note comes 0.564 s after the play command and its last ends 2.56 s after it; then silence (no loop).",
-      "notes": "Three brass voices (23) in chords, voices 0, 1 and 2.",
-      "gg_parts": {
-        "S1": [
-          0
-        ],
-        "S2": [
-          1
-        ],
-        "S3": [
-          2
-        ]
-      },
-      "gg_notes": "Game Gear (2026-11-27): the three brass voices of the fanfare's chords, one a square."
     }
   },
   "rom_bgm": {
