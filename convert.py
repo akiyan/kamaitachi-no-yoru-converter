@@ -64,7 +64,7 @@ TARGETS = ('md', 'gg', 'msx')
 
 
 def convert(rom, music, output, target='md', jobs=2, background_art=None, title_art=None, title=True,
-            midi2vgm=DEFAULT_CONVERTER, download_cache=None):
+            midi2vgm=DEFAULT_CONVERTER, download_cache=None, mml2vgm=None):
     if target not in TARGETS:
         raise ValueError(f'Unsupported target: {target}')
     if output.exists():
@@ -117,7 +117,9 @@ def convert_gg(source, output, report, download_cache=None):
     """The Game Gear ROM: the power-on logo, copyright and title, then the route's text, with
     the mapped MIDI songs on the PSG (docs/gg.md)."""
     try:
-        music = gg_music.build(output / 'assets/music', (source / 'original.smc').read_bytes(), cache=download_cache)
+        # The songs from the SFC ROM's own sequences, through mml2vgm (2026-11-27; the fan-made MIDI before).
+        music = gg_music.build_rom(output / 'assets/music', (source / 'original.smc').read_bytes(),
+                                   cache=download_cache, mml2vgm=mml2vgm, jobs=jobs)
         ways = route_text.load_ways(source, ROOT)
         sfx = gg_sfx.build(source, output / 'assets/sfx', ways[0].tokens,
                            others=[way.tokens for way in ways[1:]])
@@ -262,6 +264,8 @@ if __name__ == '__main__':
     p.add_argument('--midi2vgm', type=Path, default=DEFAULT_CONVERTER,
                    help='midi2vgm scripts/genvgm.py (default: the pinned revision, data/audio/early-solution-music.json)')
     p.add_argument('--download-cache', type=Path, help='reuse downloaded MIDI archives (default: OUTPUT/music/downloads)')
+    p.add_argument('--mml2vgm', type=Path, help="mml2vgm's console compiler (mvcx64) for the Game Gear's songs "
+                   '(default: $MML2VGM)')
     p.add_argument('--jobs', type=int, default=2)
     p.add_argument('--background-art', type=Path, help='Optional user-provided tuned background directory')
     p.add_argument('--title-art', type=Path, help='Optional user-created artwork replacing the converted title')
@@ -271,5 +275,6 @@ if __name__ == '__main__':
     if a.title_art and a.no_title: p.error('--title-art cannot be combined with --no-title')
     result = convert(a.rom.resolve(), a.music.resolve() if a.music else None, a.output.resolve(), a.target, a.jobs,
                      a.background_art, a.title_art, not a.no_title, a.midi2vgm.resolve() if a.midi2vgm else None,
-                     a.download_cache.resolve() if a.download_cache else None)
+                     a.download_cache.resolve() if a.download_cache else None,
+                     a.mml2vgm.resolve() if a.mml2vgm else None)
     print(json.dumps(result['result'], indent=2))

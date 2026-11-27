@@ -48,7 +48,7 @@ def s8(value):
     return value - 256 if value & 0x80 else value
 
 
-def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools', clock='render', control=None):
+def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools', clock='render', control=None, controls=()):
     """[(DSP sample, kind, voice, *values)]: ('on', sample ID, pitch, volume), ('off',), ('vol', volume),
     ('pitch', pitch) when the driver moves a voice's pitch (logged at its high byte, which it writes after
     the low one), and ('level', mean square) before each key-on and key-off: the voice's output (the
@@ -59,7 +59,10 @@ def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools', clock='render', c
 
     clock: 'dsp' stamps the events with the DSP samples since the play command, so the notes the driver
     plays while the CPU still sends the song's samples keep their times; 'render' (the first songs
-    converted) starts the clock after the play command returns, and those notes all fall on 0."""
+    converted) starts the clock after the play command returns, and those notes all fall on 0.
+
+    controls: [(seconds, program)] sent to the sound after the play command, as the story's $1047 does (27,
+    すてきな宝物, goes on from its music box to its theme where the pass ends after control 1)."""
     if str(tools) not in sys.path:
         sys.path.insert(0, str(tools))
     from spc_host import Host, sample_lists
@@ -149,12 +152,19 @@ def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools', clock='render', c
         for voice in range(8):
             if count[voice]:
                 level(voice)
+    pending = sorted(controls)
+
+    def send():
+        while pending and now[0] >= pending[0][0] * DSP_RATE:
+            host.control(sequence, pending.pop(0)[1])
     if by_dsp:
         while now[0] < seconds * DSP_RATE:
+            send()
             host.render(STEP)
         last_levels()
         return events
     for _ in range(math.ceil(seconds * DSP_RATE / STEP)):
+        send()
         host.render(STEP)
         now[0] += STEP
     last_levels()
