@@ -508,6 +508,12 @@
     "212": {
       "title": "12（ROMの曲から変換）",
       "logical": 12,
+      "md_parts": {"F1": [0], "F2": [0], "F3": [0], "F4": [0], "F5": [1], "F6": [4, 5]},
+      "md_chord": {"F1": 0, "F2": 1, "F3": 2, "F4": 4},
+      "fm_voices": {"16": "pad_md", "18": "breath_lead_md"},
+      "drums_on": {"14": "F6"},
+      "md_notes": "Mega Drive (2026-11-27): sample 16 is one sample sounding a whole chord, which no single FM channel can play, so `md_chord` gives FM 1 to 4 a note of it each (E1 41 Hz, D2 73, F#2 91, A3 220, with `gains` from how loud each sits in the sample); the breathy melody (voice 1, sample 18 at 440 Hz) is FM 5 and the tick (voices 4 and 5 of the same sample 3 ms apart, so one of each pair sounds) the DAC. The table's chord was [0, 4, 7, 19]; measuring the sample's partials at this pitch found seven notes (E1 -15.5 dB, B1 -10, D2 -5.6, F#2 -2.4, A2 -7.9, B2 -10, A3 0), so it now reads [-10, 0, 4, 7, 19] and the four strongest take the channels. Keeping E1 brings the 30-60 Hz band from 25 dB under the source to within 1.4 dB. The breath could go on the PSG's noise, as `tonality` 0.43 asks and 306 and 307 do, but it carries the melody here and the noise at its loudest leaves 500-1000 Hz 12 dB under the source with no pitch, so it has an FM voice of its own (breath_lead_md). Both were recorded for the user to choose: https://youtu.be/FhLd3iC-TWE. With the FM one every band to 1 kHz is within 2 dB and the tick's lift matches the source.",
+      "gains": {"16@F1": -15, "16@F2": -6, "16@F3": -2, "16@F4": 0, "18": -7},
       "seconds": 47.932,
       "parts": {
         "16": {
@@ -517,6 +523,7 @@
             38
           ],
           "chord": [
+            -10,
             0,
             4,
             7,
