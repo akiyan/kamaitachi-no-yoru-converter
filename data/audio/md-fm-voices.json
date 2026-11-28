@@ -2115,7 +2115,8 @@
             "dt": 0
           }
         ],
-        "notes": "The ROM's slow strings (12) as 27's theme plays them around 395 Hz: the sample's body is almost a fundamental alone (its 2nd partial 18 dB under it, the 3rd 42), with a bright band at 2.5 kHz in the first 20 ms. Two stacks on the pitch, one of them modulated at twice it, which is that attack. Fitted from flute_md by rom_song.py (tone --fit, 477 notes): 3.2 dB from the source's note where strings_soft and flute_md are 5.5, strings 6.8 and strings_md 9.6 (427 すてきな宝物の主題, 2026-11-27)."
+        "envelope": "source",
+        "notes": "The ROM's slow strings (12) as 27's theme plays them around 395 Hz: the sample's body is almost a fundamental alone (its 2nd partial 18 dB under it, the 3rd 42), with a bright band at 2.5 kHz in the first 20 ms. Two stacks on the pitch, one of them modulated at twice it, which is that attack. Fitted from flute_md by rom_song.py (tone --fit, 477 notes): 3.2 dB from the source's note where strings_soft and flute_md are 5.5, strings 6.8 and strings_md 9.6 (427 すてきな宝物の主題, 2026-11-27). `envelope: source` since 2026-11-28: the driver holds these notes 3.3 s with a sustain rate of 11, so the source's note falls 17 dB while the key is down, and the voice's own carrier has no decay at all. Held flat, 352 追跡 sat at one level between its drums where the source dies away to -45 dB; with the fall measured off the sample (about 10 dB/s) the song's own level moves 32 dB where the source's moves 31, and it follows the source 0.94 against 0.85."
       },
       "breath_lead_md": {
         "alg": 4,
