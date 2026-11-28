@@ -34,19 +34,29 @@ class SourcePipelineTests(unittest.TestCase):
     def test_music_hash_is_checked_before_config_is_changed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            assets, music = root / 'assets', root / 'music'
-            assets.mkdir(); music.mkdir()
+            assets, songs = root / 'assets', root / 'songs'
+            assets.mkdir(); songs.mkdir()
             config = assets / 'audio.json'
             config.write_text(json.dumps({'bgm': {'0': 7}}))
             original = config.read_bytes()
-            (music / '07.vgm').write_bytes(b'changed')
-            (music / 'manifest.json').write_text(json.dumps({'tracks': [dict(
-                id='07', vgm_sha256=hashlib.sha256(b'original').hexdigest(),
-                midi_sha256='0' * 64, flags=[])]}))
+            (songs / '7.xgm').write_bytes(b'changed')
+            (songs / 'manifest.json').write_text(json.dumps({'tracks': [dict(
+                id='7', xgm_sha256=hashlib.sha256(b'original').hexdigest(), rom_logical=0)]}))
             with self.assertRaisesRegex(ValueError, 'changed'):
-                link(assets, music)
+                link(assets, songs)
             self.assertEqual(config.read_bytes(), original)
-            self.assertFalse((assets / 'bgm/07.vgm').exists())
+            self.assertFalse((assets / 'bgm/07.xgm').exists())
+
+    def test_a_track_without_a_song_from_the_rom_stops_the_link(self):
+        # The fan-made MIDI left the Mega Drive on 2026-11-28: there is nothing to fall back to.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            assets, songs = root / 'assets', root / 'songs'
+            assets.mkdir(); songs.mkdir()
+            (assets / 'audio.json').write_text(json.dumps({'bgm': {'0': 7}}))
+            (songs / 'manifest.json').write_text(json.dumps({'tracks': []}))
+            with self.assertRaisesRegex(ValueError, 'md_parts'):
+                link(assets, songs)
 
 
 if __name__ == '__main__': unittest.main()

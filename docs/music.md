@@ -2,8 +2,10 @@
 
 MD版とGG版のBGMは、SFC ROMの曲データから変換します（2026-11-27から。MDは
 [MD版の曲](#md版の曲はromの曲データから2026-11-27akiyankamaitachi-ops88)、GGは [ゲームギア](#ゲームギア)）。
-この文書の配布元・対応表・midi2vgm・ドラムの節は、ファンメイドMIDIを使う所（MSX版と、MD版でROMの曲データに
-まだしていない曲）のための記録です。ファンメイドMIDIはFM/PSGへ変換したVGMにし、ドラムだけは
+**2026-11-28にMD版のファンメイドMIDIを廃止しました**（ユーザー指示。暗号編の3曲とジングル58を済ませて全曲がROM由来になり、
+`convert.py` のMD版・GG版は外部から何も取得しません。曲の `md_parts` がない音が道に出たらビルドを止めます）。
+この文書の配布元・対応表・midi2vgm・ドラムの節は、ファンメイドMIDIを使う所（今はMSX版だけ。これもROMの曲データへ移す予定）
+のための記録です。ファンメイドMIDIはFM/PSGへ変換したVGMにし、ドラムだけは
 SFC ROMの打楽器サンプルから作ります。
 
 ## 配布元と利用条件
@@ -39,7 +41,7 @@ MIDIは [かまいたちの夜MIDIの部屋](https://kamamidi.otogirisou.com/) �
 python3 converter/md/prepare_music.py out/music --rom /path/to/original.smc --cache out/midi-cache
 ```
 
-`convert.py` は `--music` を省くとこの処理を自動で行います。
+`convert.py --target msx` はこの処理を自動で行います（MD版・GG版はもう使いません）。
 
 ## midi2vgm
 
@@ -170,10 +172,11 @@ SGDKは[フォーク](https://github.com/akiyan/SGDK/tree/akiyan)を使う：上
 ## ROMの曲から変換する曲
 
 効果音の命令で鳴る曲のうち配布元に合う曲がないものは、ROMのシーケンスそのものをMIDIに変換し、BGMと同じく
-midi2vgmでFMにする（2026-11-24のユーザー指示。今は12だけ）。`converter/common/rom_song.py` が、効果音と同じく
-ROMの音源ドライバをSPC700/S-DSPのモデルで動かし、各声部の発音（サンプル、音程）・消音・音量をDSPのサンプル単位で
-記録してMIDIにする。`prepare_music.py` は対応表の `rom_songs` を曲番号（12は212）のMIDIとVGMにし、
-`rom_bgm` の論理IDをMD版でその曲にする（`build_route_sfx.py` が `bgm` に足す）。
+midi2vgmでFMにする（2026-11-24のユーザー指示）。**この道は今はMSX版だけのもの**で、対応表に `parts` のある曲
+（12と29）が対象です。MD版は2026-11-28に全曲がmml2vgmのMMLへ移りました（下の節）。`converter/common/rom_song.py` が、
+効果音と同じくROMの音源ドライバをSPC700/S-DSPのモデルで動かし、各声部の発音（サンプル、音程）・消音・音量を
+DSPのサンプル単位で記録してMIDIにする。`prepare_music.py` は対応表の `rom_songs` を曲番号（12は212）のMIDIとVGMにし、
+`msx_music.py` がそれを鳴らす（表のサンプルは `rom_song.with_samples` で補う）。
 
 - 楽器の扱いは対応表の `parts` に、ROMのサンプル表のIDごとに書く（リポジトリに用意してよい音色、2026-11-24のユーザー指示）。
   - 旋律の楽器：GMの楽器番号（midi2vgmがFMの音色を選ぶ）と、音程レジスタの値1つとそのときのMIDIの音。音程レジスタは
