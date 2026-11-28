@@ -2,5 +2,40 @@
   "format": "kamaitachi-msx-opll-voices",
   "version": 1,
   "notes": "User instruments of the YM2413 (MSX-MUSIC) for the MML that converter/msx/msx_mml.py writes for mml2vgm: two operators with AR, DR, SL, RR, KL, MT, AM, VB, EG, KR, DT, then the channel's TL and FB. The chip has fifteen instruments of its own (1 violin, 2 guitar, 3 piano, 4 flute, 5 clarinet, 6 oboe, 7 trumpet, 8 organ, 9 horn, 10 synthesizer, 11 harpsichord, 12 vibraphone, 13 synth bass, 14 acoustic bass, 15 electric guitar) and one slot for an instrument of ours, so a song takes at most one voice from here and the rest from the chip's own (2026-11-28). A song names its choice per ROM sample in the table's `msx_voices`.",
-  "voices": {}
+  "voices": {
+    "strings_msx": {
+      "name": "strings",
+      "op": [
+        {
+          "ar": 15,
+          "dr": 0,
+          "sl": 0,
+          "rr": 7,
+          "kl": 0,
+          "mt": 3,
+          "am": 0,
+          "vb": 0,
+          "eg": 1,
+          "kr": 0,
+          "dt": 0
+        },
+        {
+          "ar": 15,
+          "dr": 0,
+          "sl": 0,
+          "rr": 7,
+          "kl": 0,
+          "mt": 1,
+          "am": 0,
+          "vb": 0,
+          "eg": 1,
+          "kr": 0,
+          "dt": 0
+        }
+      ],
+      "tl": 34,
+      "fb": 6,
+      "notes": "2026-11-28: fitted (rom_song.py --port msx tone 318 2 --fit strings_msx) to sample 10's low strings at 51 Hz in 318: 5.9 dB from the source's note, where the chip's own fifteen were 7.2 dB (13 synth bass, which dies under a three-second note) and 8.1 (8 organ) at best. The modulator runs three times the carrier; the carrier stays at one so the pitch is the note's own."
+    }
+  }
 }
