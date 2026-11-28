@@ -1757,6 +1757,9 @@
       "skip": 0.114,
       "timing": "exact",
       "evidence": "2026-11-26: the source starts sequence $12 with control $20 61 frames after the bookmark is chosen (the CPU's play command, $2141-$2143 = 0C 12 20, seen on MesenCE); sound 18 has the same sequence. On the ROM's driver the last line enters 27.07 s after the command, and the key-ons repeat every 5.9925 s (192,000 DSP samples) from 21.08 s on.",
+      "msx_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "N1": [5]},
+      "msx_voices": {"19": 2, "10": "strings_msx", "20": 5},
+      "msx_gains": {"19": 2, "17@N1": -4},
       "md_parts": {
         "F1": [
           0
