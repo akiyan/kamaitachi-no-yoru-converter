@@ -2154,6 +2154,19 @@
         "S3": "fold"
       },
       "gg_notes": "Game Gear (2026-11-27): the strings' chord on squares 1 (voice 2) and 2 (voices 3 and 4 as an arpeggio); the bass (voice 0) on square 3, folded into the octave above A2; the drums (voice 1) on the noise."
+    },
+    "358": {
+      "title": "疑問音（ROMの曲データから変換）",
+      "logical": 58,
+      "seconds": 2.25,
+      "timing": "exact",
+      "skip": 0.11,
+      "ends": true,
+      "evidence": "2026-11-28: eight notes of the electric piano (sample 8) and then silence — four rising, 0.115 to 0.411 s after the play command on voices 0 to 3, and a four-note chord at 0.518-0.527 on voices 0, 1, 2 and 4, held to the key-off at 2.27 s. The driver keys each note with ADSR1 $AF and ADSR2 $AE (a sustain rate of 14 under the key) and switches to $B4 (rate 20) at the gate time.",
+      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4]},
+      "fm_voices": {"8": "epiano_md"},
+      "md_notes": "Mega Drive (2026-11-28): five voices, one line each on FM 1 to 5, all of them the ROM's electric piano (8); nothing on the DAC or the PSG. The voice is epiano_md, fitted to this very note (2.1 dB from the source's where the sample's own piano_md is 10.8, which left 1-2 kHz 18 dB short, voice_md 3.3 and guitar_md 3.8), with `envelope: source` so the chord falls as the driver's does: held flat on voice_md the jingle's own level moved 11 dB where the source's moves 38. Pitch follows the source 0.98, 8 of 8 notes are keyed, the loudness 0.97 over a 35 dB range against the source's 38, and every band from 125 Hz to 8 kHz sits within 3.7 dB (30 Hz is 7.8 dB under, where the source itself is 38.8 dB down and there is nothing to hear). A jingle plays in place of a one-shot's PCM, so the plan names it like the BGM (md_music.plan `jingles`) and the engine's case points at this song.",
+      "notes": "Eight notes of the electric piano (8) and then silence: four rising on voices 0 to 3, 0.115 to 0.411 s after the play command, then a four-note chord on voices 0, 1, 2 and 4 held to 2.27 s. The sound the story plays at a question (`jingles` 58); until 2026-11-28 the Mega Drive played the fan-made MIDI of it."
     }
   },
   "rom_bgm": {

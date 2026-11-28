@@ -2220,6 +2220,58 @@
           }
         ],
         "notes": "The plain low tone (41) as 349 意外な結末 holds it at 58-73 Hz: the sample is almost a fundamental with its 2nd partial 8 dB under it, the 3rd 22 dB, and nothing above 1.3 kHz. Two stacks on the pitch, each carrying it an octave up (ml 2) over a carrier on the pitch itself, so the body stays bare. Fitted from bass_md by rom_song.py (tone --fit, 478 notes): 2.1 dB from the source's note where bass_md is 8.3, strings_dark 14.6, bass_body 16.2 and pad_md 40.0 (349 意外な結末, 2026-11-28)."
+      },
+      "epiano_md": {
+        "alg": 5,
+        "fb": 0,
+        "envelope": "source",
+        "op": [
+          {
+            "ar": 20,
+            "dr": 0,
+            "sr": 12,
+            "rr": 7,
+            "sl": 0,
+            "tl": 40,
+            "ks": 0,
+            "ml": 1,
+            "dt": 0
+          },
+          {
+            "ar": 20,
+            "dr": 0,
+            "sr": 0,
+            "rr": 7,
+            "sl": 0,
+            "tl": 4,
+            "ks": 0,
+            "ml": 1,
+            "dt": 0
+          },
+          {
+            "ar": 20,
+            "dr": 0,
+            "sr": 0,
+            "rr": 7,
+            "sl": 0,
+            "tl": 56,
+            "ks": 0,
+            "ml": 12,
+            "dt": 0
+          },
+          {
+            "ar": 20,
+            "dr": 0,
+            "sr": 0,
+            "rr": 7,
+            "sl": 0,
+            "tl": 20,
+            "ks": 0,
+            "ml": 2,
+            "dt": 0
+          }
+        ],
+        "notes": "The ROM's electric piano (8) as 58 疑問音 plays it from 186 to 745 Hz: its body is the fundamental and the octave over it with a thin grain at 1.3 kHz, and nothing above 2.5 kHz. Three carriers on the pitch, its octave and the 12th partial (far down, that grain), with a modulator on the pitch that dies away in 0.3 s. Fitted from voice_md by rom_song.py (tone --fit, 267 notes): 2.1 dB from the source's note where voice_md is 3.3, guitar_md 3.8, pluck 4.9, the sample's own piano_md 10.8 and bell4_md 10.6 (58 疑問音, 2026-11-28). `envelope: source` because the driver keeps these notes 1.4 s with a sustain rate of 14, so the source's chord falls about 20 dB while the key is down; held flat (voice_md) the jingle's level moved 11 dB where the source's moves 38."
       }
   }
 }
