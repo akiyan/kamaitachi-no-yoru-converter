@@ -1101,6 +1101,20 @@ LEAD_CLOCKS = 4               # 20 ms: a frame of the Mega Drive's, so each part
 ARP_CLOCKS = 4                # an arpeggio's note lasts 20 ms (a frame or two of the Game Gear's)
 
 
+def lead_seconds(song, output='VGM'):
+    """The lead-in gwi() writes before the song's own time 0, in seconds: one frame for each FM part, whose
+    voice is written there so that the parts' voices fall in different frames. The music starts that far
+    into the file, so whatever measures the song against the source starts there too (352 追跡, 2026-11-28:
+    its four FM parts put the song 80 ms late, which read as the drums missing -- the kick measured 6 dB
+    under the mix where the source's stands 6 dB over it -- and the loudness followed the source 0.68
+    where, lined up, it follows it 0.89)."""
+    form = FORMATS[output]
+    if not form.get('fm'):
+        return 0.0
+    names = song.get(form.get('parts', 'md_parts'), {})
+    return LEAD_CLOCKS * sum(1 for name in names if name.startswith('F') and name not in PCM_PARTS) / CLOCKS
+
+
 def _chords(line, gate, clock):
     """The line with the notes that sound together merged: (line, {id(first note): [(start, end, note)]}),
     in clocks. A note joins the chord before it where it starts before that chord's last gate."""

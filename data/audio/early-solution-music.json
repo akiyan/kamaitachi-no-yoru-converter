@@ -2081,6 +2081,46 @@
       "skip": 1.327,
       "loop_from": 0.24,
       "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 37.8474 s from 1.577 s on; the first note 1.347 s after the command.",
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          2
+        ],
+        "F3": [
+          3
+        ],
+        "F4": [
+          4
+        ],
+        "F6": [
+          1
+        ],
+        "S4": [
+          1
+        ]
+      },
+      "drums_on": {
+        "3": "F6",
+        "4": "F6",
+        "6": "F6",
+        "5": "S4",
+        "14": "S4"
+      },
+      "fm_voices": {
+        "1": "bass_body",
+        "12": "strings_slow_md"
+      },
+      "gains": {
+        "3": -11,
+        "4": -4,
+        "6": 4,
+        "12": 6,
+        "5@S4": 13,
+        "14@S4": 13
+      },
+      "md_notes": "Mega Drive (2026-11-28): the bass (sample 1 on voice 0, 44 notes at 73 Hz) is FM 1 on bass_body, the voice 320 and 427 play the same sample with (bass_deep measures 3.6 dB from the source's note against bass_body's 4.1, bass_md 8.0); the slow strings (12) sound a three-note chord on voices 2, 3 and 4, so each takes a channel (FM 2, 3 and 4) on strings_slow_md, the voice 427 fitted for that sample (3.6 dB here, where no other voice in the library comes within 4.8). Voice 1 plays every drum, and leaves the FM: the kick (3), the tom (4) and the snare (6) on the DAC (FM 6), the two hi-hats (5 and 14) on the PSG's noise, as 345 and 343 play the same five samples. FM 5 stays free. The strings now fall as the source's do (`envelope: source` on strings_slow_md): the driver holds each note 3.3 s at sustain rate 11 and it loses 17 dB in that time, where a flat note left the song sitting at one level between the drums. The `gains`: the hi-hats are 42 dB under the song's loudest note and the PSG reaches 30, so they are lifted the 13 dB that puts them in range (as in 345); the kick is 11 dB down and the tom 4, the snare 4 dB up and the strings 6, each from how far its hits lift the mix against the source's. After that the kick stands 8.5 dB over the mix where the source's stands 6.0 (the DAC has no volume of its own, so a hit is one of two levels of a PCM instrument: 2 dB less on it changed nothing), the snare 3.1 against 3.1, the tom and both hi-hats within 1.1 dB. Pitch follows the source 1.00, 71 of 71 notes are keyed, the loudness 0.94 over a 32 dB range against the source's 31, every 5 s window within 0.9 dB, and every band within 3.1 dB (30 Hz 3.1 under, 125 Hz 3.0 over).",
       "gg_gains": {
         "3": -3.4
       },
