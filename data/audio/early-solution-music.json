@@ -735,7 +735,7 @@
           2,
           3
         ],
-        "S3W": [
+        "S4": [
           4,
           5
         ]
@@ -1571,6 +1571,9 @@
       "fm_voices": {
         "19": "bell4_md"
       },
+      "gains": {
+        "18": 8
+      },
       "gg_noise_samples": [18],
       "gg_parts": {
         "S1": [
@@ -1875,6 +1878,7 @@
       "drums_on": {"17": "F6", "18": "S4"},
       "noise_samples": [18],
       "fm_voices": {"19": "bell4_md"},
+      "gains": {"18": 8},
       "md_notes": "Mega Drive (2026-11-27): the same music as 307 and the same layout (the synth bass on FM 1, the music box's pair on FM 2, the mallet on FM 3, the slow pad's two voices on FM 4 and 5, the tambourine on the DAC and the breath on the PSG's noise), started where the story's $1048 [1, 7] starts it. Nothing sounds here that 307 has not already been heard for (https://youtu.be/OBQ209fN4EE), so this entry has no listening comparison of its own; its own checks pass: pitch follows the source 0.99, 827 of 827 notes are keyed, the loudness 0.91 over an 18 dB range, every band within 4.1 dB and the tambourine's lift 1.6 dB under the source's.",
       "notes": "The song 307 started inside, as the story's $1048 [1, 7] does: the same voices and parts as 307.",
       "gg_noise_samples": [18],
