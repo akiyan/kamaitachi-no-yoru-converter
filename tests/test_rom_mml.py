@@ -39,6 +39,27 @@ class RomMmlTest(unittest.TestCase):
         self.assertEqual(rom_mml.KEY_OFF_RELEASE, 11)
         self.assertIn("'@ 031,000,000,011,000,010,000,001,000", text)
 
+    def test_the_sources_decay_goes_to_a_carrier_that_holds_and_leaves_a_falling_one_its_own(self):
+        # A voice with `envelope`: "source" falls as the source's note does while the key is down. The
+        # carrier with no decay of its own takes that fall; a carrier that already dies away keeps its own,
+        # because that fall is what the voice sounds like (bass_punch's bite on the 15th partial dies in
+        # 30 ms, and the sample's 14 dB/s left it ringing: 2026-11-28).
+        voices = {'punch': dict(alg=4, fb=6, envelope='source', op=[
+            dict(ar=31, dr=8, sr=4, rr=10, sl=0, tl=20, ks=0, ml=1, dt=0),
+            dict(ar=31, dr=0, sr=0, rr=8, sl=0, tl=4, ks=0, ml=1, dt=0),
+            dict(ar=31, dr=20, sr=12, rr=10, sl=3, tl=0, ks=0, ml=7, dt=0),
+            dict(ar=31, dr=18, sr=18, rr=8, sl=3, tl=12, ks=0, ml=15, dt=0)])}
+        # ADSR2 $E6: a sustain rate of 6 under the key, so the note is not held but falls while it sounds.
+        events = [(at, 'env', 0, 0xFF, 0xE6, *rest[3:]) if kind == 'env' else (at, kind, *rest)
+                  for at, kind, *rest in sorted(note(0, R, 0, 1, 1000))]
+        text = rom_mml.gwi(events, song(parts={'1': dict(program=0, reference=[1000, 60], fm='punch')}), voices)
+        self.assertEqual(rom_mml.decay_of((0xFF, 0xE6)), (20, 3, 0))
+        # The carriers also take the driver's key-off release (KEY_OFF_RELEASE 11), as any note without a
+        # gate time does; what the source's decay changes is their DR, SR and SL.
+        self.assertIn("'@ 031,020,003,011,000,004,000,001,000", text)   # the carrier that held: the source's fall
+        self.assertIn("'@ 031,018,018,011,003,012,000,015,000", text)   # the one that falls keeps its own
+        self.assertIn("'@ 031,008,004,010,000,020,000,001,000", text)   # a modulator is left alone
+
     def test_a_second_pcm_line_plays_under_the_xgm_drivers_but_not_in_a_vgm(self):
         # The XGM drivers mix several PCM channels on the Z80 (mml2vgm's E10 and up), so a pitchless sample
         # can sound beside the drums; a plain VGM is the chip alone, which has one DAC.

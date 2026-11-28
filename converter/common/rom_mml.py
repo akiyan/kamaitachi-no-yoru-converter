@@ -250,7 +250,13 @@ def voice_text(number, voice, held, release=None, decay=None):
     carriers = {0: (4,), 1: (4,), 2: (4,), 3: (4,), 4: (2, 4), 5: (2, 3, 4), 6: (2, 3, 4), 7: (1, 2, 3, 4)}[voice['alg']]
     for index, op in enumerate(voice['op'], 1):
         dr, sr, sl = (0, 0, 0) if held else (op['dr'], op['sr'], op['sl'])
-        if decay is not None and not held and index in carriers:
+        # The source's decay goes to the carriers that hold their level on their own. A carrier that
+        # already falls keeps its own fall, because that fall is the voice: in bass_punch the fundamental
+        # holds while a stack on the 15th partial dies in 30 ms, which is that synth bass's bite, and
+        # handing it the sample's own 14 dB/s left it ringing on — 29's bass then stood 3.5 dB over the
+        # source at 1-2 kHz (2026-11-28). A carrier with no decay phase (no sustain rate, and nothing to
+        # decay to) is the one that holds the note flat where the source's dies away.
+        if decay is not None and not held and index in carriers and not (op['sr'] or (op['dr'] and op['sl'])):
             dr, sr, sl = decay
         rr = release if release is not None and index in carriers else op['rr']
         out.append("'@ %03d,%03d,%03d,%03d,%03d,%03d,%03d,%03d,%03d" % (
@@ -727,6 +733,19 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                     # so the note ends at the first silence after its loudest step and begins at the last
                     # silence before it.
                     relative, _ = contour(note, length, toneless=sustained)
+                    # A hit on the noise lasts no longer than its sample sounds. note_curve gives a clock
+                    # for every 5 ms the sample plays, so a curve shorter than the gate means the sample has
+                    # ended; the volumes below hold the last step to `length`, which turned 29's side stick
+                    # (40 ms of sound, a gate of 290) into 175 ms of noise. A quiet hit was trimmed at its
+                    # first silent step, so this only showed on a hit lifted in `gains`, whose tail stayed
+                    # over the PSG's floor: the stick's seconds of the song stood 4.6 dB over the source's
+                    # where the hit itself could not be heard above the hiss (2026-11-28).
+                    # A `noise_samples` line is not a hit: its sample loops under the driver and its end is
+                    # the first silence after its loudest step (308's breathy sample rises over 0.4 s and
+                    # trails off, and cutting it where the render stops left the line in pieces: the
+                    # loudness followed the source 0.04 against 0.28).
+                    if not sustained:
+                        length = min(length, max(2, len(relative)))
                     base = 15 + (level_of(note, parts[str(note[3])]) + psg_db) / PSG_STEP_DB
                     steps = _steps([max(0, min(15, round(base + r / PSG_STEP_DB))) for r in relative])
                     peak = max(range(len(steps)), key=lambda index: steps[index][1])

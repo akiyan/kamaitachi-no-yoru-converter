@@ -1950,9 +1950,12 @@
       "gg_notes": "Game Gear (2026-11-27): the strings and music box of voices 0 and 1 (in turn) on square 1; the fast strings of voices 2 and 3 as an arpeggio on square 2; the low strings and the bass of voices 4 and 5 on square 3, folded into the octave above A2; voice 5's drums on the noise."
     },
     "229": {
-      "title": "29（ROMの曲から変換）",
+      "title": "暗号編の曲 29（ROMの曲データから変換）",
       "logical": 29,
-      "seconds": 5.99,
+      "seconds": 107.8711,
+      "timing": "exact",
+      "skip": 0.717,
+      "loop_from": 47.946,
       "parts": {
         "3": {
           "drums": {
@@ -1982,7 +1985,13 @@
       "flags": [
         "--no-bass"
       ],
-      "evidence": "2026-11-26: the ROM driver plays one voice of drums only (samples 3, 5, 6 and 14), a pattern of 2.995 s (95,840 DSP samples) that repeats; seconds are two turns. Provisional: not yet compared by ear."
+      "evidence": "2026-11-28: the song's turn is 59.93 s (1,920,000 DSP samples) and it repeats from 47.946 s, so `seconds` is the first pass and one turn. Until then the entry said 5.99 s of drums alone: a 16 s look had shown voice 1's pattern of 2.995 s (samples 3, 5, 6 and 14) repeating, but that is the intro, and the rest of the song comes in later — the synth bass (13) on voice 0 at 11.97 s, the side stick (35) on voice 4 at 12.73 s, the electric piano's figure (8) on voice 3 from 24.72 s, and from 48.69 s the body, where voices 3 and 4 sound the plucked guitar (2) together and voices 2 and 5 hold the pad (20) nearly in unison for 46 s.",
+      "md_parts": {"F1": [0], "F2": [3], "F3": [4], "F4": [2], "F5": [5], "F6": [1, 3], "S4": [1, 4]},
+      "drums_on": {"3": "F6", "6": "F6", "5": "S4", "14": "S4", "35": "S4"},
+      "fm_voices": {"13": "bass_punch", "8": "guitar_md", "20": "pad_pulse"},
+      "gains": {"3": -7, "6": -3, "13": -2, "2": 6, "8": 6, "20": 3, "5@S4": 9, "14@S4": 8},
+      "md_notes": "Mega Drive (2026-11-28): FM 1 is the synth bass (sample 13 on voice 0, from 31 to 120 Hz) on bass_punch, which 306 せまりくる恐怖 had fitted to that very sample: 3.5 dB from the source's note where bass_md is 10.5, bass_body and bassgtr 10.2 and bass_deep 11.1, because the sample carries 0.6-5 kHz only 14 dB under its fundamental and four sines cannot. From 48.69 s voices 3 and 4 sound the plucked guitar (2) together at different pitches on the same clock, so they take a channel each (FM 2 and 3, voice 4 the lower). Voice 3 also plays the electric piano's figure (8) through the intro and FM 2 carries it: guitar_md stands 3.5 dB from that note where the sample's own piano_md is 9.1 (voice_md is 3.1, but the figure is struck and dies away in 100 ms). Voices 2 and 5 hold one note of the pad (20) each for 46 s, 0.16 of a semitone apart, which beats as the source's pair does: FM 4 and 5, on pad_pulse (3.3 dB, where the sample's own pad_md is 34.5 because it takes 100 ms to rise, strings_slow_md 5.9 and strings_dark 7.0). FM 6 is the DAC: the kick (3) and the snare (6), the latter including voice 3's fill at 47.4-48.5 s, which the driver plays on the same sample up to 10368 (1.3 octaves over the backbeat). The two hi-hats (5 and 14) and the side stick (35) are the PSG's noise. The stick has no pitch of its own (0.00 on the pitch measure, its power around 697 Hz), so the common rule sends it to the noise rather than an FM voice; half of its 48 hits fall on a hi-hat, the same count as would fall on the kick or the snare on the DAC, and a lost hi-hat costs the music less than a lost beat. `gains`: the hi-hats sit 19 to 33 dB under the song's loudest note (the bass) where the PSG reaches 30 dB from its own top, so without the lift 92 of the 295 notes on the noise had no volume left; the stick needs no lift at all, and lifting it to the chip's top (which the drum measure asked for) stood its seconds 4.6 dB over the source's. The rest are what the balance needed: the guitar and the piano figure 6 dB up, the pad 3, the kick 7 down, the snare 3, the bass 2. Pitch follows the source 1.00, 704 of 704 melodic notes are keyed, the loudness 0.92 over a 35 dB range against the source's 35, every drum within 2.2 dB of the lift the source's gives the mix (the stick 0.2), and every band within 4.2 dB. What is left is where the source sounds two percussion voices at once and this has one DAC: at 46 s, the fill over the backbeat, the song is 10 dB under the source, whose hits also carry the S-DSP's echo.",
+      "notes": "A drum pattern of 2.995 s on voice 1 (the kick 3, the snare 6, the closed and open hi-hats 5 and 14) opens alone and repeats; the synth bass (13) comes in on voice 0 at 11.97 s in bursts of two to four notes every six seconds, the side stick (35) on voice 4 at 12.73 s, the electric piano's figure (8) on voice 3 from 24.72 to 43.99 s, and a fill on the snare's sample at 5492-10368 (voice 3) leads into the body at 48.69 s, where voices 3 and 4 sound the plucked guitar (2) together and voices 2 and 5 hold the pad (20) nearly in unison. The cipher story's fifth song and the one no fan-made MIDI matched."
     },
     "340": {
       "title": "お宝発見ファンファーレ（ROMの曲データから変換）",
@@ -2347,6 +2356,12 @@
         "1230": 88
       },
       "name": "the tambourine, and the same sample far lower"
+    },
+    "35": {
+      "drums": {
+        "4115": 37
+      },
+      "name": "a short percussion with no pitch of its own (0.00 on the pitch measure, its power around 697 Hz): the side stick the fan-made MIDIs use, and the sticks and bongos of the drums table"
     },
     "18": {
       "program": 52,

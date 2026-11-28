@@ -177,7 +177,11 @@ def build(output, rom, cache=None, genopll=None):
     # 2026-11-27) are not the MSX's yet: it keeps the fan-made MIDI until it moves to them too.
     rom_songs = {k: v for k, v in table.get('rom_songs', {}).items() if 'parts' in v}
     for song, entry in sorted(rom_songs.items(), key=lambda item: int(item[0])):
-        (midi / f'{int(song):02d}.mid').write_bytes(rom_song.convert(rom, entry))
+        # The table's own samples stand behind a song's parts here as they do for the other consoles
+        # (with_samples): a song plays whatever samples its sequence names, and 29 names four more than
+        # its entry did once its length was measured over the whole song instead of its drum intro
+        # (2026-11-28). Without them the conversion stops, which is how the missing samples were found.
+        (midi / f'{int(song):02d}.mid').write_bytes(rom_song.convert(rom, rom_song.with_samples(table, entry)))
         order.append(song)
         titles[song] = entry['title']
     songs, report = [], []

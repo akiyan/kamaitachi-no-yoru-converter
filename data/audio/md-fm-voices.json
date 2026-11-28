@@ -1813,6 +1813,7 @@
     "bass_punch": {
       "alg": 4,
       "fb": 6,
+      "envelope": "source",
       "op": [
         {
           "ar": 31,
@@ -1859,7 +1860,7 @@
           "dt": 0
         }
       ],
-      "notes": "The ROM's synth bass (13) as the source plays it at 34 Hz: the first 20 ms carry 0.6-5 kHz only 10 dB under the fundamental (the bite), the body keeps 640-1280 Hz 16-19 dB under it while 320 Hz is a null (-33 dB), and above 5 kHz there is nothing (-28 dB in the attack, -47 in the body). Four parallel sines (bass_deep) miss the bite by 27 dB and sound weak at any level. Here one stack holds the fundamental (a sine on a sine, the channel's feedback 6 giving it its edge) and the other bites, a modulator at seven times the pitch driven to full over a carrier on the 15th partial, falling to a held buzz in 30 ms. Found by rom_song.py's search (tone --fit, 469 notes) from the hand-built version, whose shape it keeps: the nine bands of both windows sit within 6 dB, 3.1 dB in all, where that version is 9.9 and bass_md 6.1 (306 せまりくる恐怖, 2026-11-27)."
+      "notes": "The ROM's synth bass (13) as the source plays it at 34 Hz: the first 20 ms carry 0.6-5 kHz only 10 dB under the fundamental (the bite), the body keeps 640-1280 Hz 16-19 dB under it while 320 Hz is a null (-33 dB), and above 5 kHz there is nothing (-28 dB in the attack, -47 in the body). Four parallel sines (bass_deep) miss the bite by 27 dB and sound weak at any level. Here one stack holds the fundamental (a sine on a sine, the channel's feedback 6 giving it its edge) and the other bites, a modulator at seven times the pitch driven to full over a carrier on the 15th partial, falling to a held buzz in 30 ms. Found by rom_song.py's search (tone --fit, 469 notes) from the hand-built version, whose shape it keeps: the nine bands of both windows sit within 6 dB, 3.1 dB in all, where that version is 9.9 and bass_md 6.1 (306 せまりくる恐怖, 2026-11-27). `envelope: source` since 2026-11-28: the driver gives these notes a sustain rate of 14 and most of them no gate time at all, so the source's note falls about 14 dB a second and is gone before the next one, where this voice's fundamental held flat until the key-off — 29's bass plays in bursts every six seconds and its seconds stood 7 dB over the source's. The fall goes to the carrier that holds; the stack on the 15th partial keeps its own 30 ms decay, which is the bite of this bass (voice_text), because handing it the sample's 14 dB/s put 1-2 kHz 3.5 dB over the source. 306 せまりくる恐怖, which plays the same sample, follows the source's loudness 0.95 with it where it followed 0.90."
     },
     "strings_pedal": {
       "alg": 3,
