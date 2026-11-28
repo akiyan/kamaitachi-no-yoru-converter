@@ -5,15 +5,16 @@ ROMを生成する変換環境です。現在の対象はメガドライブで�
 （今は起動時のロゴ、著作権表示、タイトル、しおりと名前の確認・名前の入力、本文と背景・人物・画面演出、犯人の名前入力、BGMと効果音（PSG）、スタッフロール、結末で終わる分岐（透が刺される結末）まで。しおりへの保存はまだ。[docs/gg.md](docs/gg.md)）。
 
 このリポジトリにはROM、ROMから取り出した本文・画像・音声、生成したROM、MIDIデータを
-含めません。変換は毎回、利用者のROMと、下記のファンメイドMIDIの配布元から行います。
+含めません。変換は毎回、利用者のROMから行います（MSX版だけは、下記のファンメイドMIDIの配布元からも取得します）。
 
 ## 生成するもの
 
 早期に犯人を見破り、追加の犠牲者が出ない解決エンドまでの固定ルートを最後まで再生する
 メガドライブ用ROMです。選択肢は固定ルートの項目で進み、分岐を入れた選択肢（序盤の部屋の場面）では
 別の項目を選んで、その場面から固定ルートへ戻れます。結末の後は原典と同じスタッフロールを流します。
-本文、背景、人物、効果音、フェードなどの演出はSFC ROMから変換します。BGMはファンメイドMIDIを
-FM音源へ変換し、ドラムはSFC ROMの打楽器サンプルを使います。起動時は原典と同じフレームでチュンソフトのロゴと
+本文、背景、人物、効果音、フェードなどの演出はSFC ROMから変換します。BGMもSFC ROMの曲データを
+FM音源（YM2612）へ変換したもので、ドラムはSFC ROMの打楽器サンプルをPCMとノイズで鳴らします
+（2026-11-28にファンメイドMIDIからの変換を廃止しました。[docs/music.md](docs/music.md)）。起動時は原典と同じフレームでチュンソフトのロゴと
 著作権表示を出し、タイトルへ進みます。原典と同じくタイトルの後に
 しおり（3つ）を選び、名前を確かめたり入力したりしてから始めます。進行はしおりごとにメガドライブのSRAMへ保存し、
 変換し直したROMでも同じ場面から再開できます。
@@ -24,10 +25,12 @@ FM音源へ変換し、ドラムはSFC ROMの打楽器サンプルを使いま�
   512 byteのコピーヘッダ付きも受け付けます。
 - Python 3.10以上と `numpy`、`Pillow`
 - `ffmpeg`（効果音のリサンプリング）
-- [midi2vgm](https://github.com/akiyan/midi2vgm) のcheckout（`vendor/midi2vgm`。変換は対応表で固定したrevisionを、その履歴から取り出して使う。[docs/music.md](docs/music.md#midi2vgm)）
+- [mml2vgm](https://github.com/kuma4649/mml2vgm) のコンソール版 `mvcx64`（曲のコンパイル。`--mml2vgm` か `$MML2VGM` で渡す）
+- MSX版のみ: [midi2vgm](https://github.com/akiyan/midi2vgm) のcheckout（`vendor/midi2vgm`。対応表で固定したrevisionをその履歴から取り出して使う。[docs/music.md](docs/music.md#midi2vgm)）
 - メガドライブのビルド環境: m68k-elf toolchain（marsdev）、Java（SGDKのrescomp）、
   SGDK 2.11（`targets/md/engine/scripts/setup-sgdk-linux.sh` が `targets/md/engine/vendor/sgdk` へ用意）
-- MIDIを取得するためのネットワーク接続（取得したアーカイブは再利用できます）
+- MSX版のみ: MIDIを取得するためのネットワーク接続（取得したアーカイブは再利用できます）。MD版・GG版の変換に
+  ネットワークは要りません
 
 エミュレーター、録音・録画、FluidSynth、SoundFontは変換に使いません。
 
@@ -47,14 +50,12 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 | `build/` | メガドライブ用ROMとビルド記録 |
 | `source/` | ROMの検証結果と、ROMから取り出した中間データ |
 | `assets/` | MD用に変換した背景・人物・タイトル・効果音・フォント |
-| `music/` | 取得したMIDI、変換したVGM、ROMから作ったドラム波形 |
+| `songs/` | ROMの曲データから作ったMML・XGM2と、ROMから作ったドラム波形 |
 | `conversion.json` | 変換の成否と使ったツールの記録 |
 
 主なオプション:
 
-- `--download-cache DIR`: MIDIアーカイブの取得結果を別ディレクトリに置き、次回の変換で再利用する
-- `--music DIR`: 準備済みの音楽ディレクトリ（`converter/md/prepare_music.py` の出力）を使う
-- `--midi2vgm PATH`: `scripts/genvgm.py` の場所を指定する
+- `--download-cache DIR`: 次回の変換と共用するキャッシュ（ROMの曲データのトレース。MSX版ではMIDIアーカイブも）
 - `--no-title` / `--title-art DIR`: タイトル演出を省く、または自作画像に差し替える
 - `--target gg`: ゲームギア用ROM（`build/rom.gg`）を作る。SDCC（`sdcc`、`sdasz80`）が必要で、SGDKは使わない。曲はSFC ROMの曲データからmml2vgm（`--mml2vgm` に `mvcx64` の場所、または `$MML2VGM`）でPSGだけの曲にする
 - `--target msx`: MSX2（VRAM 128 KiB、MSX-MUSIC前提）用ROM（`build/rom.rom`、ASCII16）を作る。今は起動時のロゴ、著作権表示、タイトル、しおりと名前の確認（名前の入力はまだ）の後、固定ルートの本文を原典の組版で背景とフェードの上に出し、BGMをMSX-MUSICとPSGで、効果音を原典の記録からPSG向けに組み立てて鳴らし、しおりをFM-PACのSRAMに保存するまで（MSX-MIDI版はブランチ `msx-midi`。[docs/msx.md](docs/msx.md)）
@@ -64,9 +65,9 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 ## 音楽
 
 MD版とGG版のBGMは、SFC ROMの曲データから変換します（[mml2vgm](https://github.com/kuma4649/mml2vgm) でVGMにし、
-MDはXGM2、GGはPSGだけで鳴らす）。MD版でROMの曲データにまだしていない数曲と、MSX版のBGMは、
-[かまいたちの夜MIDIの部屋](https://kamamidi.otogirisou.com/) で配布されている
-ファンメイドMIDIを使います。原典のBGM制御番号と、配布アーカイブのURL・収録ファイル・
+MDはXGM2、GGはPSGだけで鳴らす）。MD版は2026-11-28に全曲がこの方式になり、ファンメイドMIDIからの変換を廃止しました。
+MSX版のBGMは、[かまいたちの夜MIDIの部屋](https://kamamidi.otogirisou.com/) で配布されている
+ファンメイドMIDIを使います（こちらもROMの曲データへ移す予定）。原典のBGM制御番号と、配布アーカイブのURL・収録ファイル・
 SHA-256の対応表を [data/audio/early-solution-music.json](data/audio/early-solution-music.json)
 で管理し、変換時に取得したデータが表と一致することを確認します。
 

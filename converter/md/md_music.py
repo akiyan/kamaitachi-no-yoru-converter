@@ -41,12 +41,10 @@ def plan(table):
     or 212 and 229 for the two sounds that came first, before the numbering settled).
 
     A story sound plays the entry without a `trace` tag; the name screens' song, a song the story
-    starts inside (`selection`) and a song's next part (`section`) are the entries that say so. Every
-    one of them must have its Mega Drive parts (`md_parts`): a song the game plays without them would
-    fall back to silence, so the build stops instead.
-
-    `jingles` are the short songs the story starts as sound effects: those keep the fan-made MIDI until
-    the table holds the sound's own entry, so a jingle without one is reported, not refused.
+    starts inside (`selection`), a song's next part (`section`) and a jingle the story starts as a
+    sound effect (`jingles`) are the entries that say so. Every one of them must be in the table with
+    its Mega Drive parts (`md_parts`), or the build stops: since 2026-11-28 there is no fan-made MIDI
+    on this console to fall back to, so a song without them would be silence.
     """
     rom = table.get('rom_songs', {})
     plain = {}
@@ -56,59 +54,47 @@ def plan(table):
     order, index = [], {}
 
     def take(key, why):
-        """The song's number, or None where the Mega Drive has no parts for it yet (`left`)."""
+        """The song's number. Every song the game plays must be in the table with its Mega Drive parts:
+        the fan-made MIDI it used to fall back to left the Mega Drive on 2026-11-28 (the user), so a
+        sound without them has nothing to play and the build stops here instead."""
         if key is None or key not in rom:
             raise ValueError(f'No ROM song for {why}: add it to rom_songs (rom_song.py trace, loop, voices)')
         if 'md_parts' not in rom[key]:
-            # The cipher story's songs came with a provisional mapping (docs/route.md) and have no
-            # md_parts: those sounds keep the fan-made MIDI through midi2vgm, and the build says so,
-            # rather than falling silent (2026-11-27).
-            where['left'][why] = int(key)
-            return None
+            raise ValueError(f'ROM song {key} ({why}) has no md_parts: give it its Mega Drive parts '
+                             '(rom_song.py voices, build), since there is no fan-made MIDI to fall back to')
         if key not in index:
             index[key] = len(order)
             order.append((key, rom[key]))
         return int(key)
-    where = dict(bgm={}, screens={}, selections={}, sections={}, jingles={}, left={})
+    where = dict(bgm={}, screens={}, selections={}, sections={}, jingles={})
     # The route's BGM: every control number the story plays (`bgm`), and the sounds that play as songs
     # although no fan-made MIDI matched them (`rom_bgm` holds those: sound 12, the user's choice of
     # 2026-11-24). Both come from the ROM's sequences now, so both go through this plan.
     sounds = {int(logical) for logical in table.get('bgm', {})} | {
         int(logical) for logical in table.get('rom_bgm', {})}
     for logical in sorted(sounds):
-        song = take(plain.get(logical), f'sound {logical}')
-        if song is not None:
-            where['bgm'][str(logical)] = song
+        where['bgm'][str(logical)] = take(plain.get(logical), f'sound {logical}')
     # A jingle is a short song the story starts as a sound effect, which the engine plays in place of
-    # that one-shot's PCM (`jingles`). It comes from the ROM's sequence where the table has the sound's
-    # own entry with `md_parts`, and keeps the fan-made MIDI where it does not — a jingle with no entry
-    # at all is named in `left` too, since there the table says nothing either way (2026-11-28).
+    # that one-shot's PCM (`jingles`): 58 疑問音, the user's choice of 2026-11-28 over the fan-made
+    # MIDI they had picked for it.
     for logical in sorted(int(key) for key in table.get('jingles', {})):
-        why = f'the jingle of sound {logical}'
-        song = take(plain[logical], why) if logical in plain else None
-        if song is not None:
-            where['jingles'][str(logical)] = song
-        elif logical not in plain:
-            where['left'][why] = None
+        where['jingles'][str(logical)] = take(plain.get(logical), f'the jingle of sound {logical}')
     for name in table.get('screens', {}):
-        song = take(next((k for k, e in rom.items() if e.get('screen') == name), None), f'the {name} screen')
-        if song is not None:
-            where['screens'][name] = song
+        where['screens'][name] = take(next((k for k, e in rom.items() if e.get('screen') == name), None),
+                                      f'the {name} screen')
     for selection in table.get('selections', []):
         key = next((k for k, e in rom.items() if e.get('selection') == dict(logical=selection['logical'],
                                                                            control=selection['control'])), None)
-        song = take(key, f"sound {selection['logical']} started with control {selection['control']}")
-        if song is not None:
-            where['selections'][f"{selection['logical']}:{selection['control']}"] = song
+        where['selections'][f"{selection['logical']}:{selection['control']}"] = take(
+            key, f"sound {selection['logical']} started with control {selection['control']}")
     for section in table.get('sections', []):
         key = next((k for k, e in rom.items() if e.get('section', {}).get('logical') == section['logical']), None)
         theme = rom.get(key, {}).get('section', {})
         intro = take(plain.get(section['logical']), f"sound {section['logical']}'s first part")
         next_part = take(key, f"sound {section['logical']}'s next part")
-        if intro is not None and next_part is not None:
-            where['sections'][str(section['logical'])] = dict(
-                intro=intro, theme=next_part, control=section['control'],
-                first_seconds=theme.get('first_seconds'), period_seconds=theme.get('period_seconds'))
+        where['sections'][str(section['logical'])] = dict(
+            intro=intro, theme=next_part, control=section['control'],
+            first_seconds=theme.get('first_seconds'), period_seconds=theme.get('period_seconds'))
     return order, where
 
 

@@ -4,12 +4,13 @@
 Targets: the Mega Drive (md), in progress the Game Gear (gg, the power-on
 logo, copyright, title, bookmarks and name check, the route's text, backgrounds, figures and effects, the
 music and sound effects on the PSG and the staff roll so far; docs/gg.md) and, from its
-first stages, the MSX2 (msx, the fixed route's text in the source's layout over its pictures so far; docs/msx.md). Every asset except music is decoded from the SFC ROM.
-Music: on the Mega Drive and the Game Gear the songs are converted from the SFC
+first stages, the MSX2 (msx, the fixed route's text in the source's layout over its pictures so far; docs/msx.md).
+Every asset of the Mega Drive's and the Game Gear's builds is decoded from the SFC ROM, music included.
+Music: on the Mega Drive and the Game Gear every song is converted from the SFC
 ROM's own sequences through mml2vgm (XGM2 on the Mega Drive, the PSG alone on the
-Game Gear; the Mega Drive's few songs without one still come from the fan-made
-MIDI). The MSX2 still arranges the fan-made MIDI files named in
-data/audio/early-solution-music.json, with PCM drums taken from the SFC ROM.
+Game Gear), so those two builds fetch nothing. The MSX2 still arranges the fan-made
+MIDI files named in data/audio/early-solution-music.json, with PCM drums taken from
+the SFC ROM, until its songs move to the ROM's sequences too.
 """
 import argparse
 import json
@@ -31,7 +32,6 @@ from staff_roll import build as staff_roll  # noqa: E402
 from build_route_silhouettes import build as silhouettes  # noqa: E402
 from build_route_sfx import build as sound_effects  # noqa: E402
 from link_route_music import link  # noqa: E402
-from prepare_music import DEFAULT_CONVERTER, prepare as prepare_music  # noqa: E402
 from md_music import build as md_songs  # noqa: E402
 from build_rom import build as build_md, source_state  # noqa: E402
 import gg_boot  # noqa: E402
@@ -66,14 +66,12 @@ import msx_shutter  # noqa: E402
 TARGETS = ('md', 'gg', 'msx')
 
 
-def convert(rom, music, output, target='md', jobs=2, background_art=None, title_art=None, title=True,
-            midi2vgm=DEFAULT_CONVERTER, download_cache=None, later_plays=False, mml2vgm=None):
+def convert(rom, output, target='md', jobs=2, background_art=None, title_art=None, title=True,
+            download_cache=None, later_plays=False, mml2vgm=None):
     if target not in TARGETS:
         raise ValueError(f'Unsupported target: {target}')
     if output.exists():
         raise ValueError('Use a new output directory; existing results are preserved')
-    if music is not None and not (music / 'manifest.json').is_file():
-        raise ValueError(f'Prepared music manifest is missing: {music}')
     source = output / 'source'
     # prepare validates the ROM before creating directories.
     if later_plays and target != 'md':
@@ -85,16 +83,12 @@ def convert(rom, music, output, target='md', jobs=2, background_art=None, title_
     if target == 'msx':
         return convert_msx(source, output, report, download_cache)
     try:
-        if music is None:
-            # Fetch the mapped fan-made MIDI files and convert them with ROM drums. The route's own songs
-            # come from the ROM's sequences below; what is left on the MIDI is the cipher story's three
-            # sounds, which have no `md_parts` yet (2026-11-27, akiyan/kamaitachi-ops#88).
-            music = output / 'music'
-            prepare_music(music, midi2vgm, cache=download_cache, rom=(source / 'original.smc').read_bytes())
-        # The songs the table has `md_parts` for, traced on the ROM's driver and written as MML for
-        # mml2vgm (converter/md/md_music.py): XGM2 files that rescomp compiles for the driver.
+        # Every song of the route, traced on the ROM's driver and written as MML for mml2vgm
+        # (converter/md/md_music.py): XGM2 files that rescomp compiles for the driver. Nothing is
+        # fetched: the fan-made MIDI left the Mega Drive on 2026-11-28 (akiyan/kamaitachi-ops#88).
+        # `download_cache` keeps the traces, as it does for the Game Gear.
         songs = output / 'songs'
-        md_songs(songs, (source / 'original.smc').read_bytes(), mml2vgm=mml2vgm, jobs=jobs)
+        md_songs(songs, (source / 'original.smc').read_bytes(), cache=download_cache, mml2vgm=mml2vgm, jobs=jobs)
         route = source / 'route/route.json'
         assets = output / 'assets'
         profile = profile_data(source, assets / 'profile')
@@ -112,7 +106,7 @@ def convert(rom, music, output, target='md', jobs=2, background_art=None, title_
         for name in ('kamaitachi_rom_font.bdf', 'kamaitachi_font_metadata.json'):
             shutil.copy2(source / 'out/gfx/font' / name, font / name)
         shutil.copy2(ROOT / 'data/routes/ui-glyphs.json', font / 'ui-glyphs.json')
-        link(assets, music, songs)
+        link(assets, songs)
         report['result'] = build_md(output / 'build', route, assets, jobs,
                                     title_art=title_art if title else None, title=title)
         report['status'] = 'passed'
@@ -271,10 +265,8 @@ if __name__ == '__main__':
     p.add_argument('rom', type=Path)
     p.add_argument('output', type=Path)
     p.add_argument('--target', choices=TARGETS, default='md')
-    p.add_argument('--music', type=Path, help='already prepared music (default: fetch and convert the mapped MIDI)')
-    p.add_argument('--midi2vgm', type=Path, default=DEFAULT_CONVERTER,
-                   help='midi2vgm scripts/genvgm.py (default: the pinned revision, data/audio/early-solution-music.json)')
-    p.add_argument('--download-cache', type=Path, help='reuse downloaded MIDI archives (default: OUTPUT/music/downloads)')
+    p.add_argument('--download-cache', type=Path, help="a cache directory kept between runs: the ROM's traces "
+                   '(md, gg) and the MSX2\'s downloaded MIDI archives (default: inside OUTPUT)')
     p.add_argument('--mml2vgm', type=Path, help="mml2vgm's console compiler (mvcx64) for the Game Gear's songs "
                    '(default: $MML2VGM)')
     p.add_argument('--jobs', type=int, default=2)
@@ -286,8 +278,8 @@ if __name__ == '__main__':
     a = p.parse_args()
     if a.jobs < 1: p.error('--jobs must be positive')
     if a.title_art and a.no_title: p.error('--title-art cannot be combined with --no-title')
-    result = convert(a.rom.resolve(), a.music.resolve() if a.music else None, a.output.resolve(), a.target, a.jobs,
-                     a.background_art, a.title_art, not a.no_title, a.midi2vgm.resolve() if a.midi2vgm else None,
+    result = convert(a.rom.resolve(), a.output.resolve(), a.target, a.jobs,
+                     a.background_art, a.title_art, not a.no_title,
                      a.download_cache.resolve() if a.download_cache else None, a.later_plays,
                      a.mml2vgm.resolve() if a.mml2vgm else None)
     print(json.dumps(result['result'], indent=2))
