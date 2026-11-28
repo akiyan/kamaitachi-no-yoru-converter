@@ -459,7 +459,7 @@
       ]
     }
   },
-  "jingles_notes": "Short songs that the source starts with a sound effect command, mapped by logical ID. Each plays once, and only where no BGM plays or fades; elsewhere the PCM rendered from the ROM is kept. Song numbers are 200 + n for the site's kamajNN files. 58: the fan-made MIDI's second note is F#4; the ROM's driver keys D#4 (the other seven notes match), so its note-on and note-off are edited (the site allows edits). Chosen by the user from a listening comparison with the PCM on 2026-11-23.",
+  "jingles_notes": "Short songs that the source starts with a sound effect command, mapped by logical ID. Each plays once, and only where no BGM plays or fades; elsewhere the PCM rendered from the ROM is kept. Song numbers are 200 + n for the site's kamajNN files. 58: the fan-made MIDI's second note is F#4; the ROM's driver keys D#4 (the other seven notes match), so its note-on and note-off are edited (the site allows edits). Chosen by the user from a listening comparison with the PCM on 2026-11-23. 2026-11-28: after hearing the source, the song from the ROM's sequence (358) and this MIDI one after another, the user chose the ROM's sequence and said the fan-made MIDI is to be retired, so the Mega Drive plays 358 and these entries stand only for the MSX, which has not moved to the ROM's sequences yet.",
   "selections": [
     {
       "logical": 7,
