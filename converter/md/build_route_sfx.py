@@ -199,6 +199,11 @@ def build(route_path,music_path,decode,output,menu=None):
     _order, where = md_music.plan(music)
     music['bgm']={**music['bgm'],**music.get('rom_bgm',{}),**{k:v for k,v in where['bgm'].items()}}
     music['screens']={**music.get('screens',{}),**where['screens']}
+    # A jingle plays in place of a one-shot's PCM: where the table has that sound's own entry with
+    # `md_parts`, it is the song from the ROM's sequence (58 疑問音, 2026-11-28), else the MIDI's.
+    for logical,entry in music.get('jingles',{}).items():
+        song=where['jingles'].get(str(logical))
+        if song is not None:entry['song']=song
     for selection in music.get('selections',[]):
         song=where['selections'].get(f"{selection['logical']}:{selection['control']}")
         if song is not None:selection['song']=song

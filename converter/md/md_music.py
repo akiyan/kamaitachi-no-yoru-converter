@@ -36,13 +36,17 @@ def plan(table):
     """The songs the Mega Drive plays, and where each of the game's sounds points.
 
     Returns ([(key, entry)] in play order, {'bgm': {logical: song}, 'screens': {name: song},
-    'selections': {'logical:control': song}, 'sections': {logical: {...}}}), where a song is the
-    table's `rom_songs` key (300 + the logical ID, or 212 for the sound no fan-made MIDI matched).
+    'selections': {'logical:control': song}, 'sections': {logical: {...}},
+    'jingles': {logical: song}}), where a song is the table's `rom_songs` key (300 + the logical ID,
+    or 212 and 229 for the two sounds that came first, before the numbering settled).
 
     A story sound plays the entry without a `trace` tag; the name screens' song, a song the story
     starts inside (`selection`) and a song's next part (`section`) are the entries that say so. Every
     one of them must have its Mega Drive parts (`md_parts`): a song the game plays without them would
     fall back to silence, so the build stops instead.
+
+    `jingles` are the short songs the story starts as sound effects: those keep the fan-made MIDI until
+    the table holds the sound's own entry, so a jingle without one is reported, not refused.
     """
     rom = table.get('rom_songs', {})
     plain = {}
@@ -65,7 +69,7 @@ def plan(table):
             index[key] = len(order)
             order.append((key, rom[key]))
         return int(key)
-    where = dict(bgm={}, screens={}, selections={}, sections={}, left={})
+    where = dict(bgm={}, screens={}, selections={}, sections={}, jingles={}, left={})
     # The route's BGM: every control number the story plays (`bgm`), and the sounds that play as songs
     # although no fan-made MIDI matched them (`rom_bgm` holds those: sound 12, the user's choice of
     # 2026-11-24). Both come from the ROM's sequences now, so both go through this plan.
@@ -75,6 +79,17 @@ def plan(table):
         song = take(plain.get(logical), f'sound {logical}')
         if song is not None:
             where['bgm'][str(logical)] = song
+    # A jingle is a short song the story starts as a sound effect, which the engine plays in place of
+    # that one-shot's PCM (`jingles`). It comes from the ROM's sequence where the table has the sound's
+    # own entry with `md_parts`, and keeps the fan-made MIDI where it does not — a jingle with no entry
+    # at all is named in `left` too, since there the table says nothing either way (2026-11-28).
+    for logical in sorted(int(key) for key in table.get('jingles', {})):
+        why = f'the jingle of sound {logical}'
+        song = take(plain[logical], why) if logical in plain else None
+        if song is not None:
+            where['jingles'][str(logical)] = song
+        elif logical not in plain:
+            where['left'][why] = None
     for name in table.get('screens', {}):
         song = take(next((k for k, e in rom.items() if e.get('screen') == name), None), f'the {name} screen')
         if song is not None:
