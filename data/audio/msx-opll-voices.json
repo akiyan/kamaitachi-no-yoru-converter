@@ -1,0 +1,6 @@
+{
+  "format": "kamaitachi-msx-opll-voices",
+  "version": 1,
+  "notes": "User instruments of the YM2413 (MSX-MUSIC) for the MML that converter/msx/msx_mml.py writes for mml2vgm: two operators with AR, DR, SL, RR, KL, MT, AM, VB, EG, KR, DT, then the channel's TL and FB. The chip has fifteen instruments of its own (1 violin, 2 guitar, 3 piano, 4 flute, 5 clarinet, 6 oboe, 7 trumpet, 8 organ, 9 horn, 10 synthesizer, 11 harpsichord, 12 vibraphone, 13 synth bass, 14 acoustic bass, 15 electric guitar) and one slot for an instrument of ours, so a song takes at most one voice from here and the rest from the chip's own (2026-11-28). A song names its choice per ROM sample in the table's `msx_voices`.",
+  "voices": {}
+}
