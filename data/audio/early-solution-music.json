@@ -1344,6 +1344,8 @@
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 104.1256 s (3336185 DSP samples); the first note comes 1.343 s after the command, and every later turn has the notes from 1.411 s on.",
       "skip": 1.323,
       "control": 32,
+      "msx_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "F6": [5], "N1": [5]},
+      "msx_voices": {"20": 8, "34": 4, "8": 14},
       "md_parts": {
         "F1": [
           0
