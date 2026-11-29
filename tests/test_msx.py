@@ -632,6 +632,32 @@ def vgm(commands):
     return bytes(header) + bytes(commands) + bytes([0x66])
 
 
+def played(data, start, stop=0.0):
+    """[the writes of each group] of a packed song, read as the runtime reads it (music.c): a reference
+    (REPEAT and an offset in the bank) plays the group it points at and comes back, a bank mark moves the
+    window on, and the song ends at its LOOP."""
+    bank, at = start
+    out, group, resume = [], bytearray(), None
+    while True:
+        b = data[bank * msx_music.BANK + at]
+        at += 1
+        if b < msx_music.WAIT:
+            group += bytes([b, data[bank * msx_music.BANK + at]])
+            at += 1
+        elif b == msx_music.REPEAT:
+            resume = at + 2
+            at = data[bank * msx_music.BANK + at] | (data[bank * msx_music.BANK + at + 1] << 8)
+        elif b == msx_music.NEXT_BANK:
+            bank, at = bank + 1, 0
+        elif b == msx_music.LOOP:
+            return out
+        else:
+            out.append(bytes(group))
+            group = bytearray()
+            if resume is not None:
+                at, resume = resume, None
+
+
 class MusicTest(unittest.TestCase):
     def test_vgm_writes(self):
         data = vgm([0x51, 0x30, 0x13, 0xA0, 0x08, 0x0F, 0x61, 0xDF, 0x02, 0x62, 0x70, 0x51, 0x20, 0x15])
@@ -655,11 +681,33 @@ class MusicTest(unittest.TestCase):
         self.assertEqual(items[2], bytes([msx_music.WAIT | (300 - 2 * msx_music.WAIT_MAX)]))
 
     def test_pack_keeps_groups_in_a_bank_and_ends_songs(self):
-        group = bytes(100) + bytes([msx_music.WAIT | 1])
-        data, starts = msx_music.pack([[group] * 170, [bytes([msx_music.WAIT | 1])]])
-        per_bank = (msx_music.BANK - 1) // len(group)
-        self.assertEqual(data[per_bank * len(group)], msx_music.NEXT_BANK)
+        # Groups that differ, so that none of them is written as a reference to another.
+        groups = [bytes(99) + bytes([k & 0xFF, msx_music.WAIT | 1]) for k in range(170)]
+        data, starts = msx_music.pack([groups, [bytes([msx_music.WAIT | 1])]])
+        per_bank = (msx_music.BANK - 1) // len(groups[0])
+        self.assertEqual(data[per_bank * len(groups[0])], msx_music.NEXT_BANK)
         self.assertEqual(data[starts[1][0] * msx_music.BANK + starts[1][1] - 1], msx_music.LOOP)
+
+    def test_pack_writes_a_repeated_group_as_a_reference_to_the_first(self):
+        """The runtime plays the group a reference points at and comes back (music.c): the writes of
+        the packed song are the same as the groups it was made of."""
+        groups = [bytes([0x30, 0x10, 0x41, 0x02, msx_music.WAIT | 1]),
+                  bytes([0x20, 0x15, msx_music.WAIT | 2]),
+                  bytes([0x30, 0x10, 0x41, 0x02, msx_music.WAIT | 1]),      # the first one again
+                  bytes([0x20, 0x15, msx_music.WAIT | 2]),                  # too short to pay for a reference
+                  bytes([0x30, 0x10, 0x41, 0x02, msx_music.WAIT | 1])]
+        data, starts = msx_music.pack([groups])
+        self.assertEqual(data.count(msx_music.REPEAT), 2)
+        self.assertLess(len(data), sum(map(len, groups)))
+        self.assertEqual(played(data, starts[0]), [group[:-1] for group in groups])
+
+    def test_pack_does_not_point_at_a_group_in_another_bank(self):
+        # A register byte is under WAIT; the value that tells the groups apart may be anything.
+        filler = [bytes(98) + bytes([0x30, k & 0xFF, msx_music.WAIT | 1]) for k in range(170)]
+        twice = bytes([0x30, 0x10, 0x41, 0x02, 0x42, 0x03, msx_music.WAIT | 1])
+        data, starts = msx_music.pack([[twice] + filler + [twice]])
+        self.assertNotIn(msx_music.REPEAT, data)
+        self.assertEqual(played(data, starts[0])[-1], twice[:-1])
 
     def test_attenuation_table(self):
         table = msx_music.attenuation_table()

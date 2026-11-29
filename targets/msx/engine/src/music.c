@@ -24,6 +24,7 @@ __sfr __at 0xA1 PSG_DATA;
 #define DATA_WINDOW 0x8000U
 #define PSG 0x40
 #define WAIT 0x80
+#define REPEAT 0xFD              /* the group at the offset that follows, then on from here */
 #define NEXT_BANK 0xFE
 #define LOOP 0xFF
 #define SFX_LOOP 0xFD
@@ -47,6 +48,7 @@ static unsigned int request_after;              /* frame interrupts before a fad
 volatile unsigned int music_elapsed;
 static unsigned char playing, song_bank, wait_frames, song_number;
 static const unsigned char *pos;
+static const unsigned char *resume;      /* where a REPEAT came from: the group after it */
 static unsigned int level;                       /* 8.8 */
 static int step;                                 /* 8.8 per frame */
 static unsigned int fade_left;
@@ -206,6 +208,11 @@ static void play_group(void)
             b -= PSG;
             if (b <= 10)
                 layer_reg[0][b] = v;                /* the song's PSG layer (psg_update writes it) */
+        } else if (b == REPEAT) {
+            /* The same writes as a group already in this bank (msx_music.pack): play those and come
+               back here. A referenced group is never itself a reference, so one pointer is enough. */
+            resume = pos + 2;
+            pos = (const unsigned char *)(DATA_WINDOW + ((unsigned int)pos[0] | ((unsigned int)pos[1] << 8)));
         } else if (b == NEXT_BANK) {
             data_bank(++song_bank);
             pos = (const unsigned char *)DATA_WINDOW;
@@ -213,8 +220,13 @@ static void play_group(void)
             song_bank = MUSIC_BANK + songs[song_number].bank;
             data_bank(song_bank);
             pos = (const unsigned char *)songs[song_number].address;
+            resume = 0;
         } else {
             wait_frames = b - WAIT;
+            if (resume) {
+                pos = resume;
+                resume = 0;
+            }
             return;
         }
     }
@@ -347,6 +359,7 @@ void music_frame(void)
         song_number = request_song;
         song_bank = MUSIC_BANK + songs[song_number].bank;
         pos = (const unsigned char *)songs[song_number].address;
+        resume = 0;
         playing = 1;
         stop_after = 0;
         wait_frames = 0;

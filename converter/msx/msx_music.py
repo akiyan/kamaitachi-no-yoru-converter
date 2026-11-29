@@ -50,7 +50,7 @@ FPS = 3579545 / (228 * 262)         # MSX (NTSC) frames a second
 VGM_RATE = 44100
 BANK = 0x4000
 PSG = 0x40
-WAIT, WAIT_MAX, NEXT_BANK, LOOP = 0x80, 125, 0xFE, 0xFF
+WAIT, WAIT_MAX, REPEAT, NEXT_BANK, LOOP = 0x80, 124, 0xFD, 0xFE, 0xFF
 
 
 def vgm_writes(vgm):
@@ -122,17 +122,30 @@ def groups(writes, end_sample, fps=FPS):
 
 
 def pack(songs):
-    """All songs in one run of banks; no group crosses a bank. Returns the bytes and each start."""
+    """All songs in one run of banks; no group crosses a bank. Returns the bytes and each start.
+
+    A group whose bytes are already in this bank is written as a reference to them (REPEAT and the
+    offset in the bank, three bytes), since a song repeats its figures: of 305 悪夢's 2,801 groups only
+    875 are different, and the references take it from 20.1 KB to 15.8, inside one 16 KB bank, which the
+    user asked for (2026-11-29). The runtime plays the group it points at and comes back (music.c).
+    Groups of three bytes or fewer are written out, since a reference would not be shorter.
+    """
     data, starts = bytearray(), []
+    seen = {}
     for song in songs:
         starts.append(divmod(len(data), BANK))
         for item in song + [bytes([LOOP])]:
             if len(item) + 1 > BANK:
                 raise ValueError('A frame group does not fit a bank')
-            if len(data) % BANK + len(item) + 1 > BANK:
+            bank, at = seen.get(item, (None, None))
+            piece = bytes([REPEAT, at & 0xFF, at >> 8]) if bank == len(data) // BANK else item
+            if len(data) % BANK + len(piece) + 1 > BANK:
                 data.append(NEXT_BANK)
                 data += bytes(-len(data) % BANK)
-            data += item
+                piece = item                        # the bank it was in is behind us now
+            if piece is item and len(item) > 3:
+                seen[item] = divmod(len(data), BANK)
+            data += piece
     return bytes(data), starts
 
 
