@@ -30,6 +30,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'converter/md'), str(ROOT / 'converter/common')]
 import build_route_sfx  # noqa: E402
+import mml2vgm as mml2vgm_pin  # noqa: E402  (the pinned compiler; `mml2vgm` is this build's own argument)
 
 MAPPING = ROOT / 'data/audio/early-solution-music.json'
 FPS = 3579545 / 59736           # Game Gear frames a second (228 cycles x 262 lines)
@@ -323,10 +324,11 @@ def build_rom(output, rom, cache=None, mml2vgm=None, jobs=1):
     import rom_song
     table = json.loads(MAPPING.read_text())
     order, where = rom_plan(table)
-    compiler = Path(mml2vgm or os.environ.get('MML2VGM', ''))
-    if not compiler.is_file():
-        raise ValueError('mml2vgm\'s console compiler (mvcx64) is required for the Game Gear\'s songs: pass --mml2vgm '
-                         'or set MML2VGM (https://github.com/kuma4649/mml2vgm, mml2vgm/mvcx64)')
+    # The songs' levels are set against one build of the compiler, so its revision is pinned and checked
+    # (converter/common/mml2vgm.py); music.json records which build made these songs.
+    compiler = mml2vgm_pin.compiler(mml2vgm)
+    revision, said = mml2vgm_pin.check(compiler)
+    print(said)
     output.mkdir(parents=True, exist_ok=True)
     cache = Path(cache or output / 'traces')
     key = rom_song._digest(rom, ROOT / 'decoder/tools')
@@ -380,7 +382,8 @@ def build_rom(output, rom, cache=None, mml2vgm=None, jobs=1):
         sections[logical] = dict(intro=section['intro'], theme=section['theme'], control=section['control'],
                                  first=round(section['first_seconds'] * FPS * 16),
                                  period=round(section['period_seconds'] * FPS * 16))
-    result = dict(format='kamaitachi-gg-music', version=2, source='rom', songs=report, bytes=len(data),
+    result = dict(format='kamaitachi-gg-music', version=2, source='rom', mml2vgm=revision,
+                  songs=report, bytes=len(data),
                   bgm=where['bgm'], screens=where['screens'], selections=where['selections'], sections=sections,
                   groups=where['groups'], tempo=table['tempo'], controls=build_route_sfx.volume_controls(rom))
     (output / 'music.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
@@ -408,7 +411,8 @@ if __name__ == '__main__':
     parser.add_argument('rom', type=Path, help='the SFC ROM')
     parser.add_argument('output', type=Path)
     parser.add_argument('--cache', type=Path, help='directory for the songs\' traces')
-    parser.add_argument('--mml2vgm', type=Path, help="mml2vgm's console compiler (mvcx64; default $MML2VGM)")
+    parser.add_argument('--mml2vgm', type=Path, help="mml2vgm's console compiler (mvcx64; default "
+                        '$MML2VGM, else the pinned vendor/mml2vgm-bin)')
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 1)
     args = parser.parse_args()
     rom = args.rom.read_bytes()
