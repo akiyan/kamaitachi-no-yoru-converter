@@ -60,14 +60,15 @@ PSG_LOWEST = 45
 NOISE_BASS = 'S3N'
 # A parts line named "S3W" is a line on the WHITE noise clocked by square 3 (the SN76489's noise mode 3),
 # for a sample whose pitch moves: the three fixed rates cannot follow it, and the user asked for this
-# (2026-11-28). Square 3 plays without a sound and only sets the rate; the noise plays the line's volume.
+# (2026-11-28). Square 3 makes no sound and only sets the rate, and it needs no line of its own: mml2vgm's
+# `wf` writes square 3's period straight from the noise's own part (2026-11-29).
 NOISE_PITCHED = 'S3W'
 # The converter chooses the clock itself wherever it pays (the user's rule, 2026-11-29: use this from now
-# on, on everything it fits). A `noise_samples` line named "S4" moves to the clock when the three fixed
-# rates miss the source's band by more than NOISE_CLOCK_MISS semitones at some note: the rates stand 7.8
-# semitones apart and hold 911 to 2493 Hz alone, where the clock sets the band a semitone at a time, which
-# is as fine as the sample's own band is known. Under that the two are the same and the fixed rates keep
-# the line, which leaves square 3 free. Naming "S3W" asks for the clock whatever the measure says.
+# on, on everything it fits). An "S4" line moves to the clock when the three fixed rates miss the source's
+# band by more than NOISE_CLOCK_MISS semitones at some note: the rates stand 7.8 semitones apart and hold
+# 911 to 2493 Hz alone, where the clock reaches 130 Hz to 10.3 kHz a semitone at a time, which is as fine
+# as the sample's own band is known. Under that the two are the same and the fixed rates keep the line,
+# which leaves square 3's period free. Naming "S3W" asks for the clock whatever the measure says.
 NOISE_CLOCK_MISS = 1.0
 PSG_CLOCK = 3579545           # the SN76489's clock on both the Mega Drive and the Game Gear
 # The noise's mean frequency against square 3's period, measured in libvgm the same way a sample's is
@@ -373,12 +374,15 @@ def noise_centroid(rom, sample, pitch, adsr, tools=ROOT / 'decoder/tools'):
     return centroid * max(pitch, 1) / max(rendered, 1)
 
 
-def noise_clock_key(centroid):
-    """The key square 3 plays to put the noise's mean frequency at `centroid`, with no sound of its own.
+def noise_clock_period(centroid):
+    """Square 3's period that puts the noise's mean frequency at `centroid`, with no sound of its own.
 
-    mml2vgm turns the key into square 3's period, and the noise takes its rate from it (NOISE_PERIODS).
-    The period is read between the measured points in log-log, and the key is the nearest semitone to it:
-    a semitone moves the band about 6 %, which is finer than the sample's own band is known.
+    The noise takes its rate from square 3's counter (NOISE_PERIODS), and mml2vgm's `wf` writes that
+    period straight to the chip from the noise's own part ("DCSG Ch3周波数直接指定(0 - 1023)"). The period
+    is read between the measured points in log-log. Playing a note on square 3 instead would have gone
+    through mml2vgm's note-to-period table, which is eight octaves whose top is a stretched ramp (two
+    semitones share a period there) and whose lowest rows pass the chip's ten bits, so a hit's 6.9 kHz
+    band was out of reach that way (2026-11-29).
     """
     points = NOISE_PERIODS
     want = math.log(max(min(centroid, points[0][1]), points[-1][1]))
@@ -388,8 +392,7 @@ def noise_clock_key(centroid):
             share = (want - math.log(high_hz)) / (math.log(low_hz) - math.log(high_hz))
             period = math.exp(math.log(low) + share * (math.log(high) - math.log(low)))
             break
-    hertz = PSG_CLOCK / 32 / max(1.0, min(1023.0, period))
-    return int(round(69 + 12 * math.log2(hertz / 440.0)))
+    return max(1, min(1023, round(period)))
 
 
 def noise_fixed_miss(rom, line):
@@ -600,21 +603,21 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         if nowhere:
             raise ValueError(f'Sound {song["logical"]}: drums_on sends sample {sample} to {nowhere}, '
                              f'which {form.get("parts", "md_parts")} has no part for')
-    # A "S4" line of `noise_samples` alone (a texture with no pitch of its own, which the source plays at
-    # pitches of its own) moves to square 3's clock where the fixed rates cannot hold its band
-    # (NOISE_CLOCK_MISS). A line with a drum hit on it stays on the fixed rates: a hit is where the clock
-    # cannot reach anyway (a hi-hat's band sits at 6.9 kHz, three octaves over square 3's own notes).
-    if 'S4' in chip_parts and on_noise and rom is not None:
+    # An "S4" line moves to square 3's clock where the fixed rates cannot hold its band (NOISE_CLOCK_MISS),
+    # whether it is a `noise_samples` texture whose pitch moves or drum hits: a hi-hat's band sits at
+    # 6.9 kHz, three octaves over the highest fixed rate, and the clock reaches it at period 4. The clock
+    # costs nothing but square 3's period, which mml2vgm's `wf` writes from this part itself.
+    if 'S4' in chip_parts and rom is not None:
         where_to = {str(sample): str(part) for sample, part in drums_on.items()}
         on_s4 = [note for voice in chip_parts['S4'] for note in by_voice.get(voice, [])
                  if is_drum(note) and 'S4' in where_to.get(str(note[3]), 'S4').split('+')]
-        miss = noise_fixed_miss(rom, on_s4) if on_s4 and all(str(n[3]) in on_noise for n in on_s4) else 0.0
+        miss = noise_fixed_miss(rom, on_s4) if on_s4 else 0.0
         if miss > NOISE_CLOCK_MISS:
             busy = 'S3' in chip_parts or bool(set(chip_parts) & {NOISE_BASS, NOISE_PITCHED})
             if busy:
-                # Not left silently on a rate that misses: square 3 has a line, so the fixed rates keep
-                # this one and the report says what it costs (the Game Gear's songs, where the three
-                # squares are the music).
+                # Not left silently on a rate that misses: square 3 plays a line, and one period register
+                # cannot be both its pitch and the noise's rate, so the fixed rates keep this one and the
+                # report says what it costs (the Game Gear's songs, where the three squares are the music).
                 if left_out is not None:
                     left_out.append(f'S4: the noise keeps the fixed rates ({miss:.1f} semitones off the '
                                     f'sample\'s band at worst): square 3 has a line of its own to clock it')
@@ -722,7 +725,8 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
 
     for name in (NOISE_BASS, NOISE_PITCHED):
         if name in chip_parts and ('S3' in chip_parts or (set(chip_parts) & {NOISE_BASS, NOISE_PITCHED}) - {name}):
-            raise ValueError(f'Sound {song["logical"]}: square 3 clocks {name}: it has no line of its own')
+            raise ValueError(f'Sound {song["logical"]}: square 3 sets the rate for {name}, so its one period '
+                             f'register cannot hold a line of its own as well')
         if name in chip_parts and 'S4' in chip_parts:
             raise ValueError(f'Sound {song["logical"]}: the noise plays {name}, so it cannot play "S4" too')
     # The noise bass is two parts: square 3 four octaves up without a sound, and the noise at its rate.
@@ -737,14 +741,13 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         if name == NOISE_BASS:
             plan += [('S3', group, 'clock'), ('S4', group, 'bass')]
         elif name == NOISE_PITCHED:
-            # The noise's own line first: square 3's clock line is then the notes the noise plays, note for
-            # note (`clocked`). Taking the part's voices again would have put every other note of theirs on
-            # the clock as well - in 307 ひとつの推理 voice 2 plays the music box and a drum besides the
-            # breath, and the clock would have followed those instead (2026-11-29).
-            plan += [('S4', group, 'hiss'), ('S3', group, 'clockw')]
+            # One part, not two: the rate goes with each note of the noise's own line, as `wf`
+            # (noise_clock_period). Square 3 needs no line, so nothing else has to follow the noise note
+            # for note - a line of square 3's own would have had to leave out every other note of the
+            # part's voices (307 ひとつの推理: voice 2 plays the music box and a drum besides the breath).
+            plan += [('S4', group, 'hiss')]
         else:
             plan += [(name, group, None)]
-    clocked = []                               # the noise's notes, for square 3 to clock ("hiss" to "clockw")
     for name, group, role in plan:
         psg = name.startswith('S')
         on_part[0] = name
@@ -762,8 +765,6 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         line = sorted((note for voice in group for note in by_voice.get(voice, [])
                        if role in ('clock', 'bass') or is_drum(note) == drum_part),
                       key=lambda n: n[:5])
-        if role == 'clockw':
-            line = list(clocked)               # the notes the noise plays, from the "hiss" part above
         if drum_part and drums_on:
             # `drums_on` sends each drum sample to the DAC ("F6"), the PSG's noise ("S4") or both ("F6+S4"):
             # a hi-hat's 4-10 kHz wants the noise where the kick and the snare want the DAC.
@@ -803,12 +804,11 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                 left_out.append(f'{dropped} notes the driver doubled a moment apart on another voice '
                                 f'(the chip has one noise, so the pair is one note)')
             struck = line = thinned
-        if role == 'hiss':
-            clocked = list(line)
         if struck and name == 'S4':
             # The PSG's noise: a hit is a note at one of the three fixed rates (w4, w5, w6 in mml2vgm:
-            # the highest, half and a quarter of it), chosen by the pitch the driver plays the sample at.
-            out, at, volume_now, mode_now = [], -lead, None, None
+            # the highest, half and a quarter of it), chosen by the pitch the driver plays the sample at,
+            # or - where those miss the source's band - at square 3's own rate ("S3W", `role == 'hiss'`).
+            out, at, volume_now, mode_now, period_now = [], -lead, None, None, None
             unreachable, loudest_step = [], 0
             top = max(note[4] for note in struck)
             for index, note in enumerate(struck):
@@ -819,8 +819,16 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                 if start > at:
                     out.append(_length('r', start - at))
                 sustained = str(note[3]) in on_noise and rom is not None
+                period = None
                 if role == 'hiss':
-                    mode = 7                   # white noise at square 3's rate, which follows the pitch
+                    # White noise at square 3's rate, note by note: the band the source's sample has at
+                    # this pitch, which moves with the pitch, so the line's own moves come through. The
+                    # three fixed rates hold 911 to 2493 Hz alone and could follow neither a line that
+                    # moves (2026-11-28) nor a hit's band above them (2026-11-29).
+                    mode = 7
+                    shape_adsr = tuple((note[8] or {}).get('adsr') or ()) or None
+                    period = noise_clock_period(noise_centroid(rom, note[3], note[4], shape_adsr)
+                                                if rom is not None else NOISE_CENTRES[0])
                 elif sustained:
                     # A line, not a hit: the rate is the one whose band sits closest to the sample's own.
                     mode = noise_mode(rom, note[3], note[4], tuple((note[8] or {}).get('adsr') or ()) or None)
@@ -829,6 +837,9 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
                 if mode != mode_now:
                     out.append(f'w{mode}')
                     mode_now = mode
+                if period is not None and period != period_now:
+                    out.append(f'wf{period}')      # square 3's period, written from this part (mml2vgm's `wf`)
+                    period_now = period
                 length = min(following - start, max(2, clock(shape_of(note)[2]) - start))
                 if curves:
                     # The noise follows the sample's own envelope (held at one level it hissed on): a hit
@@ -965,7 +976,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             raise ValueError(f'Sound {song["logical"]}: {on_part[0]} is a PCM line (FM channel 6 is the DAC); '
                              f'put the line on FM 1-5 or the PSG')
         out, at, voice_now, volume_now, octave_now = [], -lead, None, None, None
-        lift = {'clock': 48, 'bass': 0, 'clockw': 0, 'hiss': 0}.get(role, lift_of(line) if psg else 0)
+        lift = {'clock': 48, 'bass': 0, 'hiss': 0}.get(role, lift_of(line) if psg else 0)
         tail = None              # the note before in the line: (its end, its last level, its gate, its fall a clock)
         if role == 'bass':
             out.append('w3')                   # periodic noise at square 3's rate
@@ -1027,13 +1038,6 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             if chord:
                 end = max(member[1] for member in chord)
             note_lift = lift + (part['chord'][voicing] if voicing is not None and 'chord' in part else 0)
-            if role == 'clockw':
-                # The rate that puts the noise's band where the source's sample has it at this pitch. The
-                # band moves with the pitch, so the line's own moves come through: the three fixed rates
-                # could not follow them (2026-11-28, the user).
-                shape_adsr = tuple((note[8] or {}).get('adsr') or ()) or None
-                want = noise_centroid(rom, note[3], note[4], shape_adsr) if rom is not None else NOISE_CENTRES[0]
-                note_lift = noise_clock_key(want) - round(rom_song.semitones(part, note[4]))
             if 'fold' in arranged:
                 note_lift = 12 * max(0, -((round(rom_song.semitones(part, note[4])) - PSG_LOWEST) // 12))
             # A line plays one note at a time: the next note of the line ends this one.
@@ -1099,7 +1103,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             step, top = (PSG_STEP_DB, 15) if psg else (FM_STEP_DB, 127)
             volume = max(1, min(top, round(top + (level_of(note, part) + (psg_db if psg else 0.0)) / step)))
             moves = {}
-            if role in ('clock', 'clockw'):
+            if role == 'clock':
                 volume = 0                     # square 3 only sets the noise's rate
             elif psg and curves:
                 key_played = round(rom_song.semitones(part, note[4])) + note_lift
