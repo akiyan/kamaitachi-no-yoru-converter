@@ -106,8 +106,9 @@ SILENT_DB = 20.0              # a drum hit this far under the loudest hit of its
 # Every song on one scale, so that the songs keep the source's balance with each other (as on the Game
 # Gear): this level of a note, on the trace's scale, plays at the chip's loudest. A song that goes over it
 # is reported.
-MSX_TOP_DB = -15.0            # raised from -18.0 (318) on 2026-11-28 and from -16.5 on 2026-11-29, where
-                              # 305 悪夢's loudest moment went 1.4 dB over it; every MSX song is rebuilt
+MSX_TOP_DB = -14.5            # raised from -18.0 (318) on 2026-11-28 and from -16.5 to -15.0 and then to
+                              # here on 2026-11-29, where 305 悪夢 went 1.4 dB over it and 306 せまりくる恐怖
+                              # 0.4 dB (its bass); every MSX song is rebuilt when this moves
 FLOOR_REACH_DB = 6.0          # a note within this much under the quietest step is lifted to it, not dropped
 
 
@@ -443,6 +444,36 @@ def voice_text(number, voice):
     return out
 
 
+def _reach_said(rom, sample, hits, drums):
+    """What a drum of the chip cannot reach of a sample's own hits, or '' where it reaches them all.
+
+    The drums that follow their note (the BD and the TOM) are tuned hit by hit, but they reach only so
+    far (RHYTHM), so a sample the source plays over a wide range has hits the chip answers at the nearest
+    band it has. 306 せまりくる恐怖 is the case: its tambourine runs from 802 to 5391 Hz, where the TOM
+    stops at 2610. The hits that had to move are said with the build instead of passing quietly
+    (the user's rule, 2026-11-26: nothing the source plays is dropped or bent in silence).
+    """
+    pitches = sorted({note[4] for note in hits})
+    adsr = next((tuple((note[8] or {}).get('adsr') or ()) or None for note in hits), None)
+    asked = {pitch: max(rom_mml.noise_centroid(rom, sample, pitch, adsr, tools=TOOLS), 1.0)
+             for pitch in pitches}
+    said = []
+    for drum in drums:
+        if drum[2] is None:                      # the noise-like drums keep their own band by design
+            continue
+        moved = [(abs(12 * math.log2(rhythm_tune(drum, asked[pitch])[2] / asked[pitch])), pitch)
+                 for pitch in pitches]
+        off, pitch = max(moved)
+        if off < 1.0:
+            continue
+        count = sum(1 for note in hits if abs(12 * math.log2(
+            rhythm_tune(drum, asked[note[4]])[2] / asked[note[4]])) >= 1.0)
+        said.append(f'the {drum[0]} reaches {drum[3]:.0f}-{drum[4]:.0f} Hz, so {count} of the {len(hits)} '
+                    f'hits sound off the source\'s own band, the furthest {asked[pitch]:.0f} Hz by '
+                    f'{off:.1f} semitones')
+    return ('; ' + '; '.join(said)) if said else ''
+
+
 def _rhythm(song, line, parts, total, rom, peak_of, level_of, steps_db, report, on_part):
     """The rows of the YM2413's rhythm block: one per drum of the chip that the song plays.
 
@@ -496,7 +527,8 @@ def _rhythm(song, line, parts, total, rom, peak_of, level_of, steps_db, report, 
             said = ' and '.join(f'{drum[0]} at {rhythm_tune(drum, bands[sample])[2]:.0f} Hz '
                                 f'({12 * math.log2(rhythm_tune(drum, bands[sample])[2] / bands[sample]):+.1f} '
                                 'semitones)' for drum in drums)
-            report[str(sample)] = f'{len(hits)} hits, the source\'s band {bands[sample]:.0f} Hz: {said}'
+            report[str(sample)] = (f'{len(hits)} hits, the source\'s band {bands[sample]:.0f} Hz: {said}'
+                                   + _reach_said(rom, sample, hits, drums))
         if {'TOM', 'CYM'} <= {drum[0] for drums in plan.values() for drum in drums}:
             report['share'] = ('the TOM and the CYM share channel 9\'s f-number: the CYM sounds at the '
                                'TOM\'s tuning')
@@ -510,6 +542,12 @@ def _part(song, name, line, parts, total, voices, used_voices, on_noise, rom, cu
     floor = FLOOR_STEP[name[0]]
     out, at, instrument_now, volume_now, rate_now = [], 0, None, None, None
     top = max((note[4] for note in line), default=1)
+    # Two of the driver's voices on one channel: where they take turns at one line this is what the channel
+    # is for, but where they sound together one of them has to give way, and the chip keeps the later note.
+    # How much of the earlier one is lost is said with the build rather than passing quietly (the user's
+    # rule, 2026-11-26). 306 せまりくる恐怖 is the case: its two breath voices hold a semitone apart for
+    # 20 s from 5 ms apart, and the noise has no pitch to tell them by, so one carries the pair.
+    overlaid = []
 
     def volume(level):
         """The chip's volume step for a level in dB under the song's loudest, and what it really sounds."""
@@ -518,6 +556,12 @@ def _part(song, name, line, parts, total, voices, used_voices, on_noise, rom, cu
     for index, note in enumerate(line):
         start = clock(note[0])
         following = clock(line[index + 1][0]) if index + 1 < len(line) else total
+        later = line[index + 1] if index + 1 < len(line) else None
+        if later is not None and later[2] != note[2]:
+            lost_clocks = max(2, clock(audible_of(note)) - start) - max(following - start, 0)
+            if lost_clocks > CLOCKS // 4:        # a quarter of a second or more of it is not heard
+                overlaid.append((note[2], later[2], lost_clocks / CLOCKS,
+                                 (clock(audible_of(note)) - start) / CLOCKS))
         if following <= start:
             continue
         part = parts[str(note[3])]
@@ -605,6 +649,11 @@ def _part(song, name, line, parts, total, voices, used_voices, on_noise, rom, cu
         at = start + length
     if total > at:
         out.append(_length('r', total - at))
+    if overlaid and left_out is not None:
+        worst = max(overlaid, key=lambda item: item[2])
+        left_out.append(f'{name}: {len(overlaid)} note(s) cut short by another voice of the source sounding '
+                        f'at once on this channel, the longest voice {worst[0]}\'s {worst[3]:.2f} s note '
+                        f'with {worst[2]:.2f} s of it lost to voice {worst[1]}')
     header = 'T250 q0' + ('' if drum_part else '')
     body = ''.join(out).replace('@', ' @').replace('v', ' v').replace('P2', ' P2').replace('r#', ' r#')
     return _rows(part_name(name), header, body)

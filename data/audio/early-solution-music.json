@@ -1365,6 +1365,11 @@
       "loop_from": 38.154,
       "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 20.1853 s (646,737 DSP samples); the first note comes 0.41 s after the command, and every later turn has the notes from 38.554 s on.",
       "skip": 0.39,
+      "msx_parts": {"F1": [0], "F2": [1], "F3": [2], "R1": [3], "N1": [4, 5]},
+      "msx_voices": {"13": "bass_msx", "16": 8, "10": 1},
+      "msx_gains": {"16": 4.5, "17": 2, "18": -9},
+      "msx_noise_samples": [18],
+      "msx_notes": "MSX2 (2026-11-29): the low pulse of the synth bass (voice 0, sample 13, 29-58 Hz) on the chip's one user instrument `bass_msx`, the metallic 81 Hz drone (voice 1, sample 16) on the organ, the strings' one note (voice 2, sample 10) on the violin, the tambourine (voice 3, 191 hits) on the chip's TOM tuned hit by hit, and the breath (voices 4 and 5, sample 18) on the AY's noise. The bass takes the user instrument because it carries the song: the chip's own answer its note as closely over all the bands (1 violin, 5.0 dB against the fit's 5.0), but they spend that above the fundamental, and with the violin the song's 30 Hz band came out 7.2 dB under the source and its loudness over time followed at 0.82 where the fit follows at 0.94. The drone is lifted 4.5 dB because the organ puts 9.7 dB less than the source's sample into the note's second harmonic, which in the source is as loud as its fundamental; lifted, the song's 60 Hz band lands on the source's and its 125 Hz is 4.7 dB under (metal_msx, fitted to this drone, answers 125 Hz within 1 dB, but the chip holds one user instrument and the bass needs it more: with the drone fitted and the bass on the acoustic bass the song's range came out 16 dB against the source's 12 and its 5 s windows 4.1 dB apart, against 12 dB and 0.7). The breath is 9 dB down because the AY's noise reaches no lower than 1441 Hz where this sample has almost nothing above 1.3 kHz: at the source's own level the song's 8 kHz band stood 15 dB over it (and 22 dB of that band is the breath alone), 9 dB down it stands 4.0 over with the 4 kHz band within 3. The tambourine is lifted 2 dB to the prominence the source gives it (it lifts the mix +5.3 dB against the source's +4.8).",
       "md_parts": {
         "F1": [
           0
