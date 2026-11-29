@@ -27,8 +27,9 @@ The table entry's MSX keys:
   `drums_on` does.
 - `msx_noise_samples`: samples with no pitch of their own that play on the noise as a line (the rule for
   every port, 2026-11-27).
-- `msx_rhythm`: {drum sample: "BD"} where one of the chip's five drums is chosen by hand; the rest of a
-  rhythm block's samples are measured against the chip's own (rhythm_plan).
+- `msx_rhythm`: {drum sample: "BD"} where one of the chip's five drums is chosen by hand, or "TOM+SD"
+  where one of them cannot carry the sample's own sound and two sound together; the rest of a rhythm
+  block's samples are measured against the chip's own (rhythm_plan).
 - `msx_left_out`: {voice: why} for a voice the chips have no channel for; any other voice without a part
   stops the build.
 
@@ -199,27 +200,37 @@ def rhythm_tune(drum, band):
 
 
 def rhythm_plan(rom, line, parts, forced=None):
-    """{drum sample: one of RHYTHM} for the samples of a rhythm block's line, chosen by measurement.
+    """({drum sample: the drums of RHYTHM it plays on}, {sample: its band}) for a rhythm block's line.
 
     Each sample takes a drum of its own, and the set is the one whose total distance from the source is
     smallest: every drum is first tuned to the sample's band where it can be (rhythm_tune), so the
     comparison is between what each would really sound. The chip has five drums, so a voice with more
-    drum samples than that stops the build instead of losing one quietly. `forced` (the table's
-    `msx_rhythm`) pins a sample to a drum by name.
+    drum samples than that stops the build instead of losing one quietly.
+
+    `forced` (the table's `msx_rhythm`) pins a sample to a drum by name, and to **several** where one
+    cannot carry the sample's own sound: "TOM+SD" sounds both at the hit, as the Mega Drive layers the
+    PSG's noise over a PCM hit whose band it cannot reach (the user's rule, 2026-11-26). 301's snare is
+    the case: its power runs from 100 Hz to 6 kHz, where the chip's TOM holds its body alone and its SD
+    the noise alone. Each drum of such a pair takes its own level ("6@SD" in msx_gains).
     """
     import itertools
     samples = sorted({note[3] for note in line})
-    if len(samples) > len(RHYTHM):
+    if rom is None:
+        raise ValueError('The rhythm block needs the ROM: its drums are chosen by the samples\' bands')
+    by_name = {drum[0]: drum for drum in RHYTHM}
+    forced = {int(sample): str(where).split('+') for sample, where in (forced or {}).items()}
+    unknown = sorted({name for names in forced.values() for name in names} - set(by_name))
+    if unknown:
+        raise ValueError(f'msx_rhythm names {unknown}, not one of the YM2413\'s drums {sorted(by_name)}')
+    taken = [name for names in forced.values() for name in names]
+    if len(taken) != len(set(taken)):
+        raise ValueError(f'msx_rhythm gives the same drum to two samples: {sorted(taken)}')
+    free = [sample for sample in samples if sample not in forced]
+    left = [drum for drum in RHYTHM if drum[0] not in taken]
+    if len(free) > len(left):
         raise ValueError(f'{len(samples)} drum samples {samples} on the rhythm block: the YM2413 has '
                          f'{len(RHYTHM)} drums ({", ".join(drum[0] for drum in RHYTHM)}); send some of them '
                          'to the noise ("N1" in msx_parts, msx_drums_on)')
-    if rom is None:
-        raise ValueError('The rhythm block needs the ROM: its drums are chosen by the samples\' bands')
-    forced = {str(sample): str(drum) for sample, drum in (forced or {}).items()}
-    names = [drum[0] for drum in RHYTHM]
-    unknown = sorted(set(forced.values()) - set(names))
-    if unknown:
-        raise ValueError(f'msx_rhythm names {unknown}, not one of the YM2413\'s drums {names}')
     bands = {}
     for sample in samples:
         hits = sorted(note[4] for note in line if note[3] == sample)
@@ -229,16 +240,14 @@ def rhythm_plan(rom, line, parts, forced=None):
     def apart(sample, drum):
         _key, _shift, got = rhythm_tune(drum, bands[sample])
         return abs(12 * math.log2(got / bands[sample]))
-    best, chosen = None, None
-    for picks in itertools.permutations(RHYTHM, len(samples)):
-        if any(forced.get(str(sample), drum[0]) != drum[0] for sample, drum in zip(samples, picks)):
-            continue
-        total = sum(apart(sample, drum) for sample, drum in zip(samples, picks))
+    best, chosen = None, ()
+    for picks in itertools.permutations(left, len(free)):
+        total = sum(apart(sample, drum) for sample, drum in zip(free, picks))
         if best is None or total < best:
             best, chosen = total, picks
-    if chosen is None:
-        raise ValueError(f'msx_rhythm {forced} leaves no drum for every sample of the rhythm block')
-    return {sample: drum for sample, drum in zip(samples, chosen)}, bands
+    plan = {sample: tuple(by_name[name] for name in names) for sample, names in forced.items()}
+    plan.update({sample: (drum,) for sample, drum in zip(free, chosen)})
+    return plan, bands
 
 
 def part_name(name):
@@ -395,7 +404,8 @@ def gwi(events, song, rom=None, left_out=None, levels=None, voices=None, rhythm=
                 loudest_hit[note[3]] = max(loudest_hit.get(note[3], -200.0), peak_of(note))
             line = [note for note in line if peak_of(note) > loudest_hit[note[3]] - SILENT_DB]
         if name[0] == 'R':
-            lines += _rhythm(song, line, parts, total, rom, peak_of, level_of, part_steps(name), rhythm)
+            lines += _rhythm(song, line, parts, total, rom, peak_of, level_of, part_steps(name), rhythm,
+                             on_part)
             continue
         lines += _part(song, name, line, parts, total, voices, used_voices, on_noise, rom, curves, peak_of,
                        level_of, audible_of, contour, part_steps(name), muted, left_out)
@@ -427,7 +437,7 @@ def voice_text(number, voice):
     return out
 
 
-def _rhythm(song, line, parts, total, rom, peak_of, level_of, steps_db, report):
+def _rhythm(song, line, parts, total, rom, peak_of, level_of, steps_db, report, on_part):
     """The rows of the YM2413's rhythm block: one per drum of the chip that the song plays.
 
     Each of the voice's drum samples takes one of the chip's five (rhythm_plan), and a drum that follows
@@ -442,10 +452,13 @@ def _rhythm(song, line, parts, total, rom, peak_of, level_of, steps_db, report):
     plan, bands = rhythm_plan(rom, line, parts, song.get('msx_rhythm'))
     rows, first = [], True
     for drum in RHYTHM:
-        _name, part, _ratio, _low, _high, decay = drum
-        hits = [note for note in line if plan.get(note[3]) is drum]
+        name, part, _ratio, _low, _high, decay = drum
+        hits = [note for note in line if drum in plan.get(note[3], ())]
         if not hits:
             continue
+        # A hit whose sample sounds on two of the chip's drums sets each one's level of its own
+        # ("6@SD" in msx_gains), so the pair can be balanced as the source's hit is.
+        on_part[0] = name
         out, at, volume_now = [], 0, None
         for index, note in enumerate(hits):
             start = clock(note[0])
@@ -472,13 +485,13 @@ def _rhythm(song, line, parts, total, rom, peak_of, level_of, steps_db, report):
         rows += _rows(part, 'T250 q0' + (' m1' if first else ''), ' '.join(out))
         first = False
     if report is not None:
-        for sample, drum in sorted(plan.items()):
+        for sample, drums in sorted(plan.items()):
             hits = [note for note in line if note[3] == sample]
-            got = rhythm_tune(drum, bands[sample])[2]
-            report[str(sample)] = (f'{drum[0]} ({len(hits)} hits): the source\'s band {bands[sample]:.0f} Hz, '
-                                   f'the chip\'s {got:.0f} Hz '
-                                   f'({12 * math.log2(got / bands[sample]):+.1f} semitones)')
-        if {'TOM', 'CYM'} <= {drum[0] for drum in plan.values()}:
+            said = ' and '.join(f'{drum[0]} at {rhythm_tune(drum, bands[sample])[2]:.0f} Hz '
+                                f'({12 * math.log2(rhythm_tune(drum, bands[sample])[2] / bands[sample]):+.1f} '
+                                'semitones)' for drum in drums)
+            report[str(sample)] = f'{len(hits)} hits, the source\'s band {bands[sample]:.0f} Hz: {said}'
+        if {'TOM', 'CYM'} <= {drum[0] for drums in plan.values() for drum in drums}:
             report['share'] = ('the TOM and the CYM share channel 9\'s f-number: the CYM sounds at the '
                                'TOM\'s tuning')
     return rows

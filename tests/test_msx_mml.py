@@ -53,12 +53,23 @@ class RhythmTest(unittest.TestCase):
         line = [(0, 1, 0, sample, 1000, -20.0, 0, -20.0, {}) for sample in (3, 4, 5, 6)]
         with mock.patch.object(msx_mml.rom_mml, 'noise_centroid', centroid):
             plan, bands = msx_mml.rhythm_plan(b'rom', line, song()['parts'])
-        self.assertEqual({sample: drum[0] for sample, drum in plan.items()},
-                         {3: 'BD', 4: 'TOM', 5: 'HH', 6: 'SD'})
+        self.assertEqual({sample: [drum[0] for drum in drums] for sample, drums in plan.items()},
+                         {3: ['BD'], 4: ['TOM'], 5: ['HH'], 6: ['SD']})
         self.assertEqual(bands[3], 55.0)
         with mock.patch.object(msx_mml.rom_mml, 'noise_centroid', centroid):
             plan, _bands = msx_mml.rhythm_plan(b'rom', line, song()['parts'], forced={'5': 'CYM'})
-        self.assertEqual(plan[5][0], 'CYM')
+        self.assertEqual(plan[5][0][0], 'CYM')
+
+    def test_a_sample_whose_sound_one_drum_cannot_carry_takes_two(self):
+        # 301's snare runs from 100 Hz to 6 kHz: the TOM holds its body and the SD its noise.
+        line = [(0, 1, 0, sample, 1000, -20.0, 0, -20.0, {}) for sample in (3, 5, 6)]
+        with mock.patch.object(msx_mml.rom_mml, 'noise_centroid', centroid):
+            plan, _bands = msx_mml.rhythm_plan(b'rom', line, drums(3, 5, 6), forced={'6': 'TOM+SD'})
+        self.assertEqual([drum[0] for drum in plan[6]], ['TOM', 'SD'])
+        self.assertEqual([drum[0] for drum in plan[3]], ['BD'])     # the rest are still measured
+        with mock.patch.object(msx_mml.rom_mml, 'noise_centroid', centroid):
+            with self.assertRaisesRegex(ValueError, 'the same drum to two samples'):
+                msx_mml.rhythm_plan(b'rom', line, drums(3, 5, 6), forced={'6': 'TOM+SD', '3': 'SD'})
 
     def test_more_drums_than_the_chip_has_stops_the_build(self):
         line = [(0, 1, 0, sample, 1000, -20.0, 0, -20.0, {}) for sample in range(1, 7)]
@@ -74,7 +85,7 @@ class RhythmTest(unittest.TestCase):
         self.assertIn("'L10 T250 q0 m1", text)        # the BD's line turns the chip's drums on
         self.assertIn("'L14 T250 q0\n", text)         # the HH's line follows without it
         self.assertNotIn("'L11", text)                # a drum the song does not play has no line
-        self.assertIn('BD (1 hits)', report['3'])
+        self.assertIn('1 hits, the source\'s band 55 Hz: BD at 55 Hz', report['3'])
         self.assertIn('+6.5 semitones', report['5'])  # the chip's HH stands above the source's hi-hat
 
     def test_rhythm_mode_refuses_a_melody_on_the_channels_it_takes(self):
