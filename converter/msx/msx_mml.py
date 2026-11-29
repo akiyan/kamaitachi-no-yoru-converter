@@ -97,7 +97,9 @@ RHYTHM = (('BD', 'L10', 1.0, 20.0, 523.0, 0.05),
 # The key the noise-like drums take: their band is their own, and the SD shares channel 8's f-number with
 # the HH and the CYM channel 9's with the TOM, so one fixed key keeps them from writing over each other.
 RHYTHM_KEY = 60
-CURVE_CLOCKS = 3              # a volume step at most every 15 ms (the MSX's frame is 16.7 ms)
+CURVE_CLOCKS = 3              # a volume step at most every 15 ms (the MSX's frame is 16.7 ms). `gwi`
+                              # takes a slower rate for a song whose data would not fit one 16 KB bank
+                              # (the user, 2026-11-29): 305 悪夢 needs one step every 60 ms.
 SMOOTH_CLOCKS = 12            # a melodic note's level is averaged over 60 ms: its envelope, not its texture
 STEP_HOLD = 0.75              # of a volume step the level must move before the volume follows
 SILENT_DB = 20.0              # a drum hit this far under the loudest hit of its sample is left out: not heard
@@ -155,12 +157,12 @@ def _segments(part, pitch, moves, start, end, psg=False):
     return out
 
 
-def _steps(levels):
+def _steps(levels, clocks=CURVE_CLOCKS):
     """[(clock, volume)] where a volume changes, from a level (in volume steps) a clock: at most every
-    CURVE_CLOCKS clocks, and only where the level has moved STEP_HOLD of a step past the volume."""
+    `clocks` clocks, and only where the level has moved STEP_HOLD of a step past the volume."""
     out = [(0, round(levels[0]))]
     for k, level in enumerate(levels):
-        if abs(level - out[-1][1]) >= STEP_HOLD and round(level) != out[-1][1] and k - out[-1][0] >= CURVE_CLOCKS:
+        if abs(level - out[-1][1]) >= STEP_HOLD and round(level) != out[-1][1] and k - out[-1][0] >= clocks:
             out.append((k, round(level)))
     return out
 
@@ -258,13 +260,16 @@ def part_name(name):
     return f'A{int(name[1:])}'
 
 
-def gwi(events, song, rom=None, left_out=None, levels=None, voices=None, rhythm=None):
+def gwi(events, song, rom=None, left_out=None, levels=None, voices=None, rhythm=None,
+        curve_clocks=CURVE_CLOCKS):
     """The MML text of a table entry (rom_songs, with its parts by sample) from its trace, for the MSX2.
 
     rom: the ROM, for the notes' level curves and the ear's weighting (without it every note is flat).
     left_out: a list that receives a line for what the chips have no channel for. levels: a dict that
     receives the song's loudest moment and how far it goes over MSX_TOP_DB. rhythm: a dict that receives
-    a line for each drum the chip's rhythm block plays, with the band it was tuned to."""
+    a line for each drum the chip's rhythm block plays, with the band it was tuned to. curve_clocks: how
+    often a volume may be written (CURVE_CLOCKS), which the caller slows for a song whose data has to fit
+    one bank."""
     voices = voices if voices is not None else json.loads(VOICES.read_text())['voices']
     parts = song['parts']
     chip_parts = song['msx_parts']
@@ -409,7 +414,7 @@ def gwi(events, song, rom=None, left_out=None, levels=None, voices=None, rhythm=
                              on_part)
             continue
         lines += _part(song, name, line, parts, total, voices, used_voices, on_noise, rom, curves, peak_of,
-                       level_of, audible_of, contour, part_steps(name), muted, left_out)
+                       level_of, audible_of, contour, part_steps(name), muted, left_out, curve_clocks)
     for name, (quiet, raised, count) in muted.items():
         if raised and left_out is not None:
             left_out.append(f'{name}: {raised} of {count} notes up to the quietest step of its chip '
@@ -499,7 +504,7 @@ def _rhythm(song, line, parts, total, rom, peak_of, level_of, steps_db, report, 
 
 
 def _part(song, name, line, parts, total, voices, used_voices, on_noise, rom, curves, peak_of, level_of,
-          audible_of, contour, steps_db, muted, left_out):
+          audible_of, contour, steps_db, muted, left_out, curve_clocks=CURVE_CLOCKS):
     """One channel's rows: a melodic line on the YM2413 or the PSG, or the noise of a PSG channel."""
     psg, drum_part = name[0] in 'PN', name[0] == 'N'
     floor = FLOOR_STEP[name[0]]
@@ -572,7 +577,8 @@ def _part(song, name, line, parts, total, voices, used_voices, on_noise, rom, cu
         base = level_of(note, part) - weight
         want = [base + value for value in relative]
         raw, lost = _reach(want, steps_db, floor, name, muted)
-        volumes = _steps([min(range(floor, 16), key=lambda v: abs(steps_db[v] - x)) for x in raw])
+        volumes = _steps([min(range(floor, 16), key=lambda v: abs(steps_db[v] - x)) for x in raw],
+                         curve_clocks)
         peak = max(range(len(volumes)), key=lambda index: volumes[index][1])
         # Where the chip's quietest step is silence (the AY's v0), a note ends at the first silent step
         # after its loudest; the YM2413's own quietest step sounds, so there a note runs to its gate.
