@@ -6,10 +6,10 @@
 事前に抽出したデータ、録音、エミュレーターの実行には依存しません。
 
 ```sh
-python3 convert.py /path/to/original.smc out/conversion-001 --download-cache out/cache
+python3 convert.py /path/to/original.smc out/conversion-001 --trace-cache out/cache
 ```
 
-`--download-cache` はROMのトレースを run をまたいで使い回すためのものです。
+`--trace-cache` はROMのトレースを run をまたいで使い回すためのものです。
 
 ## 入力の確認
 
