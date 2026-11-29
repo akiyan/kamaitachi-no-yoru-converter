@@ -1323,8 +1323,9 @@
       "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 134.8315 s (4,320,000 DSP samples); the first note comes 1.367 s after the command.",
       "skip": 1.347,
       "msx_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4], "F4": [5], "F5": [7], "N1": [6]},
-      "msx_gains": {"17": 3.0},
+      "msx_gains": {"17": -14},
       "msx_voices": {"1": 14, "10": "strings_msx", "19": 2, "20": 5},
+      "msx_notes": "MSX2 (2026-11-29): the tambourine (voice 6, 360 hits, its band 3205 Hz) plays on the AY's noise 14 dB under the source's own level. The noise sounds wider than the ROM's sample, so this song is not balanced by the hits' prominence: the build offered +3 dB for it (which the album v001 recording carried) and the user heard the noise as too loud, with the song's 8 kHz band 10.8 dB over the source. Measured at the 120 ms volume curve this song needs to fit one bank: -10 dB leaves that band 5.1 dB over, -14 lands it on the source (-28.1 against -28.5) with the 4 kHz 1.6 dB under, and -18 goes 2.2 dB under. The chip's own drums were measured too and are worse here: the TOM reaches 2610 Hz where this tambourine asks 3205, so half of its hits sound off their band (the furthest by 15.5 semitones) and the 8 kHz comes out 7.8 dB under the source. A drum on the noise is matched by its band, never raised by its prominence.",
       "md_parts": {
         "F1": [
           0,
