@@ -18,6 +18,8 @@ The table entry's MSX keys:
 - `msx_parts`: the channel of each of the driver's voices. "F1" to "F9" are the YM2413's melodic channels,
   "P1" to "P3" the PSG's squares, and "N1" to "N3" the same PSG channels in noise mode (the AY's noise is
   per channel, not a channel of its own as on the Game Gear). A channel takes either a tone or the noise.
+  "R1" is the chip's rhythm block (its five drums, RHYTHM): a drum voice named there plays on them instead
+  of the noise, and the chip then has six melodic channels, F1 to F6.
 - `msx_voices`: the YM2413 instrument of each ROM sample, by number (1 to 15 of the chip's own) or by name
   from data/audio/msx-opll-voices.json (the chip's one user instrument).
 - `msx_gains`: dB by sample, or by "sample@part", where a channel carries it differently from the source.
@@ -25,13 +27,14 @@ The table entry's MSX keys:
   `drums_on` does.
 - `msx_noise_samples`: samples with no pitch of their own that play on the noise as a line (the rule for
   every port, 2026-11-27).
+- `msx_rhythm`: {drum sample: "BD"} where one of the chip's five drums is chosen by hand; the rest of a
+  rhythm block's samples are measured against the chip's own (rhythm_plan).
 - `msx_left_out`: {voice: why} for a voice the chips have no channel for; any other voice without a part
   stops the build.
 
-Not here yet, and refused rather than left out quietly: the YM2413's rhythm channels (mml2vgm's L10 to L14;
-its five fixed drums would take FM 7 to 9), a second user instrument sounding at the same time as the first
-(the chip has one), and the arpeggio and octave folding the Game Gear needs (the YM2413 and the AY reach
-low enough without them).
+Not here yet, and refused rather than left out quietly: a second user instrument sounding at the same time
+as the first (the chip has one), and the arpeggio and octave folding the Game Gear needs (the YM2413 and
+the AY reach low enough without them).
 
 No notes are kept in the repository: the MML is made from the user's ROM at build time.
 """
@@ -73,6 +76,26 @@ PSG_CLOCK = 1789772           # the MSX's AY-3-8910 (the Z80's 3.579545 MHz halv
 NOISE_BANDS = (10177, 10389, 9439, 7986, 6686, 5843, 5136, 4570, 4171, 3790, 3429, 3381, 2869, 2970, 2783,
                2645, 2515, 2426, 2248, 2048, 2195, 2039, 1996, 1958, 1715, 1616, 1699, 1594, 1616, 1615,
                1503, 1441)
+# The YM2413's own five drums (mml2vgm's parts L10 to L14, its "m1" turning rhythm mode on), measured
+# through mml2vgm and libvgm at hits of o1c to o6c (2026-11-29): the name, the part, how the sound's band
+# follows the note it is given, the lowest and highest band it reaches, and how long a hit takes to fall
+# 20 dB.
+#   - The BD sounds the note itself (20 Hz at o1c to 523 at o6c, doubling with it) and the TOM five times
+#     it (82 to 2610 Hz): both are tuned to the source's drum, which the AY's noise cannot be (it reaches
+#     no lower than 1441 Hz, where this song's kick sits at 55 and its toms at 71-169).
+#   - The SD, the HH and the CYM are noise and keep their own band whatever note they are given (3.4-4.5,
+#     9.1-10.0 and 9.7-10.9 kHz over those six octaves); the figure here is the one at o4c.
+#   - A hit takes one volume, not a curve: the chip's envelope shapes it and the volume register only
+#     scales that (3.0 dB a step down to v5, flattening below it: v0 is 41 dB under v15 on the BD).
+# Rhythm mode takes the chip's channels 7 to 9, so a song that uses it has F1 to F6 for its melody.
+RHYTHM = (('BD', 'L10', 1.0, 20.0, 523.0, 0.05),
+          ('SD', 'L11', None, 3962.0, 3962.0, 0.06),
+          ('TOM', 'L12', 5.0, 82.0, 2610.0, 0.05),
+          ('CYM', 'L13', None, 10946.0, 10946.0, 0.12),
+          ('HH', 'L14', None, 9993.0, 9993.0, 0.06))
+# The key the noise-like drums take: their band is their own, and the SD shares channel 8's f-number with
+# the HH and the CYM channel 9's with the TOM, so one fixed key keeps them from writing over each other.
+RHYTHM_KEY = 60
 CURVE_CLOCKS = 3              # a volume step at most every 15 ms (the MSX's frame is 16.7 ms)
 SMOOTH_CLOCKS = 12            # a melodic note's level is averaged over 60 ms: its envelope, not its texture
 STEP_HOLD = 0.75              # of a volume step the level must move before the volume follows
@@ -160,6 +183,64 @@ def noise_rate(rom, sample, pitch, adsr):
     return min(range(len(NOISE_BANDS)), key=lambda rate: abs(math.log2(NOISE_BANDS[rate] / centroid)))
 
 
+def rhythm_tune(drum, band):
+    """(key, f-number shift, the band it then sounds) for one of the chip's drums aimed at `band`.
+
+    The BD and the TOM follow the note they are given (RHYTHM), so they are tuned to the source's drum
+    and clamped to what they reach; the noise-like three keep their own band and take RHYTHM_KEY."""
+    _name, _part, ratio, low, high, _decay = drum
+    if ratio is None:
+        return RHYTHM_KEY, 0, low
+    got = min(max(band, low), high)
+    heard = 69 + 12 * math.log2(got / ratio / 440.0)
+    key = round(heard)
+    base = FNUM[key % 12]
+    return key, round(base * (2 ** ((heard - key) / 12) - 1)), got
+
+
+def rhythm_plan(rom, line, parts, forced=None):
+    """{drum sample: one of RHYTHM} for the samples of a rhythm block's line, chosen by measurement.
+
+    Each sample takes a drum of its own, and the set is the one whose total distance from the source is
+    smallest: every drum is first tuned to the sample's band where it can be (rhythm_tune), so the
+    comparison is between what each would really sound. The chip has five drums, so a voice with more
+    drum samples than that stops the build instead of losing one quietly. `forced` (the table's
+    `msx_rhythm`) pins a sample to a drum by name.
+    """
+    import itertools
+    samples = sorted({note[3] for note in line})
+    if len(samples) > len(RHYTHM):
+        raise ValueError(f'{len(samples)} drum samples {samples} on the rhythm block: the YM2413 has '
+                         f'{len(RHYTHM)} drums ({", ".join(drum[0] for drum in RHYTHM)}); send some of them '
+                         'to the noise ("N1" in msx_parts, msx_drums_on)')
+    if rom is None:
+        raise ValueError('The rhythm block needs the ROM: its drums are chosen by the samples\' bands')
+    forced = {str(sample): str(drum) for sample, drum in (forced or {}).items()}
+    names = [drum[0] for drum in RHYTHM]
+    unknown = sorted(set(forced.values()) - set(names))
+    if unknown:
+        raise ValueError(f'msx_rhythm names {unknown}, not one of the YM2413\'s drums {names}')
+    bands = {}
+    for sample in samples:
+        hits = sorted(note[4] for note in line if note[3] == sample)
+        adsr = next((tuple((note[8] or {}).get('adsr') or ()) or None for note in line if note[3] == sample), None)
+        bands[sample] = max(rom_mml.noise_centroid(rom, sample, hits[len(hits) // 2], adsr, tools=TOOLS), 1.0)
+
+    def apart(sample, drum):
+        _key, _shift, got = rhythm_tune(drum, bands[sample])
+        return abs(12 * math.log2(got / bands[sample]))
+    best, chosen = None, None
+    for picks in itertools.permutations(RHYTHM, len(samples)):
+        if any(forced.get(str(sample), drum[0]) != drum[0] for sample, drum in zip(samples, picks)):
+            continue
+        total = sum(apart(sample, drum) for sample, drum in zip(samples, picks))
+        if best is None or total < best:
+            best, chosen = total, picks
+    if chosen is None:
+        raise ValueError(f'msx_rhythm {forced} leaves no drum for every sample of the rhythm block')
+    return {sample: drum for sample, drum in zip(samples, chosen)}, bands
+
+
 def part_name(name):
     """mml2vgm's part for one of `msx_parts`: the YM2413's "L01" to "L09", the PSG's "A1" to "A3"."""
     if name[0] == 'F':
@@ -167,25 +248,32 @@ def part_name(name):
     return f'A{int(name[1:])}'
 
 
-def gwi(events, song, rom=None, left_out=None, levels=None, voices=None):
+def gwi(events, song, rom=None, left_out=None, levels=None, voices=None, rhythm=None):
     """The MML text of a table entry (rom_songs, with its parts by sample) from its trace, for the MSX2.
 
     rom: the ROM, for the notes' level curves and the ear's weighting (without it every note is flat).
     left_out: a list that receives a line for what the chips have no channel for. levels: a dict that
-    receives the song's loudest moment and how far it goes over MSX_TOP_DB."""
+    receives the song's loudest moment and how far it goes over MSX_TOP_DB. rhythm: a dict that receives
+    a line for each drum the chip's rhythm block plays, with the band it was tuned to."""
     voices = voices if voices is not None else json.loads(VOICES.read_text())['voices']
     parts = song['parts']
     chip_parts = song['msx_parts']
-    bad = [name for name in chip_parts if not (name[0] in 'FPN' and name[1:].isdigit()
+    bad = [name for name in chip_parts if not (name[0] in 'FPNR' and name[1:].isdigit()
                                                and (1 <= int(name[1:]) <= 9 if name[0] == 'F'
-                                                    else 1 <= int(name[1:]) <= 3))]
+                                                    else 1 <= int(name[1:]) <= (1 if name[0] == 'R' else 3)))]
     if bad:
-        raise ValueError(f'Sound {song["logical"]}: msx_parts names {bad}, not "F1"-"F9", "P1"-"P3" or "N1"-"N3"')
+        raise ValueError(f'Sound {song["logical"]}: msx_parts names {bad}, not "F1"-"F9", "P1"-"P3", '
+                         '"N1"-"N3" or "R1"')
     both = sorted({name[1:] for name in chip_parts if name[0] == 'P'} & {name[1:] for name in chip_parts
                                                                         if name[0] == 'N'})
     if both:
         raise ValueError(f'Sound {song["logical"]}: PSG channel(s) {both} are named for a tone and for the '
                          'noise; the AY gives each channel one or the other')
+    # Rhythm mode plays the chip's five drums on its channels 7 to 9, which then carry no melody.
+    taken = sorted(name for name in chip_parts if name[0] == 'F' and int(name[1:]) > 6)
+    if 'R1' in chip_parts and taken:
+        raise ValueError(f'Sound {song["logical"]}: the rhythm block ("R1") takes the YM2413\'s channels 7 '
+                         f'to 9, so {taken} cannot play a melody; move them to F1-F6 or drop "R1"')
     if song.get('skip'):
         skip = round(song['skip'] * rom_song.DSP_RATE)
         events = [(max(0, at - skip), *rest) for at, *rest in events]
@@ -212,12 +300,13 @@ def gwi(events, song, rom=None, left_out=None, levels=None, voices=None):
         left_out += [f'voice {voice} ({len(by_voice.get(voice, []))} notes): {why}'
                      for voice, why in sorted(left_voices.items())]
     for drum in (True, False):
-        assigned = {voice for name, group in chip_parts.items() if (name[0] == 'N') == drum for voice in group}
+        assigned = {voice for name, group in chip_parts.items() if (name[0] in 'NR') == drum for voice in group}
         missing = sorted({voice for voice, notes in by_voice.items() if any(is_drum(n) == drum for n in notes)}
                          - assigned - set(left_voices))
         if missing and drum:
             raise ValueError(f'Sound {song["logical"]}: voices {missing} play drums or msx_noise_samples: '
-                             'name them in msx_parts "N1" to "N3" (the PSG channel the noise plays on)')
+                             'name them in msx_parts "N1" to "N3" (the PSG channel the noise plays on) or '
+                             '"R1" (the YM2413\'s own five drums)')
         if missing:
             raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in msx_parts')
     drums_on = song.get('msx_drums_on', {})
@@ -267,15 +356,19 @@ def gwi(events, song, rom=None, left_out=None, levels=None, voices=None):
 
     def part_steps(name):
         """How far each volume step of the part's chip sounds below its loudest, in dB."""
-        return list(FM_STEPS) if name[0] == 'F' else list(PSG_STEPS)
+        return list(FM_STEPS) if name[0] in 'FR' else list(PSG_STEPS)
     if curves:
         # Every song on one scale: the loudest moment of each note's curve, weighed, against MSX_TOP_DB.
         tops = []
         for name, group in chip_parts.items():
-            drum_part = name[0] == 'N'
+            drum_part = name[0] in 'NR'
             line = sorted((n for v in group for n in by_voice.get(v, []) if is_drum(n) == drum_part),
                           key=lambda n: n[:5])
             for note in line:
+                # A hit on the chip's own drums takes one volume: the chip's envelope shapes it (RHYTHM).
+                if name[0] == 'R':
+                    tops.append(peak_of(note))
+                    continue
                 length = clock(note[1] if drum_part else audible_of(note)) - clock(note[0])
                 key = round(rom_song.semitones(parts[str(note[3])], note[4])) if name[0] == 'P' else None
                 relative, weight = contour(note, length, key, toneless=drum_part,
@@ -287,7 +380,7 @@ def gwi(events, song, rom=None, left_out=None, levels=None, voices=None):
     lines, muted, used_voices = [], {}, {}
     for name, group in sorted(chip_parts.items()):
         on_part[0] = name
-        drum_part = name[0] == 'N'
+        drum_part = name[0] in 'NR'
         line = sorted((note for voice in group for note in by_voice.get(voice, []) if is_drum(note) == drum_part),
                       key=lambda n: n[:5])
         if drum_part and drums_on:
@@ -301,6 +394,9 @@ def gwi(events, song, rom=None, left_out=None, levels=None, voices=None):
             for note in line:
                 loudest_hit[note[3]] = max(loudest_hit.get(note[3], -200.0), peak_of(note))
             line = [note for note in line if peak_of(note) > loudest_hit[note[3]] - SILENT_DB]
+        if name[0] == 'R':
+            lines += _rhythm(song, line, parts, total, rom, peak_of, level_of, part_steps(name), rhythm)
+            continue
         lines += _part(song, name, line, parts, total, voices, used_voices, on_noise, rom, curves, peak_of,
                        level_of, audible_of, contour, part_steps(name), muted, left_out)
     for name, (quiet, raised, count) in muted.items():
@@ -329,6 +425,63 @@ def voice_text(number, voice):
             op[key] for key in ('ar', 'dr', 'sl', 'rr', 'kl', 'mt', 'am', 'vb', 'eg', 'kr', 'dt')))
     out.append("'@ %03d,%03d" % (voice['tl'], voice['fb']))
     return out
+
+
+def _rhythm(song, line, parts, total, rom, peak_of, level_of, steps_db, report):
+    """The rows of the YM2413's rhythm block: one per drum of the chip that the song plays.
+
+    Each of the voice's drum samples takes one of the chip's five (rhythm_plan), and a drum that follows
+    its note is tuned to the sample's band hit by hit (the toms are tuned by pitch in the source, and the
+    kick sits at 55 Hz, where the AY's noise reaches no lower than 1441). A hit takes one volume and not
+    a curve: the chip's own envelope gives it its shape and the volume register only scales that, so what
+    answers the source's envelope here is the chip's drum itself. mml2vgm's "m1" on the first row turns
+    rhythm mode on, for all five parts at once.
+    """
+    if not line:
+        return []
+    plan, bands = rhythm_plan(rom, line, parts, song.get('msx_rhythm'))
+    rows, first = [], True
+    for drum in RHYTHM:
+        _name, part, _ratio, _low, _high, decay = drum
+        hits = [note for note in line if plan.get(note[3]) is drum]
+        if not hits:
+            continue
+        out, at, volume_now = [], 0, None
+        for index, note in enumerate(hits):
+            start = clock(note[0])
+            following = clock(hits[index + 1][0]) if index + 1 < len(hits) else total
+            if following <= start:
+                continue
+            # The hit rings for the chip's own decay, or for the source's own length where that is longer;
+            # the next hit of the same drum ends it (its key-on is the key-off of the one before).
+            length = max(2, min(following - start,
+                                max(round(decay * CLOCKS), clock(note[1]) - clock(note[0]))))
+            adsr = tuple((note[8] or {}).get('adsr') or ()) or None
+            band = max(rom_mml.noise_centroid(rom, note[3], note[4], adsr, tools=TOOLS), 1.0)
+            key, shift, _got = rhythm_tune(drum, band)
+            step = min(range(16), key=lambda v: abs(steps_db[v] - level_of(note, parts[str(note[3])])))
+            if start > at:
+                out.append(_length('r', start - at))
+            if step != volume_now:
+                out.append(f'v{step}')
+                volume_now = step
+            out.append(_length(_note(key, shift, False), length))
+            at = start + length
+        if total > at:
+            out.append(_length('r', total - at))
+        rows += _rows(part, 'T250 q0' + (' m1' if first else ''), ' '.join(out))
+        first = False
+    if report is not None:
+        for sample, drum in sorted(plan.items()):
+            hits = [note for note in line if note[3] == sample]
+            got = rhythm_tune(drum, bands[sample])[2]
+            report[str(sample)] = (f'{drum[0]} ({len(hits)} hits): the source\'s band {bands[sample]:.0f} Hz, '
+                                   f'the chip\'s {got:.0f} Hz '
+                                   f'({12 * math.log2(got / bands[sample]):+.1f} semitones)')
+        if {'TOM', 'CYM'} <= {drum[0] for drum in plan.values()}:
+            report['share'] = ('the TOM and the CYM share channel 9\'s f-number: the CYM sounds at the '
+                               'TOM\'s tuning')
+    return rows
 
 
 def _part(song, name, line, parts, total, voices, used_voices, on_noise, rom, curves, peak_of, level_of,

@@ -674,6 +674,34 @@
       "loop_from": 0.507,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 59.0032 s (1890462 DSP samples); the first note comes 0.935 s after the command, and every later turn has the notes from 1.432 s on.",
       "skip": 0.915,
+      "msx_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          3
+        ],
+        "F3": [
+          4
+        ],
+        "F4": [
+          5
+        ],
+        "R1": [
+          2
+        ]
+      },
+      "msx_voices": {
+        "0": 4,
+        "1": 14,
+        "2": 2
+      },
+      "msx_gains": {
+        "3": -2.3,
+        "4": -4.7
+      },
+      "msx_notes": "MSX2 (2026-11-29): the flute-like melody (voices 0 and 1, which play one line in turn) on one FM channel as the organ, the bass (voice 3) on the acoustic bass, the guitar's two strings (voices 4 and 5) on the guitar, and the drums (voice 2) on the chip's own five: the kick on the BD tuned to its 55 Hz, the toms on the TOM tuned by pitch, the hi-hat on the HH and the snare on the SD. The AY's noise reaches no lower than 1441 Hz, where this song's kick sits at 55 and its toms at 71-169, so the rhythm block plays them instead (its channels 7 to 9 leave F1 to F6 for the melody, which is one more than this song needs).",
       "md_parts": {
         "F1": [
           3
