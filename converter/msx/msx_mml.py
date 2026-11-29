@@ -498,14 +498,18 @@ def _rhythm(song, line, parts, total, rom, peak_of, level_of, steps_db, report, 
         on_part[0] = name
         out, at, volume_now = [], 0, None
         for index, note in enumerate(hits):
-            start = clock(note[0])
+            # Where two hits of one drum fall within a clock of each other, the row has already reached
+            # past the later one's start: it begins where the row stands, so the row cannot drift past
+            # the song's own length (2026-11-29: 212's and 229's rhythm rows ran 69 and 1 clocks long,
+            # which mml2vgm's own report caught as a part longer than the song).
+            start = max(clock(note[0]), at)
             following = clock(hits[index + 1][0]) if index + 1 < len(hits) else total
             if following <= start:
                 continue
             # The hit rings for the chip's own decay, or for the source's own length where that is longer;
             # the next hit of the same drum ends it (its key-on is the key-off of the one before).
-            length = max(2, min(following - start,
-                                max(round(decay * CLOCKS), clock(note[1]) - clock(note[0]))))
+            length = min(following - start,
+                         max(round(decay * CLOCKS), clock(note[1]) - clock(note[0]), 2))
             adsr = tuple((note[8] or {}).get('adsr') or ()) or None
             band = max(rom_mml.noise_centroid(rom, note[3], note[4], adsr, tools=TOOLS), 1.0)
             key, shift, _got = rhythm_tune(drum, band)
