@@ -104,7 +104,8 @@ SILENT_DB = 20.0              # a drum hit this far under the loudest hit of its
 # Every song on one scale, so that the songs keep the source's balance with each other (as on the Game
 # Gear): this level of a note, on the trace's scale, plays at the chip's loudest. A song that goes over it
 # is reported.
-MSX_TOP_DB = -16.5            # raised from -18.0 on 2026-11-28: 318's loudest moment went 1.5 dB over it
+MSX_TOP_DB = -15.0            # raised from -18.0 (318) on 2026-11-28 and from -16.5 on 2026-11-29, where
+                              # 305 悪夢's loudest moment went 1.4 dB over it; every MSX song is rebuilt
 FLOOR_REACH_DB = 6.0          # a note within this much under the quietest step is lifted to it, not dropped
 
 
