@@ -1,15 +1,15 @@
 # 変換の流れ
 
 `convert.py ROM OUTPUT` は利用者のSFC ROMを入力にし、早期解決ルートのメガドライブ用ROMを
-`OUTPUT/build/` に生成します。音楽も含めて、すべてその場でROMから取り出します（2026-11-28にMD版の
-ファンメイドMIDIを廃止したので、MD版の変換は外部から何も取得しません）。
+`OUTPUT/build/` に生成します。音楽も含めて、すべてその場でROMから取り出します（2026-11-29に
+ファンメイドMIDIを全機種で廃止したので、変換は外部から何も取得しません）。
 事前に抽出したデータ、録音、エミュレーターの実行には依存しません。
 
 ```sh
 python3 convert.py /path/to/original.smc out/conversion-001 --download-cache out/cache
 ```
 
-`--download-cache` はROMのトレースを run をまたいで使い回すためのものです（MSX版ではMIDIアーカイブの保存先にもなります）。
+`--download-cache` はROMのトレースを run をまたいで使い回すためのものです。
 
 ## 入力の確認
 
@@ -44,7 +44,7 @@ ROMは3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333` の版に対応�
 |---|---|
 | `data/routes/early-solution.json` | 固定ルートの選択（原典のcursor、選択番号、target、終点） |
 | `data/routes/ui-glyphs.json` | UIで使う字形の文字コード |
-| `data/audio/early-solution-music.json` | 曲の対応表：ROMの曲データの長さ・周回・声部の割り当て（`rom_songs`）、MSX版のためのMIDIアーカイブ、ドラムの割り当て |
+| `data/audio/early-solution-music.json` | 曲の対応表：ROMの曲データの長さ・周回・声部とチャンネルの割り当て（`rom_songs`、`rom_samples`）と、どの音をどこで鳴らすか（`bgm`、`jingles`、`selections`、`sections`、`screens`） |
 | `data/audio/gg-sfx.json` | ゲームギア版の効果音で和音に使う矩形の数と音量の調整 |
 | `data/audio/early-solution-sfx.json` | 効果音のループ位置、選択音の切り替え時刻 |
 | `data/audio/pcm-levels.json` | 効果音とBGMの音量の釣り合い |

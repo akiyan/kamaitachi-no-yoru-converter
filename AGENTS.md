@@ -17,23 +17,19 @@ SFC版『かまいたちの夜』のROMから他機種向けROMを作る変換�
 - ビルドはSFC ROMだけから素材を作る。音楽以外に、事前に抽出したデータや録音を前提にしない。
 - 変換パイプラインでエミュレーターを実行しない。効果音は `decoder/tools/` のSPC700/S-DSPで
   ROMのサウンドドライバを動かして合成する。録音・録画・Xvfbを依存に加えない。
-- MD版とGG版のBGMは、SFC ROMの曲データからmml2vgmで作る（2026-11-27から。[docs/music.md](docs/music.md)、
-  [docs/gg.md](docs/gg.md)）。MDの曲は `converter/md/`、GGの曲は `converter/gg/gg_mml.py` と機種ごとにコードを分ける。
-  **2026-11-28にMD版のファンメイドMIDIを廃止した**（ユーザー指示）。MD版・GG版の変換は外部から何も取得せず、
-  曲の `md_parts`／`gg_parts` がない音が道に出たらビルドを止める。
-  mml2vgmのコンソール版（`mvcx64`）のrevisionも対応表の `mml2vgm.revision` に固定する（2026-11-29のユーザー指示。
+- **BGMは全機種、SFC ROMの曲データからmml2vgmで作る**（[docs/music.md](docs/music.md)、[docs/gg.md](docs/gg.md)、
+  [docs/msx.md](docs/msx.md)）。曲のコードは機種ごとに分ける：MDは `converter/md/` と `converter/common/rom_mml.py`、
+  GGは `converter/gg/gg_mml.py`、MSXは `converter/msx/msx_mml.py`。トレース（`converter/common/rom_song.py`）は共通。
+  **ファンメイドMIDIは廃止した**（2026-11-28のユーザー指示。MDが2026-11-28、GGが2026-11-27、MSXが2026-11-29に移り、
+  2026-11-29に取得・変換のコードと対応表のMIDIの項目を外した）。変換は外部から何も取得せず、
+  曲の `md_parts`／`gg_parts`／`msx_parts` がない音が道に出たらビルドを止める。
+- mml2vgmのコンソール版（`mvcx64`）のrevisionは対応表の `mml2vgm.revision` に固定する（2026-11-29のユーザー指示。
   `./setup-mml2vgm-linux.sh` がビルドし、`converter/common/mml2vgm.py` が `REVISION` を読んで違えば止める）。
-  固定を動かしたら曲の音量を測り直す。以下のファンメイドMIDIの決まりはMSX版だけに当てる
-  （MSX版もROMの曲データへ移す予定）。
-- ファンメイドMIDIの曲は `data/audio/early-solution-music.json` の対応表に従い、
-  [かまいたちの夜MIDIの部屋](https://kamamidi.otogirisou.com/) のアーカイブを取得して
-  SHA-256で照合する。表にないMIDIを探して使う処理を加えない。
-- 効果音の命令で鳴る曲のうち配布元に合う曲がないものは、ROMのシーケンスをMIDIに変換してmidi2vgmで鳴らす
-  （2026-11-24のユーザー指示。対応表の `rom_songs`、[docs/music.md](docs/music.md)）。楽器の割り当ては対応表に用意する。
-- MIDIのドラムはROMの打楽器サンプルから作り、midi2vgmの `--drum-samples` で渡す。
-  midi2vgmは、対応表の `converter.revision` に固定したrevisionを使う（2026-11-24のユーザー指示。
-  `converter/common/midi2vgm.py` が `vendor/midi2vgm` の履歴から `vendor/midi2vgm-pinned/<revision>/` に取り出す）。
-  曲の音量などはそのrevisionの出力に合わせて調整してあるので、revisionを動かしたら測り直して調整し直す。
+  曲の音量はそのrevisionの出力に合わせて調整してあるので、固定を動かしたら測り直して調整し直す。
+- 対応表（`data/audio/early-solution-music.json`）に残るのは**道の事実**だけ：どの音をBGMとして鳴らすか（`bgm`、
+  `rom_bgm`）、ジングル（`jingles`）、曲の途中から始める版（`selections`）、2部に分かれる曲（`sections`）、
+  画面の曲（`screens`）、音ごとのテンポ（`tempo`）、$1046が待つ印（`bgm_markers`）、曲そのもの（`rom_songs`、
+  `rom_samples`）。各項目の `song` はビルドが埋める。
 - 対象は早期解決ルート（美樹本を見破り追加の犠牲者が出ない結末）を完走するROM。
   田中は犯人が使う名で、美樹本と同一人物。固定ルートから外れて戻る分岐を、ルート定義の `branches` で
   一つずつ加える（2026-11-22から、序盤の部屋の場面。[docs/route.md](docs/route.md)）。

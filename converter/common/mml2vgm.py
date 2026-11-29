@@ -3,11 +3,12 @@
 
 Every song's levels, voices and parts are set by ear and by measurement against the output of one
 build of mml2vgm's console compiler (mvcx64), so the revision is pinned in the table
-(data/audio/early-solution-music.json: mml2vgm.revision), as midi2vgm's is. mml2vgm is a .NET program,
-not a set of scripts, so the pin cannot be taken out of a checkout at build time the way
-converter/common/midi2vgm.py takes midi2vgm's: ./setup-mml2vgm-linux.sh builds the pinned revision into
-vendor/mml2vgm-bin/ and leaves REVISION beside the binary. The build reads that file and stops if it
-names another revision, and says so where there is no file to read (a compiler built by hand).
+(data/audio/early-solution-music.json: mml2vgm.revision). mml2vgm is a .NET program, not a set of
+scripts, so the pin cannot be taken out of a checkout at build time: ./setup-mml2vgm-linux.sh builds the
+pinned revision into vendor/mml2vgm-bin/ and leaves REVISION beside the binary. The build reads that file
+and stops if it names another revision, and says so where there is no file to read (a compiler built by
+hand). It is the only converter this repository runs on the music, since the fan-made MIDI and midi2vgm
+left on 2026-11-29.
 
 Moving the pin means measuring the songs' levels again (docs/music.md).
 """

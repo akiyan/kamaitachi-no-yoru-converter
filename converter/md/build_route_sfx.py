@@ -190,25 +190,35 @@ def build(route_path,music_path,decode,output,menu=None):
     """menu: {logical ID: name} of the sounds the screens before the story play (the bookmark's
     switch and decision); None takes those marked "menu" in data/audio/early-solution-sfx.json."""
     route=json.loads(route_path.read_text());music=json.loads(music_path.read_text())
-    # The Mega Drive plays the songs converted from the ROM's own sequences (converter/md/md_music.py)
-    # wherever the table has its `md_parts`: the sound's BGM, the name screens' song, a song started
-    # inside and a song's next part all point at those. A sound without them keeps the fan-made MIDI
-    # (the cipher story's three, 2026-11-27), and `rom_bgm` still names the ones midi2vgm converts.
+    # The Mega Drive plays the songs converted from the ROM's own sequences (converter/md/md_music.py):
+    # the sound's BGM, the name screens' song, a song started inside and a song's next part all point at
+    # those, and a sound without `md_parts` stops the build (there is no fan-made MIDI to fall back to
+    # since 2026-11-28).
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import md_music
     _order, where = md_music.plan(music)
     music['bgm']={**music['bgm'],**music.get('rom_bgm',{}),**{k:v for k,v in where['bgm'].items()}}
     music['screens']={**music.get('screens',{}),**where['screens']}
-    # A jingle plays in place of a one-shot's PCM: where the table has that sound's own entry with
-    # `md_parts`, it is the song from the ROM's sequence (58 疑問音, 2026-11-28), else the MIDI's.
+    # A jingle plays in place of a one-shot's PCM: the song is the one converted from that sound's own
+    # sequence (58 疑問音, 2026-11-28). Since the fan-made MIDI left on 2026-11-29 there is nothing to fall
+    # back to, so a jingle, selection or section the plan has no song for stops the build here.
     for logical,entry in music.get('jingles',{}).items():
         song=where['jingles'].get(str(logical))
-        if song is not None:entry['song']=song
+        if song is None:
+            raise ValueError(f'No song for jingle {logical}: give that sound its `md_parts` in '
+                             'data/audio/early-solution-music.json')
+        entry['song']=song
     for selection in music.get('selections',[]):
         song=where['selections'].get(f"{selection['logical']}:{selection['control']}")
-        if song is not None:selection['song']=song
+        if song is None:
+            raise ValueError(f"No song for sound {selection['logical']} started with control "
+                             f"{selection['control']}: give that entry its `md_parts`")
+        selection['song']=song
     for section in music.get('sections',[]):
         found=where['sections'].get(str(section['logical']))
+        if found is None:
+            raise ValueError(f"No songs for sound {section['logical']}'s parts: give both entries their "
+                             '`md_parts`')
         if found:
             section['intro']={**section['intro'],'song':found['intro']}
             section['theme']={**section['theme'],'song':found['theme']}

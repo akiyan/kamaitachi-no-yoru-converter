@@ -12,8 +12,8 @@ def link(assets,songs):
     driver) into the bundle's bgm/ and name it in audio.json's `bgm_files`.
 
     Every song the Mega Drive plays comes from the ROM's sequences since 2026-11-28, when the user
-    retired the fan-made MIDI: a track with no song of its own stops the link, where it used to fall
-    back to the MIDI's VGM (converter/md/prepare_music.py, which the MSX still uses)."""
+    retired the fan-made MIDI: a track with no song of its own stops the link. Nothing falls back to a
+    MIDI any more; that path left the converter on 2026-11-29, when the MSX2 moved over too."""
     config=json.loads((assets/'audio.json').read_text())
     songs=Path(songs)
     rom={int(e['id']):e for e in json.loads((songs/'manifest.json').read_text())['tracks']}

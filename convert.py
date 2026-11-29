@@ -81,7 +81,7 @@ def convert(rom, output, target='md', jobs=2, background_art=None, title_art=Non
     if target == 'gg':
         return convert_gg(source, output, report, download_cache, mml2vgm, jobs)
     if target == 'msx':
-        return convert_msx(source, output, report, download_cache)
+        return convert_msx(source, output, report, download_cache, mml2vgm, jobs)
     try:
         # Every song of the route, traced on the ROM's driver and written as MML for mml2vgm
         # (converter/md/md_music.py): XGM2 files that rescomp compiles for the driver. Nothing is
@@ -165,7 +165,7 @@ def convert_gg(source, output, report, download_cache=None, mml2vgm=None, jobs=2
     return report
 
 
-def convert_msx(source, output, report, download_cache=None):
+def convert_msx(source, output, report, download_cache=None, mml2vgm=None, jobs=2):
     """The MSX2 ROM: the fixed route's text in the source's layout on SCREEN5 over its pictures
     with their fades, the mapped songs on MSX-MUSIC and the PSG, the effects on the PSG and the bookmarks
     in the FM-PAC's SRAM (docs/msx.md)."""
@@ -182,7 +182,8 @@ def convert_msx(source, output, report, download_cache=None):
         records, pictures, scene, figures = msx_scene.build(
             source, output / 'assets/scene', [way.tokens for way in ways], rom,
             [msx_figures.blinds(way.tokens, o, e, rom) for way, (e, o) in zip(ways, sources)])
-        music = msx_music.build(output / 'assets/music', rom, cache=download_cache)
+        music = msx_music.build(output / 'assets/music', rom, cache=download_cache, mml2vgm=mml2vgm,
+                                jobs=jobs)
         commands = msx_music.commands(tokens, music)
         sfx = msx_sfx.build(source, output / 'assets/sfx', tokens, [way.tokens for way in ways[1:]])
         morphs = gg_text.morph_steps(ways)      # the $103F steps below 30: pictures loaded darker
@@ -244,7 +245,7 @@ def convert_msx(source, output, report, download_cache=None):
                        PROFILE_SCRIPT=msx_text.script_start(tokens, gg_text.input_delays(tokens)))
         report['sfx'] = dict(bytes=sfx['bytes'], sounds=len(sfx['sounds']),
                              skipped=[s['logical'] for s in sfx['sounds'] if s.get('pcm_skipped')])
-        report['music'] = dict(bytes=music['bytes'], songs=len(music['songs']), genopll=music['genopll_revision'])
+        report['music'] = dict(bytes=music['bytes'], songs=len(music['songs']), mml2vgm=music['mml2vgm'])
         report['text'] = {k: v for k, v in text.items() if k not in ('codes', 'page_positions')}
         report['pages'] = len(pages)
         report['scene'] = scene

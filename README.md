@@ -4,8 +4,8 @@
 ROMを生成する変換環境です。現在の対象はメガドライブで、ゲームギア版を作り始めています
 （今は起動時のロゴ、著作権表示、タイトル、しおりと名前の確認・名前の入力、本文と背景・人物・画面演出、犯人の名前入力、BGMと効果音（PSG）、スタッフロール、結末で終わる分岐（透が刺される結末）まで。しおりへの保存はまだ。[docs/gg.md](docs/gg.md)）。
 
-このリポジトリにはROM、ROMから取り出した本文・画像・音声、生成したROM、MIDIデータを
-含めません。変換は毎回、利用者のROMから行います（MSX版だけは、下記のファンメイドMIDIの配布元からも取得します）。
+このリポジトリにはROM、ROMから取り出した本文・画像・音声、生成したROMを含めません。
+変換は毎回、利用者のROMだけから行います（ネットワークは要りません）。
 
 ## 生成するもの
 
@@ -28,11 +28,8 @@ FM音源（YM2612）へ変換したもので、ドラムはSFC ROMの打楽器�
 - [mml2vgm](https://github.com/kuma4649/mml2vgm) のコンソール版 `mvcx64`（曲のコンパイル）。対応表で固定した
   revisionを `./setup-mml2vgm-linux.sh` がビルドして `vendor/mml2vgm-bin` に置く（.NET SDKが必要）。
   別の場所のものを使うときは `--mml2vgm` か `$MML2VGM` で渡す（[docs/music.md](docs/music.md#mml2vgm)）
-- MSX版のみ: [midi2vgm](https://github.com/akiyan/midi2vgm) のcheckout（`vendor/midi2vgm`。対応表で固定したrevisionをその履歴から取り出して使う。[docs/music.md](docs/music.md#midi2vgm)）
 - メガドライブのビルド環境: m68k-elf toolchain（marsdev）、Java（SGDKのrescomp）、
   SGDK 2.11（`targets/md/engine/scripts/setup-sgdk-linux.sh` が `targets/md/engine/vendor/sgdk` へ用意）
-- MSX版のみ: MIDIを取得するためのネットワーク接続（取得したアーカイブは再利用できます）。MD版・GG版の変換に
-  ネットワークは要りません
 
 エミュレーター、録音・録画、FluidSynth、SoundFontは変換に使いません。
 
@@ -40,7 +37,6 @@ FM音源（YM2612）へ変換したもので、ドラムはSFC ROMの打楽器�
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-git clone https://github.com/akiyan/midi2vgm vendor/midi2vgm
 MARSDEV=$HOME/toolchains/mars targets/md/engine/scripts/setup-sgdk-linux.sh
 MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc out/conversion-001
 ```
@@ -57,7 +53,7 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 
 主なオプション:
 
-- `--download-cache DIR`: 次回の変換と共用するキャッシュ（ROMの曲データのトレース。MSX版ではMIDIアーカイブも）
+- `--download-cache DIR`: 次回の変換と共用するキャッシュ（ROMの曲データのトレース）
 - `--no-title` / `--title-art DIR`: タイトル演出を省く、または自作画像に差し替える
 - `--target gg`: ゲームギア用ROM（`build/rom.gg`）を作る。SDCC（`sdcc`、`sdasz80`）が必要で、SGDKは使わない。曲はSFC ROMの曲データからmml2vgm（`--mml2vgm` に `mvcx64` の場所、または `$MML2VGM`）でPSGだけの曲にする
 - `--target msx`: MSX2（VRAM 128 KiB、MSX-MUSIC前提）用ROM（`build/rom.rom`、ASCII16）を作る。今は起動時のロゴ、著作権表示、タイトル、しおりと名前の確認（名前の入力はまだ）の後、固定ルートの本文を原典の組版で背景とフェードの上に出し、BGMをMSX-MUSICとPSGで、効果音を原典の記録からPSG向けに組み立てて鳴らし、しおりをFM-PACのSRAMに保存するまで（MSX-MIDI版はブランチ `msx-midi`。[docs/msx.md](docs/msx.md)）
@@ -66,17 +62,14 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 
 ## 音楽
 
-MD版とGG版のBGMは、SFC ROMの曲データから変換します（[mml2vgm](https://github.com/kuma4649/mml2vgm) でVGMにし、
-MDはXGM2、GGはPSGだけで鳴らす）。MD版は2026-11-28に全曲がこの方式になり、ファンメイドMIDIからの変換を廃止しました。
-MSX版のBGMは、[かまいたちの夜MIDIの部屋](https://kamamidi.otogirisou.com/) で配布されている
-ファンメイドMIDIを使います（こちらもROMの曲データへ移す予定）。原典のBGM制御番号と、配布アーカイブのURL・収録ファイル・
-SHA-256の対応表を [data/audio/early-solution-music.json](data/audio/early-solution-music.json)
-で管理し、変換時に取得したデータが表と一致することを確認します。
+**BGMは全機種、SFC ROMの曲データから変換します。** 原典のサウンドドライバのシーケンスをトレースし、機種ごとに
+MMLを書いて [mml2vgm](https://github.com/kuma4649/mml2vgm) でVGMにします（MDはXGM2、GGはPSGだけ、MSXはMSX-MUSIC
+＝YM2413とPSG）。GG版が2026-11-27、MD版が2026-11-28、MSX版が2026-11-29にこの方式になり、
+**ファンメイドMIDIからの変換は廃止しました**（取得も変換も行いません）。
 
-配布元は利用条件として、MIDIデータのみの二次配布の禁止、使用時の事後報告（BBSやメール）の
-お願い、使用目的に合わせた改編の自由を示しています。このリポジトリはMIDIを同梱せず、
-取得したMIDIは利用者の出力ディレクトリにだけ置きます。生成物を配布・公開する場合は
-配布元の条件に従ってください。詳しくは [docs/music.md](docs/music.md) を参照してください。
+曲ごとの割り当て（どの声部をどのチャンネルに、どの音色で、どの音量で）は
+[data/audio/early-solution-music.json](data/audio/early-solution-music.json) で管理します。
+詳しくは [docs/music.md](docs/music.md)、[docs/gg.md](docs/gg.md)、[docs/msx.md](docs/msx.md) を参照してください。
 
 ## 構成
 
@@ -122,5 +115,5 @@ python3 -m unittest discover -s tests
 ## ライセンス
 
 このリポジトリのコードはMITライセンスです（[LICENSE](LICENSE)）。ゲームROM、ROMから
-取り出したデータ、生成物、MIDIデータには適用されません。同梱・利用する外部ソフトウェアは
+取り出したデータ、生成物には適用されません。同梱・利用する外部ソフトウェアは
 [THIRD_PARTY.md](THIRD_PARTY.md) を参照してください。
