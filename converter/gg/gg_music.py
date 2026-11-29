@@ -182,6 +182,14 @@ def pack(songs, loops=None):
     return bytes(data), starts
 
 
+def song_bytes(items):
+    """The bytes one song's stream takes in the ROM (the user, 2026-11-29: every song's report gives its
+    size). Unlike the MSX2's, this stream has no references to the groups a song repeats, so a song that
+    runs over a bank loses nothing but the room: the runtime reads 0x7F and goes on in the next one, and
+    there is no reason to coarsen a long song's volume curve to fit one bank (2026-11-30)."""
+    return len(pack([items])[0])
+
+
 def fade_frames(rate, tempo):
     """Frames of a source fade at `rate` of a song at `tempo` (docs/music.md; the Mega Drive's
     port_route.music_fade_frames): 4096 / rate steps (8 at rate 127) at 0.8 x tempo steps a second."""
@@ -379,7 +387,8 @@ def build_rom(output, rom, cache=None, mml2vgm=None, jobs=1):
         stream = frames(vgm)
         songs.append(items(stream, loop_frame(vgm)))
         report.append(dict(song=int(name), title=entry['title'], frames=len(stream), channels=channels(stream),
-                           vgm_sha256=hashlib.sha256(vgm).hexdigest(), **({'ends': True} if entry.get('ends') else {})))
+                           bytes=song_bytes(songs[-1]), vgm_sha256=hashlib.sha256(vgm).hexdigest(),
+                           **({'ends': True} if entry.get('ends') else {})))
     data, starts = pack(songs, loops)
     for row, (bank, offset), (loop_bank, loop_offset) in zip(report, starts, loops):
         row.update(bank=bank, offset=offset, loop_bank=loop_bank, loop_offset=loop_offset)
@@ -396,6 +405,11 @@ def build_rom(output, rom, cache=None, mml2vgm=None, jobs=1):
                   bgm=where['bgm'], screens=where['screens'], selections=where['selections'], sections=sections,
                   groups=where['groups'], tempo=table['tempo'], controls=build_route_sfx.volume_controls(rom))
     (output / 'music.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
+    # Say what the songs came to: their sizes are what the user's reports give (2026-11-29), and the
+    # largest are the ones that run over a bank, which this stream may do (song_bytes).
+    largest = sorted(report, key=lambda row: -row['bytes'])[:3]
+    print(f'{len(report)} songs, {len(data):,} bytes in {-(-len(data) // BANK)} bank(s); largest: '
+          + ', '.join(f'{row["song"]} ({row["bytes"]:,} B)' for row in largest), flush=True)
     return result
 
 
