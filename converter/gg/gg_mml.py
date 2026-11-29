@@ -167,6 +167,42 @@ def noise_mode(rom, sample, pitch, adsr):
     return 4 + min(range(3), key=lambda index: abs(math.log2(NOISE_CENTRES[index] / centroid)))
 
 
+def chord_voicing(song, name, line, parts, role=None):
+    """Which note of a chord-holding sample a square plays: its place in the part's `chord` (`gg_chord`),
+    or None.
+
+    A sample can hold a whole chord (212's sample 16 is a D major chord with its fifth two octaves up,
+    where the sample's power lies), which one square cannot sound. `gg_chord` gives each square the member
+    it plays, as `md_chord` does for the FM channels (converter/common/rom_mml.py). A chord-holding sample
+    with no member stops the build: without one the chord would come out as a single note, and nothing
+    would say so."""
+    voicing = song.get('gg_chord', {}).get(name)
+    if role is not None:
+        if voicing is not None:
+            raise ValueError(f'Sound {song["logical"]}: a chord member is for a square, not {name}')
+        return None                     # the noise and its bass are measured by band, not by key
+    holds = sorted({str(note[3]) for note in line if 'chord' in parts[str(note[3])]})
+    if holds and voicing is None:
+        raise ValueError(f'Sound {song["logical"]}: sample {holds[0]} holds a chord '
+                         f'({parts[holds[0]]["chord"]}), so {name} needs its member in gg_chord '
+                         '(one part a note)')
+    if voicing is None:
+        return None
+    if not holds:
+        raise ValueError(f'Sound {song["logical"]}: {name} plays no chord-holding sample, so it takes no '
+                         'chord member')
+    for sample in holds:
+        if not 0 <= voicing < len(parts[sample]['chord']):
+            raise ValueError(f'Sound {song["logical"]}: sample {sample}\'s chord has '
+                             f'{len(parts[sample]["chord"])} notes, so {name} cannot play member {voicing}')
+    return voicing
+
+
+def chord_lift(part, voicing):
+    """The semitones the chord's member sits above the note the driver plays (0 where there is none)."""
+    return part['chord'][voicing] if voicing is not None and 'chord' in part else 0
+
+
 def psg_period(key):
     return PSG_CLOCK / (32 * 440 * 2 ** ((key - 69) / 12))
 
@@ -271,11 +307,13 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
         released = (note[8] or {}).get('release')
         return released[0] if released else note[1]
 
-    def lift_of(line):
-        """Semitones a line plays up: whole octaves, so that its lowest note is no lower than A2."""
+    def lift_of(line, voicing=None):
+        """Semitones a line plays up: whole octaves, so that its lowest note is no lower than A2. A square
+        playing a member of a held chord (`voicing`) is lifted from the note it really plays."""
         if not line:
             return 0
-        lowest = min(round(rom_song.semitones(parts[str(n[3])], n[4])) for n in line)
+        lowest = min(round(rom_song.semitones(parts[str(n[3])], n[4])) + chord_lift(parts[str(n[3])], voicing)
+                     for n in line)
         return 12 * max(0, -((lowest - PSG_LOWEST) // 12))
 
     curves = rom is not None
@@ -313,10 +351,13 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
         for name, group in chip_parts.items():
             drum_part = name == 'S4'
             line = sorted((n for v in group for n in by_voice.get(v, []) if is_drum(n) == drum_part), key=lambda n: n[:5])
-            lift = 0 if drum_part or name == NOISE_BASS else lift_of(line)
+            voicing = chord_voicing(song, name, line, parts,
+                                    'bass' if name == NOISE_BASS else ('drum' if drum_part else None))
+            lift = 0 if drum_part or name == NOISE_BASS else lift_of(line, voicing)
             for note in line:
                 length = clock(note[1] if drum_part else audible_of(note)) - clock(note[0])
-                key = None if drum_part else round(rom_song.semitones(parts[str(note[3])], note[4])) + lift
+                key = None if drum_part else (round(rom_song.semitones(parts[str(note[3])], note[4]))
+                                              + chord_lift(parts[str(note[3])], voicing) + lift)
                 relative, weight = contour(note, length, key, duty=1 / 16 if name == NOISE_BASS else 0.5,
                                            smooth=0 if drum_part else SMOOTH_CLOCKS)
                 tops.append(peak_of(note) - weight + max(relative))
@@ -482,7 +523,10 @@ def _tone_part(song, name, role, line, parts, total, loop, curves, level_of, aud
     """A square's rows, or the noise bass's two (role 'clock': square 3 silent four octaves up; 'bass': the
     noise at its rate)."""
     out, at, voice_now, volume_now, octave_now = [], 0, None, None, None
-    lift = {'clock': 48, 'bass': 0}.get(role, lift_of(line))
+    # A square may play one note of a sample that holds a chord (`gg_chord`): it sits that many semitones
+    # above the note the driver plays, and the line is lifted over A2 from there.
+    voicing = chord_voicing(song, name, line, parts, role)
+    lift = {'clock': 48, 'bass': 0}.get(role, lift_of(line, voicing))
     tail = None              # the note before in the line: (its end, its last level, its gate, its fall a clock)
     if role == 'bass':
         out.append('w3')                   # periodic noise at square 3's rate
@@ -515,9 +559,11 @@ def _tone_part(song, name, role, line, parts, total, loop, curves, level_of, aud
         chord = chords.get(id(note))
         if chord:
             end = max(member[1] for member in chord)
-        note_lift = lift
+        voiced = chord_lift(part, voicing)
+        note_lift = lift + voiced
         if 'fold' in arranged:
-            note_lift = 12 * max(0, -((round(rom_song.semitones(part, note[4])) - PSG_LOWEST) // 12))
+            note_lift = voiced + 12 * max(0, -((round(rom_song.semitones(part, note[4])) + voiced
+                                                - PSG_LOWEST) // 12))
         # A line plays one note at a time: the next note of the line ends this one.
         following = clock(line[index + 1][0]) if index + 1 < len(line) else total
         # A note that sounds past the end of the song's turn is not keyed off there: after the jump back it
@@ -562,7 +608,7 @@ def _tone_part(song, name, role, line, parts, total, loop, curves, level_of, aud
                 power = [0.0] * (end - start)
                 for m_start, m_end, member in chord:
                     m_part = parts[str(member[3])]
-                    m_key = round(rom_song.semitones(m_part, member[4])) + lift
+                    m_key = round(rom_song.semitones(m_part, member[4])) + chord_lift(m_part, voicing) + lift
                     if 'fold' in arranged:
                         m_key += 12 * max(0, -((m_key - lift - PSG_LOWEST) // 12))
                     m_relative, m_weight = contour(member, m_end - m_start, m_key, smooth=SMOOTH_CLOCKS)
@@ -589,7 +635,7 @@ def _tone_part(song, name, role, line, parts, total, loop, curves, level_of, aud
             volume_now = volume
         segments = _segments(part, note[4], note[6], start, end, lift=note_lift if curves and role != 'bass' else None)
         if chord:
-            segments = _arpeggio(chord, parts, start, end, lift, 'fold' in arranged)
+            segments = _arpeggio(chord, parts, start, end, lift, 'fold' in arranged, voicing)
             note_lift = lift                 # the chord's keys come back folded note by note
         for begin in moves:
             if start < begin < end and all(at != begin for at, _, _ in segments):
@@ -655,14 +701,16 @@ def _chords(line, gate):
     return out, chords
 
 
-def _arpeggio(chord, parts, start, end, lift, fold=False):
+def _arpeggio(chord, parts, start, end, lift, fold=False, voicing=None):
     """[(clock, key, period shift)]: the notes of a chord that sound at each moment, in turn. fold: each note
-    below A2 is folded into the octave above it, by itself (its key comes back folded; `lift` is the part's)."""
+    below A2 is folded into the octave above it, by itself (its key comes back folded; `lift` is the part's).
+    voicing: the part plays this member of a chord-holding sample, which every note carries."""
     out, k = [], 0
     for at in range(start, end, ARP_CLOCKS):
         sounding = [m for m in chord if m[0] <= at < m[1]] or [min(chord, key=lambda m: abs(m[0] - at))]
         member = sounding[k % len(sounding)]
-        heard = rom_song.semitones(parts[str(member[2][3])], member[2][4])
+        m_part = parts[str(member[2][3])]
+        heard = rom_song.semitones(m_part, member[2][4]) + chord_lift(m_part, voicing)
         key = round(heard)
         if fold:
             folded = 12 * max(0, -((key - PSG_LOWEST) // 12))

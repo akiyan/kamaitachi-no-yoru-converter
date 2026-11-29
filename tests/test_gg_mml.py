@@ -54,6 +54,29 @@ class GgMmlTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'square 3 clocks the noise bass'):
             gg_mml.gwi(events, low(gg_parts={'S3N': [0], 'S3': [1]}))
 
+    def test_a_sample_that_holds_a_chord_gives_each_square_one_of_its_notes(self):
+        """One square cannot sound a chord a single sample holds (212's sample 16), so gg_chord says which
+        note each plays - and a chord-holding sample with no member stops the build instead of coming out
+        as one note without a word."""
+        chord = song(parts={'1': dict(program=0, reference=[1000, 60], hold=True, chord=[0, 4, 19])})
+        events = sorted(note(0, R, 0, 1, 1000), key=lambda e: e[0])
+        text = gg_mml.gwi(events, {**chord, 'gg_parts': {'S1': [0], 'S2': [0]},
+                                   'gg_chord': {'S1': 0, 'S2': 2}})
+        self.assertIn("'S1 @0v15o3c", text)           # the note itself (C4)
+        self.assertIn("'S2 @0v15o4g", text)           # 19 semitones up (G5)
+        with self.assertRaisesRegex(ValueError, 'holds a chord'):
+            gg_mml.gwi(events, chord)
+        with self.assertRaisesRegex(ValueError, 'cannot play member'):
+            gg_mml.gwi(events, {**chord, 'gg_chord': {'S1': 3}})
+        with self.assertRaisesRegex(ValueError, 'plays no chord-holding sample'):
+            gg_mml.gwi(events, song(gg_chord={'S1': 0}))
+
+    def test_a_chord_member_is_for_a_square_not_the_noise_bass(self):
+        chord = song(parts={'1': dict(program=0, reference=[1000, 36], hold=True, chord=[0, 7])})
+        events = sorted(note(0, R, 0, 1, 1000), key=lambda e: e[0])
+        with self.assertRaisesRegex(ValueError, 'chord member is for a square'):
+            gg_mml.gwi(events, {**chord, 'gg_parts': {'S3N': [0]}, 'gg_chord': {'S3': 1, 'S3N': 1}})
+
     def test_a_drum_on_the_noise_bass_has_nowhere_to_go(self):
         drum = song(parts={'1': dict(program=0, reference=[1000, 36], hold=True), '2': dict(drums={'1000': 38})})
         events = sorted(note(0, R // 4, 0, 1, 1000) + note(R // 2, R // 2 + 400, 0, 2, 1000), key=lambda e: e[0])
