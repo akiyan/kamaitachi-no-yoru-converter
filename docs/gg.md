@@ -755,10 +755,12 @@ GGは背景が1層で、スプライトは1ラインに8個までのため、原
   パートの表 `data/audio/gg-psg.json` は外した）。`converter/gg/gg_music.py` の `build_rom` が、本編で鳴る曲（表の `bgm` の論理ID、
   `screens`、`selections`、`sections`）を対応表の `rom_songs` から選ぶ（`rom_plan`）。その曲の項目がない、`gg_parts` がない曲が本編にあれば
   変換を止める。
-  - **残件（2026-11-29に見つけた）**：この選び方は表の `bgm` だけを見るので、`rom_bgm` にしかない**音12と29が漏れる**
-    （MD版・MSX版の `rom_plan` は `bgm`＋`rom_bgm` を見るので両方鳴る）。曲212・229に `gg_parts` が無く、
-    GG版にはこの2曲が無い。**漏れても止まらない**のが問題で、2曲をGG用に変換してから、`rom_plan` が
-    `bgm`＋`rom_bgm` を見て足りない曲で止まるようにする（ops akiyan/kamaitachi-ops#88）。
+  - 2026-11-30に**音12と29**（`rom_bgm` にしかない＝原典が効果音の命令で鳴らす曲）を足した。それまで `rom_plan` は
+    表の `bgm` だけを見ていて、この2曲が**漏れても止まらなかった**。`bgm`＋`rom_bgm`（MD版・MSX版と同じ）を見るようにした。
+  - **曲ごとの大きさ**は `music.json` と変換の報告に出る（`gg_music.song_bytes`）。31曲で302,701バイト・19バンク。
+    **1バンクを超える曲があってよい**：この流れには参照が無いので（レジスタの列と待ち、`0x7F`＝次のバンク、`0x00`＝ループ）、
+    またいでも失うものは無く、ランタイムが `0x7F` で進む。MSX2が音量カーブを広げてでも1バンクに収めるのは、
+    参照がバンクの中だけで効くためで、GGには当てはまらない。
 - 各曲は、原典のサウンドドライバをPythonで動かして音符と音量の動きを記録し（`converter/common/rom_song.py`。`--trace-cache` に保存、
   並列）、`converter/gg/gg_mml.py` でSN76489だけのMMLにし、mml2vgmのコンソール版（`mvcx64`。`convert.py --mml2vgm`
   または `$MML2VGM`）でVGMにする。
