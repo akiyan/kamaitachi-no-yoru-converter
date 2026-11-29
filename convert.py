@@ -267,8 +267,9 @@ if __name__ == '__main__':
     p.add_argument('--target', choices=TARGETS, default='md')
     p.add_argument('--download-cache', type=Path, help="a cache directory kept between runs: the ROM's traces "
                    '(md, gg) and the MSX2\'s downloaded MIDI archives (default: inside OUTPUT)')
-    p.add_argument('--mml2vgm', type=Path, help="mml2vgm's console compiler (mvcx64) for the Game Gear's songs "
-                   '(default: $MML2VGM)')
+    p.add_argument('--mml2vgm', type=Path, help="mml2vgm's console compiler (mvcx64) for the songs "
+                   '(default: $MML2VGM, else the pinned build in vendor/mml2vgm-bin from '
+                   './setup-mml2vgm-linux.sh)')
     p.add_argument('--jobs', type=int, default=2)
     p.add_argument('--later-plays', action='store_true',
                    help='md: also the ways of later plays (the pink bookmark; docs/branches.md). Its songs are not mapped yet')

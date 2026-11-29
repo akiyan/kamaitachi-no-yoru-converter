@@ -26,6 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'decoder/tools')]
+import mml2vgm as mml2vgm_pin  # noqa: E402  (the pinned compiler; `mml2vgm` is this build's own argument)
 import rom_mml  # noqa: E402
 import rom_song  # noqa: E402
 
@@ -127,10 +128,11 @@ def build(output, rom, cache=None, mml2vgm=None, jobs=1, mapping=MAPPING):
     """Trace, write and compile every song of the plan into OUT/<song>.xgm, and write OUT/manifest.json."""
     table = json.loads(Path(mapping).read_text())
     order, where = plan(table)
-    compiler = Path(mml2vgm or os.environ.get('MML2VGM', ''))
-    if not compiler.is_file():
-        raise ValueError('mml2vgm\'s console compiler (mvcx64) is required for the Mega Drive\'s songs: '
-                         'pass --mml2vgm or set MML2VGM (https://github.com/kuma4649/mml2vgm, mml2vgm/mvcx64)')
+    # The songs' levels are set against one build of the compiler, so its revision is pinned and checked
+    # (converter/common/mml2vgm.py); the manifest records which build made these songs.
+    compiler = mml2vgm_pin.compiler(mml2vgm, mapping=mapping)
+    revision, said = mml2vgm_pin.check(compiler, mapping=mapping)
+    print(said)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     cache = Path(cache or output / 'traces')
@@ -172,7 +174,8 @@ def build(output, rom, cache=None, mml2vgm=None, jobs=1, mapping=MAPPING):
         tracks.append(dict(id=name, title=entry['title'], rom_logical=entry['logical'],
                            xgm_sha256=hashlib.sha256(data).hexdigest(), bytes=len(data),
                            **({'left_out': left_out} if left_out else {})))
-    manifest = dict(format='kamaitachi-md-music', version=1, source='rom', tracks=tracks, **where)
+    manifest = dict(format='kamaitachi-md-music', version=1, source='rom', mml2vgm=revision,
+                    tracks=tracks, **where)
     (output / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
     return manifest
 
@@ -183,7 +186,8 @@ def main():
     p.add_argument('--rom', type=Path, required=True)
     p.add_argument('--mapping', type=Path, default=MAPPING)
     p.add_argument('--cache', type=Path)
-    p.add_argument('--mml2vgm', type=Path)
+    p.add_argument('--mml2vgm', type=Path, help="mml2vgm's console compiler (mvcx64; default "
+                   '$MML2VGM, else the pinned vendor/mml2vgm-bin)')
     p.add_argument('--jobs', type=int, default=os.cpu_count() or 1)
     a = p.parse_args()
     manifest = build(a.output.resolve(), a.rom.read_bytes(), cache=a.cache, mml2vgm=a.mml2vgm,

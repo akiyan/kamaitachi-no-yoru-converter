@@ -25,7 +25,9 @@ FM音源（YM2612）へ変換したもので、ドラムはSFC ROMの打楽器�
   512 byteのコピーヘッダ付きも受け付けます。
 - Python 3.10以上と `numpy`、`Pillow`
 - `ffmpeg`（効果音のリサンプリング）
-- [mml2vgm](https://github.com/kuma4649/mml2vgm) のコンソール版 `mvcx64`（曲のコンパイル。`--mml2vgm` か `$MML2VGM` で渡す）
+- [mml2vgm](https://github.com/kuma4649/mml2vgm) のコンソール版 `mvcx64`（曲のコンパイル）。対応表で固定した
+  revisionを `./setup-mml2vgm-linux.sh` がビルドして `vendor/mml2vgm-bin` に置く（.NET SDKが必要）。
+  別の場所のものを使うときは `--mml2vgm` か `$MML2VGM` で渡す（[docs/music.md](docs/music.md#mml2vgm)）
 - MSX版のみ: [midi2vgm](https://github.com/akiyan/midi2vgm) のcheckout（`vendor/midi2vgm`。対応表で固定したrevisionをその履歴から取り出して使う。[docs/music.md](docs/music.md#midi2vgm)）
 - メガドライブのビルド環境: m68k-elf toolchain（marsdev）、Java（SGDKのrescomp）、
   SGDK 2.11（`targets/md/engine/scripts/setup-sgdk-linux.sh` が `targets/md/engine/vendor/sgdk` へ用意）

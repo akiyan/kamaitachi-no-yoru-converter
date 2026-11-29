@@ -20,7 +20,10 @@ SFC版『かまいたちの夜』のROMから他機種向けROMを作る変換�
 - MD版とGG版のBGMは、SFC ROMの曲データからmml2vgmで作る（2026-11-27から。[docs/music.md](docs/music.md)、
   [docs/gg.md](docs/gg.md)）。MDの曲は `converter/md/`、GGの曲は `converter/gg/gg_mml.py` と機種ごとにコードを分ける。
   **2026-11-28にMD版のファンメイドMIDIを廃止した**（ユーザー指示）。MD版・GG版の変換は外部から何も取得せず、
-  曲の `md_parts`／`gg_parts` がない音が道に出たらビルドを止める。以下のファンメイドMIDIの決まりはMSX版だけに当てる
+  曲の `md_parts`／`gg_parts` がない音が道に出たらビルドを止める。
+  mml2vgmのコンソール版（`mvcx64`）のrevisionも対応表の `mml2vgm.revision` に固定する（2026-11-29のユーザー指示。
+  `./setup-mml2vgm-linux.sh` がビルドし、`converter/common/mml2vgm.py` が `REVISION` を読んで違えば止める）。
+  固定を動かしたら曲の音量を測り直す。以下のファンメイドMIDIの決まりはMSX版だけに当てる
   （MSX版もROMの曲データへ移す予定）。
 - ファンメイドMIDIの曲は `data/audio/early-solution-music.json` の対応表に従い、
   [かまいたちの夜MIDIの部屋](https://kamamidi.otogirisou.com/) のアーカイブを取得して

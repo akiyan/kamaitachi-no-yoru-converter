@@ -62,6 +62,22 @@ python3 converter/md/prepare_music.py out/music --rom /path/to/original.smc --ca
 - `--midi2vgm`（MDの `genvgm.py`）で別のスクリプトを渡すと、そのcheckoutのHEADを記録し、固定と違えば警告します。
 - `music/manifest.json` に、使ったrevision、各曲のMIDIとVGMのSHA-256、変換オプションを記録します。
 
+## mml2vgm
+
+MD版・GG版の曲をコンパイルする[mml2vgm](https://github.com/kuma4649/mml2vgm)のコンソール版（`mvcx64`）も、
+対応表の `mml2vgm.revision` に固定します（2026-11-29のユーザー指示。midi2vgmと同じ理屈で、曲ごとの音量・音色・
+パートは、あるひとつのビルドの出力に対して耳と測定で合わせたものだからです）。
+
+- mml2vgmはスクリプト群ではなく.NETのプログラムなので、midi2vgmのように毎回履歴から取り出すことはできません。
+  `./setup-mml2vgm-linux.sh` が、固定したrevisionを `vendor/mml2vgm` にclone/fetchしてcheckoutし、`mvcx64` を
+  ビルドして `vendor/mml2vgm-bin/` に置き、同じ場所に `REVISION` を書きます（.NET SDKが必要）。
+- `converter/common/mml2vgm.py` が使うコンパイラを決めます：`--mml2vgm` → `$MML2VGM` → `vendor/mml2vgm-bin/mvcx64`。
+  そして `REVISION` を読み、**固定と違うrevisionなら変換を止めます**。`REVISION` がない（手でビルドした）ときは、
+  止めずに「どのrevisionから作ったか分からない」と報告します。
+- `music/manifest.json`（MD）と `music.json`（GG）の `mml2vgm` に、使ったrevisionを記録します。
+- 今の固定は6ea4f62（2026-11-09）です。ノイズの帯域に使う `wfn`（DCSG Ch3周波数直接指定、0〜1023）を持ちます。
+- 固定を動かすときは、曲の音量を測り直して合わせ直します（`rom_song.py check` の帯域と打音の釣り合い）。
+
 ## ドラム
 
 対応表のMIDIは、チャンネル10で次のGMドラムを使います。各ノートは、原典のBGMでその役割を
@@ -167,6 +183,12 @@ SGDKは[フォーク](https://github.com/akiyan/SGDK/tree/akiyan)を使う：上
   （区切りの秒もROMのトレースの値にする）。`link_route_music.py --songs` が `.xgm` を資源へ写す。
 - PCMは本体のXGM2の13.3 kHz（高音のないサンプルは6.65 kHz）。FM 6はDAC、2本目のPCM（`md_parts` の "F7"）は
   XGM2のドライバがZ80で混ぜる。
+- PSGのノイズ（`md_parts` の "S4"）の帯域は、固定の3段（mml2vgmの `w4`・`w5`・`w6`＝実測2493・1507・911 Hz）か、
+  トーン3連動（`w7`、矩形波3の周期がノイズの速さを決める）で置く。`rom_mml` が音符ごとに原典のサンプルの帯域を
+  測り（`noise_centroid`）、固定の3段が1半音（`NOISE_CLOCK_MISS`）より大きく外す音符があれば、その線ごと連動へ移す。
+  周期はmml2vgmの `wfn`（DCSG Ch3周波数直接指定）でノイズのパートから直接書くので、矩形波3の「線」は要らず、
+  実測表（`NOISE_PERIODS`）の130 Hz〜10.3 kHzを置ける。矩形波3が曲に使われている曲は固定のままにして、
+  何半音外れるかをビルドが報告する（周期レジスタは1本しかないため）。
 - 1曲ずつの作り方・聴き比べ・測定は ops の `scripts/rom_song.py` と `docs/rom-music.md`。
 
 ## ROMの曲から変換する曲

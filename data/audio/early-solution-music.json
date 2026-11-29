@@ -23,6 +23,14 @@
     ],
     "drum_option": "--drum-samples"
   },
+  "mml2vgm": {
+    "repository": "https://github.com/kuma4649/mml2vgm",
+    "revision": "6ea4f6280ddbf3dbd4e888aed722b6fb736e10ec",
+    "license": "GPL-3.0",
+    "compiler": "mml2vgm/mvcx64 (.NET)",
+    "revision_notes": "Pinned (2026-11-29, the user's request), as midi2vgm's revision is: the Mega Drive's and the Game Gear's songs are compiled by mml2vgm's console compiler, and every song's levels, voices and parts are set by ear and by measurement against the output of one build of it. mml2vgm is a .NET program, not a set of scripts, so the pin is built once by ./setup-mml2vgm-linux.sh into vendor/mml2vgm-bin/ (with the revision in REVISION beside the binary) instead of being taken out of a checkout on every build; converter/common/mml2vgm.py reads that file and stops where it names another revision. Moving the pin means measuring the songs' levels again (docs/music.md).",
+    "features": "6ea4f62 (2026-11-09) is the revision the songs were made against. It has `wfn` (DCSG Ch3 frequency direct, 0-1023), which the noise's rate needs: the converter writes square 3's period from the noise's own part, so a hit's band can reach the sample's own 6.9 kHz (rom_mml.noise_clock_period)."
+  },
   "drums": {
     "29": {
       "sample": 33,
