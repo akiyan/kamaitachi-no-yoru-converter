@@ -709,6 +709,14 @@ class MusicTest(unittest.TestCase):
         self.assertNotIn(msx_music.REPEAT, data)
         self.assertEqual(played(data, starts[0])[-1], twice[:-1])
 
+    def test_a_songs_size_is_the_data_the_rom_carries(self):
+        """Packed, with the references to the groups it repeats - the number the user's one-bank rule and
+        the report are about. Adding up the groups' own bytes called songs that fit one bank too big."""
+        groups = [bytes([0x30, 0x10, 0x41, 0x02, msx_music.WAIT | 1]),
+                  bytes([0x20, 0x15, 0x21, 0x16, msx_music.WAIT | 2])] * 4
+        self.assertEqual(msx_music.song_bytes(groups), len(msx_music.pack([groups])[0]))
+        self.assertLess(msx_music.song_bytes(groups), sum(map(len, groups)))
+
     def test_attenuation_table(self):
         table = msx_music.attenuation_table()
         self.assertEqual((len(table), table[0], table[128], table[64]), (129, 15, 0, 2))
