@@ -274,9 +274,18 @@ def rom_plan(table):
             order.append((key, rom[key]))
         return index[key]
     where = dict(bgm={}, screens={}, selections={}, sections={}, groups={})
-    for logical, song in sorted(table['bgm'].items(), key=lambda item: int(item[0])):
-        where['bgm'][logical] = take(plain.get(int(logical)), f'sound {logical}')
-        where['groups'][logical] = song
+    # Every sound the story plays as a song: the table names them in `bgm` and in `rom_bgm` (the sounds the
+    # source starts as an effect that are songs all the same, 12 and 29). Reading `bgm` alone left those two
+    # out of the build without a word, where the Mega Drive's and the MSX2's plans take both (2026-11-29).
+    sounds = {int(logical) for logical in table.get('bgm', {})} | {
+        int(logical) for logical in table.get('rom_bgm', {})}
+    for logical in sorted(sounds):
+        where['bgm'][str(logical)] = take(plain.get(logical), f'sound {logical}')
+        # `groups` is which sounds are one piece of music, so that a play command on a sound already
+        # sounding does not start it again (the ROM's 9 and 62 are two sequences of one piece). The fan-made
+        # table's numbering carried that fact; a sound it never named is a piece of its own.
+        if str(logical) in table.get('bgm', {}):
+            where['groups'][str(logical)] = table['bgm'][str(logical)]
     for name in table.get('screens', {}):
         where['screens'][name] = take(next((k for k, e in rom.items() if e.get('screen') == name), None),
                                       f'the {name} screen')
