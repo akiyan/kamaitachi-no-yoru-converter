@@ -136,6 +136,22 @@ class MusicTest(unittest.TestCase):
         # Without the songs the audio tokens leave nothing.
         self.assertEqual(gg_text.program(tokens, font), bytes([gg_text.GLYPH | index >> 8, index & 0xFF, gg_text.END]))
 
+    def test_the_plan_takes_the_sounds_of_bgm_and_rom_bgm(self):
+        """A sound the source starts as an effect but plays as a song is named in `rom_bgm` (12 and 29).
+        Reading `bgm` alone left those out of the build without a word (2026-11-29)."""
+        table = dict(bgm={'1': 7}, rom_bgm={'2': 302},
+                     rom_songs={'301': dict(logical=1, title='a', gg_parts={'S1': [0]}),
+                                '302': dict(logical=2, title='b', gg_parts={'S1': [0]})})
+        order, where = gg_music.rom_plan(table)
+        self.assertEqual([key for key, _ in order], ['301', '302'])
+        self.assertEqual(where['bgm'], {'1': 0, '2': 1})
+        # `groups` says which sounds are one piece: the fan-made table's numbering carried it, and a sound
+        # it never named is a piece of its own.
+        self.assertEqual(where['groups'], {'1': 7})
+        table['rom_songs']['302'].pop('gg_parts')
+        with self.assertRaisesRegex(ValueError, 'has no gg_parts'):
+            gg_music.rom_plan(table)
+
 
 if __name__ == '__main__':
     unittest.main()
