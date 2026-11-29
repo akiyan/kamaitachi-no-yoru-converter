@@ -149,6 +149,14 @@ def pack(songs):
     return bytes(data), starts
 
 
+def song_bytes(items):
+    """The bytes one song's data takes in the ROM: its groups packed, with the references to the groups it
+    repeats. The groups' own bytes are a fifth to a half more (320 レクイエム: 16,001 B packed, 19,444
+    unpacked), so this is the size the one-bank rule and the report are about (the user, 2026-11-29). Both
+    the curve's retry and music.json measure a song with this, so the two cannot drift apart."""
+    return len(pack([items])[0])
+
+
 def attenuation_table():
     """3 dB steps taken off at each of the source's volume levels 0-128 (0: silent)."""
     return [15] + [min(15, round(-20 * math.log10(level / 128) / 3)) for level in range(1, 129)]
@@ -239,7 +247,7 @@ def _song(job):
         text = msx_mml.gwi(traced, entry, rom=rom, left_out=left_out, curve_clocks=clocks)
         msx_mml.compile_vgm(text, output, compiler)
         writes, end = vgm_writes(output.with_suffix('.vgm').read_bytes())
-        return clocks, len(pack([groups(writes, end)])[0]), left_out
+        return clocks, song_bytes(groups(writes, end)), left_out
     made, best, plateau = None, None, False
     for clocks in (msx_mml.CURVE_CLOCKS, 6, 9, 12, 15, 18, 24, 30):
         before, made = made, written(clocks)
@@ -322,7 +330,7 @@ def build(output, rom, cache=None, mml2vgm=None, jobs=1):
         songs.append(items)
         attenuation, short = song_attenuation(name, options)
         report.append(dict(song=int(name), title=entry['title'], frames=frame_of(end),
-                           bytes=sum(len(i) for i in items), curve_ms=clocks * 5, attenuation=attenuation,
+                           bytes=song_bytes(items), curve_ms=clocks * 5, attenuation=attenuation,
                            **(dict(level_short_steps=short) if short else {}),
                            **(dict(left_out=left_out) if left_out else {}),
                            **(dict(ends=True) if entry.get('ends') else {}),
