@@ -67,7 +67,7 @@ TARGETS = ('md', 'gg', 'msx')
 
 
 def convert(rom, output, target='md', jobs=2, background_art=None, title_art=None, title=True,
-            download_cache=None, later_plays=False, mml2vgm=None):
+            trace_cache=None, later_plays=False, mml2vgm=None):
     if target not in TARGETS:
         raise ValueError(f'Unsupported target: {target}')
     if output.exists():
@@ -79,16 +79,16 @@ def convert(rom, output, target='md', jobs=2, background_art=None, title_art=Non
     prepare(rom, source, ROOT / 'decoder', later_plays=later_plays)
     report = dict(status='running', target=target, source=source_state())
     if target == 'gg':
-        return convert_gg(source, output, report, download_cache, mml2vgm, jobs)
+        return convert_gg(source, output, report, trace_cache, mml2vgm, jobs)
     if target == 'msx':
-        return convert_msx(source, output, report, download_cache, mml2vgm, jobs)
+        return convert_msx(source, output, report, trace_cache, mml2vgm, jobs)
     try:
         # Every song of the route, traced on the ROM's driver and written as MML for mml2vgm
         # (converter/md/md_music.py): XGM2 files that rescomp compiles for the driver. Nothing is
         # fetched: the fan-made MIDI left the Mega Drive on 2026-11-28 (akiyan/kamaitachi-ops#88).
-        # `download_cache` keeps the traces, as it does for the Game Gear.
+        # `trace_cache` keeps them, as it does for the Game Gear.
         songs = output / 'songs'
-        md_songs(songs, (source / 'original.smc').read_bytes(), cache=download_cache, mml2vgm=mml2vgm, jobs=jobs)
+        md_songs(songs, (source / 'original.smc').read_bytes(), cache=trace_cache, mml2vgm=mml2vgm, jobs=jobs)
         route = source / 'route/route.json'
         assets = output / 'assets'
         profile = profile_data(source, assets / 'profile')
@@ -118,13 +118,13 @@ def convert(rom, output, target='md', jobs=2, background_art=None, title_art=Non
     return report
 
 
-def convert_gg(source, output, report, download_cache=None, mml2vgm=None, jobs=2):
+def convert_gg(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
     """The Game Gear ROM: the power-on logo, copyright and title, then the route's text, with
     the songs from the ROM's sequences on the PSG (docs/gg.md)."""
     try:
         # The songs from the SFC ROM's own sequences, through mml2vgm (2026-11-27; the fan-made MIDI before).
         music = gg_music.build_rom(output / 'assets/music', (source / 'original.smc').read_bytes(),
-                                   cache=download_cache, mml2vgm=mml2vgm, jobs=jobs)
+                                   cache=trace_cache, mml2vgm=mml2vgm, jobs=jobs)
         ways = route_text.load_ways(source, ROOT)
         sfx = gg_sfx.build(source, output / 'assets/sfx', ways[0].tokens,
                            others=[way.tokens for way in ways[1:]])
@@ -165,7 +165,7 @@ def convert_gg(source, output, report, download_cache=None, mml2vgm=None, jobs=2
     return report
 
 
-def convert_msx(source, output, report, download_cache=None, mml2vgm=None, jobs=2):
+def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
     """The MSX2 ROM: the fixed route's text in the source's layout on SCREEN5 over its pictures
     with their fades, the mapped songs on MSX-MUSIC and the PSG, the effects on the PSG and the bookmarks
     in the FM-PAC's SRAM (docs/msx.md)."""
@@ -182,7 +182,7 @@ def convert_msx(source, output, report, download_cache=None, mml2vgm=None, jobs=
         records, pictures, scene, figures = msx_scene.build(
             source, output / 'assets/scene', [way.tokens for way in ways], rom,
             [msx_figures.blinds(way.tokens, o, e, rom) for way, (e, o) in zip(ways, sources)])
-        music = msx_music.build(output / 'assets/music', rom, cache=download_cache, mml2vgm=mml2vgm,
+        music = msx_music.build(output / 'assets/music', rom, cache=trace_cache, mml2vgm=mml2vgm,
                                 jobs=jobs)
         commands = msx_music.commands(tokens, music)
         sfx = msx_sfx.build(source, output / 'assets/sfx', tokens, [way.tokens for way in ways[1:]])
@@ -266,8 +266,9 @@ if __name__ == '__main__':
     p.add_argument('rom', type=Path)
     p.add_argument('output', type=Path)
     p.add_argument('--target', choices=TARGETS, default='md')
-    p.add_argument('--download-cache', type=Path, help="a cache directory kept between runs: the ROM's traces "
-                   '(md, gg) and the MSX2\'s downloaded MIDI archives (default: inside OUTPUT)')
+    p.add_argument('--trace-cache', type=Path, help="a cache directory kept between runs: the songs' "
+                   'traces of the ROM\'s driver, which every target makes its music from '
+                   '(default: inside OUTPUT)')
     p.add_argument('--mml2vgm', type=Path, help="mml2vgm's console compiler (mvcx64) for the songs "
                    '(default: $MML2VGM, else the pinned build in vendor/mml2vgm-bin from '
                    './setup-mml2vgm-linux.sh)')
@@ -282,6 +283,6 @@ if __name__ == '__main__':
     if a.title_art and a.no_title: p.error('--title-art cannot be combined with --no-title')
     result = convert(a.rom.resolve(), a.output.resolve(), a.target, a.jobs,
                      a.background_art, a.title_art, not a.no_title,
-                     a.download_cache.resolve() if a.download_cache else None, a.later_plays,
+                     a.trace_cache.resolve() if a.trace_cache else None, a.later_plays,
                      a.mml2vgm.resolve() if a.mml2vgm else None)
     print(json.dumps(result['result'], indent=2))

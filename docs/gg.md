@@ -13,7 +13,7 @@ python3 convert.py /path/to/original.smc out/gg-001 --target gg
 
 必要なもの: Python（`numpy`）、FFmpeg、SDCC（Z80。`sdcc`、`sdasz80`。Ubuntuでは `apt-get install sdcc`）、
 [mml2vgm](https://github.com/kuma4649/mml2vgm) のコンソール版（`mvcx64`、.NET 10。`--mml2vgm PATH` または `$MML2VGM`）。
-曲のトレースは `--download-cache DIR` に保存して次回の変換で再利用できる。SGDKは使いません。
+曲のトレースは `--trace-cache DIR` に保存して次回の変換で再利用できる。SGDKは使いません。
 
 ## 機種の制約と割り切り
 
@@ -755,7 +755,7 @@ GGは背景が1層で、スプライトは1ラインに8個までのため、原
   パートの表 `data/audio/gg-psg.json` は外した）。`converter/gg/gg_music.py` の `build_rom` が、本編で鳴る曲（表の `bgm` の論理ID、
   `screens`、`selections`、`sections`）を対応表の `rom_songs` から選ぶ（`rom_plan`）。その曲の項目がない、`gg_parts` がない曲が本編にあれば
   変換を止める。
-- 各曲は、原典のサウンドドライバをPythonで動かして音符と音量の動きを記録し（`converter/common/rom_song.py`。`--download-cache` に保存、
+- 各曲は、原典のサウンドドライバをPythonで動かして音符と音量の動きを記録し（`converter/common/rom_song.py`。`--trace-cache` に保存、
   並列）、`converter/gg/gg_mml.py` でSN76489だけのMMLにし、mml2vgmのコンソール版（`mvcx64`。`convert.py --mml2vgm`
   または `$MML2VGM`）でVGMにする。
 - 書き出しはGG版のもの（`gg_mml.py`）で、MD版の `converter/common/rom_mml.py` とは分けてある（2026-11-27のユーザー指示：
