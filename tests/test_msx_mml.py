@@ -1,0 +1,89 @@
+"""The MSX2's MML for mml2vgm of a song traced from the ROM's driver (converter/msx/msx_mml.py), on
+synthetic traces: here the YM2413's own five drums (its rhythm mode), which a song takes instead of the
+AY's noise where the source's drums sit below the 1441 Hz that noise reaches."""
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / 'converter/msx'), str(ROOT / 'converter/common')]
+import msx_mml  # noqa: E402
+import rom_song  # noqa: E402
+
+R = rom_song.DSP_RATE
+# What the source's drums of 300 ペンション・シュプール measure, so the test reads as the song does.
+BANDS = {3: 55.0, 4: 134.0, 6: 800.0, 5: 6872.0}
+
+
+def hit(start, end, voice, sample, pitch=1000, loud=1e6):
+    return [(start, 'env', voice, 0xFF, 0xE0, 0, 0.0), (start, 'level', voice, 0.0),
+            (start, 'on', voice, sample, pitch, 100), (end, 'level', voice, loud),
+            (end, 'head', voice, loud), (end, 'loud', voice, loud, loud), (end, 'off', voice)]
+
+
+def drums(*samples):
+    return {str(sample): dict(drums={'1000': 35}, name=f'drum {sample}') for sample in samples}
+
+
+def song(**more):
+    return {**dict(title='t', logical=1, seconds=2.0, timing='exact', msx_parts={'R1': [0]},
+                   parts=drums(3, 4, 5, 6)), **more}
+
+
+def centroid(_rom, sample, _pitch, _adsr, tools=None):
+    return BANDS[sample]
+
+
+class RhythmTest(unittest.TestCase):
+    def test_a_tuned_drum_takes_the_bands_note_and_a_noisy_one_keeps_its_own(self):
+        bd, sd, tom = msx_mml.RHYTHM[0], msx_mml.RHYTHM[1], msx_mml.RHYTHM[2]
+        key, _shift, band = msx_mml.rhythm_tune(bd, 55.0)
+        self.assertAlmostEqual(band, 55.0)
+        self.assertEqual(msx_mml._note(key, 0, False), 'o2a')       # the BD sounds the note it is given
+        _key, _shift, low = msx_mml.rhythm_tune(bd, 5.0)
+        self.assertAlmostEqual(low, 20.0)                            # clamped to what the drum reaches
+        key, _shift, band = msx_mml.rhythm_tune(tom, 410.0)
+        self.assertAlmostEqual(band, 410.0)
+        self.assertEqual(msx_mml._note(key, 0, False), 'o3e')        # the TOM sounds five times its note
+        key, _shift, band = msx_mml.rhythm_tune(sd, 800.0)
+        self.assertEqual((key, band), (msx_mml.RHYTHM_KEY, 3962.0))  # noise: its own band, a fixed key
+
+    def test_each_sample_takes_the_drum_whose_band_is_nearest(self):
+        line = [(0, 1, 0, sample, 1000, -20.0, 0, -20.0, {}) for sample in (3, 4, 5, 6)]
+        with mock.patch.object(msx_mml.rom_mml, 'noise_centroid', centroid):
+            plan, bands = msx_mml.rhythm_plan(b'rom', line, song()['parts'])
+        self.assertEqual({sample: drum[0] for sample, drum in plan.items()},
+                         {3: 'BD', 4: 'TOM', 5: 'HH', 6: 'SD'})
+        self.assertEqual(bands[3], 55.0)
+        with mock.patch.object(msx_mml.rom_mml, 'noise_centroid', centroid):
+            plan, _bands = msx_mml.rhythm_plan(b'rom', line, song()['parts'], forced={'5': 'CYM'})
+        self.assertEqual(plan[5][0], 'CYM')
+
+    def test_more_drums_than_the_chip_has_stops_the_build(self):
+        line = [(0, 1, 0, sample, 1000, -20.0, 0, -20.0, {}) for sample in range(1, 7)]
+        with mock.patch.object(msx_mml.rom_mml, 'noise_centroid', lambda *a, **k: 1000.0):
+            with self.assertRaisesRegex(ValueError, 'the YM2413 has 5 drums'):
+                msx_mml.rhythm_plan(b'rom', line, drums(*range(1, 7)))
+
+    def test_the_rhythm_block_writes_its_parts_and_turns_rhythm_mode_on(self):
+        events = sorted(hit(0, R // 4, 0, 3) + hit(R // 2, R * 3 // 4, 0, 5), key=lambda e: e[0])
+        report = {}
+        with mock.patch.object(msx_mml.rom_mml, 'noise_centroid', centroid):
+            text = msx_mml.gwi(events, song(parts=drums(3, 5)), rom=b'rom', rhythm=report)
+        self.assertIn("'L10 T250 q0 m1", text)        # the BD's line turns the chip's drums on
+        self.assertIn("'L14 T250 q0\n", text)         # the HH's line follows without it
+        self.assertNotIn("'L11", text)                # a drum the song does not play has no line
+        self.assertIn('BD (1 hits)', report['3'])
+        self.assertIn('+6.5 semitones', report['5'])  # the chip's HH stands above the source's hi-hat
+
+    def test_rhythm_mode_refuses_a_melody_on_the_channels_it_takes(self):
+        events = sorted(hit(0, R // 4, 0, 3), key=lambda e: e[0])
+        with self.assertRaisesRegex(ValueError, 'channels 7'):
+            msx_mml.gwi(events, song(msx_parts={'R1': [0], 'F7': [1]},
+                                     parts={**drums(3), '1': dict(program=0, reference=[1000, 60])}),
+                        rom=b'rom')
+
+
+if __name__ == '__main__':
+    unittest.main()

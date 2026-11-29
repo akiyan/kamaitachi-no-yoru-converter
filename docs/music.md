@@ -262,3 +262,11 @@ DSPのサンプル単位で記録してMIDIにする。`prepare_music.py` は対
 
 ゲームギア版の曲は、2026-11-27からSFC ROMの曲データ（対応表の `rom_songs`、各曲の `gg_parts`）をmml2vgmでPSG（矩形3音とノイズ）だけの
 曲にします（それまでのファンメイドMIDIとmidi2vgmの `genpsg.py` は外しました）。仕組みは [gg.md](gg.md#bgm2026-11-27からsfc-romの曲データから) を参照してください。
+
+## MSX2
+
+MSX2版の曲も、2026-11-28のユーザー指示でROMの曲データ（各曲の `msx_parts`・`msx_voices`）からmml2vgmで作る方へ
+**1曲ずつ**移しています。移っていない曲はファンメイドMIDIのままなので、対応表のMIDIの項目と `prepare_music` は
+MSX版が移り終わるまで残します。書き手は `converter/msx/msx_mml.py`（機種ごとに分ける方針どおり、MDの `rom_mml.py`、
+GGの `gg_mml.py` とは別）。済んだ曲：348 タイトル、318 名前の画面、300 ペンション・シュプール（2026-11-29）。
+OPLLのリズム音源（内蔵5ドラム）の使い方を含め、仕組みは [msx.md](msx.md#romの曲データから2026-11-28からconvertermsxmsx_mmlpy) を参照してください。
