@@ -88,6 +88,37 @@ class RhythmTest(unittest.TestCase):
         self.assertIn('1 hits, the source\'s band 55 Hz: BD at 55 Hz', report['3'])
         self.assertIn('+6.5 semitones', report['5'])  # the chip's HH stands above the source's hi-hat
 
+    def test_a_hit_the_drum_cannot_reach_is_said_with_the_build(self):
+        # 306 せまりくる恐怖's tambourine runs from 802 to 5391 Hz, where the TOM stops at 2610: the hits
+        # it cannot reach are said, not bent in silence.
+        bands = {1000: 1349.0, 2000: 2697.0, 4000: 5391.0}
+        events = sorted(hit(0, R // 8, 0, 4, pitch=1000) + hit(R // 4, R * 3 // 8, 0, 4, pitch=2000)
+                        + hit(R // 2, R * 5 // 8, 0, 4, pitch=4000), key=lambda e: e[0])
+        report = {}
+        with mock.patch.object(msx_mml.rom_mml, 'noise_centroid',
+                               lambda _rom, _sample, pitch, _adsr, tools=None: bands[pitch]):
+            msx_mml.gwi(events, song(parts=drums(4)), rom=b'rom', rhythm=report)
+        self.assertIn('the TOM reaches 82-2610 Hz', report['4'])
+        self.assertIn('1 of the 3 hits', report['4'])        # 2697 Hz is within a semitone of its reach
+        self.assertIn('the furthest 5391 Hz by 12.6 semitones', report['4'])
+        bands = {1000: 1349.0, 2000: 1604.0, 4000: 2697.0}   # all of them within the TOM's reach
+        report = {}
+        with mock.patch.object(msx_mml.rom_mml, 'noise_centroid',
+                               lambda _rom, _sample, pitch, _adsr, tools=None: bands[pitch]):
+            msx_mml.gwi(events, song(parts=drums(4)), rom=b'rom', rhythm=report)
+        self.assertNotIn('reaches', report['4'])
+
+    def test_a_note_another_voice_covers_on_the_same_channel_is_said(self):
+        # 306's two breath voices hold a semitone apart from 5 ms apart: the noise has one of them.
+        events = sorted(hit(0, R * 2, 0, 5, pitch=1000) + hit(R // 100, R * 2, 1, 5, pitch=1060),
+                        key=lambda e: e[0])
+        left_out = []
+        msx_mml.gwi(events, song(msx_parts={'N1': [0, 1]}, parts=drums(5), msx_noise_samples=[5]),
+                    left_out=left_out)
+        said = '\n'.join(left_out)
+        self.assertIn('N1: 1 note(s) cut short by another voice', said)
+        self.assertIn("voice 0's 2.00 s note with 1.99 s of it lost to voice 1", said)
+
     def test_rhythm_mode_refuses_a_melody_on_the_channels_it_takes(self):
         events = sorted(hit(0, R // 4, 0, 3), key=lambda e: e[0])
         with self.assertRaisesRegex(ValueError, 'channels 7'):

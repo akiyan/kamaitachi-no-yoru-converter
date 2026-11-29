@@ -36,6 +36,74 @@
       "tl": 34,
       "fb": 6,
       "notes": "2026-11-28: fitted (rom_song.py --port msx tone 318 2 --fit strings_msx) to sample 10's low strings at 51 Hz in 318: 5.9 dB from the source's note, where the chip's own fifteen were 7.2 dB (13 synth bass, which dies under a three-second note) and 8.1 (8 organ) at best. The modulator runs three times the carrier; the carrier stays at one so the pitch is the note's own."
+    },
+    "bass_msx": {
+      "name": "a low bass with its fundamental",
+      "op": [
+        {
+          "ar": 15,
+          "dr": 0,
+          "sl": 0,
+          "rr": 7,
+          "kl": 0,
+          "mt": 2,
+          "am": 0,
+          "vb": 0,
+          "eg": 1,
+          "kr": 0,
+          "dt": 0
+        },
+        {
+          "ar": 15,
+          "dr": 0,
+          "sl": 0,
+          "rr": 7,
+          "kl": 0,
+          "mt": 1,
+          "am": 0,
+          "vb": 0,
+          "eg": 1,
+          "kr": 0,
+          "dt": 0
+        }
+      ],
+      "tl": 26,
+      "fb": 7,
+      "notes": "2026-11-29: fitted (rom_song.py --port msx tone 306 0 --fit bass_msx) to sample 13's synth bass at 42 Hz in 306: 5.0 dB from the source's note, the same number as the chip's best own (1 violin 5.0; 14 acoustic bass 10.7, 8 organ 16.0 at this pitch). The number ties, but it is weighed over every band and the two spend it differently: at the note's fundamental (the 20 Hz band of its body, -2.8 dB of the source's own power) this voice sits 1.2 dB over the source and the violin 2.2 dB under it, and the violin's attack loses the 0.6-2.6 kHz bite the source's sample has (-7 to -12 dB) where this one loses 13-17. The modulator runs at twice the carrier with the channel's feedback at 7, which is what the Mega Drive's `bass_punch` does in the two operators the OPLL gives: the fundamental with a bite on it."
+    },
+    "metal_msx": {
+      "name": "a metallic drone",
+      "op": [
+        {
+          "ar": 15,
+          "dr": 0,
+          "sl": 0,
+          "rr": 7,
+          "kl": 0,
+          "mt": 1,
+          "am": 0,
+          "vb": 0,
+          "eg": 1,
+          "kr": 0,
+          "dt": 0
+        },
+        {
+          "ar": 15,
+          "dr": 0,
+          "sl": 0,
+          "rr": 7,
+          "kl": 0,
+          "mt": 1,
+          "am": 0,
+          "vb": 0,
+          "eg": 1,
+          "kr": 0,
+          "dt": 0
+        }
+      ],
+      "tl": 32,
+      "fb": 6,
+      "notes": "2026-11-29: fitted (rom_song.py --port msx tone 306 1 --fit metal_msx) to sample 16's metallic tone at the 81 Hz 306 plays it at, where it is held for 20 s as the song's floor: 3.7 dB from the source's note, where the chip's best own were 5.9 dB (14 acoustic bass, which dies under a held note) and 7.0 (9 horn). Both operators run at the note itself with the channel's feedback at 6, so the drone's power stays in its own 40-320 Hz where the source's is (the chip's own voices spread it: the horn's held note is 19 to 28 dB over the source from 640 Hz up, where this one is 5 dB under at 640 and 6 to 21 over further up). No song plays it yet: 306 sounds the organ lifted 4.5 dB instead, because the chip holds one user instrument and that song's bass needs it more (the entry's `msx_notes` has the measurements). It is kept for a song that gives this sample a line of its own."
     }
   }
 }
