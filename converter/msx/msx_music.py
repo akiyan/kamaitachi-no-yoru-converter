@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""MSX music: the mapped fan-made MIDI songs on MSX-MUSIC (YM2413, OPLL) and the PSG (AY-3-8910)
-(docs/msx.md).
+"""MSX music: the songs of the SFC ROM's own sequences on MSX-MUSIC (YM2413, OPLL) and the PSG
+(AY-3-8910) (docs/msx.md).
 
-The songs are the Mega Drive's and the Game Gear's (data/audio/early-solution-music.json;
-converter/md/prepare_music.py fetches and checks the archives). midi2vgm's genopll.py turns each
-into a VGM for the OPLL (rhythm mode with FM drums when the song has drums) and the PSG, with the
-options of data/audio/msx-opll.json; like genvgm.py and genpsg.py it leaves out the silence before a
-song's first event (the MIDI's setup bars, 1.4-2.9 s; midi2vgm c532ebf), so a song sounds when the route
-starts it and loops without a gap. The VGM's writes are grouped by MSX frame (59.92 Hz) and a write that
-leaves its register as it was is left out. Stream (music.c plays one group a frame):
+Every song is converted from the ROM's sequence data (2026-11-28, the user: the fan-made MIDI is retired;
+the MSX2 was the last console to use it and moved on 2026-11-29). Each is traced on the ROM's own driver,
+written as MML for these two chips by converter/msx/msx_mml.py (the table's `msx_parts`, `msx_voices`,
+`msx_gains`, `msx_rhythm`) and compiled by mml2vgm's console compiler, whose revision is pinned since the
+songs' levels are set against one build of it. The VGM's writes are grouped by MSX frame (59.92 Hz) and a
+write that leaves its register as it was is left out. Stream (music.c plays one group a frame):
 
   0x00-0x3F v    write v to OPLL register r
   0x40-0x4F v    write v to PSG register r - 0x40
@@ -16,32 +15,33 @@ leaves its register as it was is left out. Stream (music.c plays one group a fra
   0xFE           continue at the start of the next bank
   0xFF           end of the song: play it again from its start
 
-A sound the source starts as an effect that no fan-made MIDI matches plays as a song too, converted from the
-ROM's own sequence (the table's rom_songs and rom_bgm, rom_song.py: the Mega Drive's; 2026-11-25, sound 12
-was a PSG effect before). A $1046 on a song with measured markers (the table's bgm_markers) waits until the
+A sound the source starts as an effect plays as a song too (the table's rom_bgm; 2026-11-25, sound 12 was
+a PSG effect before). A $1046 on a song with measured markers (the table's bgm_markers) waits until the
 song has played to the next one (('wait', frames), as the Mega Drive's PORT_BGM_WAIT).
 
-The song commands of the route (start, fade, volume, stop) are the Game Gear's
-(gg_music.commands, the same table and the ROM's volume controls). The runtime lowers every
-volume register by MUSIC_ATTEN[level] plus the song's own steps of 3 dB (the OPLL's and the PSG's
-step; MUSIC_SONGS): data/audio/msx-opll.json's headroom_steps, so the songs stay below the chips'
-loudest for effects and PCM to sound over them, less the song's `levels` steps, which bring each song
-to the source's loudness against the others (measured in openMSX with ops scripts/msx_song_levels.py,
-for the pinned midi2vgm: `levels_measured`).
+Which songs the game plays, and where each of its sounds points, is `rom_plan`: a song the game plays
+without `msx_parts` stops the build, since there is nothing to fall back to.
+
+The song commands of the route (start, fade, volume, stop) are the Game Gear's (gg_music.commands, the
+same table and the ROM's volume controls). The runtime lowers every volume register by MUSIC_ATTEN[level]
+plus the song's own steps of 3 dB (the OPLL's and the PSG's step; MUSIC_SONGS): data/audio/msx-opll.json's
+headroom_steps, so the songs stay below the chips' loudest for effects and PCM to sound over them. The
+songs no longer carry a level each: msx_mml writes every one against one scale, which is what `levels`
+used to do by hand.
 """
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
-import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / 'converter/md'), str(ROOT / 'converter/gg'), str(ROOT / 'converter/common')]
+sys.path[:0] = [str(ROOT / 'converter/md'), str(ROOT / 'converter/gg'), str(ROOT / 'converter/msx'),
+                str(ROOT / 'converter/common')]
 import build_route_sfx  # noqa: E402
-import midi2vgm  # noqa: E402
 import gg_music  # noqa: E402
-import prepare_music  # noqa: E402
+import mml2vgm as mml2vgm_pin  # noqa: E402
 import rom_song  # noqa: E402
 
 MAPPING = ROOT / 'data/audio/early-solution-music.json'
@@ -155,78 +155,191 @@ def attenuation_table():
 
 
 def song_attenuation(song, options):
-    """(steps of 3 dB the runtime lowers the song by, steps of its level that do not fit): headroom_steps
-    less the song's level, at least 0."""
-    steps = options.get('headroom_steps', 0) - options.get('levels', {}).get(str(song), 0)
+    """(steps of 3 dB the runtime lowers the song by, steps that do not fit): the headroom the effects
+    and the PCM need over the songs.
+
+    The songs no longer carry a level of their own: since they come from the ROM's own sequences every one
+    is written against one scale (msx_mml.MSX_TOP_DB), which is what used to be done by hand here with
+    `levels` measured in openMSX (2026-11-29, when the fan-made MIDI left)."""
+    steps = options.get('headroom_steps', 0)
     return min(15, max(0, steps)), max(0, -steps)
 
 
-def check_levels(options, revision):
-    """The levels were measured with the pinned midi2vgm (another one may make the songs louder or
-    softer)."""
-    measured = options.get('levels_measured', {}).get('revision')
-    if options.get('levels') and measured != revision:
-        raise ValueError(f'data/audio/msx-opll.json levels were measured with midi2vgm {measured}, the pin is '
-                         f'{revision}: measure them again (ops scripts/msx_song_levels.py --apply)')
+def rom_plan(table):
+    """The songs the MSX2 plays, from the SFC ROM's own sequences: [(key, entry)] in play order, and where
+    each of the game's songs is: {'bgm': {logical: index}, 'screens': {name: index},
+    'selections': {'logical:control': index}, 'sections': {logical: {...}}}.
+
+    The Game Gear's rom_plan, read for this chip (the MSX2 moved to the ROM's sequences on 2026-11-29, the
+    last console to): a story logical plays its table entry without a `trace` tag, and the screens' songs,
+    the songs the story starts inside (`selection`) and a song's next part (`section`) are the entries that
+    say so. Every one must have its MSX parts (`msx_parts`), or the build stops: there is no fan-made MIDI
+    to fall back to any more, so a song without them would be silence.
+    """
+    rom = table.get('rom_songs', {})
+    plain = {}
+    for key, entry in rom.items():
+        if 'trace' not in entry and 'selection' not in entry and 'section' not in entry:
+            plain.setdefault(entry['logical'], key)
+    order, index = [], {}
+
+    def take(key, why):
+        if key is None or key not in rom:
+            raise ValueError(f'No ROM song for {why}: add it to rom_songs (ops rom_song.py trace, voices)')
+        if 'msx_parts' not in rom[key]:
+            raise ValueError(f'ROM song {key} ({why}) has no msx_parts: give it its MSX2 parts '
+                             '(ops rom_song.py --port msx propose, build)')
+        if key not in index:
+            index[key] = len(order)
+            order.append((key, rom[key]))
+        return index[key]
+    where = dict(bgm={}, screens={}, selections={}, sections={})
+    sounds = {int(logical) for logical in table.get('bgm', {})} | {
+        int(logical) for logical in table.get('rom_bgm', {})}
+    for logical in sorted(sounds):
+        where['bgm'][str(logical)] = take(plain.get(logical), f'sound {logical}')
+    for name in table.get('screens', {}):
+        where['screens'][name] = take(next((k for k, e in rom.items() if e.get('screen') == name), None),
+                                      f'the {name} screen')
+    for selection in table.get('selections', []):
+        key = next((k for k, e in rom.items() if e.get('selection') == dict(logical=selection['logical'],
+                                                                            control=selection['control'])), None)
+        where['selections'][f"{selection['logical']}:{selection['control']}"] = take(
+            key, f"sound {selection['logical']} started with control {selection['control']}")
+    # A song's next part (the table's `sections`: 27 すてきな宝物 goes on to its theme at a $1047) is left
+    # out here on purpose. The MSX2's text program has no MUSIC_SECTION command (msx_text's commands are
+    # MUSIC, MUSIC_FADE and MUSIC_WAIT), so a ('section', ...) would be dropped without a word, and the
+    # theme would be a song in the ROM that nothing plays. The Mega Drive and the Game Gear do play it;
+    # giving the MSX2 the same is its own piece of work (docs/msx.md).
+    return order, where
 
 
-def build(output, rom, cache=None, genopll=None):
-    """Fetch the songs into output/midi, convert them and write music.bin and music.json."""
+def _trace(job):
+    """One song's events from the ROM's driver, kept in the cache directory."""
+    import pickle
+    import rom_song as rom_song_
+    rom, logical, seconds, control, controls, path = job
+    events = rom_song_.trace(rom, logical, seconds, clock='dsp', control=control, controls=controls)
+    if path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(f'.{os.getpid()}.tmp')
+        temporary.write_bytes(pickle.dumps(events))
+        temporary.replace(path)
+    return events
+
+
+def _song(job):
+    """OUTPUT.vgm of one song for the OPLL and the AY, written again at a slower volume curve until its
+    data fits one bank (the user, 2026-11-29: one song, one bank). Its own process: the volume curves
+    render the ROM's samples. Returns (the clocks of its curve, what the chips had no room for)."""
+    import msx_mml
+    rom, traced, entry, output, compiler = job
+    def written(clocks):
+        left_out = []
+        text = msx_mml.gwi(traced, entry, rom=rom, left_out=left_out, curve_clocks=clocks)
+        msx_mml.compile_vgm(text, output, compiler)
+        writes, end = vgm_writes(output.with_suffix('.vgm').read_bytes())
+        return clocks, len(pack([groups(writes, end)])[0]), left_out
+    made, best, plateau = None, None, False
+    for clocks in (msx_mml.CURVE_CLOCKS, 6, 9, 12, 15, 18, 24, 30):
+        before, made = made, written(clocks)
+        if best is None:
+            best = made
+        if made[1] <= BANK:
+            break
+        # A song can be too big for a reason the curve is not (ops docs/rom-music.md): 321 遠い日の幻影 is
+        # 224 s with 1,816 different frames of writes, and no rate fits it. Where a step buys less than a
+        # twentieth the curve may still be it — one rate can plateau and the next fall into a bank (320
+        # レクイエム) — so it takes two such steps in a row to give up, and a song still near the bank
+        # (229 was 8 % over) tries every rate. On giving up the song keeps the last rate that earned its
+        # keep, and spans banks.
+        if before is not None and made[1] > before[1] * 0.95 and made[1] > BANK * 1.25:
+            if plateau:
+                made = written(best[0])
+                break
+            plateau = True
+        else:
+            plateau, best = False, made
+    return made[0], made[2]
+
+
+def build(output, rom, cache=None, mml2vgm=None, jobs=1):
+    """Every song of the plan from the ROM's own sequences: write music.bin and music.json.
+
+    Each song is traced on the ROM's driver (cached in `cache` by the ROM and the driver model), written
+    as MML for the YM2413 and the AY (msx_mml.gwi, the entry's msx_parts) and compiled by mml2vgm's
+    console compiler, then packed into the runtime's stream of register writes.
+    """
+    import pickle
     table = json.loads(MAPPING.read_text())
     options = json.loads(OPTIONS.read_text())
-    check_levels(options, table['converter']['revision'])
-    genopll = genopll or midi2vgm.script('genopll.py')
-    midi = output / 'midi'
-    prepare_music.prepare(midi, cache=cache, fetch_only=True)
-    order = sorted(table['songs'], key=int)
-    selected = {}
-    for selection in table.get('selections', []):
-        selected[f"{selection['logical']}:{selection['control']}"] = len(order) + len(selected)
-        order.append(str(selection['song']))
-    titles = {**{k: v['title'] for k, v in table['songs'].items()},
-              **{str(s['song']): s['title'] for s in table.get('selections', [])}}
-    # the songs converted from the ROM's sequences, after the others: the ones with a MIDI instrument table
-    # (`parts`; 12 and 29). The Mega Drive's and Game Gear's songs from the ROM (mml2vgm, md_parts and gg_parts,
-    # 2026-11-27) are not the MSX's yet: it keeps the fan-made MIDI until it moves to them too.
-    rom_songs = {k: v for k, v in table.get('rom_songs', {}).items() if 'parts' in v}
-    for song, entry in sorted(rom_songs.items(), key=lambda item: int(item[0])):
-        # The table's own samples stand behind a song's parts here as they do for the other consoles
-        # (with_samples): a song plays whatever samples its sequence names, and 29 names four more than
-        # its entry did once its length was measured over the whole song instead of its drum intro
-        # (2026-11-28). Without them the conversion stops, which is how the missing samples were found.
-        (midi / f'{int(song):02d}.mid').write_bytes(rom_song.convert(rom, rom_song.with_samples(table, entry)))
-        order.append(song)
-        titles[song] = entry['title']
+    order, where = rom_plan(table)
+    # The songs' levels are set against one build of the compiler, so its revision is pinned and checked
+    # (converter/common/mml2vgm.py); music.json records which build made these songs.
+    compiler = mml2vgm_pin.compiler(mml2vgm)
+    revision, said = mml2vgm_pin.check(compiler)
+    print(said)
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    cache = Path(cache or output / 'traces')
+    entries = [rom_song.with_samples(table, entry) for _key, entry in order]
+    key = rom_song._digest(rom, ROOT / 'decoder/tools')
+    jobs_ = []
+    for entry in entries:
+        # The trace runs from the play command: the song's skip, its turn and a note's tail past the end.
+        seconds = math.ceil(entry.get('skip', 0.0) + entry['seconds'] + 2)
+        controls = tuple(tuple(c) for c in entry.get('controls', ()))
+        path = cache / f'msx-song-{key}-{entry["logical"]}-{seconds}-{entry.get("control")}-{controls}.pickle'
+        jobs_.append((rom, entry['logical'], seconds, entry.get('control'), controls, path))
+    events, todo = [None] * len(jobs_), []
+    for k, job in enumerate(jobs_):
+        if job[-1].is_file():
+            events[k] = pickle.loads(job[-1].read_bytes())
+        else:
+            todo.append(k)
+    if len(todo) > 1 and jobs > 1:
+        from multiprocessing import Pool
+        with Pool(min(jobs, len(todo))) as pool:
+            for k, traced in zip(todo, pool.map(_trace, [jobs_[k] for k in todo], chunksize=1)):
+                events[k] = traced
+    else:
+        for k in todo:
+            events[k] = _trace(jobs_[k])
+    work = [(rom, traced, entry, output / name, compiler)
+            for (name, _), entry, traced in zip(order, entries, events)]
+    if len(work) > 1 and jobs > 1:
+        from multiprocessing import Pool
+        with Pool(min(jobs, len(work))) as pool:
+            made = pool.map(_song, work, chunksize=1)
+    else:
+        made = [_song(job) for job in work]
     songs, report = [], []
-    for song in order:
-        args = options['songs'].get(song, [])
-        vgm = output / f'{int(song):02d}.vgm'
-        log = subprocess.run([sys.executable, str(genopll), str(midi / f'{int(song):02d}.mid'), str(vgm), *args],
-                             check=True, capture_output=True, text=True).stdout
-        writes, end = vgm_writes(vgm.read_bytes())
+    print(f'{len(order)} songs from the ROM\'s sequences', flush=True)
+    for (name, _), entry, (clocks, left_out) in zip(order, entries, made):
+        vgm = (output / f'{name}.vgm').read_bytes()
+        writes, end = vgm_writes(vgm)
         items = groups(writes, end)
         songs.append(items)
-        attenuation, short = song_attenuation(song, options)
-        report.append(dict(song=int(song), title=titles[song], options=args, frames=frame_of(end),
-                           bytes=sum(len(i) for i in items), parts=log.strip().splitlines()[1:],
-                           level_steps=options.get('levels', {}).get(song, 0), attenuation=attenuation,
+        attenuation, short = song_attenuation(name, options)
+        report.append(dict(song=int(name), title=entry['title'], frames=frame_of(end),
+                           bytes=sum(len(i) for i in items), curve_ms=clocks * 5, attenuation=attenuation,
                            **(dict(level_short_steps=short) if short else {}),
-                           vgm_sha256=hashlib.sha256(vgm.read_bytes()).hexdigest()))
+                           **(dict(left_out=left_out) if left_out else {}),
+                           **(dict(ends=True) if entry.get('ends') else {}),
+                           vgm_sha256=hashlib.sha256(vgm).hexdigest()))
     data, starts = pack(songs)
     for row, (bank, offset) in zip(report, starts):
         row.update(bank=bank, offset=offset)
     (output / 'music.bin').write_bytes(data)
-    result = dict(format='kamaitachi-msx-music', version=1, songs=report, bytes=len(data),
-                  genopll_revision=midi2vgm.revision_of(genopll), expected_revision=table['converter']['revision'],
-                  bgm={k: order.index(str(v)) for k, v in {**table['bgm'], **{k: v for k, v in table.get('rom_bgm', {}).items()
-                                                                     if str(v) in rom_songs}}.items()},
-                  markers=table.get('bgm_markers', {}),
-                  screens={k: order.index(str(v)) for k, v in table['screens'].items()}, selections=selected,
+    over = [row for row in report if row['bytes'] > BANK]
+    print(f'{len(report)} songs, {len(data):,} bytes in {-(-len(data) // BANK)} bank(s)'
+          + (f'; over one bank each: ' + ', '.join(f'{row["song"]} ({row["bytes"]:,} B)' for row in over)
+             if over else '; every song in one bank'), flush=True)
+    result = dict(format='kamaitachi-msx-music', version=2, source='rom', mml2vgm=revision,
+                  songs=report, bytes=len(data), bgm=where['bgm'], markers=table.get('bgm_markers', {}),
+                  screens=where['screens'], selections=where['selections'],
                   tempo=table['tempo'], controls=build_route_sfx.volume_controls(rom))
     (output / 'music.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
-    if result['genopll_revision'] != result['expected_revision']:
-        print(f'warning: midi2vgm {result["genopll_revision"]} differs from the tested {result["expected_revision"]}',
-              file=sys.stderr)
     return result
 
 

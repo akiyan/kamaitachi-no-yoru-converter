@@ -537,11 +537,20 @@ def pack(streams):
 
 def music_offset(settings):
     """dB the MSX's songs play below the source's (music_balance, moved by any change of headroom since
-    it was measured)."""
+    it was measured).
+
+    The balance belongs to one build of the compiler that makes the songs, so it is checked against the
+    pin: since 2026-11-29 that is mml2vgm's (the songs come from the ROM's own sequences now), where it
+    used to be midi2vgm's. A balance marked `pending` has not been measured against these songs yet and
+    only warns, so that a ROM can be built to measure it with (ops scripts/msx_song_levels.py --apply
+    balance)."""
     balance = settings['music_balance']
-    revision = json.loads(gg_sfx.MUSIC.read_text())['converter']['revision']
-    if balance.get('revision') != revision:
-        raise ValueError(f'data/audio/msx-sfx.json music_balance was measured with midi2vgm {balance.get("revision")}, '
+    revision = json.loads(gg_sfx.MUSIC.read_text())['mml2vgm']['revision']
+    if balance.get('revision') == 'pending':
+        print('warning: data/audio/msx-sfx.json music_balance is not measured against the songs as they '
+              'are built now (ops scripts/msx_song_levels.py --apply balance)', file=sys.stderr)
+    elif balance.get('revision') != revision:
+        raise ValueError(f'data/audio/msx-sfx.json music_balance was measured with mml2vgm {balance.get("revision")}, '
                          f'the pin is {revision}: measure it again (ops scripts/msx_song_levels.py --apply balance)')
     headroom = json.loads(OPLL_OPTIONS.read_text()).get('headroom_steps', 0)
     return balance['offset_db'] - 3 * (headroom - balance['headroom_steps'])

@@ -2,12 +2,7 @@
   "format": "kamaitachi-msx-sfx-settings",
   "version": 2,
   "notes": "The MSX's effects (converter/msx/msx_sfx.py), designed for the AY from the source's traces. 2026-11-24: the first version (the Game Gear's PSG streams moved onto the AY, its levels lowered by hand) was too loud and too rough to the user, and the skiing at the start startled; the user asked for levels balanced like the source's songs and effects, and for the effects themselves heard again and made for the MSX. Each effect's loudest momentary loudness is now the source's plus music_balance. sounds: per effect (gg_sfx.name, ':' and the control of a switched ending), gain_db moves it, family forces its noise's rendering (noise, tone, tone+noise), and tones, partials, clicks and same_pitch replace data/audio/gg-sfx.json's.",
-  "music_balance": {
-    "offset_db": -14.69,
-    "headroom_steps": 3,
-    "revision": "c532ebf4f2277511575a5b07779d018788c0a50b",
-    "measured": "2026-11-25, ops scripts/msx_song_levels.py: the converter's loudness (BS.1770 integrated, mono as dual mono) of the first 45 s of each of the route's 22 songs on the source's driver (decoder model) and in openMSX (C-BIOS_MSX2 + FM-PAC_test, the MSX streams' register writes a frame, each song lowered as the build does). The median of the songs' differences; they range from -19.4 (song 14) to -12.8 dB (song 14)."
-  },
+  "music_balance": {"offset_db": -14.69, "headroom_steps": 3, "revision": "pending", "measured": "2026-11-25 against the fan-made MIDI conversions (ops scripts/msx_song_levels.py: the converter's loudness of the first 45 s of each song on the source's driver and in openMSX, the median of the differences). The songs come from the ROM's own sequences since 2026-11-29 and are written against one scale, so this has to be measured again with them: `pending` makes the build say so (ops scripts/msx_song_levels.py --apply balance). The value kept here is the old one, so that a ROM can be built to measure with."},
   "margin_db": 2.0,
   "sounds": {}
 }

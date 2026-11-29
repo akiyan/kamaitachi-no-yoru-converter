@@ -713,18 +713,16 @@ class MusicTest(unittest.TestCase):
         table = msx_music.attenuation_table()
         self.assertEqual((len(table), table[0], table[128], table[64]), (129, 15, 0, 2))
 
-    def test_song_levels(self):
-        options = dict(headroom_steps=3, levels={'11': 3, '20': -2, '1': 5})
-        self.assertEqual(msx_music.song_attenuation('11', options), (0, 0))
-        self.assertEqual(msx_music.song_attenuation('20', options), (5, 0))
-        self.assertEqual(msx_music.song_attenuation('7', options), (3, 0))
-        self.assertEqual(msx_music.song_attenuation('1', options), (0, 2))     # 2 steps short
+    def test_every_song_takes_the_same_headroom(self):
+        # The songs are written against one scale (msx_mml.MSX_TOP_DB) since they come from the ROM's own
+        # sequences, so the runtime's attenuation is the headroom the effects and the PCM need, and no
+        # song carries a level of its own any more (2026-11-29, when the fan-made MIDI left).
+        options = dict(headroom_steps=3)
+        for song in ('11', '20', '7'):
+            self.assertEqual(msx_music.song_attenuation(song, options), (3, 0))
+        self.assertEqual(msx_music.song_attenuation('1', dict(headroom_steps=0)), (0, 0))
         defines = msx_music.defines(dict(songs=[dict(bank=1, offset=2, attenuation=5)]))
         self.assertEqual(defines['MUSIC_SONGS'], '{{1,32770,5}}')
-        msx_music.check_levels(dict(levels={'1': 1}, levels_measured=dict(revision='a')), 'a')
-        msx_music.check_levels(dict(levels={}), 'b')
-        with self.assertRaises(ValueError):
-            msx_music.check_levels(dict(levels={'1': 1}, levels_measured=dict(revision='a')), 'b')
 
     def test_a_song_waits_for_its_marker(self):
         # $1046 on the song that plays waits for its next marker; on another sound, or with none left, not

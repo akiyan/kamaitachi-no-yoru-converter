@@ -1,28 +1,7 @@
 {
-  "format": "kamaitachi-midi-mapping",
-  "version": 2,
-  "source": {
-    "name": "かまいたちの夜MIDIの部屋",
-    "url": "https://kamamidi.otogirisou.com/",
-    "checked": "2026-11-20",
-    "terms": [
-      "MIDIデータを使用される際は、事後で構いませんのでBBSやメールにてご報告下さい。",
-      "使用目的に合わせたデータの改編等はご自由にどうぞ。",
-      "MIDIデータのみの二次配布は禁止とします。",
-      "楽曲の著作権はチュンソフトに準じます。"
-    ],
-    "policy": "変換時に配布元から取得してSHA-256で照合する。MIDIデータはリポジトリへ同梱しない。"
-  },
-  "converter": {
-    "repository": "https://github.com/akiyan/midi2vgm",
-    "revision": "c532ebf4f2277511575a5b07779d018788c0a50b",
-    "revision_notes": "Pinned (2026-11-24, the user's request): every build runs midi2vgm at this revision (converter/common/midi2vgm.py), whatever vendor/midi2vgm's HEAD is, because the songs' levels and parts are set for its output. Moving it means measuring and setting the levels again (docs/msx.md). 26d418c only added genopll.py to 31decfe, the Mega Drive's and Game Gear's tested revision; c532ebf (2026-11-25, the user's request) only makes genopll.py leave out the silence before a song's first event, as genvgm.py and genpsg.py do, so the Mega Drive's and Game Gear's songs stay the same and the MSX's streams too (the converter had taken that silence out itself).",
-    "flags": [
-      "--pcm-drums",
-      "--atten=6"
-    ],
-    "drum_option": "--drum-samples"
-  },
+  "format": "kamaitachi-rom-music",
+  "version": 3,
+  "format_notes": "Version 3 (2026-11-29): the fan-made MIDI is gone. Every song of every console comes from the SFC ROM's own sequences (rom_songs, rom_samples), compiled by mml2vgm; what is left of the MIDI era is the route's own facts — which sounds the story plays as BGM (bgm, rom_bgm), which are jingles, which start inside a song (selections) or play in parts (sections), the screens' songs, each sound's tempo and the markers a $1046 waits for. Each of those entries' `song` is filled in by the build with the index of the song it plays.",
   "mml2vgm": {
     "repository": "https://github.com/kuma4649/mml2vgm",
     "revision": "6ea4f6280ddbf3dbd4e888aed722b6fb736e10ec",
@@ -30,386 +9,6 @@
     "compiler": "mml2vgm/mvcx64 (.NET)",
     "revision_notes": "Pinned (2026-11-29, the user's request), as midi2vgm's revision is: the Mega Drive's and the Game Gear's songs are compiled by mml2vgm's console compiler, and every song's levels, voices and parts are set by ear and by measurement against the output of one build of it. mml2vgm is a .NET program, not a set of scripts, so the pin is built once by ./setup-mml2vgm-linux.sh into vendor/mml2vgm-bin/ (with the revision in REVISION beside the binary) instead of being taken out of a checkout on every build; converter/common/mml2vgm.py reads that file and stops where it names another revision. Moving the pin means measuring the songs' levels again (docs/music.md).",
     "features": "6ea4f62 (2026-11-09) is the revision the songs were made against. It has `wfn` (DCSG Ch3 frequency direct, 0-1023), which the noise's rate needs: the converter writes square 3's period from the noise's own part, so a hit's band can reach the sample's own 6.9 kHz (rom_mml.noise_clock_period)."
-  },
-  "drums": {
-    "29": {
-      "sample": 33,
-      "pitch": 4115,
-      "name": "scratch push"
-    },
-    "30": {
-      "sample": 33,
-      "pitch": 3266,
-      "name": "scratch pull"
-    },
-    "31": {
-      "sample": 35,
-      "pitch": 4115,
-      "name": "sticks"
-    },
-    "35": {
-      "sample": 3,
-      "pitch": 1995,
-      "name": "bass drum"
-    },
-    "37": {
-      "sample": 35,
-      "pitch": 4115,
-      "name": "side stick"
-    },
-    "40": {
-      "sample": 6,
-      "pitch": 4115,
-      "name": "snare"
-    },
-    "41": {
-      "sample": 4,
-      "pitch": 1075,
-      "name": "tom"
-    },
-    "42": {
-      "sample": 5,
-      "pitch": 4115,
-      "name": "closed hi-hat"
-    },
-    "43": {
-      "sample": 4,
-      "pitch": 1207,
-      "name": "tom"
-    },
-    "45": {
-      "sample": 4,
-      "pitch": 1355,
-      "name": "tom"
-    },
-    "46": {
-      "sample": 14,
-      "pitch": 4115,
-      "name": "open hi-hat"
-    },
-    "47": {
-      "sample": 4,
-      "pitch": 1521,
-      "name": "tom"
-    },
-    "48": {
-      "sample": 4,
-      "pitch": 1611,
-      "name": "tom"
-    },
-    "54": {
-      "sample": 17,
-      "pitch": 4139,
-      "name": "tambourine"
-    },
-    "60": {
-      "sample": 35,
-      "pitch": 5493,
-      "name": "high bongo"
-    },
-    "61": {
-      "sample": 35,
-      "pitch": 4115,
-      "name": "low bongo"
-    },
-    "67": {
-      "sample": 48,
-      "pitch": 4894,
-      "name": "high agogo"
-    },
-    "68": {
-      "sample": 48,
-      "pitch": 3666,
-      "name": "low agogo"
-    },
-    "75": {
-      "sample": 33,
-      "pitch": 4115,
-      "name": "claves"
-    },
-    "76": {
-      "sample": 33,
-      "pitch": 4894,
-      "name": "high wood block"
-    },
-    "77": {
-      "sample": 33,
-      "pitch": 3666,
-      "name": "low wood block"
-    },
-    "82": {
-      "sample": 5,
-      "pitch": 4115,
-      "name": "shaker"
-    },
-    "80": {
-      "sample": 14,
-      "pitch": 687,
-      "adsr1": 248,
-      "adsr2": 136,
-      "name": "sound 12's tick, low (the source's open hi-hat sample)"
-    },
-    "81": {
-      "sample": 14,
-      "pitch": 1029,
-      "adsr1": 248,
-      "adsr2": 136,
-      "name": "sound 12's tick, high"
-    },
-    "36": {
-      "sample": 3,
-      "pitch": 1678,
-      "name": "bass drum, lower"
-    },
-    "38": {
-      "sample": 6,
-      "pitch": 4359,
-      "name": "snare, higher"
-    },
-    "84": {
-      "sample": 4,
-      "pitch": 1279,
-      "name": "tom"
-    },
-    "85": {
-      "sample": 4,
-      "pitch": 1916,
-      "name": "tom"
-    },
-    "86": {
-      "sample": 4,
-      "pitch": 2030,
-      "name": "tom"
-    },
-    "87": {
-      "sample": 4,
-      "pitch": 2558,
-      "name": "tom"
-    },
-    "88": {
-      "sample": 17,
-      "pitch": 1230,
-      "name": "the tambourine sample far lower"
-    }
-  },
-  "method": "ROM note intervals and original-WAV pitch-class time series compared with the fan-made MIDI",
-  "limitations": [
-    "MIDI arrangements differ from original instrumentation",
-    "logical 62 uses the full suspicion arrangement instead of an isolated stem",
-    "logical 27 switches to its theme at the MIDI music box's pass ends (36.75 s apart), the source at its own (36.08 s apart)"
-  ],
-  "songs": {
-    "1": {
-      "title": "かまいたちの夜",
-      "version": "1.06",
-      "archive": "https://kamamidi.otogirisou.com/kama01-106.lzh",
-      "archive_sha256": "e63776772d948857c6dffa150a5c6fd5619538a4c8c157f23b64652b312cef72",
-      "member": "kama01-kamaitachinoyoru-1.06.mid",
-      "midi_sha256": "b07c4b3357dc5226a748625b3ff385250405bb476cded3bf73a3f2276e096768"
-    },
-    "2": {
-      "title": "Introduction",
-      "version": "1.10",
-      "archive": "https://kamamidi.otogirisou.com/kama02-110.lzh",
-      "archive_sha256": "543068be196d23ecb8286fdc9d20d51bb134d77db3a8cf2ad5498119bb2497a6",
-      "member": "kama02-Introduction-1.10.mid",
-      "midi_sha256": "bda09773158e544ebbcb7d189c6c2a2bc7534bbd9a0f69dfacf00393c98092a7"
-    },
-    "3": {
-      "title": "ゲレンデの恋人たち",
-      "version": "1.09",
-      "archive": "https://kamamidi.otogirisou.com/kama03-109.lzh",
-      "archive_sha256": "1491081a5e30b0d4a98ebaa64c1f77a6c4a228b37641c27fdae4dd07909e7416",
-      "member": "kama03-gelandenokoibitotachi-1.09.mid",
-      "midi_sha256": "d8e7f40349868e6c164a302e9f34265d35c94b74bf4b70b9cf2a9c4a70c14029"
-    },
-    "4": {
-      "title": "花のOL三人組",
-      "version": "1.08",
-      "archive": "https://kamamidi.otogirisou.com/kama04-108.lzh",
-      "archive_sha256": "538c9903eef039345ed99d24a823e80cf824589cd5dec9fef834ef2c5f04729a",
-      "member": "kama04-OL-1.08.mid",
-      "midi_sha256": "241abe4870f8bf35ec964a4f63e3a7aae0a5c8ea528fba15684aefd45ff1e979"
-    },
-    "5": {
-      "title": "わしが香山や！～男の大往生～",
-      "version": "1.08",
-      "archive": "https://kamamidi.otogirisou.com/kama05-108.lzh",
-      "archive_sha256": "f0012d4fe72a9318849ce97644cd6cfd95d91ca1a830b8d4b8d91ed7fe5c70be",
-      "member": "kama05-washigakayamaya!-1.08.mid",
-      "midi_sha256": "6389f1f21bdfe2779a7a74016417d87629b66c03ef97659eba8ba78c1cb3ed20"
-    },
-    "7": {
-      "title": "ペンション・シュプール",
-      "version": "1.08",
-      "archive": "https://kamamidi.otogirisou.com/kama06-108.lzh",
-      "archive_sha256": "fd4d8d8271203481fbf8b1ae1e6940a8287a3137cb2f53cb9d2be56decdd8a79",
-      "member": "kama06-pensionspur-1.08.mid",
-      "midi_sha256": "2336143dcea7822372741babe9d4f3fbd602df1b81480fbe3281e9b13864d0a1"
-    },
-    "9": {
-      "title": "遅れてきた客 美樹本",
-      "version": "1.06",
-      "archive": "https://kamamidi.otogirisou.com/kama08-106.lzh",
-      "archive_sha256": "e20fd21bb0f651da16ddc0e82c2e7ad3736742ee9496e34ea32123136e9b8242",
-      "member": "kama08-mikimoto-1.06.mid",
-      "midi_sha256": "cd34c114d27b486a97c12c6e7873006cabda8f51735d9c9001d9374dc4d05c95"
-    },
-    "10": {
-      "title": "悪夢",
-      "version": "1.06",
-      "archive": "https://kamamidi.otogirisou.com/kama09-106.lzh",
-      "archive_sha256": "5717bef485a9702f4db703af7d98da7ac4f5222ea0734fde2e0cb4627e3fd8ce",
-      "member": "kama09-akumu-1.06.mid",
-      "midi_sha256": "4c126165304cf423502f97ccc46bca594ba5f0946a259bd54fe7b3f62b53bebc"
-    },
-    "11": {
-      "title": "うろつく殺人犯",
-      "version": "1.07",
-      "archive": "https://kamamidi.otogirisou.com/kama10-107.lzh",
-      "archive_sha256": "39869de70c6ce4bffb0d77276fbcfb7ce795f4b21a19ef1e8d71ea39cc35c88d",
-      "member": "kama10-urotsukusatujinhan-1.07.mid",
-      "midi_sha256": "5d0f3a1045d965e798e16055612c1e98b5f2e8d7791065742cc166a0d3a4cd29"
-    },
-    "12": {
-      "title": "変な場面",
-      "version": "1.07",
-      "archive": "https://kamamidi.otogirisou.com/kama11-107.lzh",
-      "archive_sha256": "8d22953ac6b7f88cfeb38cd09c3d93c1f347beb16335a523c7fe451650f5419b",
-      "member": "kama11-hennabamen-1.07.mid",
-      "midi_sha256": "f3ca0a111f327eeee06815391255852fc39e91a2e6df2933db83ed204193f10b"
-    },
-    "14": {
-      "title": "疑心暗鬼",
-      "version": "1.05",
-      "archive": "https://kamamidi.otogirisou.com/kama13-105.lzh",
-      "archive_sha256": "5560348599067595d2be5762e6becef976ac1458bbccee4e4351c6dd83499d6b",
-      "member": "kama13-gishinanki-1.05.mid",
-      "midi_sha256": "ed524b8ae613f6a9ec163cae9c4e8ab9f503aebcd03bfdad56fe8e360ae95938"
-    },
-    "17": {
-      "title": "ひとつの推理",
-      "version": "1.06",
-      "archive": "https://kamamidi.otogirisou.com/kama14-106.lzh",
-      "archive_sha256": "00d7813732eba477830454b53bae6da461c7151332c09d75c90ff34a1bee9cda",
-      "member": "kama14-hitotsunosuiri-1.06.mid",
-      "midi_sha256": "bd6d7d51df8055db80bded2c818925c11f3b80407c584578aaa75b38510cfc02"
-    },
-    "18": {
-      "title": "レクイエム",
-      "version": "1.08",
-      "archive": "https://kamamidi.otogirisou.com/kama15-108.lzh",
-      "archive_sha256": "40f8852749448c75ed29ab96ca38d8b3047d6220a3eebbcc8e019c5c479143d8",
-      "member": "kama15-requiem-1.08.mid",
-      "midi_sha256": "2e563012ac961a38a597cefb0edeffeb97482ada49316879453d323fa6d2629d"
-    },
-    "20": {
-      "title": "俊夫の怒り",
-      "version": "1.07",
-      "archive": "https://kamamidi.otogirisou.com/kama16-107.lzh",
-      "archive_sha256": "65bfc728f3669845f96db7c0e26b2718f6ba54f01f1be0d413378b2ca42676f7",
-      "member": "kama16-toshionoikari-1.07.mid",
-      "midi_sha256": "fabe2fab56f41b70940d7ec6d2a88e538d0abe1abaa359409d5a886c2470038a"
-    },
-    "23": {
-      "title": "混乱",
-      "version": "1.03",
-      "archive": "https://kamamidi.otogirisou.com/kama19-103.lzh",
-      "archive_sha256": "feb33c38fcdbe7de8cc87a76764bd74dd153dcf13b1e50f6daedce2e82bbbe80",
-      "member": "kama19-konran-1.03.mid",
-      "midi_sha256": "de6ebcc1acf4a82c37aca0dfe5eecf19f606fe7c3c23ce16b51503a469068688"
-    },
-    "24": {
-      "title": "長い夜の始まり",
-      "version": "1.05",
-      "archive": "https://kamamidi.otogirisou.com/kama20-105.lzh",
-      "archive_sha256": "212277ea1879eb2080eacb71eba4ecb2165330a8cfde8843f6208c737e641932",
-      "member": "kama20-nagaiyorunohajimari-1.05.mid",
-      "midi_sha256": "7d973981eb587af94b14d6bb8db076b131a95ed82b1286829f7dadb82669a407"
-    },
-    "25": {
-      "title": "せまりくる恐怖",
-      "version": "1.04",
-      "archive": "https://kamamidi.otogirisou.com/kama21-104.lzh",
-      "archive_sha256": "54b76c4f4b65b0f29df7854e5a3a424c9f28d6a3ddc8ef4f76ddde70f85dd75b",
-      "member": "kama21-semarikurukyoufu-1.04.mid",
-      "midi_sha256": "8af20392fee17bb3a6992d057897d66e27b1f89da4db16db798ad4a2ec41e92c"
-    },
-    "26": {
-      "title": "意外な結末",
-      "version": "1.05",
-      "archive": "https://kamamidi.otogirisou.com/kama22-105.lzh",
-      "archive_sha256": "439c527a8b3e78e4184ab6772ff93be0c506cfd61903dd0d2a40ba949ef1e6f4",
-      "member": "kama22-igainaketsumatsu-1.05.mid",
-      "midi_sha256": "b7a8a78b5592f0b7aeb6d1a8c7cd77fb71699bdc972eadab1080aa07c9302c9b"
-    },
-    "28": {
-      "title": "遠い日の幻影",
-      "version": "1.07",
-      "archive": "https://kamamidi.otogirisou.com/kama24-107.lzh",
-      "archive_sha256": "06aad83a4441cad9c2b9afe0ae5f3ac968230b0eb3a855f29dfe4e6b3d2fb771",
-      "member": "kama24-tooihinogenei-1.07.mid",
-      "midi_sha256": "3b4749d8fa689f95aef7371abbc99b7e2840cf4ce5c9cba9348801d42f7eec47"
-    },
-    "29": {
-      "title": "琥珀色の三日月",
-      "version": "1.05",
-      "archive": "https://kamamidi.otogirisou.com/kama25-105.lzh",
-      "archive_sha256": "d47a7306bda8a70508c27597a30e820e9b836f7e304e71e03f6cc9f27c223aad",
-      "member": "kama25-kohakuironomikazuki-1.05.mid",
-      "midi_sha256": "0cd2b4d692dd6368beb900bd4031886fa79cd794d2f957ca647cee68a25b0d88"
-    },
-    "33": {
-      "title": "追跡",
-      "version": "1.03",
-      "archive": "https://kamamidi.otogirisou.com/kama29-103.lzh",
-      "archive_sha256": "9418850de074717ee9cd6c0c41b75611247064702a91f91de8a2a22c3ab23d0d",
-      "member": "kama29-tsuiseki-1.03.mid",
-      "midi_sha256": "07b27eb83d84500542dada211c963af4a46e188710f607870b7f91d87637c310"
-    },
-    "41": {
-      "title": "血のついたメッセージ",
-      "version": "1.05",
-      "archive": "https://kamamidi.otogirisou.com/kama37-105.lzh",
-      "archive_sha256": "e901a8284fd558be1910a914423fa9f2253cbcc8e2f7b8d66b7c459bb7324a64",
-      "member": "kama37-chinotsuitamessage-1.05.mid",
-      "midi_sha256": "e2fefa5158ef11975e607f684b317e7fc8bf67d94c89723a174a42add5835614"
-    },
-    "42": {
-      "title": "すてきな宝物",
-      "version": "1.14",
-      "archive": "https://kamamidi.otogirisou.com/kama38-114.lzh",
-      "archive_sha256": "9414c0583418bfb71f702ae9c28724010c7caf4eae7d3f3d13e9597a0c40f644",
-      "member": "kama38-sutekina(Full)-1.14.mid",
-      "midi_sha256": "6aaf8d7a9a93fdaf6da03813d650d407ab885dd8163e4f44289aaf2662858193"
-    },
-    "101": {
-      "title": "似つかわしくない客",
-      "version": "1.04",
-      "archive": "https://kamamidi.otogirisou.com/kamaex01-104.lzh",
-      "archive_sha256": "6a685a9d5d6b1f13fdc9574545038cae7d520814ac034b1163946a508ce9c414",
-      "member": "kamaex01-nitsukawashikunaikyaku-1.04.mid",
-      "midi_sha256": "593bdd9f90382a22b927c2e36a4a398d121452914c2acf9654c350b2b927beb2"
-    },
-    "104": {
-      "title": "戦慄",
-      "version": "1.04",
-      "archive": "https://kamamidi.otogirisou.com/kamaex04-104.lzh",
-      "archive_sha256": "a9a47ae7683873ef7424ff4aa22d945887d94e33c4cfc5c35a4a33459506eef2",
-      "member": "kamaex04-senritsu-1.04.mid",
-      "midi_sha256": "d07f61a67ba47d0d6e73ce36c709f1b4609d91b29f82fe9fb053918ae50d933c"
-    },
-    "207": {
-      "title": "お宝発見ファンファーレ",
-      "version": "1.02",
-      "archive": "https://kamamidi.otogirisou.com/kamaj07-102.lzh",
-      "archive_sha256": "8ecd842511f68ad7c33fb874cbf121891aaf1d8c24105a14ca70d7fe5bc2217f",
-      "member": "kamaj07-fanfare(brass)-1.02.mid",
-      "midi_sha256": "0b76e64ec1166055d16cedf4507ef641653cb9c3d38b3995d6f53ba5b91f75bd",
-      "flags": [
-        "--no-loop"
-      ]
-    }
   },
   "bgm": {
     "0": 7,
@@ -442,48 +41,19 @@
   "jingles": {
     "58": {
       "song": 203,
-      "title": "疑問音",
-      "version": "1.04",
-      "archive": "https://kamamidi.otogirisou.com/kamaj03-104.lzh",
-      "archive_sha256": "8da4f2edc0c1466b19a68975be799cc08878f6d63b5701fcfdf2e021eb9a41ee",
-      "member": "kamaj03-gimon-1.04.mid",
-      "midi_sha256": "d9d2f1e922cf3543e579fbc1fb674d1009f6f0fbf50100940edd3f5ff74fcfaa",
-      "edits": [
-        {
-          "offset": 224,
-          "from": 66,
-          "to": 63
-        },
-        {
-          "offset": 239,
-          "from": 66,
-          "to": 63
-        }
-      ],
-      "edited_sha256": "821bfeba20fec1460ebfedd5efd094cc1fad75bf1f327639992719bf9fa185c3",
-      "flags": [
-        "--no-bass",
-        "--no-loop"
-      ]
+      "title": "疑問音"
     }
   },
-  "jingles_notes": "Short songs that the source starts with a sound effect command, mapped by logical ID. Each plays once, and only where no BGM plays or fades; elsewhere the PCM rendered from the ROM is kept. Song numbers are 200 + n for the site's kamajNN files. 58: the fan-made MIDI's second note is F#4; the ROM's driver keys D#4 (the other seven notes match), so its note-on and note-off are edited (the site allows edits). Chosen by the user from a listening comparison with the PCM on 2026-11-23. 2026-11-28: after hearing the source, the song from the ROM's sequence (358) and this MIDI one after another, the user chose the ROM's sequence and said the fan-made MIDI is to be retired, so the Mega Drive plays 358 and these entries stand only for the MSX, which has not moved to the ROM's sequences yet.",
+  "jingles_notes": "Short songs the source starts with a sound effect command, by logical ID: each plays once, and only where no BGM plays or fades; elsewhere the PCM rendered from the ROM is kept. Chosen by the user from a listening comparison with the PCM (58, 2026-11-23), and since 2026-11-28 the song is the one converted from the ROM's own sequence (rom_songs). `song` is filled in by the build with that song's index.",
   "selections": [
     {
       "logical": 7,
       "control": 1,
       "song": 117,
-      "title": "ひとつの推理",
-      "version": "1.06",
-      "archive": "https://kamamidi.otogirisou.com/kama14-106.lzh",
-      "archive_sha256": "00d7813732eba477830454b53bae6da461c7151332c09d75c90ff34a1bee9cda",
-      "member": "kama14-hitotsunosuiri-1.06.mid",
-      "midi_sha256": "bd6d7d51df8055db80bded2c818925c11f3b80407c584578aaa75b38510cfc02",
-      "start_tick": 4800,
-      "edited_sha256": "0e418e0fc4f2f6a5a4ef0aa5016c373c2f69dc2e30077f73b5f44231b76cf5d3"
+      "title": "ひとつの推理"
     }
   ],
-  "selections_notes": "A song started with $1048 [control, logical]: the control sets a selector of the ROM driver, which starts inside the song. Song numbers are 100 + the whole song. 7 with control 1 ($05 01): the source's recording plays the MIDI's notes from tick 4800 (a bar, 18.47 s) on, its first 16 notes alike (2026-11-23; the ROM driver's render of selector 1 also matches the recording, 0.945 against 0.62 for selector 0). The song then loops from there.",
+  "selections_notes": "A song started with $1048 [control, logical]: the control sets a selector of the ROM driver, which starts inside the song. The rom_songs entry whose `selection` names the pair is the song (traced from that control), and `song` is filled in by the build. 7 with control 1 ($05 01): the ROM driver's render of selector 1 matches the source's recording (0.945 against 0.62 for selector 0, 2026-11-23); the song then loops from there.",
   "sections": [
     {
       "logical": 27,
@@ -492,29 +62,15 @@
       "period_seconds": 36.75,
       "intro": {
         "song": 142,
-        "title": "すてきな宝物（オルゴールの前奏）",
-        "version": "1.14",
-        "archive": "https://kamamidi.otogirisou.com/kama38-114.lzh",
-        "archive_sha256": "9414c0583418bfb71f702ae9c28724010c7caf4eae7d3f3d13e9597a0c40f644",
-        "member": "kama38-sutekina(MusicboxOnly)-1.14.mid",
-        "midi_sha256": "f9894807fe1e78ee49b9b3a8c5873ebf900dd2f7eaf85e11f3eea3d695845314",
-        "start_tick": 1980,
-        "edited_sha256": "942f3da4fdd27a6862d74969d978ac0c0912baf410540678b833896ae7dc7c08"
+        "title": "すてきな宝物（オルゴールの前奏）"
       },
       "theme": {
         "song": 143,
-        "title": "すてきな宝物（前奏の終わりから）",
-        "version": "1.14",
-        "archive": "https://kamamidi.otogirisou.com/kama38-114.lzh",
-        "archive_sha256": "9414c0583418bfb71f702ae9c28724010c7caf4eae7d3f3d13e9597a0c40f644",
-        "member": "kama38-sutekina(Full)-1.14.mid",
-        "midi_sha256": "6aaf8d7a9a93fdaf6da03813d650d407ab885dd8163e4f44289aaf2662858193",
-        "start_tick": 13440,
-        "edited_sha256": "01055be37f2d8e6257caca61dc99a9b914357db5ecc1dd0177e4d62c6ba191e9"
+        "title": "すてきな宝物（前奏の終わりから）"
       }
     }
   ],
-  "sections_notes": "A song the source plays in parts: its intro repeats until a $1047 [control, logical] selector, and the next part starts where the intro's pass ends (the Mega Drive, converter 91865e1, and the Game Gear, 8f78798; bgm keeps the whole song for the MSX). 27 (すてきな宝物, the main route's ending): the ROM driver repeats the music box every 36.08 s and goes on to the theme at 33.05 s, 69.13 s... after the start when control 1 came before (the control comes about 12 s in). The site's archive has the music box alone (MusicboxOnly) and the whole song (Full), the same music box pass of 11,760 ticks (36.75 s at 80 BPM) in both. Both play MusicboxOnly from its first note (tick 1980), and after the control switches at the next end of a pass's last note (11,460 ticks into a pass, before 300 ticks of rest; first_seconds, then every period_seconds) to Full from the same place of its first pass (tick 13440). midi2vgm drops the silence before a song's first note, so Full's 840 ticks of rest before the strings go and the strings come in at the switch: 35.81 s after the start when the control came in the first pass (the source's theme starts at 33.05 s). The intro's VGM loops after 329.81 s (eight passes and the ninth up to its last note), so after a loop its passes end 0.94 s before first_seconds + n x period_seconds. MusicboxOnly holds nine passes; a later control waits as on the source.",
+  "sections_notes": "A song the source plays in parts: its intro repeats until a $1047 [control, logical] selector, and the next part starts where the pass that plays ends (first_seconds, then every period_seconds). Both parts are rom_songs entries, the theme's with that `section`; `song` in each is filled in by the build. 27 (すてきな宝物, the main route's ending): the ROM driver repeats the music box every 36.08 s and goes on to the theme at 33.05 s, 69.13 s... after the start. The Mega Drive and the Game Gear play both parts; the MSX2 has no section command yet (converter/msx/msx_music.py) and plays the intro.",
   "screens": {
     "profile": 2
   },
@@ -557,8 +113,7 @@
     ]
   },
   "bgm_markers_notes": "$1046 on a sound played as a song waits for the ROM sequence's marker ($E1) and the song goes on. By logical ID, the frames from the $1041 that starts the sound to each marker, measured on the source (MesenCE, 2026-11-25): 21 at the stabbing route's ending ($08:A512), $1041 21 at frame 331,425 and the next command after the wait ($1043 [30, 75], the wind) at 340,993. The Mega Drive waits until the song has played as long; the n-th $1046 after the song starts waits for the n-th marker. 49 at the cipher story's ending ($0E:9B2C, 2026-11-26): $1041 49 at frame 3,124 of a play from the bookmark before it; after the wait the screen's brightness goes down a step every 8 frames from 5,052 and is back at 5,172, where the staff roll starts. The Mega Drive waits 112 frames for that fade, so the marker is 1,928 (the roll then starts within 8 frames of the source's).",
-  "drums_notes": "GM drum notes used by the mapped MIDI files, rendered from one-shot samples in the SFC sample table with their own envelopes. Pitches are the values the SFC music keys these samples with: kick 3, snare 6, hi-hats 5/14 and tambourine 17 from the route BGM; tom sample 4 follows its semitone tuning (1355 = note 45); side stick and claves have no SFC counterpart in these songs and use the short percussion samples 35 (sequence 29) and 33 (sequences 24/25). The name screens' Introduction also uses scratch push/pull (29/30, claves sample 33 at its pitch and four semitones lower), sticks (31, sample 35 like the side stick) and shaker (82, closed hi-hat sample 5); the source plays a different song there, so these have no SFC counterpart either. せまりくる恐怖 (song 25, 2026-11-23) also uses bongos 60/61 (short percussion sample 35 at two pitches), agogos 67/68 (bell-like sample 48) and wood blocks 76/77 (sample 33): provisional choices by role, not compared with the source's percussion of sound 6 by ear yet.",
-  "screens_notes": "The source plays a song on the name check and name entry screens that none of the mapped fan-made MIDI files match (likely one of the site's unmade tracks). Introduction is used instead, as chosen by the user on 2026-11-21.",
+  "screens_notes": "The name check and name entry screens play a song of their own: the rom_songs entry with that `screen` (318, the sequence of sound 18 with control 32, found by watching the APU ports).",
   "rom_songs": {
     "212": {
       "title": "12（ROMの曲から変換）",
@@ -607,9 +162,6 @@
           "name": "the tick, two voices a fifth apart (the open hi-hat sample)"
         }
       },
-      "flags": [
-        "--no-bass"
-      ],
       "evidence": "2026-11-24: the ROM driver plays four voices: sample 16 at one pitch (1.26/3.41/3.41 s), sample 18 the melody (pitches 306, 343, 408, 514, 816: 0, 2, 5, 9, 17 semitones), sample 14 on a detuned pair alternating 1029/687 every 0.428 s. The melody repeats every 23.966 s, the tick 28 times in it; seconds are two turns."
     },
     "342": {
@@ -762,9 +314,6 @@
       "timing": "exact",
       "loop_from": 24.09,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 15.9800 s (512000 DSP samples); the first note comes 0.064 s after the command, and every later turn has the notes from 0.293 s on.",
-      "flags": [
-        "--no-bass"
-      ],
       "skip": 0.044,
       "msx_parts": {"F1": [0], "F2": [1], "F3": [2, 3], "N1": [4, 5]},
       "msx_voices": {"10": "strings_msx", "19": 2},
@@ -1557,9 +1106,6 @@
       "timing": "exact",
       "loop_from": 0.024,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 69.7310 s (2234182 DSP samples); the first note comes 1.097 s after the command, and every later turn has the notes from 1.111 s on.",
-      "flags": [
-        "--no-bass"
-      ],
       "skip": 1.077,
       "msx_parts": {"F1": [0], "F2": [1], "F3": [3], "F4": [4], "R1": [2], "N1": [5]},
       "msx_gains": {"4": -2.5},
@@ -1628,9 +1174,6 @@
       "timing": "exact",
       "loop_from": 0.244,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 114.1431 s (3657144 DSP samples); the first note comes 0.155 s after the command, and every later turn has the notes from 0.389 s on.",
-      "flags": [
-        "--no-bass"
-      ],
       "skip": 0.135,
       "msx_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "N1": [0, 1]},
       "msx_voices": {"15": 2, "19": 2},
@@ -1776,9 +1319,6 @@
       "timing": "exact",
       "loop_from": 0.257,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 50.4370 s (1616000 DSP samples); the first note comes 1.666 s after the command, and every later turn has the notes from 1.913 s on.",
-      "flags": [
-        "--no-bass"
-      ],
       "skip": 1.646,
       "msx_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4], "F4": [5]},
       "msx_voices": {"10": "strings_msx", "23": 7, "24": 8},
@@ -1828,9 +1368,6 @@
       "timing": "exact",
       "loop_from": 0.103,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 31.8419 s (1020213 DSP samples); the first note comes 1.259 s after the command, and every later turn has the notes from 1.352 s on.",
-      "flags": [
-        "--no-bass"
-      ],
       "skip": 1.239,
       "msx_parts": {"F1": [0], "F2": [3], "F3": [1], "F4": [4], "F5": [5], "F6": [2]},
       "msx_voices": {"10": "strings_msx", "24": 8, "46": 7},
@@ -1884,9 +1421,6 @@
       "timing": "exact",
       "loop_from": 0.513,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 36.1287 s (1157565 DSP samples); the first note comes 0.307 s after the command, and every later turn has the notes from 0.810 s on.",
-      "flags": [
-        "--no-bass"
-      ],
       "skip": 0.287,
       "msx_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4, 5]},
       "msx_voices": {"19": 2},
@@ -2175,9 +1709,6 @@
           "name": "open hi-hat"
         }
       },
-      "flags": [
-        "--no-bass"
-      ],
       "evidence": "2026-11-28: the song's turn is 59.93 s (1,920,000 DSP samples) and it repeats from 47.946 s, so `seconds` is the first pass and one turn. Until then the entry said 5.99 s of drums alone: a 16 s look had shown voice 1's pattern of 2.995 s (samples 3, 5, 6 and 14) repeating, but that is the intro, and the rest of the song comes in later — the synth bass (13) on voice 0 at 11.97 s, the side stick (35) on voice 4 at 12.73 s, the electric piano's figure (8) on voice 3 from 24.72 s, and from 48.69 s the body, where voices 3 and 4 sound the plucked guitar (2) together and voices 2 and 5 hold the pad (20) nearly in unison for 46 s.",
       "msx_parts": {"F1": [0], "F2": [3], "F3": [4], "F4": [2], "F5": [5], "R1": [1, 3, 4], "N1": [1, 3, 4]},
       "msx_drums_on": {"3": "R1", "35": "R1", "6": "R1", "5": "N1", "14": "N1"},
@@ -2399,7 +1930,7 @@
     "27": 327,
     "29": 229
   },
-  "rom_songs_notes": "Songs the source starts as sound effects that no fan-made MIDI matches, converted from the ROM's own sequence (converter/common/rom_song.py, 2026-11-24 the user's choice for sound 12 after 「混乱」 proved wrong). parts: by the ROM sample table's ID, a GM program and [pitch register, MIDI note] for a melodic sample (chord: the notes a sample holding a chord sounds), or drums by pitch (the drums table renders them from the ROM sample). rom_bgm maps the sounds to these songs for the Mega Drive; bgm leaves them out, so the other consoles play them as before. 2026-11-26 (akiyan/kamaitachi-ops#88): the route's BGM moves from the fan-made MIDI to the ROM's sequences, songs 300 + the logical ID; their parts come from rom_samples. timing exact: the song is its `seconds` long to the sample (midi2vgm --length) and loops from loop_from (--loop-start), where the source's key-ons begin to repeat. --no-bass: the song has no bass sample (1, 13), so midi2vgm must not turn its lowest part into the one-note FM bass. skip: the seconds from the play command to just before the first note, left out (the driver waits for the song's samples). lead_voices: the driver's voices that carry the melody, one line each whatever sample they play (midi2vgm --fm-voice); apart: samples whose voices take a channel each; psg: the lines that play on the PSG. 2026-11-26: the Mega Drive's songs are made with mml2vgm (the user's decision): md_parts gives each of the driver's voices its YM2612 or PSG channel (two voices of one line may share one), fm_voices the song's own choice of a sample's voice. pcm_samples: the samples a song plays on the DAC at their own pitch (a sample no FM voice comes near); the PCM channel then carries no drums. gains: dB added to a sample's notes in this song, where the Mega Drive's voice carries it differently from the source's. drums_on: by sample, whether a drum plays on the DAC (F6), the PSG's noise (S4) or both.",
+  "rom_songs_notes": "Every song of the route, converted from the ROM's own sequences (converter/common/rom_song.py traces the driver; each console's MML writer turns a trace into music: converter/common/rom_mml.py for the Mega Drive, converter/gg/gg_mml.py, converter/msx/msx_mml.py). `logical` is the sound the story plays, `seconds` its turn and `loop_from` where it repeats; `parts` and the shared `rom_samples` say what each ROM sample is; `md_parts`, `gg_parts` and `msx_parts` put the driver's voices on each console's channels, with that console's voices, levels and drums beside them. An entry with `trace`, `selection`, `section` or `screen` is a version of a song for one place in the story. A sound the game plays whose entry has no parts for a console stops that console's build.",
   "rom_samples": {
     "16": {
       "program": 11,
