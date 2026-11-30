@@ -66,22 +66,6 @@
       "half": true
     },
     {
-      "logical_id": 24,
-      "sequence_id": 24,
-      "loop": true,
-      "half": true,
-      "loop_window": {
-        "start_frame": 160200,
-        "end_frame": 277466,
-        "max_cycles": 1,
-        "crossfade_frames": 16020,
-        "preserve_intro": false,
-        "equal_power": true,
-        "max_bytes": 81920
-      },
-      "loop_evidence": "The ROM driver rendered 16.5 s: the level is steady at -29.0 dBFS from 0.05 s, so there is no fade-in to keep, and the timbre sweeps every 1.830 s while the waveform itself never repeats (its correlation at that lag is 0.11, as the wind 77-79). Two sweeps from 5.0 s are looped with an equal-power crossfade of 0.5 s. Ending 12 plays it under its last scene ($08:BF6E, $1043 [100, 24]) and fades it out at $08:C012."
-    },
-    {
       "logical_id": 148,
       "sequence_id": 126,
       "loop": true,
