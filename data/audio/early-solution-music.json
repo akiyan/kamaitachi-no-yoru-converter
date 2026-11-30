@@ -102,8 +102,7 @@
     "52": 114,
     "62": 60,
     "68": 52,
-    "70": 55
-  },
+    "70": 55, "24": 45},
   "bgm_markers": {
     "21": [
       9568
@@ -1419,6 +1418,19 @@
       "notes": "The pipe organ's busy figure (46) on voice 0 and the low strings (24) on voice 3 from the start, with two pairs of strings (10): voices 4 and 5 from the start and voices 1 and 2 from 12 s. Six lines for five FM channels, so the quietest (voice 2, which only enters at 12 s) plays on a PSG square. No drums.",
       "gg_notes": "Game Gear (2026-11-27): the pipe organ's figure (voice 0) on square 1; the strings (voices 1 and 2 in turn, and 4 and 5) as an arpeggio on square 2; the low strings (voice 3, down to 35 Hz) on the noise at square 3's rate, keeping their octave (no drums take the noise)."
     },
+    "324": {
+      "title": "結末12の曲（ROMの曲データから変換）",
+      "logical": 24,
+      "seconds": 106.8488,
+      "timing": "exact",
+      "skip": 1.539,
+      "loop_from": 0.315,
+      "md_parts": {"F1": [0], "F2": [5], "F3": [6], "F4": [1, 3], "F5": [2, 4], "F6": [7]},
+      "fm_voices": {"1": "bass_body"},
+      "drums_on": {"32": "F6", "33": "F6"},
+      "md_notes": "Mega Drive (2026-11-30): FM 1 the bass (voice 0, sample 1), FM 2 and 3 the two plucked lines (voices 5 and 6, sample 2), FM 4 and 5 the pad the driver holds across four voices that take turns in pairs (1 with 3, 2 with 4; samples 20 and 34), and FM 6 the DAC for the beat (voice 7, samples 32 and 33). The beat's four hits sit at 210, 297, 534 and 755 Hz, far under the PSG noise's lowest rate, so they are PCM, not noise.",
+      "evidence": "2026-11-30: the song ending 12 fades in at $08:BF6E ($1043 [100, 24]) and fades out at $08:C012. The driver's trace gives a turn of 106.5338 s from 1.864 s, the first note at 1.559 s. Eight voices: 0 the bass (sample 1), 1-4 a chord held on sample 34, 5 and 6 a line each on sample 2, 7 the percussion (samples 32, 33). It was taken for an ambience at first and played as a 1.1 s PCM loop, which the user heard as a sound effect looping."
+    },
     "327": {
       "title": "すてきな宝物（ROMの曲データから変換）",
       "logical": 27,
@@ -1938,8 +1950,7 @@
     "11": 311,
     "51": 351,
     "27": 327,
-    "29": 229
-  },
+    "29": 229, "24": 324},
   "rom_songs_notes": "Every song of the route, converted from the ROM's own sequences (converter/common/rom_song.py traces the driver; each console's MML writer turns a trace into music: converter/common/rom_mml.py for the Mega Drive, converter/gg/gg_mml.py, converter/msx/msx_mml.py). `logical` is the sound the story plays, `seconds` its turn and `loop_from` where it repeats; `parts` and the shared `rom_samples` say what each ROM sample is; `md_parts`, `gg_parts` and `msx_parts` put the driver's voices on each console's channels, with that console's voices, levels and drums beside them. An entry with `trace`, `selection`, `section` or `screen` is a version of a song for one place in the story. A sound the game plays whose entry has no parts for a console stops that console's build.",
   "rom_samples": {
     "16": {
@@ -2212,6 +2223,14 @@
       "hold": true,
       "name": "a muted trumpet lead with the driver's vibrato: A4 (440 Hz)",
       "fm": "brass"
+    },
+    "32": {
+      "drums": {"2033": 41, "2875": 45},
+      "name": "a tom at two pitches (noise centroid 210 and 297 Hz), 324's beat"
+    },
+    "33": {
+      "drums": {"2910": 47, "4115": 48},
+      "name": "a higher tom at two pitches (noise centroid 534 and 755 Hz), 324's beat"
     },
     "34": {
       "program": 54,
