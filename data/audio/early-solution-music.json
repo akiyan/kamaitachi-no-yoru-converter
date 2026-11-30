@@ -1425,6 +1425,10 @@
       "timing": "exact",
       "skip": 0.815,
       "loop_from": 0.472,
+      "md_parts": {"F1": [2, 3], "F2": [7], "F3": [5, 6], "F4": [4], "F6": [0], "F7": [1]},
+      "drums_on": {"28": "F6", "3": "F7", "6": "F7"},
+      "pcm_samples": [30, 31],
+      "md_notes": "Mega Drive (2026-11-30): the two PCM lines carry the beat - FM 6 (the DAC) the low pulse that runs through the song (voice 0, sample 28, 326 notes at 76 Hz, too low for the PSG noise) and FM 7 the kit (voice 1: the kick 3, the snare 6, and the two struck tones 30 and 31, which have a pitch of their own and so go as PCM notes, not drums). FM 1 takes the melody the driver alternates over voices 2 and 3 (sample 12), and FM 2 to 4 the pad its four voices hold (sample 10, voice 7, voices 5 and 6 in turn, and voice 4's drone).",
       "evidence": "2026-11-30: ending 3 (choice $0A:A0FA A) plays it. The driver's trace gives a turn of 106.5335 s from 1.297 s, the first note at 0.835 s. Eight channels in the sequence record, tempo 90; 110 key-ons on six voices in twenty seconds."
     },
     "324": {
@@ -2240,6 +2244,24 @@
     "33": {
       "drums": {"2910": 47, "4115": 48},
       "name": "a higher tom at two pitches (noise centroid 534 and 755 Hz), 324's beat"
+    },
+    "28": {
+      "drums": {"529": 35, "594": 36, "629": 41, "890": 45, "1058": 47},
+      "name": "a low drum at five pitches (noise centroid 76 Hz; tonality 0.51), 323's pulse"
+    },
+    "30": {
+      "program": 13,
+      "reference": [4096, 55],
+      "voices": "auto",
+      "level": "attack",
+      "name": "a near-sine blip: G3 (199 Hz) at pitch 4096, its harmonics 42 dB down, struck and gone in 10 ms"
+    },
+    "31": {
+      "program": 13,
+      "reference": [4096, 61],
+      "voices": "auto",
+      "level": "attack",
+      "name": "a hollow tone: C#4 (286 Hz) at pitch 4096, its second and third partials the loudest"
     },
     "34": {
       "program": 54,
