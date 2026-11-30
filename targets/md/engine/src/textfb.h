@@ -70,6 +70,9 @@ void TFB_init(VDPPlane plane, u16 pal, u16 baseTile);
 void TFB_clear(void);
 /** 全消去を待って完了させる（初期化用）。TFB_clear は RAM だけをすぐ消し、VRAM は TFB_service で数フレームに分けて消す。 */
 void TFB_clearNow(void);
+/** 原典の演出 $50：8x8タイルのピクセル位置 posA・posB（row<<3|col）を全タイルから消し、
+ *  その行を TFB_service の予算で VRAM へ送らせる（main.c の PORT_TEXT_DISSOLVE）。 */
+void TFB_dissolveStep(u8 posA, u8 posB);
 /** 毎フレーム呼ぶ。未転送の消去行を VRAM へ少しずつ送る。 */
 void TFB_service(void);
 /** 消去の転送が残っていれば TRUE。 */

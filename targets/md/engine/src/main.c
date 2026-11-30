@@ -4211,6 +4211,25 @@ static void endGlyphRun(void)
 }
 #endif
 
+#ifdef NVL_OP_PORT_TEXT_DISSOLVE
+// Picture effect $50 ($03:85FD): the text goes away two pixels of every 8x8 tile at a time, 32 steps
+// six frames apart, in the order scripts/end_glyph_tables.py takes from the 「終」 glyph's own sequence
+// with the row one less (measured on the source at ending 12: 64 positions, 32 steps, 6 frames each).
+// TFB_service sends the tiles at its own budget, which is what fills those six frames.
+static void textDissolveRun(void)
+{
+    for (u16 step = 0; step < PORT_TEXT_DISSOLVE_STEPS; step++)
+    {
+        TFB_dissolveStep(port_text_dissolve_order[2 * step], port_text_dissolve_order[2 * step + 1]);
+        for (u16 f = 0; f < PORT_TEXT_DISSOLVE_STEP || TFB_isClearing(); f++)
+        {
+            updateSfxAdvanceBlock();
+            doVBlankFrame();
+        }
+    }
+}
+#endif
+
 // 背景/BGM 系の命令を 1 つ実行する。インタプリタ本体と、本文「表示しきり」時の ONTYPED 発火の
 // 両方から呼ぶ（TEXT/WAIT/LABEL/RESTART/ONTYPED は pc/表示状態に関わるので本体側で処理）。
 // arg 最上位ビット(0x8000)＝非同期（フェードを開始だけして戻る。tick は呼び側のループが進める）。
@@ -4355,6 +4374,9 @@ static void execAsyncOp(u16 op, u16 arg)
 #endif
 #if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
         case NVL_OP_PORT_END_GLYPH: endGlyphRun(); break;
+#endif
+#ifdef NVL_OP_PORT_TEXT_DISSOLVE
+        case NVL_OP_PORT_TEXT_DISSOLVE: textDissolveRun(); break;
 #endif
 #if defined(PORT_COLLAPSES) && defined(PORT_SOURCE_GLYPHS)
         case NVL_OP_PORT_COLLAPSE: if (arg) collapseShow(arg); else collapseRun(); break;
@@ -5429,6 +5451,9 @@ int main(bool hardReset)
 #endif
 #if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
                 case NVL_OP_PORT_END_GLYPH:
+#endif
+#ifdef NVL_OP_PORT_TEXT_DISSOLVE
+                case NVL_OP_PORT_TEXT_DISSOLVE:
 #endif
                 case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
                 case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:
