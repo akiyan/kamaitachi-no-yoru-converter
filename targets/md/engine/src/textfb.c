@@ -222,8 +222,13 @@ static bool tfbBlank = TRUE;
 // for about six frames. Rows record the columns that VRAM may still show
 // (dirty) and the columns that still need the cleared mirror (pending).
 #define TFB_CLEAR_TILES_PER_FRAME 96
+// The dissolve ($50) has to put the whole area up inside its step of six frames, where a clear may
+// take as long as it likes: 160 tiles is 5 KB a frame, which VBlank's DMA has room for, and takes the
+// area's 744 tiles in five - so the step's own six frames are what sets the pace, as the source's do.
+#define TFB_DISSOLVE_TILES_PER_FRAME 160
 static s16 tfbDirtyLo[TFB_HT], tfbDirtyHi[TFB_HT], tfbPendLo[TFB_HT], tfbPendHi[TFB_HT];
 static bool tfbClearing;
+static u16  tfbBudget = TFB_CLEAR_TILES_PER_FRAME;   // tiles a frame TFB_service may send
 
 // Zeroing row by row showed the clear as a wipe from the top. The first
 // service after a clear therefore points the rows it cannot zero yet at tile 0
@@ -345,10 +350,32 @@ bool TFB_isClearing(void)
     return tfbClearing;
 }
 
+// Picture effect $50 (progressively_mask_wram_buffer_2c00, $03:85FD): the source takes the text away
+// two of the 64 pixel positions of every 8x8 tile at a time (scripts/end_glyph_tables.py's order with
+// the row one less), uploading each step as it goes. Clearing the RAM mirror and leaving the rows to
+// TFB_service's budget gives the same thing: its 96 tiles a frame are what the step's six frames buy.
+void TFB_dissolveStep(u8 posA, u8 posB)
+{
+    for (u16 k = 0; k < 2; k++)
+    {
+        u8 pos = k ? posB : posA;
+        u16 off = (u16)(pos >> 3) * 4 + (u16)((pos & 7) >> 1);   // 4bpp: a byte holds two pixels
+        u8 keep = (pos & 1) ? 0xF0 : 0x0F;                       // the left pixel is the high nibble
+        for (u16 cell = 0; cell < TFB_TILES; cell++) tfbFb[cell][off] &= keep;
+    }
+    for (u16 r = 0; r < TFB_HT; r++)
+    {
+        tfbPendLo[r] = 0;
+        tfbPendHi[r] = TFB_WT - 1;
+    }
+    tfbBudget = TFB_DISSOLVE_TILES_PER_FRAME;
+    tfbClearing = TRUE;
+}
+
 void TFB_service(void)
 {
     if (!tfbClearing) return;
-    u16 budget = TFB_CLEAR_TILES_PER_FRAME;
+    u16 budget = tfbBudget;
     u16 tr = 0;
     for (; tr < TFB_HT; tr++)
     {
@@ -361,6 +388,7 @@ void TFB_service(void)
         budget -= n;
     }
     tfbClearing = tr < TFB_HT;
+    if (!tfbClearing) tfbBudget = TFB_CLEAR_TILES_PER_FRAME;
 
     // Every row above tr is clear now. Rewriting a shown row's own entries is harmless.
     s16 first = -1;

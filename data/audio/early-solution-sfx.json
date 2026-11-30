@@ -66,6 +66,38 @@
       "half": true
     },
     {
+      "logical_id": 24,
+      "sequence_id": 24,
+      "loop": true,
+      "half": true,
+      "loop_window": {
+        "start_frame": 160200,
+        "end_frame": 277466,
+        "max_cycles": 1,
+        "crossfade_frames": 16020,
+        "preserve_intro": false,
+        "equal_power": true,
+        "max_bytes": 81920
+      },
+      "loop_evidence": "The ROM driver rendered 16.5 s: the level is steady at -29.0 dBFS from 0.05 s, so there is no fade-in to keep, and the timbre sweeps every 1.830 s while the waveform itself never repeats (its correlation at that lag is 0.11, as the wind 77-79). Two sweeps from 5.0 s are looped with an equal-power crossfade of 0.5 s. Ending 12 plays it under its last scene ($08:BF6E, $1043 [100, 24]) and fades it out at $08:C012."
+    },
+    {
+      "logical_id": 148,
+      "sequence_id": 126,
+      "loop": true,
+      "half": true,
+      "loop_window": {
+        "start_frame": 160200,
+        "end_frame": 288360,
+        "max_cycles": 1,
+        "crossfade_frames": 16020,
+        "preserve_intro": false,
+        "equal_power": true,
+        "max_bytes": 81920
+      },
+      "loop_evidence": "The ROM driver rendered 16.5 s: steady noise from 0.02 s whose envelope moves on a 3.0 s cycle, looped from 5.0 s over 4.0 s with an equal-power crossfade of 0.5 s. Its two channels are exactly anti-phase (correlation -1.000), so an ordinary mono mix cancels it to -50.7 dBFS: mono_mix_policy inverts the right channel and keeps it at -23.1 dBFS (tests/test_sfx_downmix.py). Ending 12 plays it at $08:C016 ($1043 [40, 148]) and fades it at $08:C046."
+    },
+    {
       "logical_id": 35,
       "sequence_id": 35,
       "loop": false,
