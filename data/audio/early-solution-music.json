@@ -1418,6 +1418,15 @@
       "notes": "The pipe organ's busy figure (46) on voice 0 and the low strings (24) on voice 3 from the start, with two pairs of strings (10): voices 4 and 5 from the start and voices 1 and 2 from 12 s. Six lines for five FM channels, so the quietest (voice 2, which only enters at 12 s) plays on a PSG square. No drums.",
       "gg_notes": "Game Gear (2026-11-27): the pipe organ's figure (voice 0) on square 1; the strings (voices 1 and 2 in turn, and 4 and 5) as an arpeggio on square 2; the low strings (voice 3, down to 35 Hz) on the noise at square 3's rate, keeping their octave (no drums take the noise)."
     },
+    "323": {
+      "title": "結末3の曲（ROMの曲データから変換）",
+      "logical": 23,
+      "seconds": 107.0055,
+      "timing": "exact",
+      "skip": 0.815,
+      "loop_from": 0.472,
+      "evidence": "2026-11-30: ending 3 (choice $0A:A0FA A) plays it. The driver's trace gives a turn of 106.5335 s from 1.297 s, the first note at 0.835 s. Eight channels in the sequence record, tempo 90; 110 key-ons on six voices in twenty seconds."
+    },
     "324": {
       "title": "結末12の曲（ROMの曲データから変換）",
       "logical": 24,
