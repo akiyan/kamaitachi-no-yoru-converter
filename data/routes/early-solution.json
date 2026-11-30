@@ -386,6 +386,30 @@
     },
     {
       "choice": {
+        "node": "n_0a_9cc6_00b4",
+        "cursor": {
+          "bank": 10,
+          "address": 41210,
+          "bit_buffer": 397
+        }
+      },
+      "option": 0,
+      "target": "n_0a_b6e0_000d",
+      "endpoint": {
+        "node": "n_0a_b6e0_000d",
+        "cursor": {
+          "bank": 10,
+          "address": 50900,
+          "bit_buffer": 37346
+        },
+        "token": 4120
+      },
+      "expected_nodes": [
+        "n_0a_b6e0_000d"
+      ]
+    },
+    {
+      "choice": {
         "node": "n_06_d52a_9434",
         "cursor": {
           "bank": 6,
