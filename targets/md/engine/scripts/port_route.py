@@ -83,6 +83,13 @@ COLLAPSE_PREPARE, COLLAPSE = 76, 78
 # $16 ($03:C14E): the picture washes out to near white and comes back, the figures left on the white
 # (the source fills only the first 120 of its 256 colours with the target). PORT_WHITEOUT in main.c.
 WHITEOUT = 22
+# $12 ($03:C6FF): the people on the screen take a gold tint and keep it. The source adds a fixed
+# colour to them through its colour window (measured on its own run of the command: the figure's
+# black goes to (82,74,8) and its brightest pixels to (181,173,115), so about (+100,+90,+10) of 255).
+# The Mega Drive gives its figures a colour through their reserved inks, so the effect is that
+# colour: $7C00 subtracts all of the blue, which leaves red and green leading and the inks a gold
+# ramp (main.c silInk: 73, 109 and 146 of 255 in red and green, none in blue).
+SIL_GOLD, GOLD_TINT = 18, 0x7C00
 # $3A ($03:B6AC): red bands sweep out from the middle of the screen, fill it and go out black
 # (PORT_RED_WIPE in main.c). The screen is black under it on the ways so far.
 RED_WIPE = 58
@@ -722,6 +729,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); emit('PORT_FLASH')
         elif token == 0x103A and effect == WHITEOUT:
             flush(); emit('PORT_WHITEOUT')
+        elif token == 0x103A and effect == SIL_GOLD:
+            flush(); set_sil_color(GOLD_TINT)
         elif token == 0x103A and effect == RED_WIPE:
             flush(); emit('PORT_RED_WIPE'); black = True; fade_resume = None; scene['lines_black'] = 1
         elif token == 0x103A and event['arguments'][0]['value'] == 1:
@@ -933,6 +942,20 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if not 0 < frames < 0x10000: raise ValueError('Invalid song marker frames')
             song_marker_reads[active_sound] += 1
             flush(); emit('PORT_BGM_WAIT', frames)
+        elif (token == 0x1046 and event['arguments'][0]['value'] in song_markers
+              and event['arguments'][0]['value'] != active_sound
+              and event['arguments'][0]['value'] not in sound_effects):
+            # A marker of a sound the build does not play at all (22 is silent on the source, so the
+            # sequence is there to be timed by): the source waits for it, so the way waits as long.
+            # The $1041 that starts it is next to the wait, so the frames measured from it are the
+            # frames to wait here.
+            raw_id = event['arguments'][0]['value']
+            read = song_marker_reads.get(raw_id, 0)
+            if read >= len(song_markers[raw_id]): raise ValueError(f'No marker {read} for sound {raw_id}')
+            frames = song_markers[raw_id][read]
+            if not 0 < frames < 0x10000: raise ValueError('Invalid song marker frames')
+            song_marker_reads[raw_id] = read + 1
+            flush(); emit('WAIT', frames)
         elif token == 0x1046 and event['arguments'][0]['value'] in sound_effects:
             raw_id = event['arguments'][0]['value']
             effect_id = current_effects.get(raw_id, sound_effects[raw_id]['md_id'])
