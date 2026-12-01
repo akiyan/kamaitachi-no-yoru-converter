@@ -1,0 +1,67 @@
+import sys
+import unittest
+from pathlib import Path
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'converter/common')]
+from way_survey import ways
+
+
+def event(op, index, **kwargs):
+    return dict(op=op, source_ready_cursor=dict(bank=1, address=index, bit_buffer=1), **kwargs)
+
+
+def control(index, token, *args):
+    return event('control', index, token=token, arguments=[dict(value=value) for value in args])
+
+
+class WaySurveyTests(unittest.TestCase):
+    """What an ending the route profile does not carry would ask the ports for."""
+
+    def setUp(self):
+        self.ir = dict(format='kamaitachi-sfc-scenario-ir', version=0, source=dict(rom_sha1='fixture'), edges=[],
+                       nodes=[
+            dict(id='start', events=[control(1, 0x1027, 122, 12),
+                event('choice', 2, header_values=[9], options=[dict(option_index=0, target=dict(target_node_id='good')),
+                                                               dict(option_index=1, target=dict(target_node_id='bad'))])]),
+            dict(id='good', events=[control(3, 0x1025)]),
+            # The way to the ending: the flag that numbers it, another picture, an effect with no code,
+            # the page break and the ending service.
+            dict(id='bad', events=[control(4, 0x1020, 7), control(5, 0x1027, 122, 46), control(6, 0x103A, 58),
+                                   control(7, 0x1018), control(8, 0x103B, 36)]),
+            dict(id='launch', events=[control(9, 0x1027, 122, 125)]),
+        ], roots=[dict(role='launcher_path_0', node_id='launch'), dict(role='new_game_story', node_id='start')])
+        self.profile = dict(format='kamaitachi-fixed-route', version=1, id='test', source_sha1='fixture', root='start',
+            names={}, initial_persistent_flags=[], initial_working_flags=[],
+            choices=[dict(node='start', cursor=dict(bank=1, address=2, bit_buffer=1), option=0, target='good')],
+            endpoint=dict(node='good', cursor=dict(bank=1, address=3, bit_buffer=1), token=0x1025),
+            expected_nodes=['start', 'good'])
+
+    def test_the_way_reports_its_nodes_assets_and_what_the_build_needs(self):
+        rows = ways(self.ir, self.profile)
+        self.assertEqual([row['ending'] for row in rows], [7])
+        row = rows[0]
+        self.assertEqual((row['node'], row['own_nodes'], row['own_events'], row['choices']), ('bad', 1, 5, 1))
+        self.assertEqual(row['nodes'], ['bad'])
+        # The picture the fixed route shows is not new; the one only this way shows is.
+        self.assertEqual(row['backgrounds'], [46])
+        self.assertEqual(row['effects'], [58])
+        self.assertEqual(row['silhouettes'], [])
+        self.assertEqual(row['sounds'], [])
+        verdicts = {(item['token'], tuple(item['arguments'])): item['verdict'] for item in row['commands']}
+        self.assertEqual(verdicts[(0x103A, (58,))], 'NEEDS CODE OR A REASON')       # the first argument chooses
+        self.assertEqual(verdicts[(0x103B, (36,))], 'NEEDS CODE OR A REASON')       # the token is new
+        self.assertEqual(verdicts[(0x1020, (7,))], 'NEEDS CODE OR A REASON')
+        self.assertEqual(verdicts[(0x1027, (122, 46))], 'the build has code for this command')
+        self.assertTrue(verdicts[(0x1018, ())].startswith('left out: '))
+
+    def test_an_ending_the_profile_reaches_adds_nothing(self):
+        # Make the fixed route end at the ending itself: nothing of its way is new.
+        self.profile['choices'][0].update(option=1, target='bad')
+        self.profile['endpoint'] = dict(node='bad', cursor=dict(bank=1, address=7, bit_buffer=1), token=0x1018)
+        self.profile['expected_nodes'] = ['start', 'bad']
+        row = ways(self.ir, self.profile)[0]
+        self.assertEqual((row['ending'], row['own_nodes'], row['own_events']), (7, 0, 0))
+        self.assertEqual((row['commands'], row['backgrounds'], row['effects']), ([], [], []))
+
+
+if __name__ == '__main__':
+    unittest.main()

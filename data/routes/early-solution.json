@@ -684,6 +684,32 @@
           "option": 0,
           "target": "n_08_89ae_0015"
         }
+      ],
+      "branches": [
+        {
+          "choice": {
+            "node": "n_07_a270_001d",
+            "cursor": {
+              "bank": 7,
+              "address": 44968,
+              "bit_buffer": 1
+            }
+          },
+          "option": 1,
+          "target": "n_09_e7c2_1b34",
+          "endpoint": {
+            "node": "n_09_e7c2_1b34",
+            "cursor": {
+              "bank": 9,
+              "address": 60482,
+              "bit_buffer": 34
+            },
+            "token": 4120
+          },
+          "expected_nodes": [
+            "n_09_e7c2_1b34"
+          ]
+        }
       ]
     },
     {
