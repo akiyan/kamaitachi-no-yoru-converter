@@ -697,7 +697,11 @@ void NVL_showFixedChoice(const char *const *options, const char *intro, u16 coun
         if (i == selected) selectedY = nvlLineY;
         if (i < CHOICE_MAX) choiceY[i] = nvlLineY;
         revealChoiceOption(options[i], choiceTypingFrame);
-        if (i < CHOICE_MAX) choiceBottom[i] = nvlLineY + NVL_LINE_PITCH;
+        // The line after the option's last glyph, not after the pen: an option whose text ends with
+        // a break leaves the pen on the next option's line, and a band that far down turned the
+        // option below it pink as well when the cursor came back up (2026-12-01, the user on
+        // hardware). sourceTextEndY is where the last glyph went.
+        if (i < CHOICE_MAX) choiceBottom[i] = sourceTextEndY + NVL_LINE_PITCH;
         // Source $00:986C inserts a 30-frame wait between options. The
         // input loop highlights the selected option on the third frame after the last glyph.
         u16 wait = i + 1 < count ? 30 : 2;
