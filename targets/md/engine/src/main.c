@@ -4617,9 +4617,8 @@ enum {
     TITLE_MUSIC_AT = 6,           // first source note after the first brightness step
     TITLE_SPRAY_1 = 120, TITLE_SPRAY_2 = 122,
     TITLE_BLEND_AT = 142, TITLE_BLEND_FRAMES = 3,
-    TITLE_HOLD = 1023,            // last blend step to the first darker frame
     TITLE_MUSIC_FADE = 49,        // full-scale source volume ramp
-    TITLE_MUSIC_AFTER_TIMEOUT = 0, TITLE_MUSIC_AFTER_PRESS = 22,   // after the black frame
+    TITLE_MUSIC_AFTER_PRESS = 22, // after the black frame
     TITLE_NEXT_SCREEN = 46,       // source menu at black + 51, minus about 5 frames of menu setup
 };
 enum { TITLE_OPENING = 1, TITLE_SNOW, TITLE_SPLASH_1, TITLE_SPLASH_2,
@@ -4673,12 +4672,6 @@ static bool titleStep(void)              // 1 フレーム進め、A/B/C/START �
     gTitlePrevJoy = joy;
     return pressed;
 }
-static bool titleWait(u16 n)             // n フレーム待つ。押されたら TRUE
-{
-    for (u16 i = 0; i < n; i++) if (titleStep()) return TRUE;
-    return FALSE;
-}
-
 static void titleStartMusic(void)
 {
 #ifdef PORT_TITLE_BGM
@@ -4694,7 +4687,6 @@ static void titleSequence(void)
                    "Title tiles overlap the foreground name table");
     const u16 textMap = VDP_getBGAAddress();
     u16 brightness = 0, snow = 0, logo = 0, frame;
-    bool pressed = TRUE;
 
     // Preload both maps on black. Switching the foreground address during
     // the second spray enables the lettering without a live tile-map upload.
@@ -4726,7 +4718,7 @@ static void titleSequence(void)
     while (bootFrame() + 2 < BOOT_TITLE_FRAME)
         if (titleStep()) goto leave;
 #else
-    if (titleWait(TITLE_LEAD_IN)) goto leave;
+    for (u16 i = 0; i < TITLE_LEAD_IN; i++) if (titleStep()) goto leave;
 #endif
 
     // Each change is queued before the frame on which it becomes visible.
@@ -4760,7 +4752,7 @@ static void titleSequence(void)
             changed = TRUE;
         }
         if (changed) titleSetColors(snow, logo, brightness);
-        pressed = titleStep();
+        bool pressed = titleStep();
         // The queued palettes have just reached CRAM. Only change the VDP
         // register here: the SGDK setter would reload its font on this frame.
         if (showLogo) *(volatile u16 *)VDP_CTRL_PORT = 0x8200 | (TITLE_LOGO_MAP >> 10);
@@ -4768,9 +4760,9 @@ static void titleSequence(void)
     }
 
     port_title_phase = TITLE_HOLD_PHASE;
-    // The source title leaves by itself after this hold; without a demo, the
-    // next screen is the start menu.
-    pressed = titleWait(TITLE_HOLD - 1);
+    // The source times out into a demo, not into bookmarks. With no demo on MD,
+    // hold the logo and keep playing the title music until the player presses a button.
+    while (!titleStep()) {}
 
 leave:
     port_title_phase = TITLE_LEAVING;
@@ -4784,7 +4776,7 @@ leave:
     // The next screen appears while the music is still fading.
     for (u16 i = 0; i < TITLE_NEXT_SCREEN; i++)
     {
-        if (gTitleMusic && i == (pressed ? TITLE_MUSIC_AFTER_PRESS : TITLE_MUSIC_AFTER_TIMEOUT))
+        if (gTitleMusic && i == TITLE_MUSIC_AFTER_PRESS)
         {
 #ifdef PORT_BGM_CASES
             portBgmFade(TITLE_MUSIC_FADE, FALSE);
