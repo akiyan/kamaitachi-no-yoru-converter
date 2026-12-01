@@ -313,6 +313,31 @@ class RouteCompiler(unittest.TestCase):
         self.assertIn((7,30),list(zip(program[::2],program[1::2])))
         self.assertEqual(deferred,[])
 
+    def test_the_white_wash_has_code_of_its_own(self):
+        # Picture effect $16: the picture washes out to near white and comes back (PORT_WHITEOUT), so
+        # it is not one of the commands the compiler leaves out.
+        cursor=dict(bank=1,address=0x8000,bit_buffer=1)
+        events=[dict(node='test',event=dict(op='control',token=0x103A,
+            arguments=[dict(value=22)],source_ready_cursor=cursor))]
+        _,deferred,program,_, _chapters=extract(dict(names={},events=events),
+            dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,strict=True)
+        self.assertIn(compile_port.OPS['PORT_WHITEOUT'],program[::2])
+        self.assertEqual(deferred,[])
+
+    def test_the_red_wipe_has_code_and_leaves_the_screen_black(self):
+        # Picture effect $3A: red bands sweep out and go out black (PORT_RED_WIPE), so a fade-out
+        # after it has nothing left to take down.
+        cursor=dict(bank=1,address=0x8000,bit_buffer=1)
+        events=[dict(node='test',event=dict(op='control',token=0x103A,
+            arguments=[dict(value=58)],source_ready_cursor=cursor))]
+        events.append(dict(node='test',event=dict(op='control',token=0x1028,
+            arguments=[dict(value=127)],source_ready_cursor=cursor)))
+        _,deferred,program,_, _chapters=extract(dict(names={},events=events),
+            dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,strict=True)
+        ops=program[::2]
+        self.assertLess(ops.index(compile_port.OPS['PORT_RED_WIPE']),ops.index(compile_port.OPS['FADEOUT']))
+        self.assertEqual(deferred,[])
+
     def test_red_screen_comes_before_its_fade_out(self):
         cursor=dict(bank=1,address=0x8000,bit_buffer=1)
         events=[dict(node='test',event=dict(op='control',token=0x103A,
