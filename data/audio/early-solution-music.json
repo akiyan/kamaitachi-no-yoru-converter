@@ -102,7 +102,7 @@
     "52": 114,
     "62": 60,
     "68": 52,
-    "70": 55, "24": 45, "23": 90},
+    "70": 55, "24": 45, "23": 90, "25": 80},
   "bgm_markers": {
     "21": [
       9568
@@ -1443,6 +1443,20 @@
       "drums_on": {"32": "F6", "33": "F6"},
       "md_notes": "Mega Drive (2026-11-30): FM 1 the bass (voice 0, sample 1), FM 2 and 3 the two plucked lines (voices 5 and 6, sample 2), FM 4 and 5 the pad the driver holds across four voices that take turns in pairs (1 with 3, 2 with 4; samples 20 and 34), and FM 6 the DAC for the beat (voice 7, samples 32 and 33). The beat's four hits sit at 210, 297, 534 and 755 Hz, far under the PSG noise's lowest rate, so they are PCM, not noise.",
       "evidence": "2026-11-30: the song ending 12 fades in at $08:BF6E ($1043 [100, 24]) and fades out at $08:C012. The driver's trace gives a turn of 106.5338 s from 1.864 s, the first note at 1.559 s. Eight voices: 0 the bass (sample 1), 1-4 a chord held on sample 34, 5 and 6 a line each on sample 2, 7 the percussion (samples 32, 33). It was taken for an ambience at first and played as a 1.1 s PCM loop, which the user heard as a sound effect looping."
+    },
+    "325": {
+      "title": "結末1の曲（ROMの曲データから変換）",
+      "logical": 25,
+      "seconds": 95.7701,
+      "timing": "exact",
+      "skip": 0.503,
+      "loop_from": 11.875,
+      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3, 4], "F6": [5]},
+      "fm_voices": {"1": "bass_deep", "2": "bell_md"},
+      "gains": {"32": -2.9, "33": -1.5},
+      "drums_on": {"32": "F6", "33": "F6"},
+      "md_notes": "Mega Drive (2026-12-01): FM 1 the bass (voice 0, sample 1) on bass_deep, which answers its 73 Hz note by 3.6 dB where bass_body is 4.1 and the table's bass_md 8.0; FM 2 and 3 the two plucked lines (voices 1 and 2, sample 2); FM 4 the melody the driver alternates over voices 3 and 4, every note of which moves its pitch (vibrato); and FM 6 the DAC for the beat (voice 5, samples 32 and 33, the same toms 324 plays).",
+      "evidence": "2026-11-30: ending 1 (choice $0A:ADCE A) plays it. Six channels in the sequence record, tempo 80; 102 key-ons on six voices in twenty seconds at 40 different (sample, pitch) pairs. The turn is 83.8951 s and repeats from 12.388 s, so the first 11.875 s are an introduction the loop leaves behind."
     },
     "327": {
       "title": "すてきな宝物（ROMの曲データから変換）",

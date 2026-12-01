@@ -66,6 +66,34 @@
       "half": true
     },
     {
+      "logical_id": 184,
+      "sequence_id": 154,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 186,
+      "sequence_id": 156,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 187,
+      "sequence_id": 157,
+      "loop": true,
+      "half": true,
+      "loop_window": {
+        "start_frame": 160200,
+        "end_frame": 321530,
+        "max_cycles": 1,
+        "crossfade_frames": 16020,
+        "preserve_intro": false,
+        "equal_power": true,
+        "max_bytes": 81920
+      },
+      "loop_evidence": "The ROM driver rendered 16.5 s: a montage of five noise samples (116, 123, 126, 127, 128, all toneless at 0.26-0.40) on two voices that repeats every 5.034 s at -21 to -25 dBFS, with no fade-in to keep. One turn from 5.0 s is looped with an equal-power crossfade of 0.5 s. `rom_song.py effects` reads its 72 key-ons and 12 (sample, pitch) pairs as song-like, which is why the pitch of its busiest sample decides: every sample here is noise, so it is an effect (2026-11-30). Ending 1 plays it at $0A:B0C4."
+    },
+    {
       "logical_id": 148,
       "sequence_id": 126,
       "loop": true,
