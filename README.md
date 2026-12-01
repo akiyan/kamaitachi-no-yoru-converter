@@ -55,6 +55,7 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 
 - `--trace-cache DIR`: 次回の変換と共用するキャッシュ（ROMの曲データのトレース）
 - `--no-title` / `--title-art DIR`: タイトル演出を省く、または自作画像に差し替える
+- `--md-mapper everdrive-ssf`: Extended-SSF 対応の Mega EverDrive 用。既定は標準セガマッパー（[ROMの配置と対応環境](docs/rom-layout.md#ヘッダーと対応環境)）
 - `--target gg`: ゲームギア用ROM（`build/rom.gg`）を作る。SDCC（`sdcc`、`sdasz80`）が必要で、SGDKは使わない。曲はSFC ROMの曲データからmml2vgm（`--mml2vgm` に `mvcx64` の場所、または `$MML2VGM`）でPSGだけの曲にする
 - `--target msx`: MSX2（VRAM 128 KiB、MSX-MUSIC前提）用ROM（`build/rom.rom`、ASCII16）を作る。今は起動時のロゴ、著作権表示、タイトル、しおりと名前の確認（名前の入力はまだ）の後、固定ルートの本文を原典の組版で背景とフェードの上に出し、BGMをMSX-MUSICとPSGで、効果音を原典の記録からPSG向けに組み立てて鳴らし、しおりをFM-PACのSRAMに保存するまで（MSX-MIDI版はブランチ `msx-midi`。[docs/msx.md](docs/msx.md)）
 

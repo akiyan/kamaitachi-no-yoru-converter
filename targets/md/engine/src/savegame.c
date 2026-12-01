@@ -1,6 +1,14 @@
 #include <genesis.h>
 #include "savegame.h"
 
+#ifdef PORT_EVERDRIVE_SSF
+#define SSF_CTRL0 (*(vu16 *)0xA130F0)
+#define SSF_CTRL4 (*(vu16 *)0xA130F8)
+// Bank 31; use its upper half, which is backed by SRAM on both X-series and Pro.
+// Each word holds one logical save byte, regardless of the cartridge's SRAM bus width.
+#define SSF_SAVE ((vu16 *)0x240000)
+#endif
+
 /* Pause the Z80 only while SRAM overlays ROM-backed PCM and music data. */
 static bool begin_transfer(void)
 {
@@ -13,26 +21,42 @@ static bool begin_transfer(void)
 
 static void end_transfer(bool held)
 {
+#ifdef PORT_EVERDRIVE_SSF
+    SSF_CTRL4 = 4;
+    SSF_CTRL0 = 0x8000;
+#else
     SRAM_disable();
+#endif
     if (!held) Z80_releaseBus();
     SYS_enableInts();
 }
 
 static void read_block(uint16_t offset, uint8_t *bytes, uint16_t length)
 {
-    const vu8 *sram = (const vu8 *)(SRAM_BASE + 2UL * offset);
     bool held = begin_transfer();
+#ifdef PORT_EVERDRIVE_SSF
+    SSF_CTRL4 = 31;
+    for (uint16_t i = 0; i < length; i++) bytes[i] = SSF_SAVE[offset + i];
+#else
+    const vu8 *sram = (const vu8 *)(SRAM_BASE + 2UL * offset);
     SRAM_enableRO();
     for (uint16_t i = 0; i < length; i++) bytes[i] = sram[2UL * i];
+#endif
     end_transfer(held);
 }
 
 static void write_block(uint16_t offset, const uint8_t *bytes, uint16_t length)
 {
-    vu8 *sram = (vu8 *)(SRAM_BASE + 2UL * offset);
     bool held = begin_transfer();
+#ifdef PORT_EVERDRIVE_SSF
+    SSF_CTRL0 = 0xA000;
+    SSF_CTRL4 = 31;
+    for (uint16_t i = 0; i < length; i++) SSF_SAVE[offset + i] = bytes[i];
+#else
+    vu8 *sram = (vu8 *)(SRAM_BASE + 2UL * offset);
     SRAM_enable();
     for (uint16_t i = 0; i < length; i++) sram[2UL * i] = bytes[i];
+#endif
     end_transfer(held);
 }
 

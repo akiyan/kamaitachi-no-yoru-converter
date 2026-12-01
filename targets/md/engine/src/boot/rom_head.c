@@ -4,7 +4,7 @@ __attribute__((externally_visible))
 const ROMHeader rom_header = {
 #if (MODULE_MEGAWIFI  && (MEGAWIFI_IMPLEMENTATION == MEGAWIFI_IMPLEMENTATION_MW_CART))
     "SEGA MEGAWIFI   ",
-#elif (ENABLE_BANK_SWITCH != 0)
+#elif defined(PORT_EVERDRIVE_SSF) || (ENABLE_BANK_SWITCH != 0)
     "SEGA SSF        ",
 #else
     "SEGA MEGA DRIVE ",
@@ -24,9 +24,15 @@ const ROMHeader rom_header = {
     0xE0FF0000,
     0xE0FFFFFF,
     "RA",
+#ifdef PORT_EVERDRIVE_SSF
+    0xE020,
+    0x00240000,
+    0x0024FFFF,
+#else
     0xF820,
     0x00200000,
     0x0020FFFF,
+#endif
     "            ",
     "DEMONSTRATION PROGRAM                   ",
     "JUE             "

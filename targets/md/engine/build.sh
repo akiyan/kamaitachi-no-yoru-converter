@@ -107,6 +107,11 @@ if [ -f "${MK}" ]; then
     sed -i '/md\.ld/ s/-m68000 -B/-m68000 -fno-lto -fno-use-linker-plugin -B/' "${MK}"
 fi
 EXTRA="-std=gnu11 -DPORT_SOURCE_GLYPHS"
+case "${PORT_MD_MAPPER:-sega}" in
+  sega) ;;
+  everdrive-ssf) EXTRA="${EXTRA} -DPORT_EVERDRIVE_SSF" ;;
+  *) echo "error: unknown MD mapper: ${PORT_MD_MAPPER}" >&2; exit 1 ;;
+esac
 # TFB_SPRITE=1 で textfb をスプライト格子で描画（実験中。既定は BG_A 面描画）。
 if [ "${TFB_SPRITE:-0}" = "1" ]; then
   EXTRA="${EXTRA} -DTFB_SPRITE"
