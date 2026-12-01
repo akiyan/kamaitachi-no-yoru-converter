@@ -80,6 +80,12 @@ NOISE_DELAY = 121
 # $4C moves the people to BG2 (nothing shows) and $4E sinks them out at the bottom: the MD slides them
 # down as sprites (collapse.py; PORT_COLLAPSE n shows the n-th, then the people go, then 0 runs it).
 COLLAPSE_PREPARE, COLLAPSE = 76, 78
+# $16 ($03:C14E): the picture washes out to near white and comes back, the figures left on the white
+# (the source fills only the first 120 of its 256 colours with the target). PORT_WHITEOUT in main.c.
+WHITEOUT = 22
+# $3A ($03:B6AC): red bands sweep out from the middle of the screen, fill it and go out black
+# (PORT_RED_WIPE in main.c). The screen is black under it on the ways so far.
+RED_WIPE = 58
 END_GLYPH = 75             # picture effect $4B: 「終」 (end_glyph_tables.py)
 TEXT_DISSOLVE = 80         # picture effect $50: the text goes pixel by pixel (end_glyph_tables.py)
 # Picture effects that ask the source to free every person ($03:AA3B sets $1684): the squeeze, the
@@ -714,6 +720,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); emit('PORT_SHUTTER'); black = True; fade_resume = None; scene['lines_black'] = 1
         elif token == 0x103A and event['arguments'][0]['value'] == 17:
             flush(); emit('PORT_FLASH')
+        elif token == 0x103A and effect == WHITEOUT:
+            flush(); emit('PORT_WHITEOUT')
+        elif token == 0x103A and effect == RED_WIPE:
+            flush(); emit('PORT_RED_WIPE'); black = True; fade_resume = None; scene['lines_black'] = 1
         elif token == 0x103A and event['arguments'][0]['value'] == 1:
             flush(); emit('PORT_LUMA'); scene['palette_mode'] = 1
         elif token == 0x103A and effect in (8, 9):

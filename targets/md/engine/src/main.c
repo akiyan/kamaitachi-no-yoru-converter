@@ -3253,6 +3253,132 @@ static void portFlash(void)
     }
     port_flash_active = 0;
 }
+
+// Picture effect $16 ($03:C14E): the picture washes out to near white and comes back. The source
+// fills the first 120 of its 256 colours with $739C (28,28,28 of 31: level 6 of the seven here) and
+// interpolates towards them at $4000 a frame, then back at $6000 ($03:C7DC/$03:C883) - so four
+// frames out and two back. The colours above its 120 it leaves alone, which is why the figures stay
+// on the white: here that is the inks of each palette (and PAL0 13-15, the text's).
+#define WHITEOUT_LEVEL 6
+// How far towards the target each frame stands, in eighths: the source's accumulator starts at 0 and
+// takes $4000 a frame until it overflows (2, 4, 6, 8), then starts full and takes $6000 away until it
+// borrows (5, 2). The last frame below puts the picture's own colours back.
+static const u8 whiteoutBlend[] = {2, 4, 6, 8, 5, 2};
+
+static void portWhiteout(void)
+{
+    static u16 original[64], palette[64];
+    if (gFadeActive) bgFadeRun();
+    readBackgroundPalette(original);
+    for (u16 frame = 0; frame < sizeof(whiteoutBlend); frame++)
+    {
+        u16 step = whiteoutBlend[frame];
+        for (u16 i = 0; i < 64; i++)
+        {
+            u16 color = original[i];
+            if ((i & 15) < ((i >> 4) ? 16 - INK_COUNT : 13 - INK_COUNT))
+            {
+                color = 0;
+                for (u16 shift = 1; shift <= 9; shift += 4)
+                {
+                    s16 c = (original[i] >> shift) & 7;
+                    color |= (u16)(c + (WHITEOUT_LEVEL - c) * (s16)step / 8) << shift;
+                }
+            }
+            palette[i] = color;
+        }
+        PAL_setColors(0, palette, 64, DMA_QUEUE);
+        doVBlankFrame();
+    }
+    PAL_setColors(0, original, 64, DMA_QUEUE);
+    doVBlankFrame();
+}
+
+// Picture effect $3A ($03:B6AC): red bands sweep out from the middle of the screen, fill it and go
+// out. The source opens a window around x=160 and fills it with its fixed colour over a main screen
+// clipped to black, so the band is a flat red and not the picture tinted (measured on the source's
+// own run of the command: $B4 of $FF, level 5 of the seven here). The edges slant - the left goes a
+// dot left every four lines, the right a dot left every three - so the band leans and narrows
+// downwards. The left edge takes six dots a frame and the right four for three frames ($03:B71D),
+// the band then stands still for 30 ($03:BEBC, which waits that many frames), and both edges then
+// take sixteen until the right passes 336 ($03:B746); the red goes out over the 25 frames of $0100
+// ($03:B770), and the screen is black. That is the 69 frames the source's own run of the command
+// took. The band's block is one tile of the snow's pool, in colour 1 of PAL0 (the text keeps
+// 13-15): no picture is on the screen when it runs.
+#define RED_WIPE_LEVEL 5
+#define RED_WIPE_START 160
+#define RED_WIPE_SLOW 3
+#define RED_WIPE_HOLD 30
+#define RED_WIPE_END 336
+#define RED_WIPE_FADE 25
+
+static void redWipeRows(s16 left, s16 right, s16 *covered)
+{
+    // covered[] holds each cell row's covered span, so only the cells an edge has just passed are
+    // written: at most two short runs a row a frame.
+    const u16 attr = TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, PORT_SNOW_WINDOW_TILE);
+    for (u16 row = 0; row < BACK_H; row++)
+    {
+        s16 line = (s16)(row * 8 + 4);
+        s16 l = left - line / 4, r = right - line / 3;
+        if (l < 0) l = 0;
+        if (r > 255) r = 255;
+        if (r < l) continue;
+        s16 lo = (s16)(l >> 3), hi = (s16)(r >> 3), *span = &covered[row * 2];
+        if (span[0] > span[1])
+        {
+            VDP_fillTileMapRect(BG_B, attr, BG_MARGIN_X + lo, BG_MARGIN_Y + row, (u16)(hi - lo + 1), 1);
+            span[0] = lo; span[1] = hi;
+            continue;
+        }
+        if (lo < span[0])
+        {
+            VDP_fillTileMapRect(BG_B, attr, BG_MARGIN_X + lo, BG_MARGIN_Y + row, (u16)(span[0] - lo), 1);
+            span[0] = lo;
+        }
+        if (hi > span[1])
+        {
+            VDP_fillTileMapRect(BG_B, attr, BG_MARGIN_X + span[1] + 1, BG_MARGIN_Y + row, (u16)(hi - span[1]), 1);
+            span[1] = hi;
+        }
+    }
+}
+
+static void portRedWipe(void)
+{
+    static u32 block[8];
+    static s16 covered[BACK_H * 2];
+    if (gFadeActive) bgFadeRun();
+    shadowAbort();
+    for (u16 i = 0; i < 8; i++) block[i] = 0x11111111;
+    VDP_loadTileData(block, PORT_SNOW_WINDOW_TILE, 1, CPU);
+    for (u16 row = 0; row < BACK_H; row++) { covered[row * 2] = 1; covered[row * 2 + 1] = 0; }
+    PAL_setColor(1, (u16)(RED_WIPE_LEVEL * 2));
+    s16 left = RED_WIPE_START, right = RED_WIPE_START;
+    for (u16 frame = 0; frame < RED_WIPE_SLOW; frame++)
+    {
+        left -= 6; right += 4;
+        redWipeRows(left, right, covered);
+        updateSfxAdvanceBlock(); doVBlankFrame();
+    }
+    for (u16 frame = 0; frame < RED_WIPE_HOLD; frame++) { updateSfxAdvanceBlock(); doVBlankFrame(); }
+    while (right < RED_WIPE_END)
+    {
+        left -= 16; right += 16;
+        redWipeRows(left, right, covered);
+        updateSfxAdvanceBlock(); doVBlankFrame();
+    }
+    for (u16 frame = 0; frame <= RED_WIPE_FADE; frame++)
+    {
+        PAL_setColor(1, (u16)((RED_WIPE_LEVEL - RED_WIPE_LEVEL * frame / RED_WIPE_FADE) * 2));
+        updateSfxAdvanceBlock(); doVBlankFrame();
+    }
+    // Give the borrowed tile back: the plane is blank (black) from here, and what comes next - the
+    // 「終」 glyph of an ending - takes the same pool for its own tiles.
+    VDP_fillTileMapRect(BG_B, 0, BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H);
+    gScreenBlack = TRUE;
+    bgLoaded = FALSE;
+}
 #endif
 
 #ifdef NVL_OP_PORT_RED
@@ -4332,6 +4458,8 @@ static void execAsyncOp(u16 op, u16 arg)
 #ifdef NVL_PORT_SAVE
         case NVL_OP_PORT_CURY: NVL_setNextTextY(arg); break;
         case NVL_OP_PORT_FLASH: portFlash(); break;
+        case NVL_OP_PORT_WHITEOUT: portWhiteout(); break;
+        case NVL_OP_PORT_RED_WIPE: portRedWipe(); break;
         case NVL_OP_PORT_STRETCH: portStretch(); break;
 #ifdef NVL_OP_PORT_SHUTTER
         case NVL_OP_PORT_SHUTTER: portLineEffect(portShutterTable, 1, -128); break;
@@ -5413,7 +5541,7 @@ int main(bool hardReset)
                 case NVL_OP_PORT_BGM_SECTION:
 #endif
 #ifdef NVL_PORT_SAVE
-                case NVL_OP_PORT_CURY: case NVL_OP_PORT_FLASH: case NVL_OP_PORT_LUMA: case NVL_OP_PORT_BLANK: case NVL_OP_PORT_STRETCH:
+                case NVL_OP_PORT_CURY: case NVL_OP_PORT_FLASH: case NVL_OP_PORT_WHITEOUT: case NVL_OP_PORT_RED_WIPE: case NVL_OP_PORT_LUMA: case NVL_OP_PORT_BLANK: case NVL_OP_PORT_STRETCH:
                 case NVL_OP_PORT_BG_LATENCY: case NVL_OP_PORT_INPUT_DELAY: case NVL_OP_PORT_SIL_BLIND:
 #endif
 #ifdef NVL_OP_PORT_SHUTTER
