@@ -63,5 +63,31 @@ class WaySurveyTests(unittest.TestCase):
         self.assertEqual((row['commands'], row['backgrounds'], row['effects']), ([], [], []))
 
 
+    def test_the_cheapest_way_wins_over_the_one_found_first(self):
+        """Two ways meet at one choice: the measure is the way that adds nothing, not the first seen."""
+        ir = dict(format='kamaitachi-sfc-scenario-ir', version=0, source=dict(rom_sha1='fixture'), edges=[],
+                  nodes=[
+            dict(id='start', events=[
+                event('choice', 1, header_values=[9], options=[dict(option_index=0, target=dict(target_node_id='extra')),
+                                                               dict(option_index=1, target=dict(target_node_id='direct'))])]),
+            # The option the profile does not take reaches the same choice through a node of its own.
+            dict(id='extra', events=[event('jump', 2, target=dict(target_node_id='mid'))]),
+            dict(id='direct', events=[event('jump', 3, target=dict(target_node_id='mid'))]),
+            dict(id='mid', events=[
+                event('choice', 4, header_values=[10], options=[dict(option_index=0, target=dict(target_node_id='bad')),
+                                                                dict(option_index=1, target=dict(target_node_id='bad'))])]),
+            dict(id='bad', events=[control(5, 0x1020, 7), control(6, 0x1018), control(7, 0x103B, 36)]),
+            dict(id='launch', events=[control(8, 0x1027, 122, 125)]),
+        ], roots=[dict(role='launcher_path_0', node_id='launch'), dict(role='new_game_story', node_id='start')])
+        profile = dict(format='kamaitachi-fixed-route', version=1, id='test', source_sha1='fixture', root='start',
+            names={}, initial_persistent_flags=[], initial_working_flags=[],
+            choices=[dict(node='start', cursor=dict(bank=1, address=1, bit_buffer=1), option=1, target='direct'),
+                     dict(node='mid', cursor=dict(bank=1, address=4, bit_buffer=1), option=0, target='bad')],
+            endpoint=dict(node='bad', cursor=dict(bank=1, address=6, bit_buffer=1), token=0x1018),
+            expected_nodes=['start', 'direct', 'mid', 'bad'])
+        row = ways(ir, profile)[0]
+        self.assertEqual((row['ending'], row['own_nodes'], row['own_events']), (7, 0, 0))
+
+
 if __name__ == '__main__':
     unittest.main()

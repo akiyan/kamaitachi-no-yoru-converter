@@ -92,32 +92,38 @@ def verdict(token, args, token_is_new):
 
 
 def cheapest(nodes, fallthrough, profile, have_nodes):
-    """Per ending, the way that adds the fewest nodes the profile has not: (nodes it adds, line, node).
+    """Per ending, the way that adds the fewest nodes the profile has not: (its nodes, line, node).
 
-    Uniform-cost search: a way's cost is how many nodes outside `have_nodes` it has walked, which
-    only grows, so the first time an ending comes off the heap its way is the cheapest one."""
-    start = (profile['root'], 0, frozenset(profile['initial_working_flags']))
-    queue, settled, best, tie = [(0, 0, start, (), frozenset())], set(), {}, 0
-    while queue:
-        _, _, state, line, walked = heapq.heappop(queue)
-        if state in settled:
-            continue
-        settled.add(state)
-        node_id, first, working = state
+    Uniform-cost search. A way is walked (`scenario_survey.step`) as soon as it is put on the heap,
+    so its key already counts every node outside `have_nodes` it has passed, and the first time an
+    ending comes off the heap its way is the cheapest one. A way's cost only grows, since the nodes
+    it has walked only grow."""
+    def advance(node_id, first, working, walked, line):
+        """Walk from here to the next choice or ending, and say what it cost."""
         flags = set(working)
         what, trail = step(nodes, fallthrough, node_id, first, flags, {})
         walked = walked | set(trail)
-        cost = len(walked - have_nodes)
+        return len(walked - have_nodes), (what, frozenset(flags), walked, line)
+
+    cost, item = advance(profile['root'], 0, profile['initial_working_flags'], frozenset(), ())
+    queue, settled, best, tie = [(cost, 0, item)], set(), {}, 0
+    while queue:
+        _, _, (what, flags, walked, line) = heapq.heappop(queue)
         if what[0] == 'ending':
             best.setdefault(what[1], (walked, line, what[2]))
             continue
         if what[0] != 'choice':
             continue
+        key = (what[1], what[2], flags)
+        if key in settled:
+            continue
+        settled.add(key)
         cursor = cursor_key(what[3]['source_ready_cursor'])
         for option in what[3]['options']:
             tie += 1
-            heapq.heappush(queue, (cost, tie, (option['target']['target_node_id'], 0, frozenset(flags)),
-                                   line + ((what[1], cursor, option['option_index']),), walked))
+            cost, item = advance(option['target']['target_node_id'], 0, flags, walked,
+                                 line + ((what[1], cursor, option['option_index']),))
+            heapq.heappush(queue, (cost, tie, item))
     return best
 
 
