@@ -15,6 +15,7 @@ ENGINE = ROOT / 'targets/md/engine'
 # background pages (targets/md/engine/scripts/rom_banks.py, docs/rom-layout.md).
 FIXED_BYTES = 0x380000
 PAGE_BYTES = 0x80000
+MD_MAPPERS = ('sega', 'everdrive-ssf')
 # SGDK's MEMORY_HIGH (memory_base.h): the top of RAM less its 0xA00-byte stack.
 MEMORY_HIGH = 0x1000000 - 0x0A00
 # Generated or machine-local engine paths are never copied into a build workspace.
@@ -36,8 +37,10 @@ def heap_bytes(symbols):
     return MEMORY_HIGH - (start + 2)
 
 
-def build(run, route, assets, jobs=2, title_art=None, title=True):
+def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega'):
     """Compile the SGDK engine in a fresh workspace below ``run``."""
+    if mapper not in MD_MAPPERS:
+        raise ValueError(f'Unsupported Mega Drive mapper: {mapper!r}')
     sgdk = ENGINE / 'vendor/sgdk'
     if not (sgdk / 'makefile.gen').is_file():
         raise ValueError('SGDK is missing; run targets/md/engine/scripts/setup-sgdk-linux.sh first')
@@ -54,7 +57,7 @@ def build(run, route, assets, jobs=2, title_art=None, title=True):
     # build.sh runs python3 from PATH; use this interpreter so its packages (numpy, Pillow) are found.
     path = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get('PATH', '')])
     env = dict(os.environ, PATH=path, TZ='Asia/Tokyo', PORT_IR=str(route.resolve(strict=True)),
-               PORT_ASSETS=str(assets.resolve(strict=True)), PORT_TEST_PREFIX='0')
+               PORT_ASSETS=str(assets.resolve(strict=True)), PORT_TEST_PREFIX='0', PORT_MD_MAPPER=mapper)
     for key in ('TFB_SPRITE', 'PORT_TITLE_ART', 'PORT_NO_TITLE'):
         env.pop(key, None)
     if title_art is not None:
@@ -71,6 +74,8 @@ def build(run, route, assets, jobs=2, title_art=None, title=True):
         raise RuntimeError(f'The fixed ROM area exceeds ${FIXED_BYTES:06X} by {len(linked) - FIXED_BYTES} bytes')
     if not pages or len(pages) % PAGE_BYTES:
         raise RuntimeError('Mapper pages are missing or not page aligned')
+    if mapper == 'everdrive-ssf' and FIXED_BYTES + len(pages) > 30 * PAGE_BYTES:
+        raise RuntimeError('The ROM would overlap Extended-SSF reserved banks 30–31')
     # The first page sits where the cartridge maps it at reset; the others follow.
     rom.write_bytes(linked + b'\xff' * (FIXED_BYTES - len(linked)) + pages)
     shutil.copy2(work / 'out/symbol.txt', run / 'symbols.txt')
@@ -96,7 +101,7 @@ def build(run, route, assets, jobs=2, title_art=None, title=True):
     return dict(rom=str(rom), bytes=rom.stat().st_size, sha256=hashlib.sha256(rom.read_bytes()).hexdigest(),
                 fixed_bytes=len(linked), fixed_free_bytes=FIXED_BYTES - len(linked), bank_pages=len(pages) // PAGE_BYTES,
                 heap_free_bytes=heap_free,
-                title=title,
+                title=title, mapper=mapper,
                 route_sha256=hashlib.sha256(route.read_bytes()).hexdigest(), source=source_state())
 
 
@@ -108,8 +113,9 @@ if __name__ == '__main__':
     parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--title-art', type=Path)
     parser.add_argument('--no-title', action='store_true')
+    parser.add_argument('--md-mapper', choices=MD_MAPPERS, default='sega')
     args = parser.parse_args()
     if args.output.exists():
         parser.error('Use a new output directory')
     print(json.dumps(build(args.output, args.route, args.assets, args.jobs,
-                           args.title_art, not args.no_title), indent=2))
+                            args.title_art, not args.no_title, mapper=args.md_mapper), indent=2))

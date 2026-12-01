@@ -915,14 +915,18 @@ static void loadYield(bool yield, u16 row)
 // 背景のタイル・マップと、その背景に焼く人物のマスクは、セガのマッパーの切り替え窓
 // （$380000〜$3FFFFF、$A130FF）に背景ごとのページとして置く（scripts/rom_banks.py）。
 // 窓を読むのは背景の読み込み、シルエットの焼き込み、名前入力の漢字表の写しだけで、どれも CPU で読む
-// （窓からの DMA はない）。SRAM を開いている間は窓が隠れるが、セーブ処理は割り込みを止めて
-// 開き、閉じるとカートリッジがこのページを戻す。
+// （窓からの DMA はない）。標準マッパーでは SRAM を閉じるとカートリッジがこの窓を戻す。
+// Extended-SSF では SRAM に別の窓を使うので、この窓は隠れない。
 static u8 gBankPage = BANK_FIRST;
 volatile u16 port_bank_miss;          // 窓にないマスクを焼こうとした回数（検証用。0 のはず）
 static void bankSelect(u8 bank)
 {
     if (bank == gBankPage) return;
+#ifdef PORT_EVERDRIVE_SSF
+    *(vu16 *)(BANK_REGISTER - 1) = bank; // CTRL7 requires a word write.
+#else
     *(vu8 *)BANK_REGISTER = bank;
+#endif
     gBankPage = bank;
 }
 // 名前入力の漢字表も窓に置く（profile.c）。窓の持ち主はここだけにして、選んだページの記憶とずれないようにする。
@@ -5405,6 +5409,11 @@ int main(bool hardReset)
 
     VDP_setEnable(FALSE);
     resetRuntimeState();
+#ifdef PORT_EVERDRIVE_SSF
+    // Select the identity mapping even when returning from a console soft reset.
+    volatile u16 *const ctrl = (vu16 *)0xA130F0;
+    for (u16 i = 0; i <= BANK_FIRST; i++) ctrl[i] = i ? i : 0x8000;
+#endif
 
     JOY_init();
     // A の「段落一気表示」は 1 フレームで段落全グリフを per-glyph に DMA_QUEUE するため、

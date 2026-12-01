@@ -32,7 +32,7 @@ from build_route_silhouettes import build as silhouettes  # noqa: E402
 from build_route_sfx import build as sound_effects  # noqa: E402
 from link_route_music import link  # noqa: E402
 from md_music import build as md_songs  # noqa: E402
-from build_rom import build as build_md, source_state  # noqa: E402
+from build_rom import MD_MAPPERS, build as build_md, source_state  # noqa: E402
 import gg_boot  # noqa: E402
 import gg_credits  # noqa: E402
 import gg_music  # noqa: E402
@@ -66,7 +66,7 @@ TARGETS = ('md', 'gg', 'msx')
 
 
 def convert(rom, output, target='md', jobs=2, background_art=None, title_art=None, title=True,
-            trace_cache=None, later_plays=False, mml2vgm=None):
+            trace_cache=None, later_plays=False, mml2vgm=None, md_mapper='sega'):
     if target not in TARGETS:
         raise ValueError(f'Unsupported target: {target}')
     if output.exists():
@@ -75,6 +75,8 @@ def convert(rom, output, target='md', jobs=2, background_art=None, title_art=Non
     # prepare validates the ROM before creating directories.
     if later_plays and target != 'md':
         raise ValueError('The ways of later plays are for the Mega Drive only')
+    if md_mapper not in MD_MAPPERS or (md_mapper != 'sega' and target != 'md'):
+        raise ValueError(f'Unsupported Mega Drive mapper {md_mapper!r} for {target}')
     prepare(rom, source, ROOT / 'decoder', later_plays=later_plays)
     report = dict(status='running', target=target, source=source_state())
     if target == 'gg':
@@ -107,7 +109,7 @@ def convert(rom, output, target='md', jobs=2, background_art=None, title_art=Non
         shutil.copy2(ROOT / 'data/routes/ui-glyphs.json', font / 'ui-glyphs.json')
         link(assets, songs)
         report['result'] = build_md(output / 'build', route, assets, jobs,
-                                    title_art=title_art if title else None, title=title)
+                                    title_art=title_art if title else None, title=title, mapper=md_mapper)
         report['status'] = 'passed'
     except BaseException as exc:
         report.update(status='failed', error=str(exc))
@@ -265,6 +267,8 @@ if __name__ == '__main__':
     p.add_argument('rom', type=Path)
     p.add_argument('output', type=Path)
     p.add_argument('--target', choices=TARGETS, default='md')
+    p.add_argument('--md-mapper', choices=MD_MAPPERS, default='sega',
+                   help='md: cartridge mapper (default: sega; everdrive-ssf uses Extended-SSF SRAM)')
     p.add_argument('--trace-cache', type=Path, help="a cache directory kept between runs: the songs' "
                    'traces of the ROM\'s driver, which every target makes its music from '
                    '(default: inside OUTPUT)')
@@ -283,5 +287,5 @@ if __name__ == '__main__':
     result = convert(a.rom.resolve(), a.output.resolve(), a.target, a.jobs,
                      a.background_art, a.title_art, not a.no_title,
                      a.trace_cache.resolve() if a.trace_cache else None, a.later_plays,
-                     a.mml2vgm.resolve() if a.mml2vgm else None)
+                     a.mml2vgm.resolve() if a.mml2vgm else None, md_mapper=a.md_mapper)
     print(json.dumps(result['result'], indent=2))

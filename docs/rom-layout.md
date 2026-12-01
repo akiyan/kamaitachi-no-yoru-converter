@@ -93,8 +93,19 @@ DMAの完了を待ち、Z80を止めてから開きます（[save-format.md](sav
 
 ## ヘッダーと対応環境
 
-- ヘッダーの機種名は`SEGA MEGA DRIVE`のままで、ROMの終わりは`$3FFFFF`です。SRAMは`$200001`からの奇数バイトです。
-- BlastEMは、ファイルが4 MBを超え、ヘッダーのROMの終わりが4 MB以内なら、セガのマッパーとして扱います。
-- SGDKの`ENABLE_BANK_SWITCH`は使いません。ヘッダーが`SEGA SSF`になり、BlastEMはMega EverDriveの拡張方式として扱います。
-  この方式ではSRAMの形式が変わります。
-- 実機では、このマッパーに対応したカートリッジが必要です。SRAMと同時に使えるかは、カートリッジごとに確かめてください。
+| 変換の指定 | ROMヘッダー | 背景の切替 | しおり |
+|---|---|---|---|
+| `--md-mapper sega`（既定） | `SEGA MEGA DRIVE` | `$A130FF` へバイト書き込み | 標準の `$A130F1`、`$200001` からの奇数バイト |
+| `--md-mapper everdrive-ssf` | `SEGA SSF` | `$A130FE`（CTRL7）へワード書き込み | バンク31を窓4に割り当て、`$240000` から1ワードに1バイトずつ保存 |
+
+どちらもヘッダーでのROMの終わりは `$3FFFFF`、SGDKの `ENABLE_BANK_SWITCH` は使いません。
+BlastEMは既定版を「ファイルが4 MB超、ヘッダーの終わりが4 MB以内」で標準セガマッパーとして認識し、
+`SEGA SSF` はMega EverDriveの拡張方式として認識します。標準版でバンク切替が働かない環境では、初期バンクの絵は正常でも、
+別バンクの著作権画面、名前確認のペンションや本編の背景が化けます。
+
+拡張版は [Xシリーズ](https://krikzz.com/pub/support/mega-everdrive/x3x5x7/dev/extended_ssf-v2.txt) と
+[Pro / Core](https://github.com/krikzz/MEGA-PRO/blob/master/extended-ssf.md) の仕様をもとにしています。
+バンク31のうちXシリーズでもSRAMに割り当てられる後半を使い、書く間だけCTRL0の書き込み許可を立てます。
+退避の範囲を窓4だけにとどめ、割り込みとZ80を戻す前に窓4を元に戻します。しおりの論理形式は従来と同じですが、
+生のSRAMファイルは配置とサイズが異なるため、拡張版と標準版の間でそのまま流用しないでください。
+旧Mega EverDrive（v1）のバンク28を使う保存方式は対象外です。実機での対応はカートリッジとOSの版ごとに確認してください。
