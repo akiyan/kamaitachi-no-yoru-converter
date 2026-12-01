@@ -474,6 +474,12 @@ static void setTextReservedColors(void)
 // The component subtracted least leads; the others fade as more of them is subtracted.
 #define SIL_COLOR_DEFAULT 0xFFFF
 #define INK_COUNT 3
+// The 「終」 glyph of an ending is one sprite, and the snow owns the sprites from the first one, so
+// while the glyph is up it takes the slot after the snow's and the snow's list links it on. Ending
+// 11 is where this showed: its last scene snows, and the glyph went in under the snow's first
+// sprite and was gone with the next rebuild (2026-12-02).
+static bool gEndGlyph;
+#define END_GLYPH_TILE PORT_SNOW_WINDOW_TILE
 static u16 gSilColor = SIL_COLOR_DEFAULT;
 
 static u16 silInk(u16 color, u16 k)
@@ -1297,6 +1303,7 @@ enum {
     PORT_SNOW_TAIL_TILE = TFB_TAIL_TILE_BASE + TFB_TAIL_TILES,
     PORT_SNOW_TAIL_TILES = PORT_SNOW_FRAME_TILES - PORT_SNOW_WINDOW_TILES
 };
+#define END_GLYPH_SPRITE (PORT_SNOW_COLS * PORT_SNOW_ROWS)
 _Static_assert(PORT_SNOW_WINDOW_TILE + PORT_SNOW_WINDOW_TILES <= TFB_EXT_TILE_BASE,
                "Snow exceeds the disabled H32 Window plane");
 _Static_assert(PORT_SNOW_TAIL_TILE + PORT_SNOW_TAIL_TILES <= 0x10000 / 32,
@@ -1516,11 +1523,12 @@ static void portSnowShowSprites(void)
             u16 tile = offset < PORT_SNOW_WINDOW_TILES ? PORT_SNOW_WINDOW_TILE + offset
                 : PORT_SNOW_TAIL_TILE + offset - PORT_SNOW_WINDOW_TILES;
             u16 sprite = row * PORT_SNOW_COLS + col;
-            u16 link = sprite + 1 == PORT_SNOW_COLS * PORT_SNOW_ROWS ? 0 : sprite + 1;
+            u16 link = sprite + 1 == PORT_SNOW_COLS * PORT_SNOW_ROWS
+                ? (gEndGlyph ? (u16)END_GLYPH_SPRITE : 0) : sprite + 1;
             VDP_setSpriteFull(sprite, col * 32, row * 32, SPRITE_SIZE(4, 4),
                 TILE_ATTR_FULL(PAL_TEXT, gSnowHigh, FALSE, FALSE, tile), link);
         }
-    VDP_updateSprites(PORT_SNOW_COLS * PORT_SNOW_ROWS, DMA_QUEUE);
+    VDP_updateSprites(PORT_SNOW_COLS * PORT_SNOW_ROWS + (gEndGlyph ? 1 : 0), DMA_QUEUE);
     gSnowPlaneValid = TRUE;
 }
 
@@ -1622,6 +1630,7 @@ static void snowLoadFrame(u16 f)
 }
 
 #ifndef TFB_SPRITE
+#define END_GLYPH_SPRITE SNOW_SPR_COUNT
 // 雪スプライト（遠景56）を全て画面外へ（非表示）。
 static void hideSnowSprites(void)
 {
@@ -1862,7 +1871,7 @@ static void snowBuildGrid(void)
         u16 scol = i % SNOW_SPR_COLS, srow = i / SNOW_SPR_COLS;
         u16 quad = (scol & 1) + ((srow & 1) << 1);          // 0..3
         u16 tile = (active[i] ? MID_PAT_BASE : SNOW_PAT_BASE) + quad * 16;
-        u8 link = (i == SNOW_SPR_COUNT - 1) ? 0 : (u8)(i + 1);
+        u8 link = (i == SNOW_SPR_COUNT - 1) ? (gEndGlyph ? (u8)END_GLYPH_SPRITE : 0) : (u8)(i + 1);
         VDP_setSpriteFull(i, (s16)(scol * 32), (s16)(srow * 32), SPRITE_SIZE(4, 4),
                           TILE_ATTR_FULL(PAL_TEXT, FALSE, FALSE, FALSE, tile), link);
     }
@@ -1906,7 +1915,7 @@ static void snowStart(u16 mode)
     VDP_updateSprites(TFB_SPR_COUNT + LSNOW_COUNT, DMA_QUEUE);  // 本文48+大粒16=64 をアップロード
 #else
     snowBuildGrid();
-    VDP_updateSprites(SNOW_SPR_COUNT, DMA_QUEUE);
+    VDP_updateSprites(SNOW_SPR_COUNT + (gEndGlyph ? 1 : 0), DMA_QUEUE);
 #endif
     setSnowReservedColors();
     gSnowPlaneValid = TRUE;
@@ -1991,7 +2000,7 @@ static void snowTick(bool force60)
     VDP_updateSprites(TFB_SPR_COUNT + LSNOW_COUNT, DMA_QUEUE);
 #else
     snowBuildGrid();
-    VDP_updateSprites(SNOW_SPR_COUNT, DMA_QUEUE);
+    VDP_updateSprites(SNOW_SPR_COUNT + (gEndGlyph ? 1 : 0), DMA_QUEUE);
 #endif
 }
 #endif
@@ -4299,14 +4308,29 @@ static void collapseRun(void)
 #if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
 // Picture effect $4B (scripts/end_glyph_tables.py): 「終」 lets more of itself through every 2 frames,
 // the same pixel of every tile at a time, as the source's 8x8 pattern grows ($03:84FA). The glyph is
-// one 32x32 sprite on the snow's window tiles (no snow then); the next picture takes it away.
-static bool gEndGlyph;
+// one 32x32 sprite on the snow's window tiles; the next picture takes it away. The snow refills
+// those tiles every frame and owns the sprites from the first one, so the snow is stopped before
+// the glyph goes up: at ending 11, whose last scene snows, the glyph killed the snow's sprite list
+// and came out as snow itself (2026-12-02). The source keeps snowing under its own 「終」; there is
+// no room in VRAM for both here, and the ending ends on this screen.
+// The slot the glyph takes: after the snow's sprites while it falls (the snow rewrites its own
+// every frame), else the first one.
+static u16 endGlyphSlot(void)
+{
+#ifdef TFB_SPRITE
+    return 0;
+#else
+    return gSnowActive ? (u16)END_GLYPH_SPRITE : 0;
+#endif
+}
+
 static void endGlyphHide(void)
 {
     if (!gEndGlyph) return;
-    VDP_setSpriteFull(0, 0, 240, SPRITE_SIZE(1, 1), 0, 0);
-    VDP_updateSprites(1, DMA_QUEUE);
+    u16 slot = endGlyphSlot();
     gEndGlyph = FALSE;
+    VDP_setSpriteFull(slot, 0, 240, SPRITE_SIZE(1, 1), 0, 0);
+    VDP_updateSprites(slot + 1, DMA_QUEUE);
 }
 static void endGlyphRun(void)
 {
@@ -4316,11 +4340,13 @@ static void endGlyphRun(void)
     u32 tiles[16][8];
 #endif
     u8 mask[8] = {0};
-    VDP_fillTileData(0, PORT_SNOW_WINDOW_TILE, 16, TRUE);
-    VDP_setSpriteFull(0, PORT_END_GLYPH_X, PORT_END_GLYPH_Y, SPRITE_SIZE(4, 4),
-                      TILE_ATTR_FULL(PAL_TEXT, TRUE, FALSE, FALSE, PORT_SNOW_WINDOW_TILE), 0);
-    VDP_updateSprites(1, DMA_QUEUE);
-    gEndGlyph = TRUE;
+    snowStop();                              // the glyph takes the snow's tiles and a sprite of its own
+    VDP_fillTileData(0, END_GLYPH_TILE, 16, TRUE);
+    u16 slot = endGlyphSlot();
+    gEndGlyph = TRUE;                        // the snow links the slot on from here
+    VDP_setSpriteFull(slot, PORT_END_GLYPH_X, PORT_END_GLYPH_Y, SPRITE_SIZE(4, 4),
+                      TILE_ATTR_FULL(PAL_TEXT, TRUE, FALSE, FALSE, END_GLYPH_TILE), 0);
+    VDP_updateSprites(slot + 1, DMA_QUEUE);
     for (u16 n = 0; n < 64; n++)
     {
         u8 at = port_end_glyph_order[n];
@@ -4335,7 +4361,7 @@ static void endGlyphRun(void)
         }
         for (u16 i = 0; i < 16; i++)
             for (u16 r = 0; r < 8; r++) tiles[i][r] = port_end_glyph_tiles[i * 8 + r] & rows[r];
-        VDP_loadTileData(tiles[0], PORT_SNOW_WINDOW_TILE, 16, DMA_QUEUE);
+        VDP_loadTileData(tiles[0], END_GLYPH_TILE, 16, DMA_QUEUE);
     }
     for (u16 f = 0; f < PORT_END_GLYPH_END; f++) { updateSfxAdvanceBlock(); doVBlankFrame(); }
 }
