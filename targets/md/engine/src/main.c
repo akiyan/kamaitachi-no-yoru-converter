@@ -5390,6 +5390,37 @@ static void portFinishStory(void)
     port_finished = 1;
 }
 
+// An ending waits on its last screen, and a button then goes back to the bookmark screen, where a
+// bookmark can be taken up again or a new story started (2026-12-01, the user: every ending, the
+// staff roll's included - the source leaves that one on its last picture until the console is
+// reset). What the way left behind goes first - its song and sound, the snow, the 「終」 glyph's
+// sprite and the shadow - and resetRuntimeState() puts the engine back as it is at power-on. The
+// bookmark screen loads its own tiles and palette and clears the text itself.
+static u16 portEndingReturn(void)
+{
+    u16 previous = JOY_readJoypad(JOY_1);
+    while (TRUE)
+    {
+        updateSfxAdvanceBlock();
+        bgFadeTick();
+        snowTick(FALSE);
+        doVBlankFrame();
+        u16 joy = JOY_readJoypad(JOY_1);
+        u16 pressed = (joy & ~previous) & (BUTTON_A | BUTTON_B | BUTTON_C | BUTTON_START);
+        previous = joy;
+        if (pressed) break;
+    }
+    snowStop();
+    XGM2_stop();
+#if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
+    endGlyphHide();
+#endif
+    shadowAbort();
+    resetRuntimeState();
+    port_finished = 0;
+    return portBoot();
+}
+
 static void portChoiceRevealFrame(bool typing)
 {
     updateSfxAdvanceBlock();
@@ -5692,10 +5723,19 @@ int main(bool hardReset)
 #endif
 #ifdef NVL_OP_END
                 case NVL_OP_END:
-                    // The source stays on the last picture of the staff roll until reset.
+                    // The ending stays on its last picture, and a button goes back to the bookmark
+                    // screen; the story starts again from whatever is taken up there.
                     if (!port_finished) portFinishStory();
+#ifdef NVL_PORT_SAVE
+                    pc = portEndingReturn();
+                    restoreChoice = NVL_PROG[pc] == NVL_OP_PORT_CHOICE;
+                    prevJoy = JOY_readJoypad(JOY_1);
+                    silRun = FALSE;
+                    continue;
+#else
                     while (TRUE) { bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
                     break;
+#endif
 #ifdef NVL_OP_PORT_CULPRIT
                 case NVL_OP_PORT_CULPRIT: portCulprit(arg); break;
 #endif
