@@ -167,6 +167,20 @@
       }
     },
     {
+      "logical_id": 64,
+      "sequence_id": 64,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "The ROM sequence never ends: decode_seq reads its two channels to the tick and step limits (8,334 and 57,140 key-ons), unlike the one-shots beside it. The ROM driver rendered 48 s: the level settles at -37.7 dBFS and stays, and the waveform repeats every 3.9950 s (correlation 0.998; a 1 s sub-period only reaches 0.924, so the cycle is the whole 3.995 s). Its two channels are nearly uncorrelated (0.185), so an ordinary mono mix keeps it. Ending 4 fades it in at $09:D960 ($1043 [20, 64]) and stops it at $09:DCC0.",
+      "loop_window": {
+        "start_frame": 0,
+        "end_frame": 176180,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      }
+    },
+    {
       "logical_id": 65,
       "sequence_id": 65,
       "loop": true,
@@ -762,6 +776,34 @@
       }
     },
     {
+      "logical_id": 153,
+      "sequence_id": 130,
+      "loop": false,
+      "half": true,
+      "loop_evidence": "A one-shot: decode_seq reads one note on each channel of the ROM sequence and every channel ends (one channel, 96 ticks at tempo 10)."
+    },
+    {
+      "logical_id": 154,
+      "sequence_id": 131,
+      "loop": false,
+      "half": true,
+      "loop_evidence": "A one-shot: decode_seq reads one note on each channel of the ROM sequence and every channel ends (two channels, 12 and 14 ticks at tempo 30)."
+    },
+    {
+      "logical_id": 156,
+      "sequence_id": 132,
+      "loop": false,
+      "half": true,
+      "loop_evidence": "A one-shot: decode_seq reads one note on each channel of the ROM sequence and every channel ends (two channels, 20 and 22 ticks at tempo 20)."
+    },
+    {
+      "logical_id": 157,
+      "sequence_id": 133,
+      "loop": false,
+      "half": true,
+      "loop_evidence": "A one-shot: decode_seq reads one note on each channel of the ROM sequence and every channel ends (one channel, 8 ticks at tempo 10)."
+    },
+    {
       "logical_id": 163,
       "sequence_id": 138,
       "loop": false,
@@ -949,6 +991,13 @@
       "sequence_id": 170,
       "loop": false,
       "half": false
+    },
+    {
+      "logical_id": 202,
+      "sequence_id": 172,
+      "loop": false,
+      "half": true,
+      "loop_evidence": "A one-shot: decode_seq reads one note on the ROM sequence's single channel and it ends (5 ticks at tempo 10)."
     },
     {
       "logical_id": 203,

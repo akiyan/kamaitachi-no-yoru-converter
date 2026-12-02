@@ -102,7 +102,7 @@
     "52": 114,
     "62": 60,
     "68": 52,
-    "70": 55, "24": 45, "23": 90, "25": 80},
+    "70": 55, "24": 45, "23": 90, "25": 80, "50": 142, "54": 88},
   "bgm_markers": {
     "21": [
       9568
@@ -2041,7 +2041,7 @@
     "11": 311,
     "51": 351,
     "27": 327,
-    "29": 229, "24": 324, "23": 323, "25": 325},
+    "29": 229, "24": 324, "23": 323, "25": 325, "50": 350, "54": 354},
   "rom_songs_notes": "Every song of the route, converted from the ROM's own sequences (converter/common/rom_song.py traces the driver; each console's MML writer turns a trace into music: converter/common/rom_mml.py for the Mega Drive, converter/gg/gg_mml.py, converter/msx/msx_mml.py). `logical` is the sound the story plays, `seconds` its turn and `loop_from` where it repeats; `parts` and the shared `rom_samples` say what each ROM sample is; `md_parts`, `gg_parts` and `msx_parts` put the driver's voices on each console's channels, with that console's voices, levels and drums beside them. An entry with `trace`, `selection`, `section` or `screen` is a version of a song for one place in the story. A sound the game plays whose entry has no parts for a console stops that console's build.",
   "rom_samples": {
     "45": {
