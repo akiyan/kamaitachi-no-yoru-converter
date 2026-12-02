@@ -35,11 +35,13 @@ void PRF_setNames(const u16 names[2][SAVE_NAME_MAX]);
 void PRF_names(u16 names[2][SAVE_NAME_MAX]);
 
 /* The culprit's name entry ($103B service 4, docs/profile.md) over a black screen: it shows
- * SHOWFRAMES after the call and returns when the name leads to BRANCH of the source's check
- * with LIST; other names are cleared for another try.
+ * SHOWFRAMES after the call and returns when the name leads to a branch the build has of the
+ * source's check with LIST - ACCEPT has a bit per branch ($1053 takes up to five) - and puts that
+ * branch in TAKEN. Other names are cleared for another try. The check also leaves its name in the
+ * list's name slot, which the text reads back as $101D-$101F.
  * TILES: free VRAM for the cursor patterns. */
 /* Returns the frame of the end key that closed the entry: the input the next fade is timed from. */
-u32 PRF_culprit(const PrfHost *host, u16 tiles, u16 list, u16 branch, u16 showFrames);
+u32 PRF_culprit(const PrfHost *host, u16 tiles, u16 list, u16 accept, u16 showFrames, u16 *taken);
 
 /* main.c: show a mapper page in the $380000 window (the kanji table is in one). */
 void PRF_selectBank(u8 bank);

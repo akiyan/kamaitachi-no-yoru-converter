@@ -185,9 +185,11 @@ def culprit(rom):
 CULPRIT_NAME_MAX, CULPRIT_END = 6, 0xFFFF
 
 
-def culprit_branch(check, list_index, typed):
-    """The branch the source takes for a typed name (codes, CULPRIT_END for an empty place), step by step
-    as $04:9629 (and the Mega Drive's culprit.c) does it."""
+def culprit_check(check, list_index, typed):
+    """The branch the source takes for a typed name (codes, CULPRIT_END for an empty place), and the name
+    the check leaves in the list's name slot, which the text reads back as $101D-$101F: the matched
+    group's first name ($9726), or the name as typed when none matched ($976A). Step by step as
+    $04:9629 (and the Mega Drive's culprit.c) does it."""
     n = list(typed) + [CULPRIT_END] * (CULPRIT_NAME_MAX - len(typed))
     # $965B: remove each listed code, from the last place to the first; the last place then takes the
     # list's first code.
@@ -213,9 +215,17 @@ def culprit_branch(check, list_index, typed):
         for name in names:
             marked = name + [CULPRIT_END]
             if marked[:CULPRIT_NAME_MAX] == n[:len(marked)][:CULPRIT_NAME_MAX]:
-                return results[person + 1]
-    # $9778: no match reads the byte before the first person's.
-    return results[0]
+                # $9726: the group's first name, through its end mark or six places.
+                stored = (check['people'][person][0] + [CULPRIT_END])[:CULPRIT_NAME_MAX]
+                return results[person + 1], stored + [CULPRIT_END] * (CULPRIT_NAME_MAX - len(stored))
+    # $9778: no match reads the byte before the first person's, and $976A puts the name as typed
+    # in the slot (the copy $9639 kept, before the places were dropped and the honorific cut).
+    return results[0], list(typed) + [CULPRIT_END] * (CULPRIT_NAME_MAX - len(typed))
+
+
+def culprit_branch(check, list_index, typed):
+    """The branch alone."""
+    return culprit_check(check, list_index, typed)[0]
 
 
 def card_glyphs(rom):

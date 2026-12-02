@@ -32,6 +32,9 @@ enum { RV_GLYPH, RV_PARA, RV_END, RV_WAIT, RV_WAITN, RV_KEYWAIT, RV_PAGE };
 #define NVL_CHOICE_LABEL_X 16 // 原典の選択肢の記号の x（$00:A5D5）
 #define NVL_GLYPH_DELAY 0x12  // 直後バイト＝1字のフレーム数。原典の表示遅延 $15EF（ページをまたいで続く）
 #define NVL_PEN_X     0x13    // 原典 $1019: 直後2バイト（0x40 + 上位4ビット、0x40 + 下位4ビット）＝その行でのペンの x
+#define NVL_NAME_2    0x14   // 原典 $101D: 犯人の名前の判定（リスト0）が残した名前
+#define NVL_NAME_3    0x15   // 原典 $101E: 同（リスト1）
+#define NVL_NAME_4    0x16   // 原典 $101F: 同（リスト2）
 
 // カーソルアイコン（フォント未収録のため独自ビットマップ。bit11=左端, 12x12）
 //   段落カーソル = ▶ / ページ送りカーソル = 📄
@@ -80,7 +83,7 @@ static bool nvlAdvanceBlocked;// SFX 再生中など、送り入力/アイコン
 
 static const char *nvlPos;    // 現在ページ内の読み取り位置
 static const char *nvlNameReturn; // 名前の展開中なら本文へ戻る位置
-static char nvlNames[2][NVL_NAME_BYTES + 1];
+static char nvlNames[NVL_NAMES][NVL_NAME_BYTES + 1];
 static u16  nvlPause;         // 句読点の小休止カウント（>0 の間は描画を進めない）
 static u16  nvlWaitFrames;    // [WAIT n] のフレーム数（RV_WAITN 受領時にセット）
 static u16  nvlLastCode;      // 直前に描画した全角コード（句読点判定用）
@@ -346,10 +349,10 @@ static u8 revealOne(void)
 
         // Names are glyph runs in RAM; the page continues after the name's NUL.
         if (c == 0 && nvlNameReturn) { nvlPos = nvlNameReturn; nvlNameReturn = 0; continue; }
-        if (c == NVL_NAME_0 || c == NVL_NAME_1)
+        if (c == NVL_NAME_0 || c == NVL_NAME_1 || (c >= NVL_NAME_2 && c <= NVL_NAME_4))
         {
             nvlNameReturn = nvlPos + 1;
-            nvlPos = nvlNames[c - NVL_NAME_0];
+            nvlPos = nvlNames[c <= NVL_NAME_1 ? c - NVL_NAME_0 : 2 + (c - NVL_NAME_2)];
             continue;
         }
 
@@ -553,7 +556,7 @@ static void continuePage(void)
 
 void NVL_setName(u16 which, const char *transport)
 {
-    char *name = nvlNames[which & 1];
+    char *name = nvlNames[which < NVL_NAMES ? which : 0];
     u16 i = 0;
     // Whole two-byte glyphs only; the stored name never contains control bytes.
     while (i + 1 < NVL_NAME_BYTES + 1 && (u8)transport[i] >= 0x81 && transport[i + 1])
@@ -565,7 +568,7 @@ void NVL_setName(u16 which, const char *transport)
     name[i] = 0;
 }
 
-const char *NVL_name(u16 which) { return nvlNames[which & 1]; }
+const char *NVL_name(u16 which) { return nvlNames[which < NVL_NAMES ? which : 0]; }
 
 void NVL_init(VDPPlane plane, u16 pal, u16 baseTile)
 {

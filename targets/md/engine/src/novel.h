@@ -61,7 +61,11 @@ void NVL_setFadeOutHook(void (*hook)(u8));
 /** 名前の最大字数（原典の名前入力と同じ6字）と、2バイト転送コードでのバイト数。 */
 #define NVL_NAME_MAX   6
 #define NVL_NAME_BYTES (NVL_NAME_MAX * 2)
-/** 本文の名前（0=主人公、1=ヒロイン）を転送コードの字列で設定する。NUL終端。 */
+/** 名前の数。原典の名前スロット（描画は $00:9F61、引数表 $01:A901 の byte0 - 5）と同じ並び：
+ *  0=主人公（$101B）、1=ヒロイン（$101C）、2-4=犯人の名前の判定がリスト0-2に残した名前
+ *  （$101D-$101F。$04:9629 が判定のたびに slot = リスト + 2 へ書く）。 */
+#define NVL_NAMES 5
+/** 本文の名前を転送コードの字列で設定する。NUL終端。 */
 void NVL_setName(u16 which, const char *transport);
 const char *NVL_name(u16 which);
 

@@ -16,7 +16,13 @@ typedef struct {
     const unsigned char *results;     /* the list's branch for no match, then one per person */
 } CulpritCheck;
 
-/* The branch the source takes for a typed name (CULPRIT_END padded). */
+/* The branch the source takes for a typed name (CULPRIT_END padded), and in STORED (when it is
+ * not null) the name the check leaves in the list's name slot, which the text reads back as
+ * $101D-$101F: the matched group's first name ($04:9726), or the name as typed when none
+ * matched ($976A restores the copy $9639 kept). CULPRIT_END pads it. */
+unsigned short culprit_check(const CulpritCheck *check, const unsigned short name[CULPRIT_NAME_MAX],
+                             unsigned short stored[CULPRIT_NAME_MAX]);
+/* The branch alone. */
 unsigned short culprit_branch(const CulpritCheck *check, const unsigned short name[CULPRIT_NAME_MAX]);
 
 #endif

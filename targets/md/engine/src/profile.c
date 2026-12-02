@@ -489,6 +489,7 @@ static const u8 BUTTON_GRID_ROW[4] = {0, 3, 6, 8};
 
 static u16 spriteTile;                    /* green sprite patterns after the picture */
 static u16 neMode, neTop, neName[SAVE_NAME_MAX], nePos;
+static u16 culpritStored[SAVE_NAME_MAX];   /* the name the check left in the list's slot */
 static s16 neRow, neColumn;               /* column -1: modes, GRID_COLUMNS: buttons */
 static u16 neSide;
 
@@ -727,7 +728,9 @@ static u16 buttonForRow(s16 row)
 
 enum { WHO_HERO, WHO_HEROINE, WHO_CULPRIT };
 static const CulpritCheck *culpritCheck;
-static u16 culpritBranch;                 /* the route's branch of the culprit's name check */
+static u16 culpritAccept;                 /* a bit per branch of the name check the build has */
+static u16 culpritList;                   /* the check's list: its name slot is 2 + list */
+static u16 culpritTaken;                  /* the branch the name that closed the entry leads to */
 static void (*culpritShow)(void);         /* shows the culprit entry once it is drawn */
 
 static void clearName(void)
@@ -737,8 +740,8 @@ static void clearName(void)
     drawName();
 }
 
-/* Edit one name. Returns when "end" is chosen; the culprit's name also has to lead to
- * the route's branch, and any other is cleared for another try. */
+/* Edit one name. Returns when "end" is chosen; the culprit's name also has to lead to a branch
+ * the build has, and any other is cleared for another try. */
 /* The frame the end key was taken (the source times the next fade from it). */
 static u32 neEndAt;
 
@@ -822,7 +825,10 @@ static void editName(u16 who)
             neEndAt = vtimer;
             /* The source plays the decision for a name that is not empty. */
             if (!nameEmpty()) sound(PRF_SOUND_DECIDE);
-            if (!culprit || culprit_branch(culpritCheck, neName) == culpritBranch) break;
+            if (!culprit) break;
+            /* $04:9629 with the check's list, which also says what the text prints for the name. */
+            u16 branch = culprit_check(culpritCheck, neName, culpritStored);
+            if (branch < 16 && (culpritAccept >> branch) & 1) { culpritTaken = branch; break; }
             clearName();
             moved = TRUE;
         }
@@ -830,7 +836,12 @@ static void editName(u16 who)
     }
     waitRelease();
     hideCursors();
-    if (culprit) return;
+    if (culprit) {
+        /* $9752 saves the checked name in the list's slot; the text reads it as $101D-$101F. */
+        char text[NVL_NAME_BYTES + 1];
+        if (nameText(culpritStored, text)) NVL_setName(2 + culpritList, text);
+        return;
+    }
     /* Keep the characters in order; an empty name falls back to the default. */
     u16 n = 0;
     for (u16 i = 0; i < SAVE_NAME_MAX; i++) if (neName[i] != SAVE_NAME_END) prfNames[who][n++] = neName[i];
@@ -879,7 +890,7 @@ static void showCulprit(void)
     setCulpritColors(TRUE);
 }
 
-u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, u16 showFrames)
+u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 accept, u16 showFrames, u16 *taken)
 {
     host = h;
     culpritStart = vtimer;
@@ -887,7 +898,9 @@ u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, u16 showFrame
     CulpritCheck check = {PRF_CULPRIT_DROP, PRF_CULPRIT_SUFFIXES, PRF_CULPRIT_NAMES, PRF_CULPRIT_SEPARATOR,
                           PRF_CULPRIT_RESULTS[list < PRF_CULPRIT_LISTS ? list : 0]};
     culpritCheck = &check;
-    culpritBranch = branch;
+    culpritAccept = accept;
+    culpritList = list < PRF_CULPRIT_LISTS ? list : 0;
+    culpritTaken = 0;
     culpritShow = showCulprit;
     culpritInk = PAL_getColor(INK_TEXT);
     culpritShadow = PAL_getColor(TFB_SHADOW_PAL_IDX);
@@ -907,6 +920,7 @@ u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, u16 showFrame
     PAL_setColor(INK_TEXT, culpritInk);
     PAL_setColor(TFB_SHADOW_PAL_IDX, culpritShadow);
     port_profile_screen = SCREEN_NONE;
+    if (taken) *taken = culpritTaken;
     return ended;
 }
 
@@ -989,9 +1003,10 @@ void PRF_run(const PrfHost *h, PrfResult *result)
     PRF_setNames(result->resume ? (const u16 (*)[SAVE_NAME_MAX])result->record.names : NULL);
 }
 
-u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 branch, u16 showFrames)
+u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 accept, u16 showFrames, u16 *taken)
 {
-    (void)h; (void)tiles; (void)list; (void)branch; (void)showFrames;
+    (void)h; (void)tiles; (void)list; (void)accept; (void)showFrames;
+    if (taken) *taken = 0;
     return vtimer;
 }
 

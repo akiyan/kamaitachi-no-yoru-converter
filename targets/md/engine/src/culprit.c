@@ -1,7 +1,23 @@
 #include "culprit.h"
 
+/* $9726: the matched group's first name, copied as the source copies it into $1656 (through the
+ * name's end mark, or six places). Without a match FIRST is null, and the source puts the name as
+ * typed in the slot instead ($976A restores the copy $9639 kept). */
+static void stored_name(const unsigned short typed[CULPRIT_NAME_MAX], const unsigned short *first,
+                        unsigned short stored[CULPRIT_NAME_MAX])
+{
+    int i;
+    for (i = 0; i < CULPRIT_NAME_MAX; i++) stored[i] = first ? CULPRIT_END : typed[i];
+    if (!first) return;
+    for (i = 0; i < CULPRIT_NAME_MAX; i++) {
+        stored[i] = first[i];
+        if (first[i] >= 0x8000) break;
+    }
+}
+
 /* Step by step as $04:9629 does it; the comments name the source routines. */
-unsigned short culprit_branch(const CulpritCheck *check, const unsigned short typed[CULPRIT_NAME_MAX])
+unsigned short culprit_check(const CulpritCheck *check, const unsigned short typed[CULPRIT_NAME_MAX],
+                             unsigned short stored[CULPRIT_NAME_MAX])
 {
     unsigned short n[CULPRIT_NAME_MAX];
     for (int i = 0; i < CULPRIT_NAME_MAX; i++) n[i] = typed[i];
@@ -28,16 +44,25 @@ unsigned short culprit_branch(const CulpritCheck *check, const unsigned short ty
         s++;
     }
 
-    /* $96DF/$9708: a listed name matches through its end mark, or through six places. */
-    int person = 0;
+    /* $96DF/$9708: a listed name matches through its end mark, or through six places. FIRST follows
+     * the group's first name, which $9726 reads for the name slot. */
+    int person = 0, found = -1;
+    const unsigned short *first = check->names, *matched = 0;
     for (const unsigned short *p = check->names; *p < 0x8000; ) {
-        if (*p == check->separator) { person++; p++; continue; }
+        if (*p == check->separator) { person++; p++; first = p; continue; }
         for (int k = 0; p[k] == n[k]; ) {
-            if (p[k] == CULPRIT_END || ++k == CULPRIT_NAME_MAX) return check->results[person + 1];
+            if (p[k] == CULPRIT_END || ++k == CULPRIT_NAME_MAX) { matched = first; found = person; break; }
         }
+        if (matched) break;
         while (*p < 0x8000) p++;
         p++;
     }
+    if (stored) stored_name(typed, matched, stored);
     /* $9778: no match reads the byte before the first person's. */
-    return check->results[0];
+    return found < 0 ? check->results[0] : check->results[found + 1];
+}
+
+unsigned short culprit_branch(const CulpritCheck *check, const unsigned short typed[CULPRIT_NAME_MAX])
+{
+    return culprit_check(check, typed, 0);
 }

@@ -461,6 +461,13 @@
       "half": true
     },
     {
+      "logical_id": 99,
+      "sequence_id": 92,
+      "loop": false,
+      "half": false,
+      "loop_evidence": "A one-shot: decode_seq reads one note on the ROM sequence's single channel and it ends (15 ticks at tempo 10), and the driver render is 1.162 s long."
+    },
+    {
       "logical_id": 100,
       "sequence_id": 93,
       "loop": false,
@@ -897,6 +904,13 @@
       "sequence_id": 144,
       "loop": false,
       "half": true
+    },
+    {
+      "logical_id": 172,
+      "sequence_id": 145,
+      "loop": false,
+      "half": true,
+      "loop_evidence": "A one-shot: decode_seq reads one note on the ROM sequence's single channel and it ends (10 ticks at tempo 40), and the driver render is 0.324 s long."
     },
     {
       "logical_id": 173,

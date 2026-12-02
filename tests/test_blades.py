@@ -46,7 +46,7 @@ class Compile(unittest.TestCase):
                                                     source_ready_cursor=dict(bank=1, address=0x8000 + 2 * len(events), bit_buffer=1))))
         cmd(0x1027, 127, 5); text(); cmd(0x103A, 30); cmd(0x1028, 127); text(); cmd(0x103A, 20); cmd(0x1027, 127, 6); text()
         backgrounds = dict(resources=[dict(sfc_id=5, md_id=0), dict(sfc_id=6, md_id=1)])
-        pages, deferred, program, _, _ = extract(dict(names={}, events=events), backgrounds, compile_port.OPS,
+        pages, deferred, program, _, *_ = extract(dict(names={}, events=events), backgrounds, compile_port.OPS,
                                                  compile_port.PUNCT, compile_port.key)
         ops = compile_port.OPS
         pairs = list(zip(program[::2], program[1::2]))

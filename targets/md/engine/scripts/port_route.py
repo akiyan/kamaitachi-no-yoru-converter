@@ -11,8 +11,10 @@ import iris_tables  # noqa: E402
 
 # Starting wind phases measured during the two outdoor blizzard scenes.
 SNOW_WIND_PHASES = {(6, 0xC080): 6, (6, 0xC6DA): 36}
-# Control bytes for the source name tokens $101B/$101C; novel.c expands them.
-NAME_MARKERS = {0x101B: "\x0e", 0x101C: "\x0f"}
+# Control bytes for the source name tokens $101B-$101F; novel.c expands them. $101D-$101F are the
+# names the culprit's check leaves in the slots of lists 0-2 ($04:9752, profile.c).
+NAME_MARKERS = {0x101B: "\x0e", 0x101C: "\x0f", 0x101D: "\x14", 0x101E: "\x15", 0x101F: "\x16"}
+CHECK_NAMES = {0x101D: 0, 0x101E: 1, 0x101F: 2}   # name token -> the list whose check wrote it
 # The page clear $1025 waits for input with the page cursor after the text
 # ($00:AC7F) when text appeared since the last wait. A punctuation wait right
 # before it is skipped ($00:A197/$A272); novel.c NVL_PAGEWAIT.
@@ -246,8 +248,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if not 0 <= frames < 0x8000: raise ValueError('Invalid fade timing')
             emit('PORT_INPUT_DELAY', frames)
     music = {int(k): v for k,v in (audio or {}).get('bgm', {}).items()}
-    # $1046 on a song: the frames from its start to each marker (music table "bgm_markers"), and how many
-    # markers the route has read since the song started.
+    # $1046 on a sound: the frames from its start to each marker (music table "bgm_markers"), and how many
+    # markers the way has read since the sound started. The source's marker is sequence event $E1, which
+    # raises the sound slot's counter at $03EF+slot; $1046 reads that counter and clears it, so a sound
+    # started again is read from its first marker again. A sequence without an $E1 (22 and 49) has one
+    # entry: the wait then ends with the sound itself (docs/music.md).
     song_markers = {int(k): v for k, v in (audio or {}).get('bgm_markers', {}).items()}
     song_marker_reads = {}
     # $1048 [control, sound] starts a song at the selector that the control sets (music table "selections").
@@ -432,6 +437,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     branch_jumps = {(b['choice']['node'], tuple(b['choice']['cursor'])): {} for b in route.get('branches', [])}
     # The state right after each choice with branches, where its branches start.
     branch_states = {}
+    # Which lists' name checks have run on this way since the last page clear. The names stay in RAM
+    # for the rest of the play, but a resume starts at a page, so a page that shows one has to be the
+    # page its check is on; the slots are not in the bookmark (docs/profile.md).
+    name_slots = {}
+    branch_slots = {}
 
     def following(index):
         # The source reads past jumps before its punctuation looks ahead.
@@ -449,7 +459,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
 
     def name_check(index):
         # Engine service $04 opens the culprit's name entry; a later service $20-$22 checks
-        # the name with list 0-2 ($04:9629) and the next choice takes its branch.
+        # the name with list 0-2 ($04:9629) and the next choice takes its branch. The build takes
+        # the way's branch and every branch of the route rooted at that choice, so the entry accepts
+        # any name that leads to one of them (a bit each, up to the five $1053 has).
         service = None
         for item in seq[index + 1:]:
             event = item['event']
@@ -458,7 +470,17 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             elif event.get('op') == 'choice':
                 if service is None or text_choice(event):
                     raise ValueError('The name entry is not followed by its check and branch')
-                return service << 8 | event['selected_option']
+                cursor = event['source_ready_cursor']
+                where = (item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer']))
+                options = {event['selected_option']} | {
+                    b['option'] for b in route.get('branches', [])
+                    if (b['choice']['node'], tuple(b['choice']['cursor'])) == where and b.get('option') is not None}
+                if any(option > 7 for option in options):
+                    raise ValueError(f'Name check branch {max(options)} does not fit the accepted bits')
+                name_slots[service] = True
+                name_checks.append(dict(cursor=list(where[1]), node=where[0], list=service,
+                                        options=sorted(options)))
+                return service << 8 | sum(1 << option for option in options)
         raise ValueError('The name entry is not followed by its branch')
 
     def wait_chars(index, wait):
@@ -524,7 +546,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                             rr.append(value)
                         elif token == 0x100E: rr.append('\x01')
                         elif token == 0x1002: option_suppress = True
-                        elif token in (0x101B, 0x101C): rr.append(NAME_MARKERS[token])
+                        elif token in NAME_MARKERS: rr.append(NAME_MARKERS[token])
                     choice_runs.append(rr)
                 page_key, shown = place_page(event['source_ready_cursor'], dict(
                     scene=scene, choice_options=choice_runs, choice_intro_runs=screen_runs))
@@ -555,6 +577,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                     jumps[option] = len(program) - 1
                 if text_choice(event): pages[-1]['choice_movable'] = sorted(set(jumps) | {event['selected_option']})
                 branch_states[here] = snapshot()
+                branch_slots[here] = dict(name_slots)
             return
         if op == 'conditional_jump':
             # A condition with a way of a later play: with the persistent flag set (the bookmark's,
@@ -571,6 +594,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 emit('GOTO', 0)
                 jumps[None] = len(program) - 1
                 branch_states[here] = snapshot()
+                branch_slots[here] = dict(name_slots)
             return
         if op == 'jump': return
         if op == 'text':
@@ -583,6 +607,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 if title: chapters[scene['chapter'] - 1].append(event['glyph_codes'])
             return
         token = event['token']
+        # Starting a sound plays its sequence from the top, so the marker reads start over with it.
+        if token in (0x1041, 0x1043, 0x1048) and event.get('arguments') \
+                and event['arguments'][-1]['value'] in song_markers:
+            song_marker_reads[event['arguments'][-1]['value']] = 0
         if token == 0x1024:
             flush(); hidden = True
             # A branch that runs on in the route's events passes the route's titles again: it keeps
@@ -601,6 +629,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 text += PAGE_WAIT; runs.append(PAGE_WAIT)
                 sources.append(dict(cursor=event['source_ready_cursor'], control=token))
             unwaited = skip_clear_wait = False
+            name_slots.clear()
             flush(); hidden = title = False; fresh = True; screen_runs.clear()
             emit('CLEAR')
             glyph_frames = 1  # the source restores its normal speed after the page clear ($00:ACE1)
@@ -630,8 +659,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             elif effect in (0, 36): overlay_fade_max = 0
         if token == 0x103B and event['arguments'][0]['value'] == 7: skip_clear_wait = True
         chars = None
-        if token in (0x101B, 0x101C):
-            # The runtime inserts the player's names (novel.c NVL_NAME_0/1).
+        if token in NAME_MARKERS:
+            # The runtime inserts the names (novel.c NVL_NAME_0-4).
+            if token in CHECK_NAMES and not name_slots.get(CHECK_NAMES[token]):
+                raise ValueError(f'${token:04X} shows the name of list {CHECK_NAMES[token]}\'s check '
+                                 'on another page than the check')
             chars = NAME_MARKERS[token]; unwaited = True
         elif token in punctuation:
             if token == 0x1059: quote &= ~1
@@ -862,7 +894,6 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                     selections[(event['arguments'][0]['value'], raw_id)] if token == 0x1048 else \
                     sections[raw_id][1]['intro']['song'] if raw_id in sections else music[raw_id]
                 scene['bgm'] = song; scene['bgm_level'] = 128; active_sound = raw_id
-                song_marker_reads[raw_id] = 0
                 emit('BGM', scene['bgm'])
                 if token == 0x1043: emit('BGMFADEIN_FRAMES', music_fade_frames(event['arguments'][0]['value'], audio['tempo'][str(raw_id)]))
             elif active_sound == raw_id:
@@ -956,7 +987,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # frames to wait here.
             raw_id = event['arguments'][0]['value']
             read = song_marker_reads.get(raw_id, 0)
-            if read >= len(song_markers[raw_id]): raise ValueError(f'No marker {read} for sound {raw_id}')
+            if read >= len(song_markers[raw_id]):
+                raise ValueError(f'Sound {raw_id} has no marker {read} measured since its start: give it '
+                                 f'that one in the music table\'s bgm_markers')
             frames = song_markers[raw_id][read]
             if not 0 < frames < 0x10000: raise ValueError('Invalid song marker frames')
             song_marker_reads[raw_id] = read + 1
@@ -1020,7 +1053,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             text += chars; runs.append(chars)
             sources.append(dict(cursor=event['source_ready_cursor'], control=token))
     STATE = ('blades_open', 'iris_open', 'slit_open', 'morph', 'current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound',
-             'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
+             'song_marker_reads', 'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
              'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
              'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'glyph_frames', 'title',
              'next_tint', 'sil_tints', 'noise_people', 'people_reset')
@@ -1028,7 +1061,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     def snapshot():
         return deepcopy(dict(blades_open=blades_open, iris_open=iris_open, slit_open=slit_open, morph=morph, current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
                              fade_runs=fade_runs, active_ambience=active_ambience, active_sound=active_sound,
-                             pending_sil=pending_sil, black=black, active_controls=active_controls,
+                             song_marker_reads=song_marker_reads, pending_sil=pending_sil, black=black, active_controls=active_controls,
                              overlay_fade_max=overlay_fade_max, picture_effect=picture_effect, palette_full=palette_full,
                              silhouette_slots=silhouette_slots, scene=scene, text=text, runs=runs, sources=sources,
                              screen_runs=screen_runs, hidden=hidden, fresh=fresh, quote=quote, suppress=suppress,
@@ -1038,13 +1071,13 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                              people_reset=people_reset))
 
     def restore(state):
-        nonlocal blades_open, iris_open, slit_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black, \
+        nonlocal blades_open, iris_open, slit_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, song_marker_reads, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
             skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume, people_reset
         state = deepcopy(state)
         fade_resume = None
-        (blades_open, iris_open, slit_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, pending_sil, black,
+        (blades_open, iris_open, slit_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, song_marker_reads, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
          skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, people_reset) = (state[name] for name in STATE)
@@ -1052,7 +1085,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     def same(a, b):
         # The route's code after the merge must fit both ways. The run counts of the fade timing
         # are per way; one-shot sounds may differ, the current sound of a raw ID both ways may not.
-        if any(a[name] != b[name] for name in STATE if name not in ('fade_runs', 'current_effects')):
+        if any(a[name] != b[name] for name in STATE
+               if name not in ('fade_runs', 'current_effects', 'song_marker_reads')):
             return False
         return all(a['current_effects'][k] == b['current_effects'][k]
                    for k in set(a['current_effects']) & set(b['current_effects']))
@@ -1067,6 +1101,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return result
 
     branches = route.get('branches', [])
+    name_checks = []
     route_future = futures(events, 0) if branches else None
     # Code that a branch may jump into: (the events ahead, the state) -> program position. The route
     # is offered from each merge on; each compiled branch offers all of its positions.
@@ -1086,6 +1121,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         here = (branch['choice']['node'], tuple(branch['choice']['cursor']))
         if here not in branch_states: raise ValueError(f'Branch choice {here} is not compiled')
         restore(branch_states[here])
+        name_slots.clear(); name_slots.update(branch_slots[here])
         context = branch_context(route, branch)
         program[branch_jumps[here][branch['option']]] = len(program)
         if branch['merge']:
@@ -1116,4 +1152,4 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         raise ValueError('Commands without code on the ways: ' + '; '.join(
             f"${u['token']:04X} {[a.get('value') for a in u.get('arguments', [])]} at {u['cursor'].get('lorom', u['cursor'])} ({u['node']})"
             for u in unknown[:20]))
-    return pages, deferred, program, pcs, chapters
+    return pages, deferred, program, pcs, chapters, name_checks

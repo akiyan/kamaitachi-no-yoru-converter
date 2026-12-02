@@ -52,7 +52,7 @@ class RedNoiseTest(unittest.TestCase):
                                                     source_ready_cursor=dict(bank=1, address=0x8000 + 2 * len(events), bit_buffer=1))))
         cmd(0x1027, 127, 5); text(); cmd(0x1028, 122); cmd(0x103A, 29); text(); cmd(0x103A, 34); cmd(0x1028, 127)
         cmd(0x103A, 0); cmd(0x1027, 127, 5); text()
-        pages, deferred, program, _, _ = extract(dict(names={}, events=events), dict(resources=[dict(sfc_id=5, md_id=0)]),
+        pages, deferred, program, _, *_ = extract(dict(names={}, events=events), dict(resources=[dict(sfc_id=5, md_id=0)]),
                                                  compile_port.OPS, compile_port.PUNCT, compile_port.key)
         ops = compile_port.OPS
         self.assertEqual([arg for op, arg in zip(program[::2], program[1::2]) if op == ops['PORT_NOISE']], [1, 0])

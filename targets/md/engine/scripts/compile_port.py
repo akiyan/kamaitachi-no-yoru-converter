@@ -155,6 +155,10 @@ def name_data(font, profile):
         table = data['name_table']
         defaults = data['default_names']
         glyphs = set(table['hiragana'] + table['katakana'] + table['kanji']) | {table['placeholder']}
+        # $04:9726: the culprit's check leaves the matched group's first name in the list's name slot,
+        # and the text reads it back ($101D-$101F). Those names are written with kanji and an
+        # honorific, which the entry's hiragana grid cannot type, so their glyphs are added here.
+        glyphs |= {g for person in data['culprit']['people'] for g in person[0]}
     else:
         def raw(char): return font.ui[int.from_bytes(char.encode('shift_jis'), 'big')]
         defaults = [[raw('透')], [raw('真'), raw('理')]]
@@ -407,12 +411,12 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     if route_mode:
         if not backgrounds or prefix: raise ValueError("Resolved route needs backgrounds and no synthetic prefix")
         from port_route import extract as extract_route
-        pages, deferred, route_program, route_pcs, chapters = extract_route(ir, json.loads(backgrounds.read_text()), OPS, PUNCT, key, json.loads(silhouettes.read_text()) if silhouettes else None, audio_config, strict=True)
+        pages, deferred, route_program, route_pcs, chapters, name_checks = extract_route(ir, json.loads(backgrounds.read_text()), OPS, PUNCT, key, json.loads(silhouettes.read_text()) if silhouettes else None, audio_config, strict=True)
         from port_route import boot_program
         boot_ops = boot_program(ir['boot'], json.loads(backgrounds.read_text()), OPS) if 'boot' in ir else None
     else:
         pages, deferred = extract(ir)
-        chapters = []
+        chapters = name_checks = []
         boot_ops = None
     if prefix:
         pages.insert(0, dict(key=[0xFFFFFFFF, 0, 0, 0], text="再開位置の検証", source=[],
@@ -519,14 +523,21 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         for i in played:
             if effects[i]['file'] in banked and effects[i]['file'] not in order:
                 order.append(effects[i]['file'])
-        pcm_pages, pcm_places = pcm_banks.pack({name: samples[name] for name in banked}, order)
+        # The sounds a way plays one after the other with nothing waiting in between have to share a
+        # page, or the window would be switched while the first one still sounds (pcm_banks).
+        ids = {i for i, effect in enumerate(effects) if effect['file'] in banked}
+        together = [(effects[a]['file'], effects[b]['file'])
+                    for a, b in sorted(pcm_banks.close_plays(route_program, OPS, ids))]
+        pcm_pages, pcm_places = pcm_banks.pack({name: samples[name] for name in banked}, order,
+                                               together=together)
         (header.parent.parent / 'res/sfx.res').write_text(''.join(
             f'BIN {symbol} "port_pcm/{name}" 256 256 0 NONE FALSE\n'
             for name, symbol in resources.items() if name not in pcm_places))
         out = header.parent.parent / 'out'
         out.mkdir(parents=True, exist_ok=True)
         (out / 'pcm_banks.bin').write_bytes(pcm_banks.page_bytes(pcm_pages))
-        (out / 'pcm_banks.json').write_text(json.dumps(pcm_banks.report(pcm_pages, pcm_places, order), indent=2) + '\n')
+        (out / 'pcm_banks.json').write_text(
+            json.dumps(pcm_banks.report(pcm_pages, pcm_places, order, together=together), indent=2) + '\n')
         if pcm_pages:
             lines += [f'#define PORT_PCM_BANK_FIRST {pcm_banks.FIRST_BANK}',
                       f'#define PORT_PCM_BANK_REGISTER 0x{pcm_banks.REGISTER:06X}',
@@ -766,6 +777,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     used_path.write_text(''.join(f"{g}\n" for g in sorted(font.used)))
     (header.parent.parent / "out/port-source-map.json").write_text(json.dumps(
         dict(format="kamaitachi-md-route" if route_mode else "kamaitachi-md-resume-slice", version=2, pages=pages, deferred=deferred, font=font_report,
+             name_checks=name_checks,
              metrics=dict(sfx_play_commands=sum(op == OPS['PORT_SFX_PLAY'] for op in program[::2]), flash_commands=sum(op == OPS['PORT_FLASH'] for op in program[::2])),
              audio_limitations=(audio_config or {}).get('sfx_limitations', []),
              limitations=(["Full route text/background stage; optional OAM silhouettes", "silhouette animation plays once; transition parameters and subtract color are approximate", "MIDI music mapping enabled; rate parameters approximated" if audio else "music temporarily fixed to track 3", "unsupported effects listed explicitly"] if route_mode else ["M1 ski slice only", "existing assets; source glyphs in renderer transport slots", "deferred effects listed explicitly"])),
