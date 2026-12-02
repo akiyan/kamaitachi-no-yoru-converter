@@ -147,7 +147,36 @@
     "354": {
       "title": "結末4の道の第二の曲（ROMの曲データから変換）",
       "logical": 54,
-      "timing": "exact"
+      "seconds": 43.8869,
+      "timing": "exact",
+      "skip": 0.823,
+      "loop_from": 0.305,
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2
+        ],
+        "F3": [
+          3
+        ],
+        "F4": [
+          6
+        ],
+        "F5": [
+          4
+        ],
+        "S1": [
+          5
+        ]
+      },
+      "fm_voices": {
+        "44": "bass_md",
+        "12": "pad_md"
+      },
+      "md_notes": "Mega Drive (2026-12-02): seven voices for five FM channels. Voices 0 and 1 take turns at the melody (sample 12), so FM 1 holds both; voices 2, 3 and 6 all hold the low tone (sample 44) and sound together, so they take FM 2, 3 and 4; voice 4 is the electric piano (sample 8) on FM 5 and voice 5, its partner, is the PSG's first square - put together on one channel they lost 4 of their 19 notes. Two samples take another voice than the songs before chose for them, measured against the source: 44 on bass_md, not the flute of 344, because here it is a bass line (-31 to -3 semitones) and the held flute flattened the song to 3 dB of range where the source has 11 (correlation 0.01 against 0.76); and 12 on pad_md, not strings_md, which took the loudness from 0.76 to 0.90 and took away 13 dB of excess at 1-2 kHz."
     },
     "212": {
       "title": "12（ROMの曲から変換）",
