@@ -22,6 +22,14 @@ NAME_MAX = 6  # source name entry box
 MIN_PCM_SEGMENT_GAP = 4 * 256  # keep enough silence to quantize starts to video frames
 
 
+def sfx_slot(effect):
+    """The runtime slot a sound plays on (main.c portPlaySfxNow): 0 the one-shots,
+    1 the scene's ambience, 2 a layered ambience or a fade tail of one."""
+    if effect.get('release_phases'):
+        return effect['release_slot']
+    return 2 if effect.get('ambience_layer') else int(effect.get('ambience', effect['loop']))
+
+
 def sfx_segments(effect):
     timeline = effect.get('timeline_bytes', 0)
     segments = effect.get('segments', [])
@@ -479,11 +487,13 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             contents.append(f'XGM2 bgm{i:02d} "port_bgm/{name}"')
         resource.write_text('\n'.join(contents)+'\n')
     effects = (audio_config or {}).get('sfx', [])
+    import pcm_banks
+    pcm_banks_first, pcm_pages, pcm_places = pcm_banks.FIRST_BANK, [], {}
     if effects:
         import shutil
         pcm_out = header.parent.parent / 'res/port_pcm'
         pcm_out.mkdir(exist_ok=True)
-        resources = {}
+        resources, samples = {}, {}
         for effect in effects:
             filename = effect['file']
             if Path(filename).name != filename: raise ValueError('Invalid PCM basename')
@@ -495,14 +505,39 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             if len(data) % 256: raise ValueError('Unaligned PCM size')
             shutil.copy2(source, pcm_out / filename)
             if filename not in resources: resources[filename] = f'port_pcm_resource_{len(resources)}'
-        (header.parent.parent/'res/sfx.res').write_text(''.join(
-            f'BIN {symbol} "port_pcm/{name}" 256 256 0 NONE FALSE\n' for name,symbol in resources.items()))
+            samples[filename] = data
+        # The one-shots go to the pages of the $300000 window; the ambiences, which sound through a
+        # scene while the one-shots fire, stay in the fixed area (scripts/pcm_banks.py).
+        played, layered = pcm_banks.plays(route_program, OPS) if route_mode else ([], set())
+        banked, barred = set(), set()
+        for i, effect in enumerate(effects):
+            if effect.get('md_id', i) != i:
+                raise ValueError('SFX ids must index the sound table')
+            (banked if sfx_slot(effect) == 0 and i not in layered else barred).add(effect['file'])
+        banked -= barred
+        order = []
+        for i in played:
+            if effects[i]['file'] in banked and effects[i]['file'] not in order:
+                order.append(effects[i]['file'])
+        pcm_pages, pcm_places = pcm_banks.pack({name: samples[name] for name in banked}, order)
+        (header.parent.parent / 'res/sfx.res').write_text(''.join(
+            f'BIN {symbol} "port_pcm/{name}" 256 256 0 NONE FALSE\n'
+            for name, symbol in resources.items() if name not in pcm_places))
+        out = header.parent.parent / 'out'
+        out.mkdir(parents=True, exist_ok=True)
+        (out / 'pcm_banks.bin').write_bytes(pcm_banks.page_bytes(pcm_pages))
+        (out / 'pcm_banks.json').write_text(json.dumps(pcm_banks.report(pcm_pages, pcm_places, order), indent=2) + '\n')
+        if pcm_pages:
+            lines += [f'#define PORT_PCM_BANK_FIRST {pcm_banks.FIRST_BANK}',
+                      f'#define PORT_PCM_BANK_REGISTER 0x{pcm_banks.REGISTER:06X}',
+                      f'#define PORT_PCM_BANK_PAGES {len(pcm_pages)}']
+        lines.append(f'#define PORT_PCM_NO_PAGE 0x{pcm_banks.NO_PAGE:04X}')
         schedules = [sfx_segments(effect) for effect in effects]
         lines += ['#include "sfx.h"', f'#define PORT_SFX_COUNT {len(effects)}',
                   *(f'#define PORT_SFX_{name.upper()} {index}'
                     for name, index in sorted(audio_config.get('menu_sfx', {}).items())),
                   'typedef struct { unsigned long start, offset, size; } PortSfxSegment;',
-                  'typedef struct { const unsigned char *data; unsigned long size, loop_offset; unsigned short half, loop, ambience, transition, marker_min_frames, marker_count, switch_delay, switch_period, switch_count, switch_first; const unsigned short *markers, *switch_points; unsigned short release_parent, release_count, release_bytes; const unsigned long *release_phases; unsigned long timeline_size; unsigned short segment_count; const PortSfxSegment *segments; } PortSfx;']
+                  'typedef struct { const unsigned char *data; unsigned long size, loop_offset; unsigned short half, loop, ambience, transition, marker_min_frames, marker_count, switch_delay, switch_period, switch_count, switch_first; const unsigned short *markers, *switch_points; unsigned short release_parent, release_count, release_bytes; const unsigned long *release_phases; unsigned long timeline_size; unsigned short segment_count; const PortSfxSegment *segments; unsigned short page; } PortSfx;']
         for i,effect in enumerate(effects):
             markers=effect.get('marker_frames',[])
             if any(not isinstance(m,int) or not 0 < m < 65536 for m in markers) or markers!=sorted(set(markers)):
@@ -522,6 +557,11 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         lines.append('static const PortSfx PORT_SFX[] = {')
         for i,effect in enumerate(effects):
             symbol = resources[effect['file']]
+            # A banked sample is read through the window, so it is no linked resource (pcm_banks.py).
+            place = pcm_places.get(effect['file'])
+            data = f'(const unsigned char *)0x{place[1]:06X}UL' if place else symbol
+            size = str(effect['bytes']) if place else f'sizeof({symbol})'
+            page = str(place[0]) if place else 'PORT_PCM_NO_PAGE'
             markers=effect.get('marker_frames',[])
             pointer=f'PORT_MARKERS_{i}' if markers else '0'
             offset = effect.get('loop_offset_bytes', 0)
@@ -530,15 +570,13 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             points = effect.get('switch_points_16', [])
             first = effect.get('switch_first_frames', 0)
             point_pointer = f'PORT_SWITCH_POINTS_{i}' if points else '0'
-            slot = 2 if effect.get('ambience_layer') else int(effect.get('ambience', effect['loop']))
+            slot = sfx_slot(effect)
             phases = effect.get('release_phases', [])
             release_parent = effect.get('release_parent', 0)
             release_bytes = effect.get('release_bytes', 0)
             phase_pointer = f'PORT_RELEASE_PHASES_{i}' if phases else '0'
             timeline = effect.get('timeline_bytes', 0)
             segment_pointer = f'PORT_SEGMENTS_{i}' if schedules[i] else '0'
-            if phases:
-                slot = effect['release_slot']
             if phases and (not 0 <= release_parent < i or release_bytes % 256
                            or slot not in (0, 1, 2)
                            or release_bytes * len(phases) != effect['bytes']
@@ -559,7 +597,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                 raise ValueError('Invalid SFX switch schedule')
             if not isinstance(first, int) or not 0 <= first < 65536 or (first and (not points or first * 16 < points[0])):
                 raise ValueError('Invalid SFX first switch time')
-            lines.append(f"{{{symbol}, sizeof({symbol}), {offset}, {int(effect['half'])}, {int(effect['loop'])}, {slot}, {int(effect.get('transition',False))}, {effect.get('marker_min_frames',0)}, {len(markers)}, {delay}, {period}, {len(points)}, {first}, {pointer}, {point_pointer}, {release_parent}, {len(phases)}, {release_bytes}, {phase_pointer}, {timeline}, {len(schedules[i])}, {segment_pointer}}},")
+            lines.append(f"{{{data}, {size}, {offset}, {int(effect['half'])}, {int(effect['loop'])}, {slot}, {int(effect.get('transition',False))}, {effect.get('marker_min_frames',0)}, {len(markers)}, {delay}, {period}, {len(points)}, {first}, {pointer}, {point_pointer}, {release_parent}, {len(phases)}, {release_bytes}, {phase_pointer}, {timeline}, {len(schedules[i])}, {segment_pointer}, {page}}},")
         lines += ['};']
     lines += [f"#define NVL_OP_{name} {value}" for name, value in OPS.items()]
     lines.append(f"#define PORT_CHAPTERS {len(chapters)}")
@@ -692,7 +730,8 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                   ','.join(str(round(32767 * math.sin(2 * math.pi * i / 128))) for i in range(128)) + '};']
     build_banks(backgrounds, silhouettes, program, OPS,
                 [(page['scene']['bg'], page['scene']['silhouettes']) for page, _ in resumes],
-                header.parent, header.parent.parent / 'out', banked)
+                header.parent, header.parent.parent / 'out', banked,
+                first_bank=pcm_banks_first + len(pcm_pages))
     if logo is not None and (title_art is not None or title_source is not None):
         # Power-on logo before the title (converter/md/build_logo.py).
         import shutil

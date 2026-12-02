@@ -47,10 +47,11 @@ static const unsigned long releasePhases[]={0,220};
 static const unsigned long sparseReleasePhases[]={2048,4608};
 static const u16 sparseMarkers[]={13,35};
 static const u8 pcm[3072];
+#define PORT_PCM_NO_PAGE 0xFFFF
 typedef struct { unsigned long start,offset,size; } PortSfxSegment;
 static const PortSfxSegment sparseSegments[]={ {256,0,512}, {3072,512,512}, {5120,1024,512} };
-typedef struct { const u8 *data; unsigned long size,loop_offset; u16 half,loop,ambience,transition,marker_min_frames,marker_count,switch_delay,switch_period,switch_count,switch_first; const u16 *markers,*switch_points; u16 release_parent,release_count,release_bytes; const unsigned long *release_phases; unsigned long timeline_size; u16 segment_count; const PortSfxSegment *segments; } PortSfx;
-static const PortSfx PORT_SFX[]={
+typedef struct { const u8 *data; unsigned long size,loop_offset; u16 half,loop,ambience,transition,marker_min_frames,marker_count,switch_delay,switch_period,switch_count,switch_first; const u16 *markers,*switch_points; u16 release_parent,release_count,release_bytes; const unsigned long *release_phases; unsigned long timeline_size; u16 segment_count; const PortSfxSegment *segments; u16 page; } PortSfx;
+static const PortSfx PORT_SFX[]={   // .page defaults to 0; PORT_PCM_BANK_FIRST is undefined here
   {.data=pcm,.size=256,.marker_count=8,.markers=markers},
   {.data=pcm,.size=256,.half=1,.loop=1,.ambience=1},
   {.data=pcm,.size=256,.half=1,.ambience=1,.transition=1},

@@ -11,9 +11,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/md/engine'
-# Sega mapper: $000000-$37FFFF stay fixed, the last 512 KB window holds the
-# background pages (targets/md/engine/scripts/rom_banks.py, docs/rom-layout.md).
-FIXED_BYTES = 0x380000
+# Sega mapper: $000000-$2FFFFF stay fixed and two 512 KB windows switch: $300000 holds the
+# one-shot PCM of the sound effects (targets/md/engine/scripts/pcm_banks.py) and $380000 the
+# background pages (targets/md/engine/scripts/rom_banks.py). See docs/rom-layout.md.
+FIXED_BYTES = 0x300000
 PAGE_BYTES = 0x80000
 MD_MAPPERS = ('sega', 'everdrive-ssf')
 # SGDK's MEMORY_HIGH (memory_base.h): the top of RAM less its 0xA00-byte stack.
@@ -70,14 +71,19 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
     rom = run / 'rom.bin'
     linked = (work / 'out/rom.bin').read_bytes()
     pages = (work / 'out/banks.bin').read_bytes()
+    pcm = (work / 'out/pcm_banks.bin')
+    pcm = pcm.read_bytes() if pcm.is_file() else b''
+    if len(pcm) % PAGE_BYTES:
+        raise RuntimeError('PCM mapper pages are not page aligned')
     if len(linked) > FIXED_BYTES:
         raise RuntimeError(f'The fixed ROM area exceeds ${FIXED_BYTES:06X} by {len(linked) - FIXED_BYTES} bytes')
     if not pages or len(pages) % PAGE_BYTES:
         raise RuntimeError('Mapper pages are missing or not page aligned')
-    if mapper == 'everdrive-ssf' and FIXED_BYTES + len(pages) > 30 * PAGE_BYTES:
+    if mapper == 'everdrive-ssf' and FIXED_BYTES + len(pcm) + len(pages) > 30 * PAGE_BYTES:
         raise RuntimeError('The ROM would overlap Extended-SSF reserved banks 30–31')
-    # The first page sits where the cartridge maps it at reset; the others follow.
-    rom.write_bytes(linked + b'\xff' * (FIXED_BYTES - len(linked)) + pages)
+    # The PCM pages come first, so the first of them is the page the cartridge maps into its
+    # window at reset; the background pages follow and the runtime selects one before it reads.
+    rom.write_bytes(linked + b'\xff' * (FIXED_BYTES - len(linked)) + pcm + pages)
     shutil.copy2(work / 'out/symbol.txt', run / 'symbols.txt')
     shutil.copy2(work / 'out/port-source-map.json', run / 'port-source-map.json')
     # SGDK places code and C constants before _etext, then binary resources.
@@ -100,6 +106,7 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
         raise RuntimeError(f'The RAM variables leave the heap {-heap_free} bytes short of the DMA buffers')
     return dict(rom=str(rom), bytes=rom.stat().st_size, sha256=hashlib.sha256(rom.read_bytes()).hexdigest(),
                 fixed_bytes=len(linked), fixed_free_bytes=FIXED_BYTES - len(linked), bank_pages=len(pages) // PAGE_BYTES,
+                pcm_pages=len(pcm) // PAGE_BYTES,
                 heap_free_bytes=heap_free,
                 title=title, mapper=mapper,
                 route_sha256=hashlib.sha256(route.read_bytes()).hexdigest(), source=source_state())

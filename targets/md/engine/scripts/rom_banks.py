@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Pack the backgrounds and their silhouette masks into Sega mapper pages.
 
-The cartridge keeps $000000-$37FFFF fixed. Only the last 512 KB window,
-$380000-$3FFFFF, is switched through $A130FF. Music and PCM stay in the fixed
-area because the Z80 reads them at any time. A background, its map and every
+The cartridge keeps $000000-$2FFFFF fixed. This 512 KB window,
+$380000-$3FFFFF, is switched through $A130FF; the $300000 one holds the
+one-shots of the sound effects (pcm_banks.py). Music and the ambiences stay in
+the fixed area because the Z80 reads them at any time. A background, its map and every
 mask drawn on it share one page, with the picture's flashback lenses, so drawing never
 needs two pages at once.
 Tables that only the CPU copies, outside drawing (the name entry's kanji), can
@@ -15,6 +16,8 @@ import json
 WINDOW = 0x380000
 PAGE_BYTES = 0x80000
 FIRST_BANK = WINDOW // PAGE_BYTES   # the page the cartridge maps into the window at reset
+# The pages of the PCM window come first in the ROM, so compile_port.py passes the bank
+# the background pages really start at; the runtime sets the window before its first read.
 MAX_BANK = 63                       # the page registers have six bits
 NO_BANK = 0xFF
 TILE_BYTES = 32
@@ -163,7 +166,8 @@ def burn_tiles(tile_data, tile_map, palette, nsil, mask, color=SIL_COLOR_BASE, m
     return bytes(out)
 
 
-def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burned=None, attached=None):
+def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burned=None, attached=None,
+         first_bank=FIRST_BANK):
     """Lay the groups out in pages (first fit). Return pages and window addresses.
 
     burned: {mask: tiles} of masks drawn on one picture, stored after the mask (long aligned)
@@ -201,7 +205,7 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burne
         number = next((n for n, p in enumerate(pages) if aligned(len(p)) + size <= PAGE_BYTES), len(pages))
         if number == len(pages):
             pages.append(bytearray())
-        page, bank = pages[number], FIRST_BANK + number
+        page, bank = pages[number], first_bank + number
         if bank > MAX_BANK:
             raise ValueError('Mapper pages exceed the six-bit page registers')
         for (kind, index), data in parts:
@@ -217,7 +221,7 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burne
     return pages, back, sil
 
 
-def place_tables(pages, tables):
+def place_tables(pages, tables, first_bank=FIRST_BANK):
     """Put {name: bytes} where the pages have room. Return {name: (bank, window address)}."""
     placed = {}
     for name, data in tables.items():
@@ -226,11 +230,11 @@ def place_tables(pages, tables):
         number = next((n for n, p in enumerate(pages) if aligned(len(p)) + len(data) <= PAGE_BYTES), len(pages))
         if number == len(pages):
             pages.append(bytearray())
-        if FIRST_BANK + number > MAX_BANK:
+        if first_bank + number > MAX_BANK:
             raise ValueError('Mapper pages exceed the six-bit page registers')
         page = pages[number]
         page.extend(bytes(aligned(len(page)) - len(page)))
-        placed[name] = (FIRST_BANK + number, WINDOW + len(page))
+        placed[name] = (first_bank + number, WINDOW + len(page))
         page.extend(data)
     return placed
 
@@ -248,7 +252,8 @@ def lens_blocks(lenses, data):
     return attached, places
 
 
-def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=None, steps=None):
+def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=None, steps=None,
+            first_bank=FIRST_BANK):
     """C tables for the window addresses; sil entries are None for masks never drawn.
     burned_on: {mask: picture} of masks stored with their burned tiles.
     lenses: (picture, offset after its map) of each lens (lens_blocks)."""
@@ -256,7 +261,7 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=No
     h = ['#ifndef _BANK_IMG_H_', '#define _BANK_IMG_H_', '#include <genesis.h>', '#include "back_img.h"',
          '#include "silhouette_img.h"',
          f'#define BANK_WINDOW 0x{WINDOW:06X}UL', '#define BANK_REGISTER 0xA130FF',
-         f'#define BANK_FIRST {FIRST_BANK}', f'#define BANK_NONE 0x{NO_BANK:02X}',
+         f'#define BANK_FIRST {first_bank}', f'#define BANK_NONE 0x{NO_BANK:02X}',
          'extern const u8 back_bank[BACK_IMAGES];',
          'extern const u8 *const back_tile_data[BACK_IMAGES];',
          'extern const u16 *const back_map[BACK_IMAGES];',
@@ -292,7 +297,8 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=No
     return '\n'.join(h) + '\n', '\n'.join(c) + '\n'
 
 
-def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, tables=None):
+def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, tables=None,
+          first_bank=FIRST_BANK):
     """Write src/bank_img.[ch], out/banks.bin and out/banks.json from the converted assets."""
     assets = manifest_path.parent
     manifest = json.loads(manifest_path.read_text())
@@ -339,14 +345,14 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
     listed = manifest.get('lenses', [])
     attached, lenses = lens_blocks(listed, (assets / 'back_lens.bin').read_bytes() if listed else b'')
     pages, back, sil = pack([e['tiles'] for e in entries], [e['tile_offset'] for e in entries],
-                            tiles, maps, silhouettes['mask_cells'], masks, drawn, burned, attached)
-    placed = place_tables(pages, tables or {})
-    header, source = sources('bank_img.h', back, sil, burned_on, placed, lenses, colors, burned_steps)
+                            tiles, maps, silhouettes['mask_cells'], masks, drawn, burned, attached, first_bank)
+    placed = place_tables(pages, tables or {}, first_bank)
+    header, source = sources('bank_img.h', back, sil, burned_on, placed, lenses, colors, burned_steps, first_bank)
     (src / 'bank_img.h').write_text(header)
     (src / 'bank_img.c').write_text(source)
     (out / 'banks.bin').write_bytes(b''.join(bytes(p) + b'\xff' * (PAGE_BYTES - len(p)) for p in pages))
-    report = dict(window=WINDOW, page_bytes=PAGE_BYTES, first_bank=FIRST_BANK,
-                  pages=[dict(bank=FIRST_BANK + i, bytes=len(p)) for i, p in enumerate(pages)],
+    report = dict(window=WINDOW, page_bytes=PAGE_BYTES, first_bank=first_bank,
+                  pages=[dict(bank=first_bank + i, bytes=len(p)) for i, p in enumerate(pages)],
                   undrawn_masks=[i for i, e in enumerate(sil) if e is None],
                   burned_masks={str(m): p for m, p in burned_on.items()})
     if placed:
