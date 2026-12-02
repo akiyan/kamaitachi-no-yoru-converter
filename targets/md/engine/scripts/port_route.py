@@ -184,7 +184,12 @@ LEFT_OUT = {
              36: 'takes drawing state down; the picture does not change (docs/branches.md)',
              48: 'the curtain flaps with its picture (PORT_CURTAIN_BG)'},
     0x103B: {7: 'waits for the pending effect; the effects here are done when their command returns',
-             33: 'asks for the culprit\'s name (PORT_CULPRIT shows the entry)',
+             # Every name check is read by name_check and carried in PORT_CULPRIT's argument, so the
+             # table is built from NAME_CHECKS and cannot fall behind it (ending 4 asks with $20
+             # where the fixed route asks with $21).
+             **{service: f'checks the culprit\'s name with list {index} '
+                         '(name_check puts it in PORT_CULPRIT)'
+                for service, index in NAME_CHECKS.items()},
              38: 'cleans up after an effect'},
     0x1040: 'chooses the sound slots of the next commands; no sound of its own',
     0x1041: {22: 'sound 22 is silent on the source'},
