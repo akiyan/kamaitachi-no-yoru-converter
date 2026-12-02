@@ -102,7 +102,14 @@
     "52": 114,
     "62": 60,
     "68": 52,
-    "70": 55, "24": 45, "23": 90, "25": 80, "50": 142, "54": 88},
+    "70": 55,
+    "24": 45,
+    "23": 90,
+    "25": 80,
+    "50": 142,
+    "54": 88,
+    "15": 50
+  },
   "bgm_markers": {
     "21": [
       9568
@@ -181,21 +188,115 @@
     "212": {
       "title": "12（ROMの曲から変換）",
       "logical": 12,
-      "msx_parts": {"F1": [0], "F2": [0], "F3": [0], "F4": [0], "F5": [0], "R1": [4, 5], "N1": [1]},
-      "msx_voices": {"16": 8},
-      "msx_drums_on": {"14": "R1", "18": "N1"},
-      "msx_noise_samples": [18],
-      "md_parts": {"F1": [0], "F2": [0], "F3": [0], "F4": [0], "F5": [0], "F6": [4, 5], "F7": [1]},
-      "md_chord": {"F1": 0, "F2": 1, "F3": 2, "F4": 3, "F5": 4},
-      "fm_voices": {"16": "pad_md"},
-      "pcm_samples": [18],
-      "drums_on": {"14": "F6"},
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          0
+        ],
+        "F3": [
+          0
+        ],
+        "F4": [
+          0
+        ],
+        "F5": [
+          0
+        ],
+        "R1": [
+          4,
+          5
+        ],
+        "N1": [
+          1
+        ]
+      },
+      "msx_voices": {
+        "16": 8
+      },
+      "msx_drums_on": {
+        "14": "R1",
+        "18": "N1"
+      },
+      "msx_noise_samples": [
+        18
+      ],
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          0
+        ],
+        "F3": [
+          0
+        ],
+        "F4": [
+          0
+        ],
+        "F5": [
+          0
+        ],
+        "F6": [
+          4,
+          5
+        ],
+        "F7": [
+          1
+        ]
+      },
+      "md_chord": {
+        "F1": 0,
+        "F2": 1,
+        "F3": 2,
+        "F4": 3,
+        "F5": 4
+      },
+      "fm_voices": {
+        "16": "pad_md"
+      },
+      "pcm_samples": [
+        18
+      ],
+      "drums_on": {
+        "14": "F6"
+      },
       "md_notes": "Mega Drive (2026-11-27): sample 16 is one sample sounding a whole chord, which no single FM channel can play, so `md_chord` gives FM 1 to 5 a note of it each (E1 41 Hz, D2 73, F#2 91, A2 110, A3 220, with `gains` from how loud each sits in the sample); the tick (voices 4 and 5 of the same sample 3 ms apart, so one of each pair sounds) is the DAC, and the breathy melody (voice 1, sample 18 at 440 Hz) the second PCM line, the source's own sample at its own pitch. The table's chord was [0, 4, 7, 19]; measuring the sample's partials at this pitch found seven notes (E1 -15.5 dB, B1 -10, D2 -5.6, F#2 -2.4, A2 -7.9, B2 -10, A3 0), so it now reads [-10, 0, 4, 7, 19] and the five that fit take the channels. Keeping E1 brings the 30-60 Hz band from 25 dB under the source to within 1.4 dB. The breath went to the PCM after the user heard the alternatives (2026-11-27): the PSG's noise cannot carry it (its 500-1000 Hz sits 12 dB under the source and the fixed rates miss its pitch), and an FM voice fitted to it was audible but not the source's sound. It is lifted 8 dB, measured in 500-1000 Hz where the chord is not playing: there the plain level was 6 dB under the source (-23.6 against -17.5) and with the lift it is -18.1. Five samples, one level each, 76 KB at the game's 6.65 kHz.",
-      "gains": {"16@F1": -15, "16@F2": -6, "16@F3": -2, "16@F4": -8, "16@F5": 0, "18": 8},
-      "gg_parts": {"S1": [1], "S2": [0], "S3": [0], "S4": [4, 5]},
-      "gg_chord": {"S2": 4, "S3": 2},
-      "gg_gains": {"16@S2": 0, "16@S3": -2},
-      "gg_drums_on": {"14": "S4"},
+      "gains": {
+        "16@F1": -15,
+        "16@F2": -6,
+        "16@F3": -2,
+        "16@F4": -8,
+        "16@F5": 0,
+        "18": 8
+      },
+      "gg_parts": {
+        "S1": [
+          1
+        ],
+        "S2": [
+          0
+        ],
+        "S3": [
+          0
+        ],
+        "S4": [
+          4,
+          5
+        ]
+      },
+      "gg_chord": {
+        "S2": 4,
+        "S3": 2
+      },
+      "gg_gains": {
+        "16@S2": 0,
+        "16@S3": -2
+      },
+      "gg_drums_on": {
+        "14": "S4"
+      },
       "gg_notes": "Game Gear (2026-11-29): sample 16 holds a whole chord, which one square cannot sound, so `gg_chord` gives square 2 the member the sample's power lies in (+19 semitones, A3, 0 dB) and square 3 its third (+4, F#2, -2 dB), which plays an octave up as F#3 since the SN76489 goes no lower than A2 (the two gains are the partials the Mega Drive measured). The breathy melody (voice 1, sample 18) is square 1 and the tick (voices 4 and 5 of sample 14, the open hi-hat a fifth apart) the noise. The melody takes no gain of its own, where the Mega Drive lifted its PCM 8 dB: a square carries it by its own brightness (500-1000 Hz sits 8-13 dB over the source). The source's loudest band is 60 Hz - its chord's root, E1 to D2 - which no square reaches, so the song is 38 dB under it there; from 125 Hz up it is within 2 dB. Loudness over time correlates 0.96, the tick lifts the mix +0.4 dB against the source's -0.5, and the data is 5,614 bytes. Sound 12 is one of the two the Game Gear was missing (the other is 29): gg_music.rom_plan reads the table's `bgm` alone, so the sounds only `rom_bgm` names were left out without a word.",
       "seconds": 47.932,
       "parts": {
@@ -251,8 +352,29 @@
       "apart": [
         10
       ],
-      "msx_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4, 5], "F4": [6]},
-      "msx_voices": {"10": "strings_msx", "11": 14, "24": 8, "43": 7},
+      "msx_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4,
+          5
+        ],
+        "F4": [
+          6
+        ]
+      },
+      "msx_voices": {
+        "10": "strings_msx",
+        "11": 14,
+        "24": 8,
+        "43": 7
+      },
       "md_parts": {
         "F1": [
           0,
@@ -383,9 +505,29 @@
       "loop_from": 24.09,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 15.9800 s (512000 DSP samples); the first note comes 0.064 s after the command, and every later turn has the notes from 0.293 s on.",
       "skip": 0.044,
-      "msx_parts": {"F1": [0], "F2": [1], "F3": [2, 3], "N1": [4, 5]},
-      "msx_voices": {"10": "strings_msx", "19": 2},
-      "msx_noise_samples": [18],
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2,
+          3
+        ],
+        "N1": [
+          4,
+          5
+        ]
+      },
+      "msx_voices": {
+        "10": "strings_msx",
+        "19": 2
+      },
+      "msx_noise_samples": [
+        18
+      ],
       "md_parts": {
         "F1": [
           0
@@ -411,7 +553,9 @@
       "gains": {
         "18": 8
       },
-      "gg_noise_samples": [18],
+      "gg_noise_samples": [
+        18
+      ],
       "gg_parts": {
         "S1": [
           0
@@ -643,10 +787,48 @@
       "loop_from": 15.209,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 137.6057 s (4,408,888 DSP samples), from 16.4 s on, after the last voice has entered; the first note comes 1.19 s after the command.",
       "skip": 1.17,
-      "msx_parts": {"F1": [0], "F2": [2, 3], "F3": [6], "F4": [4], "F5": [5], "R1": [1], "N1": [1]},
-      "msx_drums_on": {"3": "R1", "4": "R1", "6": "R1", "5": "N1", "14": "N1"},
-      "msx_gains": {"3": -3.5, "5": -4.5, "6": -5.5, "14": -5.5},
-      "msx_voices": {"1": 14, "8": 3, "27": 10},
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          6
+        ],
+        "F4": [
+          4
+        ],
+        "F5": [
+          5
+        ],
+        "R1": [
+          1
+        ],
+        "N1": [
+          1
+        ]
+      },
+      "msx_drums_on": {
+        "3": "R1",
+        "4": "R1",
+        "6": "R1",
+        "5": "N1",
+        "14": "N1"
+      },
+      "msx_gains": {
+        "3": -3.5,
+        "5": -4.5,
+        "6": -5.5,
+        "14": -5.5
+      },
+      "msx_voices": {
+        "1": 14,
+        "8": 3,
+        "27": 10
+      },
       "md_parts": {
         "F1": [
           0
@@ -718,8 +900,18 @@
       "timing": "exact",
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 9.7678 s (312,490 DSP samples) from the first note, 0.179 s after the command.",
       "skip": 0.159,
-      "msx_parts": {"F1": [0], "F2": [1]},
-      "msx_voices": {"21": 5, "46": 7},
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ]
+      },
+      "msx_voices": {
+        "21": 5,
+        "46": 7
+      },
       "md_parts": {
         "F1": [
           0
@@ -750,8 +942,17 @@
       "timing": "exact",
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 3.995 s (128,000 DSP samples) from the first note, 0.048 s after the command.",
       "skip": 0.028,
-      "msx_parts": {"F1": [0], "F2": [1]},
-      "msx_voices": {"19": 2},
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ]
+      },
+      "msx_voices": {
+        "19": 2
+      },
       "md_parts": {
         "F1": [
           0
@@ -782,9 +983,33 @@
       "loop_from": 0.361,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 55.3155 s (1,772,308 DSP samples); the first note comes 0.492 s after the command.",
       "skip": 0.472,
-      "msx_parts": {"F1": [0], "F2": [1], "F3": [3], "F4": [4], "N1": [2]},
-      "msx_gains": {"14": -3.0},
-      "msx_voices": {"1": 14, "7": 7, "8": 3, "23": 7, "43": 7},
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          3
+        ],
+        "F4": [
+          4
+        ],
+        "N1": [
+          2
+        ]
+      },
+      "msx_gains": {
+        "14": -3.0
+      },
+      "msx_voices": {
+        "1": 14,
+        "7": 7,
+        "8": 3,
+        "23": 7,
+        "43": 7
+      },
       "md_parts": {
         "F1": [
           0
@@ -939,9 +1164,37 @@
       "timing": "exact",
       "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 134.8315 s (4,320,000 DSP samples); the first note comes 1.367 s after the command.",
       "skip": 1.347,
-      "msx_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4], "F4": [5], "F5": [7], "N1": [6]},
-      "msx_gains": {"17": -14},
-      "msx_voices": {"1": 14, "10": "strings_msx", "19": 2, "20": 5},
+      "msx_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4
+        ],
+        "F4": [
+          5
+        ],
+        "F5": [
+          7
+        ],
+        "N1": [
+          6
+        ]
+      },
+      "msx_gains": {
+        "17": -14
+      },
+      "msx_voices": {
+        "1": 14,
+        "10": "strings_msx",
+        "19": 2,
+        "20": 5
+      },
       "msx_notes": "MSX2 (2026-11-29): the tambourine (voice 6, 360 hits, its band 3205 Hz) plays on the AY's noise 14 dB under the source's own level. The noise sounds wider than the ROM's sample, so this song is not balanced by the hits' prominence: the build offered +3 dB for it (which the album v001 recording carried) and the user heard the noise as too loud, with the song's 8 kHz band 10.8 dB over the source. Measured at the 120 ms volume curve this song needs to fit one bank: -10 dB leaves that band 5.1 dB over, -14 lands it on the source (-28.1 against -28.5) with the 4 kHz 1.6 dB under, and -18 goes 2.2 dB under. The chip's own drums were measured too and are worse here: the TOM reaches 2610 Hz where this tambourine asks 3205, so half of its hits sound off their band (the furthest by 15.5 semitones) and the 8 kHz comes out 7.8 dB under the source. A drum on the noise is matched by its band, never raised by its prominence.",
       "md_parts": {
         "F1": [
@@ -1006,10 +1259,37 @@
       "loop_from": 38.154,
       "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 20.1853 s (646,737 DSP samples); the first note comes 0.41 s after the command, and every later turn has the notes from 38.554 s on.",
       "skip": 0.39,
-      "msx_parts": {"F1": [0], "F2": [1], "F3": [2], "R1": [3], "N1": [4, 5]},
-      "msx_voices": {"13": "bass_msx", "16": 8, "10": 1},
-      "msx_gains": {"16": 4.5, "17": 2, "18": -9},
-      "msx_noise_samples": [18],
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ],
+        "R1": [
+          3
+        ],
+        "N1": [
+          4,
+          5
+        ]
+      },
+      "msx_voices": {
+        "13": "bass_msx",
+        "16": 8,
+        "10": 1
+      },
+      "msx_gains": {
+        "16": 4.5,
+        "17": 2,
+        "18": -9
+      },
+      "msx_noise_samples": [
+        18
+      ],
       "msx_notes": "MSX2 (2026-11-29): the low pulse of the synth bass (voice 0, sample 13, 29-58 Hz) on the chip's one user instrument `bass_msx`, the metallic 81 Hz drone (voice 1, sample 16) on the organ, the strings' one note (voice 2, sample 10) on the violin, the tambourine (voice 3, 191 hits) on the chip's TOM tuned hit by hit, and the breath (voices 4 and 5, sample 18) on the AY's noise. The bass takes the user instrument because it carries the song: the chip's own answer its note as closely over all the bands (1 violin, 5.0 dB against the fit's 5.0), but they spend that above the fundamental, and with the violin the song's 30 Hz band came out 7.2 dB under the source and its loudness over time followed at 0.82 where the fit follows at 0.94. The drone is lifted 4.5 dB because the organ puts 9.7 dB less than the source's sample into the note's second harmonic, which in the source is as loud as its fundamental; lifted, the song's 60 Hz band lands on the source's and its 125 Hz is 4.7 dB under (metal_msx, fitted to this drone, answers 125 Hz within 1 dB, but the chip holds one user instrument and the bass needs it more: with the drone fitted and the bass on the acoustic bass the song's range came out 16 dB against the source's 12 and its 5 s windows 4.1 dB apart, against 12 dB and 0.7). The breath is 9 dB down because the AY's noise reaches no lower than 1441 Hz where this sample has almost nothing above 1.3 kHz: at the source's own level the song's 8 kHz band stood 15 dB over it (and 22 dB of that band is the breath alone), 9 dB down it stands 4.0 over with the 4 kHz band within 3. The tambourine is lifted 2 dB to the prominence the source gives it (it lifts the mix +5.3 dB against the source's +4.8).",
       "md_parts": {
         "F1": [
@@ -1039,7 +1319,9 @@
         "16": "pad_md",
         "13": "bass_punch"
       },
-      "gg_noise_samples": [18],
+      "gg_noise_samples": [
+        18
+      ],
       "gg_parts": {
         "S1": [
           1
@@ -1069,8 +1351,23 @@
       "timing": "exact",
       "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 76.3572 s (2,446,484 DSP samples); the first note comes 0.748 s after the command.",
       "skip": 0.728,
-      "msx_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4, 5]},
-      "msx_voices": {"12": 2},
+      "msx_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4,
+          5
+        ]
+      },
+      "msx_voices": {
+        "12": 2
+      },
       "md_parts": {
         "F1": [
           0,
@@ -1114,8 +1411,34 @@
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 104.1256 s (3336185 DSP samples); the first note comes 1.343 s after the command, and every later turn has the notes from 1.411 s on.",
       "skip": 1.323,
       "control": 32,
-      "msx_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "F6": [5], "N1": [5]},
-      "msx_voices": {"20": 8, "34": 4, "8": 14},
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          4
+        ],
+        "F6": [
+          5
+        ],
+        "N1": [
+          5
+        ]
+      },
+      "msx_voices": {
+        "20": 8,
+        "34": 4,
+        "8": 14
+      },
       "md_parts": {
         "F1": [
           0
@@ -1175,11 +1498,43 @@
       "loop_from": 0.024,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 69.7310 s (2234182 DSP samples); the first note comes 1.097 s after the command, and every later turn has the notes from 1.111 s on.",
       "skip": 1.077,
-      "msx_parts": {"F1": [0], "F2": [1], "F3": [3], "F4": [4], "R1": [2], "N1": [5]},
-      "msx_gains": {"4": -2.5},
-      "msx_voices": {"11": 14, "20": 5, "21": 5},
-      "msx_drums_on": {"3": "R1", "4": "R1", "5": "R1", "18": "N1"},
-      "msx_noise_samples": [18],
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          3
+        ],
+        "F4": [
+          4
+        ],
+        "R1": [
+          2
+        ],
+        "N1": [
+          5
+        ]
+      },
+      "msx_gains": {
+        "4": -2.5
+      },
+      "msx_voices": {
+        "11": 14,
+        "20": 5,
+        "21": 5
+      },
+      "msx_drums_on": {
+        "3": "R1",
+        "4": "R1",
+        "5": "R1",
+        "18": "N1"
+      },
+      "msx_noise_samples": [
+        18
+      ],
       "md_parts": {
         "F1": [
           0
@@ -1211,7 +1566,9 @@
       "gains": {
         "18": 8
       },
-      "gg_noise_samples": [18],
+      "gg_noise_samples": [
+        18
+      ],
       "gg_parts": {
         "S1": [
           3
@@ -1243,9 +1600,34 @@
       "loop_from": 0.244,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 114.1431 s (3657144 DSP samples); the first note comes 0.155 s after the command, and every later turn has the notes from 0.389 s on.",
       "skip": 0.135,
-      "msx_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "N1": [0, 1]},
-      "msx_voices": {"15": 2, "19": 2},
-      "msx_noise_samples": [22],
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          4
+        ],
+        "N1": [
+          0,
+          1
+        ]
+      },
+      "msx_voices": {
+        "15": 2,
+        "19": 2
+      },
+      "msx_noise_samples": [
+        22
+      ],
       "md_parts": {
         "F1": [
           0
@@ -1276,7 +1658,9 @@
       "gains": {
         "22": -6
       },
-      "gg_noise_samples": [22],
+      "gg_noise_samples": [
+        22
+      ],
       "gg_parts": {
         "S1": [
           0,
@@ -1309,11 +1693,46 @@
       "loop_from": 33.335,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 83.3741 s (2671305 DSP samples); the first note comes 0.527 s after the command, and every later turn has the notes from 33.852 s on.",
       "skip": 0.507,
-      "msx_parts": {"F1": [2], "F2": [0, 1], "F3": [5], "F4": [3], "F5": [4], "R1": [2], "N1": [2]},
-      "msx_gains": {"17": 10.5},
-      "msx_voices": {"13": "bass_msx", "15": 2, "19": 2, "20": 5},
-      "msx_drums_on": {"17": "R1", "18": "N1"},
-      "msx_noise_samples": [18],
+      "msx_parts": {
+        "F1": [
+          2
+        ],
+        "F2": [
+          0,
+          1
+        ],
+        "F3": [
+          5
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          4
+        ],
+        "R1": [
+          2
+        ],
+        "N1": [
+          2
+        ]
+      },
+      "msx_gains": {
+        "17": 10.5
+      },
+      "msx_voices": {
+        "13": "bass_msx",
+        "15": 2,
+        "19": 2,
+        "20": 5
+      },
+      "msx_drums_on": {
+        "17": "R1",
+        "18": "N1"
+      },
+      "msx_noise_samples": [
+        18
+      ],
       "md_parts": {
         "F1": [
           2
@@ -1351,7 +1770,9 @@
       "gains": {
         "18": 8
       },
-      "gg_noise_samples": [18],
+      "gg_noise_samples": [
+        18
+      ],
       "gg_parts": {
         "S1": [
           0,
@@ -1388,8 +1809,27 @@
       "loop_from": 0.257,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 50.4370 s (1616000 DSP samples); the first note comes 1.666 s after the command, and every later turn has the notes from 1.913 s on.",
       "skip": 1.646,
-      "msx_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4], "F4": [5]},
-      "msx_voices": {"10": "strings_msx", "23": 7, "24": 8},
+      "msx_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4
+        ],
+        "F4": [
+          5
+        ]
+      },
+      "msx_voices": {
+        "10": "strings_msx",
+        "23": 7,
+        "24": 8
+      },
       "md_parts": {
         "F1": [
           0,
@@ -1437,8 +1877,31 @@
       "loop_from": 0.103,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 31.8419 s (1020213 DSP samples); the first note comes 1.259 s after the command, and every later turn has the notes from 1.352 s on.",
       "skip": 1.239,
-      "msx_parts": {"F1": [0], "F2": [3], "F3": [1], "F4": [4], "F5": [5], "F6": [2]},
-      "msx_voices": {"10": "strings_msx", "24": 8, "46": 7},
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          3
+        ],
+        "F3": [
+          1
+        ],
+        "F4": [
+          4
+        ],
+        "F5": [
+          5
+        ],
+        "F6": [
+          2
+        ]
+      },
+      "msx_voices": {
+        "10": "strings_msx",
+        "24": 8,
+        "46": 7
+      },
       "md_parts": {
         "F1": [
           0
@@ -1489,9 +1952,37 @@
       "timing": "exact",
       "skip": 0.815,
       "loop_from": 0.472,
-      "md_parts": {"F1": [2, 3], "F2": [7], "F3": [5, 6], "F4": [4], "F6": [0], "F7": [1]},
-      "drums_on": {"28": "F6", "3": "F7", "6": "F7"},
-      "pcm_samples": [30, 31],
+      "md_parts": {
+        "F1": [
+          2,
+          3
+        ],
+        "F2": [
+          7
+        ],
+        "F3": [
+          5,
+          6
+        ],
+        "F4": [
+          4
+        ],
+        "F6": [
+          0
+        ],
+        "F7": [
+          1
+        ]
+      },
+      "drums_on": {
+        "28": "F6",
+        "3": "F7",
+        "6": "F7"
+      },
+      "pcm_samples": [
+        30,
+        31
+      ],
       "md_notes": "Mega Drive (2026-11-30): the two PCM lines carry the beat - FM 6 (the DAC) the low pulse that runs through the song (voice 0, sample 28, 326 notes at 76 Hz, too low for the PSG noise) and FM 7 the kit (voice 1: the kick 3, the snare 6, and the two struck tones 30 and 31, which have a pitch of their own and so go as PCM notes, not drums). FM 1 takes the melody the driver alternates over voices 2 and 3 (sample 12), and FM 2 to 4 the pad its four voices hold (sample 10, voice 7, voices 5 and 6 in turn, and voice 4's drone).",
       "evidence": "2026-11-30: ending 3 (choice $0A:A0FA A) plays it. The driver's trace gives a turn of 106.5335 s from 1.297 s, the first note at 0.835 s. Eight channels in the sequence record, tempo 90; 110 key-ons on six voices in twenty seconds."
     },
@@ -1502,9 +1993,35 @@
       "timing": "exact",
       "skip": 1.539,
       "loop_from": 0.315,
-      "md_parts": {"F1": [0], "F2": [5], "F3": [6], "F4": [1, 3], "F5": [2, 4], "F6": [7]},
-      "fm_voices": {"1": "bass_body"},
-      "drums_on": {"32": "F6", "33": "F6"},
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          5
+        ],
+        "F3": [
+          6
+        ],
+        "F4": [
+          1,
+          3
+        ],
+        "F5": [
+          2,
+          4
+        ],
+        "F6": [
+          7
+        ]
+      },
+      "fm_voices": {
+        "1": "bass_body"
+      },
+      "drums_on": {
+        "32": "F6",
+        "33": "F6"
+      },
       "md_notes": "Mega Drive (2026-11-30): FM 1 the bass (voice 0, sample 1), FM 2 and 3 the two plucked lines (voices 5 and 6, sample 2), FM 4 and 5 the pad the driver holds across four voices that take turns in pairs (1 with 3, 2 with 4; samples 20 and 34), and FM 6 the DAC for the beat (voice 7, samples 32 and 33). The beat's four hits sit at 210, 297, 534 and 755 Hz, far under the PSG noise's lowest rate, so they are PCM, not noise.",
       "evidence": "2026-11-30: the song ending 12 fades in at $08:BF6E ($1043 [100, 24]) and fades out at $08:C012. The driver's trace gives a turn of 106.5338 s from 1.864 s, the first note at 1.559 s. Eight voices: 0 the bass (sample 1), 1-4 a chord held on sample 34, 5 and 6 a line each on sample 2, 7 the percussion (samples 32, 33). It was taken for an ambience at first and played as a 1.1 s PCM loop, which the user heard as a sound effect looping."
     },
@@ -1515,10 +2032,36 @@
       "timing": "exact",
       "skip": 0.503,
       "loop_from": 11.875,
-      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3, 4], "F6": [5]},
-      "fm_voices": {"1": "bass_deep", "2": "bell_md"},
-      "gains": {"32": -2.9, "33": -1.5},
-      "drums_on": {"32": "F6", "33": "F6"},
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ],
+        "F4": [
+          3,
+          4
+        ],
+        "F6": [
+          5
+        ]
+      },
+      "fm_voices": {
+        "1": "bass_deep",
+        "2": "bell_md"
+      },
+      "gains": {
+        "32": -2.9,
+        "33": -1.5
+      },
+      "drums_on": {
+        "32": "F6",
+        "33": "F6"
+      },
       "md_notes": "Mega Drive (2026-12-01): FM 1 the bass (voice 0, sample 1) on bass_deep, which answers its 73 Hz note by 3.6 dB where bass_body is 4.1 and the table's bass_md 8.0; FM 2 and 3 the two plucked lines (voices 1 and 2, sample 2); FM 4 the melody the driver alternates over voices 3 and 4, every note of which moves its pitch (vibrato); and FM 6 the DAC for the beat (voice 5, samples 32 and 33, the same toms 324 plays).",
       "evidence": "2026-11-30: ending 1 (choice $0A:ADCE A) plays it. Six channels in the sequence record, tempo 80; 102 key-ons on six voices in twenty seconds at 40 different (sample, pitch) pairs. The turn is 83.8951 s and repeats from 12.388 s, so the first 11.875 s are an introduction the loop leaves behind."
     },
@@ -1530,8 +2073,23 @@
       "loop_from": 0.513,
       "evidence": "2026-11-26: on the ROM's driver (420 s from the play command) the key-ons repeat every 36.1287 s (1157565 DSP samples); the first note comes 0.307 s after the command, and every later turn has the notes from 0.810 s on.",
       "skip": 0.287,
-      "msx_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4, 5]},
-      "msx_voices": {"19": 2},
+      "msx_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4,
+          5
+        ]
+      },
+      "msx_voices": {
+        "19": 2
+      },
       "md_parts": {
         "F1": [
           0,
@@ -1574,9 +2132,35 @@
       "skip": 0.114,
       "timing": "exact",
       "evidence": "2026-11-26: the source starts sequence $12 with control $20 61 frames after the bookmark is chosen (the CPU's play command, $2141-$2143 = 0C 12 20, seen on MesenCE); sound 18 has the same sequence. On the ROM's driver the last line enters 27.07 s after the command, and the key-ons repeat every 5.9925 s (192,000 DSP samples) from 21.08 s on.",
-      "msx_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "N1": [5]},
-      "msx_voices": {"19": 2, "10": "strings_msx", "20": 5},
-      "msx_gains": {"19": 2, "17@N1": -4},
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          4
+        ],
+        "N1": [
+          5
+        ]
+      },
+      "msx_voices": {
+        "19": 2,
+        "10": "strings_msx",
+        "20": 5
+      },
+      "msx_gains": {
+        "19": 2,
+        "17@N1": -4
+      },
       "md_parts": {
         "F1": [
           0
@@ -1622,11 +2206,63 @@
       "gg_notes": "Game Gear (2026-11-26): the music box (voices 0 and 1, which play one line in turn) on square 1, the pad's pulses (voice 4) on square 2, the low strings (voices 2 and 3, 52 Hz) two octaves up on square 3, the percussion (sample 17 at four pitches) on the noise."
     },
     "321": {
-      "msx_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3, 4], "F5": [5]},
-      "msx_voices": {"9": 4, "10": "strings_msx", "19": 2, "20": 5, "21": 5, "29": 4},
-      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3, 4], "F5": [5]},
-      "fm_voices": {"19": "bell4_md", "21": "bell4_md", "9": "flute_md", "29": "flute_md", "10": "strings_pedal", "20": "pad_pulse"},
-      "gains": {"9": -5, "29": -5, "10": 3},
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ],
+        "F4": [
+          3,
+          4
+        ],
+        "F5": [
+          5
+        ]
+      },
+      "msx_voices": {
+        "9": 4,
+        "10": "strings_msx",
+        "19": 2,
+        "20": 5,
+        "21": 5,
+        "29": 4
+      },
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ],
+        "F4": [
+          3,
+          4
+        ],
+        "F5": [
+          5
+        ]
+      },
+      "fm_voices": {
+        "19": "bell4_md",
+        "21": "bell4_md",
+        "9": "flute_md",
+        "29": "flute_md",
+        "10": "strings_pedal",
+        "20": "pad_pulse"
+      },
+      "gains": {
+        "9": -5,
+        "29": -5,
+        "10": 3
+      },
       "md_notes": "Mega Drive (2026-11-27): the music box's two voices sound together as a chord, so they take a channel each (FM 1 and 2); the lead (voice 2: the vibraphone, then the recorder-like 9) is FM 3; the low strings (voices 3 and 4, 65-85 Hz) take turns on one line and share FM 4; voice 5 (the pad's taps, then 29 doubling the lead) is FM 5. No percussion, so nothing on FM 6 or the PSG. Measured against the source's own notes, the library already answered three of the five samples (the music box and the vibraphone on bell4_md, 3.1 dB; the recorder-like 9 and 29 on flute_md, 2.5), and two needed a voice of their own: strings_pedal for the strings held as a pedal note at 65-85 Hz, and pad_pulse for the soft pad where the driver taps it in 90 ms instead of holding it. The `gains` are what the balance needed once the voices were chosen: at the same written volume one voice comes out louder than another, and the lead stood 5 dB in front of the source's while the low strings sat 5 dB behind. With them every band of the song sits within 4 dB of the source and the loudness follows it 0.96.",
       "title": "遠い日の幻影（ROMの曲データから変換）",
       "logical": 21,
@@ -1657,10 +2293,28 @@
       "gg_notes": "Game Gear (2026-11-27): the lead (voice 2: vibraphone, then the recorder-like 9) with voice 5 (the pad's pulses, then 29 doubling the lead) as an arpeggio on square 1; the music box's two voices, which sound together, as an arpeggio on square 2; the low strings (voices 3 and 4, C2-E2) on the noise at square 3's rate (no drums take it)."
     },
     "370": {
-      "msx_parts": {"F1": [0], "F2": [1]},
-      "msx_voices": {"24": 8},
-      "md_parts": {"F1": [0], "F2": [1]},
-      "fm_voices": {"24": "strings_dark"},
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ]
+      },
+      "msx_voices": {
+        "24": 8
+      },
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ]
+      },
+      "fm_voices": {
+        "24": "strings_dark"
+      },
       "md_notes": "Mega Drive (2026-11-27): the two voices are a chord of low strings (39-49 Hz), so they take a channel each, with a voice fitted against the source's own note (strings_dark, 1.8 dB where the library's best was 4.6). `tonality` reads 0.52 and 0.64 for the same part as it moves, which on the Game Gear sends it to the noise because the squares cannot reach 40 Hz at all; on the Mega Drive the noise would leave the song with no pitch in it at all, and the bands of the source's note are a harmonic series, so it stays on FM.",
       "title": "戦慄（ROMの曲データから変換）",
       "logical": 70,
@@ -1692,19 +2346,88 @@
       "skip": 0.508,
       "loop_from": 16.66,
       "evidence": "2026-11-27: sound 7 started with control 1 ($1048 [1, 7]) begins inside the song; on the ROM's driver its key-ons repeat every 83.3741 s from 17.178 s on, the first note 0.528 s after the command.",
-      "msx_parts": {"F1": [2], "F2": [0, 1], "F3": [5], "F4": [3], "F5": [4], "R1": [2], "N1": [2]},
-      "msx_gains": {"17": 4.0},
-      "msx_voices": {"13": "bass_msx", "15": 2, "19": 2, "20": 5},
-      "msx_drums_on": {"17": "R1", "18": "N1"},
-      "msx_noise_samples": [18],
-      "md_parts": {"F1": [2], "F2": [0, 1], "F3": [5], "F4": [3], "F5": [4], "F6": [2], "S4": [2]},
-      "drums_on": {"17": "F6", "18": "S4"},
-      "noise_samples": [18],
-      "fm_voices": {"19": "bell4_md"},
-      "gains": {"18": 8},
+      "msx_parts": {
+        "F1": [
+          2
+        ],
+        "F2": [
+          0,
+          1
+        ],
+        "F3": [
+          5
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          4
+        ],
+        "R1": [
+          2
+        ],
+        "N1": [
+          2
+        ]
+      },
+      "msx_gains": {
+        "17": 4.0
+      },
+      "msx_voices": {
+        "13": "bass_msx",
+        "15": 2,
+        "19": 2,
+        "20": 5
+      },
+      "msx_drums_on": {
+        "17": "R1",
+        "18": "N1"
+      },
+      "msx_noise_samples": [
+        18
+      ],
+      "md_parts": {
+        "F1": [
+          2
+        ],
+        "F2": [
+          0,
+          1
+        ],
+        "F3": [
+          5
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          4
+        ],
+        "F6": [
+          2
+        ],
+        "S4": [
+          2
+        ]
+      },
+      "drums_on": {
+        "17": "F6",
+        "18": "S4"
+      },
+      "noise_samples": [
+        18
+      ],
+      "fm_voices": {
+        "19": "bell4_md"
+      },
+      "gains": {
+        "18": 8
+      },
       "md_notes": "Mega Drive (2026-11-27): the same music as 307 and the same layout (the synth bass on FM 1, the music box's pair on FM 2, the mallet on FM 3, the slow pad's two voices on FM 4 and 5, the tambourine on the DAC and the breath on the PSG's noise), started where the story's $1048 [1, 7] starts it. Nothing sounds here that 307 has not already been heard for (https://youtu.be/OBQ209fN4EE), so this entry has no listening comparison of its own; its own checks pass: pitch follows the source 0.99, 827 of 827 notes are keyed, the loudness 0.91 over an 18 dB range, every band within 4.1 dB and the tambourine's lift 1.6 dB under the source's.",
       "notes": "The song 307 started inside, as the story's $1048 [1, 7] does: the same voices and parts as 307.",
-      "gg_noise_samples": [18],
+      "gg_noise_samples": [
+        18
+      ],
       "gg_parts": {
         "S1": [
           0,
@@ -1752,13 +2475,84 @@
       "skip": 36.386,
       "loop_from": 158.52,
       "evidence": "2026-11-27: on the ROM's driver, control 1 sent 1 s after the play command: the music box's pass (36.115 s, its first note at 0.307 s) ends at 36.406 s and the theme starts there (strings 10 on voice 0); the music box comes back at 194.38 s and repeats every 36.115 s from 194.906 s on.",
-      "msx_parts": {"F1": [0, 1], "F2": [2], "F3": [3], "F4": [4], "F5": [5], "R1": [5], "N1": [5]},
-      "msx_drums_on": {"3": "R1", "4": "R1", "6": "R1", "5": "N1"},
-      "msx_voices": {"1": 14, "10": "strings_msx", "12": 2, "19": 2, "24": 8},
-      "md_parts": {"F1": [0, 1], "F2": [2], "F3": [3], "F4": [4], "F5": [5], "F6": [5], "S4": [5]},
-      "drums_on": {"3": "F6", "4": "F6", "6": "F6", "5": "S4"},
-      "fm_voices": {"10": "strings_md2", "12": "strings_slow_md", "24": "strings_dark", "19": "bell4_md", "1": "bass_body"},
-      "gains": {"3": -7, "4": -4},
+      "msx_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2
+        ],
+        "F3": [
+          3
+        ],
+        "F4": [
+          4
+        ],
+        "F5": [
+          5
+        ],
+        "R1": [
+          5
+        ],
+        "N1": [
+          5
+        ]
+      },
+      "msx_drums_on": {
+        "3": "R1",
+        "4": "R1",
+        "6": "R1",
+        "5": "N1"
+      },
+      "msx_voices": {
+        "1": 14,
+        "10": "strings_msx",
+        "12": 2,
+        "19": 2,
+        "24": 8
+      },
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2
+        ],
+        "F3": [
+          3
+        ],
+        "F4": [
+          4
+        ],
+        "F5": [
+          5
+        ],
+        "F6": [
+          5
+        ],
+        "S4": [
+          5
+        ]
+      },
+      "drums_on": {
+        "3": "F6",
+        "4": "F6",
+        "6": "F6",
+        "5": "S4"
+      },
+      "fm_voices": {
+        "10": "strings_md2",
+        "12": "strings_slow_md",
+        "24": "strings_dark",
+        "19": "bell4_md",
+        "1": "bass_body"
+      },
+      "gains": {
+        "3": -7,
+        "4": -4
+      },
       "md_notes": "Mega Drive (2026-11-27): the theme the route's ending plays after 27's music box pass, and the music box's return at the end of it. The melody strings (voices 0 and 1 in turn, one line) are FM 1; voices 2 and 3 sound together and take a channel each (FM 2 and 3), each the strings 10 and then the faster 12; voice 4 (the low strings 24, then the bass 1) is FM 4 and voice 5 (the low strings, and the music box at both ends) FM 5. Voice 5's drums leave the FM: the kick (3), the toms (4) and the snare (6) on the DAC (FM 6), the closed hi-hat (5) on the PSG's noise, which no other line needs here. The voices: strings_md2 for 10 at 658 Hz (3.8 dB from the source's note), bell4_md for the music box (3.3), strings_dark for the low strings at 49 Hz (1.9, the voice 370 uses), bass_body for the bass at 73 Hz (4.1; bass_deep measures 3.6 but bass_body is what 320 plays the same sample with), and a voice of its own for 12, the only sample the library had nothing for: strings_slow_md, fitted from flute_md, 3.2 dB where strings_soft and flute_md are 5.5. The `gains` take 7 dB off the kick and 4 off the toms, from how far each hit lifts the mix against the source's; the kick still stands 2.9 dB prouder than the source's, and another 5 dB took only 0.4 dB off that lift, so it keeps the 7. Pitch follows the source 1.00, 1112 of 1114 notes are keyed, the loudness 0.86 over a 16 dB range, and every band to 2 kHz sits within 1.7 dB (4 kHz +2.4, 8-16 kHz +8.6, where every FM voice runs over the source's 16 kHz-limited samples).",
       "gg_parts": {
         "S1": [
@@ -1818,18 +2612,125 @@
         }
       },
       "evidence": "2026-11-28: the song's turn is 59.93 s (1,920,000 DSP samples) and it repeats from 47.946 s, so `seconds` is the first pass and one turn. Until then the entry said 5.99 s of drums alone: a 16 s look had shown voice 1's pattern of 2.995 s (samples 3, 5, 6 and 14) repeating, but that is the intro, and the rest of the song comes in later — the synth bass (13) on voice 0 at 11.97 s, the side stick (35) on voice 4 at 12.73 s, the electric piano's figure (8) on voice 3 from 24.72 s, and from 48.69 s the body, where voices 3 and 4 sound the plucked guitar (2) together and voices 2 and 5 hold the pad (20) nearly in unison for 46 s.",
-      "msx_parts": {"F1": [0], "F2": [3], "F3": [4], "F4": [2], "F5": [5], "R1": [1, 3, 4], "N1": [1, 3, 4]},
-      "msx_drums_on": {"3": "R1", "35": "R1", "6": "R1", "5": "N1", "14": "N1"},
-      "msx_gains": {"3": 2.0, "6": 3.0, "14": -12.0, "35": 2.5},
-      "msx_voices": {"2": 2, "8": 3, "13": "bass_msx", "20": 5},
-      "md_parts": {"F1": [0], "F2": [3], "F3": [4], "F4": [2], "F5": [5], "F6": [1, 3], "S4": [1, 4]},
-      "drums_on": {"3": "F6", "6": "F6", "5": "S4", "14": "S4", "35": "S4"},
-      "fm_voices": {"13": "bass_punch", "8": "guitar_md", "20": "pad_pulse"},
-      "gains": {"3": -7, "6": -3, "13": -2, "2": 6, "8": 6, "20": 3, "5@S4": 9, "14@S4": 8},
-      "gg_parts": {"S1": [0], "S2": [3, 4], "S3": [2], "S4": [1, 3, 4]},
-      "gg_arrange": {"S2": "arpeggio"},
-      "gg_gains": {"3": 4.2},
-      "gg_left_out": {"5": "the pad's second voice: the source holds the pad on voices 2 and 5 a sixth of a semitone apart, which beats as a pair, and one square cannot beat with itself"},
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          3
+        ],
+        "F3": [
+          4
+        ],
+        "F4": [
+          2
+        ],
+        "F5": [
+          5
+        ],
+        "R1": [
+          1,
+          3,
+          4
+        ],
+        "N1": [
+          1,
+          3,
+          4
+        ]
+      },
+      "msx_drums_on": {
+        "3": "R1",
+        "35": "R1",
+        "6": "R1",
+        "5": "N1",
+        "14": "N1"
+      },
+      "msx_gains": {
+        "3": 2.0,
+        "6": 3.0,
+        "14": -12.0,
+        "35": 2.5
+      },
+      "msx_voices": {
+        "2": 2,
+        "8": 3,
+        "13": "bass_msx",
+        "20": 5
+      },
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          3
+        ],
+        "F3": [
+          4
+        ],
+        "F4": [
+          2
+        ],
+        "F5": [
+          5
+        ],
+        "F6": [
+          1,
+          3
+        ],
+        "S4": [
+          1,
+          4
+        ]
+      },
+      "drums_on": {
+        "3": "F6",
+        "6": "F6",
+        "5": "S4",
+        "14": "S4",
+        "35": "S4"
+      },
+      "fm_voices": {
+        "13": "bass_punch",
+        "8": "guitar_md",
+        "20": "pad_pulse"
+      },
+      "gains": {
+        "3": -7,
+        "6": -3,
+        "13": -2,
+        "2": 6,
+        "8": 6,
+        "20": 3,
+        "5@S4": 9,
+        "14@S4": 8
+      },
+      "gg_parts": {
+        "S1": [
+          0
+        ],
+        "S2": [
+          3,
+          4
+        ],
+        "S3": [
+          2
+        ],
+        "S4": [
+          1,
+          3,
+          4
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio"
+      },
+      "gg_gains": {
+        "3": 4.2
+      },
+      "gg_left_out": {
+        "5": "the pad's second voice: the source holds the pad on voices 2 and 5 a sixth of a semitone apart, which beats as a pair, and one square cannot beat with itself"
+      },
       "gg_notes": "Game Gear (2026-11-30): square 1 the synth bass (sample 13 on voice 0, 31 to 120 Hz, two octaves up since the SN76489 goes no lower than A2); square 2 voices 3 and 4, which is the electric piano's figure through the intro and then the plucked guitar's two notes from 48.69 s, sounded in turn 20 ms each (`arpeggio`: on one square the second note would cut the first, as 300's strummed strings did); square 3 one note of the pad (sample 20 on voice 2), its twin on voice 5 left out because the source holds the pair a sixth of a semitone apart to beat, which one square cannot do with itself; the noise every percussion sample - the kick (3), the snare (6) including voice 3's fill at 47.4-48.5 s, both hi-hats (5, 14) and the side stick (35). Pitch follows the source 1.00 (0.97 on the measure), loudness over time 0.89 over a 31 dB range against the source's 35, and the data is 16,775 bytes, which is 2.4 % over one 16 KB bank: the Game Gear's stream spans banks with 0x7F, and its build has no curve-widening retry of the kind the MSX2 got on 2026-11-29. The drums are what one noise channel cannot give: 686 hits share it where the source sounds two percussion voices at once under the S-DSP's echo, so each hit lifts the mix less than the source's (the kick +5.2 dB against +7.6, the side stick +7.9 against +21.2). Only the kick takes the lift the drum measure asks for (+4.2 dB). Lifting the stick by its measured +14.1 dB was tried and dropped: it raises the window it is measured in, so loudness over time fell to 0.81 and the worst 5 s window went from +4.3 to +7.4 dB over the source - the same thing the Mega Drive found when it gave the stick no lift at all. Lifting the snare bought nothing (+0.4 to +0.3 dB) for the same reason. Listening comparison: https://youtu.be/T3bp2lIL2KU",
       "md_notes": "Mega Drive (2026-11-28): FM 1 is the synth bass (sample 13 on voice 0,from 31 to 120 Hz) on bass_punch, which 306 せまりくる恐怖 had fitted to that very sample: 3.5 dB from the source's note where bass_md is 10.5, bass_body and bassgtr 10.2 and bass_deep 11.1, because the sample carries 0.6-5 kHz only 14 dB under its fundamental and four sines cannot. From 48.69 s voices 3 and 4 sound the plucked guitar (2) together at different pitches on the same clock, so they take a channel each (FM 2 and 3, voice 4 the lower). Voice 3 also plays the electric piano's figure (8) through the intro and FM 2 carries it: guitar_md stands 3.5 dB from that note where the sample's own piano_md is 9.1 (voice_md is 3.1, but the figure is struck and dies away in 100 ms). Voices 2 and 5 hold one note of the pad (20) each for 46 s, 0.16 of a semitone apart, which beats as the source's pair does: FM 4 and 5, on pad_pulse (3.3 dB, where the sample's own pad_md is 34.5 because it takes 100 ms to rise, strings_slow_md 5.9 and strings_dark 7.0). FM 6 is the DAC: the kick (3) and the snare (6), the latter including voice 3's fill at 47.4-48.5 s, which the driver plays on the same sample up to 10368 (1.3 octaves over the backbeat). The two hi-hats (5 and 14) and the side stick (35) are the PSG's noise. The stick has no pitch of its own (0.00 on the pitch measure, its power around 697 Hz), so the common rule sends it to the noise rather than an FM voice; half of its 48 hits fall on a hi-hat, the same count as would fall on the kick or the snare on the DAC, and a lost hi-hat costs the music less than a lost beat. `gains`: the hi-hats sit 19 to 33 dB under the song's loudest note (the bass) where the PSG reaches 30 dB from its own top, so without the lift 92 of the 295 notes on the noise had no volume left; the stick needs no lift at all, and lifting it to the chip's top (which the drum measure asked for) stood its seconds 4.6 dB over the source's. The rest are what the balance needed: the guitar and the piano figure 6 dB up, the pad 3, the kick 7 down, the snare 3, the bass 2. Pitch follows the source 1.00, 704 of 704 melodic notes are keyed, the loudness 0.92 over a 35 dB range against the source's 35, every drum within 2.2 dB of the lift the source's gives the mix (the stick 0.2), and every band within 4.2 dB. What is left is where the source sounds two percussion voices at once and this has one DAC: at 46 s, the fill over the backbeat, the song is 10 dB under the source, whose hits also carry the S-DSP's echo.",
       "notes": "A drum pattern of 2.995 s on voice 1 (the kick 3, the snare 6, the closed and open hi-hats 5 and 14) opens alone and repeats; the synth bass (13) comes in on voice 0 at 11.97 s in bursts of two to four notes every six seconds, the side stick (35) on voice 4 at 12.73 s, the electric piano's figure (8) on voice 3 from 24.72 to 43.99 s, and a fill on the snare's sample at 5492-10368 (voice 3) leads into the body at 48.69 s, where voices 3 and 4 sound the plucked guitar (2) together and voices 2 and 5 hold the pad (20) nearly in unison. The cipher story's fifth song and the one no fan-made MIDI matched."
@@ -1842,10 +2743,34 @@
       "skip": 0.544,
       "ends": true,
       "evidence": "2026-11-27: on the ROM's driver the fanfare's first note comes 0.564 s after the play command and its last ends 2.56 s after it; then silence (no loop).",
-      "msx_parts": {"F1": [0], "F2": [1], "F3": [2]},
-      "msx_voices": {"23": 7},
-      "md_parts": {"F1": [0], "F2": [1], "F3": [2]},
-      "fm_voices": {"23": "brass_md"},
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ]
+      },
+      "msx_voices": {
+        "23": 7
+      },
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ]
+      },
+      "fm_voices": {
+        "23": "brass_md"
+      },
       "md_notes": "Mega Drive (2026-11-27): the three voices sound the fanfare's chords together, so each takes a channel (FM 1 to 3), all of them the ROM's brass (23) from 450 Hz down to 90. Nothing in the library came near that sample (brass 6.4 dB from the source's note, organ_bright 6.0, strings_bright 7.9), so brass_md was fitted to it: 2.6 dB at the top voice's 453 Hz, 5.1 at the bottom voice's 90 Hz, where the library's best is 5.5. The song ends, and the shape of it carries: the loudness follows the source 0.98 over a 32 dB range, with every band from 60 Hz to 8 kHz within 3.1 dB (30 Hz is 8.5 dB under, where the source itself is 31 dB down) and 27 of 27 notes keyed.",
       "notes": "Three brass voices (23) in chords, voices 0, 1 and 2.",
       "gg_parts": {
@@ -1869,11 +2794,53 @@
       "skip": 0.297,
       "loop_from": 0.178,
       "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 38.8564 s from 0.485 s on; the first note 0.317 s after the command.",
-      "msx_parts": {"F1": [0, 1], "F2": [2], "F3": [3], "F4": [4, 5]},
-      "msx_voices": {"9": 4, "21": 5, "24": 8, "44": 4},
-      "md_parts": {"F1": [0, 1], "F2": [2], "F3": [3], "F4": [4, 5]},
-      "fm_voices": {"9": "flute_md", "44": "flute_md", "24": "strings_dark", "21": "bell4_md"},
-      "gains": {"24": 5},
+      "msx_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2
+        ],
+        "F3": [
+          3
+        ],
+        "F4": [
+          4,
+          5
+        ]
+      },
+      "msx_voices": {
+        "9": 4,
+        "21": 5,
+        "24": 8,
+        "44": 4
+      },
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2
+        ],
+        "F3": [
+          3
+        ],
+        "F4": [
+          4,
+          5
+        ]
+      },
+      "fm_voices": {
+        "9": "flute_md",
+        "44": "flute_md",
+        "24": "strings_dark",
+        "21": "bell4_md"
+      },
+      "gains": {
+        "24": 5
+      },
       "md_notes": "Mega Drive (2026-11-27): the recorder-like lead (voices 0 and 1 in turn, one line) is FM 1; voices 2 and 3 sound together, so they take a channel each (FM 2 and 3), each playing the low strings (24) and the held tone (44) as the driver changes sample; the vibraphone (voices 4 and 5 in turn) is FM 4. No percussion, so FM 5, FM 6 and the PSG stay free. Every sample was answered by a voice the library already had, measured against the source's own note (9 at 761 Hz on flute_md, 2.9 dB; 44 at 427 Hz on flute_md, 3.0, where pad_pulse's 3.5 also carried 10 dB more above 8 kHz; 24 at 95 Hz on strings_dark, 4.5, the voice 370 uses for the same sample; 21 at 678 Hz on bell4_md, 3.5), so this song needed no voice of its own. The `gains` lift the low strings 5 dB: with the voices chosen the song sat 6 dB under the source at 30-60 Hz, and with the lift those bands are within 2.1 dB and every band up to 4 kHz within 3.6 dB. Above 8 kHz the song runs 11 dB over the source, which every FM voice in the library does against the source's 16 kHz-limited samples.",
       "gg_parts": {
         "S1": [
@@ -1903,10 +2870,54 @@
       "skip": 1.281,
       "ends": true,
       "evidence": "2026-11-27: on the ROM's driver the first note comes 1.301 s after the play command and the last ends 30.79 s after it; then silence (no loop).",
-      "msx_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4], "F4": [5], "F5": [6]},
-      "msx_voices": {"10": "strings_msx", "24": 8, "41": 6},
-      "md_parts": {"F1": [0, 1], "F2": [2, 3], "F3": [4], "F4": [5], "F5": [6]},
-      "fm_voices": {"24": "strings_dark", "10": "strings_bright", "41": "tone_low_md"},
+      "msx_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4
+        ],
+        "F4": [
+          5
+        ],
+        "F5": [
+          6
+        ]
+      },
+      "msx_voices": {
+        "10": "strings_msx",
+        "24": 8,
+        "41": 6
+      },
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4
+        ],
+        "F4": [
+          5
+        ],
+        "F5": [
+          6
+        ]
+      },
+      "fm_voices": {
+        "24": "strings_dark",
+        "10": "strings_bright",
+        "41": "tone_low_md"
+      },
       "md_notes": "Mega Drive (2026-11-28): the low strings (24) are FM 1, voices 0 and 1 in turn as one line at 52-147 Hz; the lead strings (10, voices 2 and 3 in turn) are FM 2; voices 4, 5 and 6 sound together, so they take a channel each (FM 3, 4 and 5), and FM 5 also carries the plain low tone (41) that voice 6 holds under them at 58-73 Hz. No percussion, so FM 6 and the PSG stay free. Sample 10's voice was chosen by the song's bands rather than by the fit of one note: strings_md fits a note better (5.1 dB against strings_bright's 6.1) but left the song 15-18 dB dark above 4 kHz, where strings_bright (311's modulated strings) lands within 0.6 dB at 4 kHz. Sample 41 got a voice of its own (tone_low_md, fitted at 2.1 dB where the best in the library was bass_md's 8.3). The song does not loop (`ends`): the source's last note dies 30.79 s after the play command.",
       "gg_parts": {
         "S1": [
@@ -1937,10 +2948,40 @@
       "skip": 1.327,
       "loop_from": 0.24,
       "evidence": "2026-11-27: on the ROM's driver (420 s from the play command) the key-ons repeat every 37.8474 s from 1.577 s on; the first note 1.347 s after the command.",
-      "msx_parts": {"F1": [0], "F2": [2], "F3": [3], "F4": [4], "R1": [1], "N1": [1]},
-      "msx_drums_on": {"3": "R1", "4": "R1", "6": "R1", "5": "N1", "14": "N1"},
-      "msx_gains": {"6": 2.5},
-      "msx_voices": {"1": 14, "12": 2},
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          2
+        ],
+        "F3": [
+          3
+        ],
+        "F4": [
+          4
+        ],
+        "R1": [
+          1
+        ],
+        "N1": [
+          1
+        ]
+      },
+      "msx_drums_on": {
+        "3": "R1",
+        "4": "R1",
+        "6": "R1",
+        "5": "N1",
+        "14": "N1"
+      },
+      "msx_gains": {
+        "6": 2.5
+      },
+      "msx_voices": {
+        "1": 14,
+        "12": 2
+      },
       "md_parts": {
         "F1": [
           0
@@ -2014,12 +3055,75 @@
       "skip": 0.11,
       "ends": true,
       "evidence": "2026-11-28: eight notes of the electric piano (sample 8) and then silence — four rising, 0.115 to 0.411 s after the play command on voices 0 to 3, and a four-note chord at 0.518-0.527 on voices 0, 1, 2 and 4, held to the key-off at 2.27 s. The driver keys each note with ADSR1 $AF and ADSR2 $AE (a sustain rate of 14 under the key) and switches to $B4 (rate 20) at the gate time.",
-      "msx_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4]},
-      "msx_voices": {"8": 3},
-      "md_parts": {"F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4]},
-      "fm_voices": {"8": "epiano_md"},
+      "msx_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          4
+        ]
+      },
+      "msx_voices": {
+        "8": 3
+      },
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          4
+        ]
+      },
+      "fm_voices": {
+        "8": "epiano_md"
+      },
       "md_notes": "Mega Drive (2026-11-28): five voices, one line each on FM 1 to 5, all of them the ROM's electric piano (8); nothing on the DAC or the PSG. The voice is epiano_md, fitted to this very note (2.1 dB from the source's where the sample's own piano_md is 10.8, which left 1-2 kHz 18 dB short, voice_md 3.3 and guitar_md 3.8), with `envelope: source` so the chord falls as the driver's does: held flat on voice_md the jingle's own level moved 11 dB where the source's moves 38. Pitch follows the source 0.98, 8 of 8 notes are keyed, the loudness 0.97 over a 35 dB range against the source's 38, and every band from 125 Hz to 8 kHz sits within 3.7 dB (30 Hz is 7.8 dB under, where the source itself is 38.8 dB down and there is nothing to hear). A jingle plays in place of a one-shot's PCM, so the plan names it like the BGM (md_music.plan `jingles`) and the engine's case points at this song.",
       "notes": "Eight notes of the electric piano (8) and then silence: four rising on voices 0 to 3, 0.115 to 0.411 s after the play command, then a four-note chord on voices 0, 1, 2 and 4 held to 2.27 s. The sound the story plays at a question (`jingles` 58); until 2026-11-28 the Mega Drive played the fan-made MIDI of it."
+    },
+    "315": {
+      "title": "結末5の道の曲（ROMの曲データから変換）",
+      "logical": 15,
+      "seconds": 58.7406,
+      "timing": "exact",
+      "skip": 0.274,
+      "loop_from": 0.813,
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4
+        ],
+        "F4": [
+          5
+        ],
+        "F5": [
+          6
+        ]
+      }
     }
   },
   "rom_bgm": {
@@ -2041,7 +3145,14 @@
     "11": 311,
     "51": 351,
     "27": 327,
-    "29": 229, "24": 324, "23": 323, "25": 325, "50": 350, "54": 354},
+    "29": 229,
+    "24": 324,
+    "23": 323,
+    "25": 325,
+    "50": 350,
+    "54": 354,
+    "15": 315
+  },
   "rom_songs_notes": "Every song of the route, converted from the ROM's own sequences (converter/common/rom_song.py traces the driver; each console's MML writer turns a trace into music: converter/common/rom_mml.py for the Mega Drive, converter/gg/gg_mml.py, converter/msx/msx_mml.py). `logical` is the sound the story plays, `seconds` its turn and `loop_from` where it repeats; `parts` and the shared `rom_samples` say what each ROM sample is; `md_parts`, `gg_parts` and `msx_parts` put the driver's voices on each console's channels, with that console's voices, levels and drums beside them. An entry with `trace`, `selection`, `section` or `screen` is a version of a song for one place in the story. A sound the game plays whose entry has no parts for a console stops that console's build.",
   "rom_samples": {
     "45": {
@@ -2326,27 +3437,45 @@
       "fm": "brass"
     },
     "32": {
-      "drums": {"2033": 41, "2875": 45},
+      "drums": {
+        "2033": 41,
+        "2875": 45
+      },
       "name": "a tom at two pitches (noise centroid 210 and 297 Hz), 324's beat"
     },
     "33": {
-      "drums": {"2910": 47, "4115": 48},
+      "drums": {
+        "2910": 47,
+        "4115": 48
+      },
       "name": "a higher tom at two pitches (noise centroid 534 and 755 Hz), 324's beat"
     },
     "28": {
-      "drums": {"529": 35, "594": 36, "629": 41, "890": 45, "1058": 47},
+      "drums": {
+        "529": 35,
+        "594": 36,
+        "629": 41,
+        "890": 45,
+        "1058": 47
+      },
       "name": "a low drum at five pitches (noise centroid 76 Hz; tonality 0.51), 323's pulse"
     },
     "30": {
       "program": 13,
-      "reference": [4096, 55],
+      "reference": [
+        4096,
+        55
+      ],
       "voices": "auto",
       "level": "attack",
       "name": "a near-sine blip: G3 (199 Hz) at pitch 4096, its harmonics 42 dB down, struck and gone in 10 ms"
     },
     "31": {
       "program": 13,
-      "reference": [4096, 61],
+      "reference": [
+        4096,
+        61
+      ],
       "voices": "auto",
       "level": "attack",
       "name": "a hollow tone: C#4 (286 Hz) at pitch 4096, its second and third partials the loudest"
