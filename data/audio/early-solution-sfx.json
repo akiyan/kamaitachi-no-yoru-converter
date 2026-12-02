@@ -209,6 +209,23 @@
       }
     },
     {
+      "logical_id": 67,
+      "sequence_id": 67,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "The ROM sequence never ends: decode_seq reads its single channel to the tick limit (8,334 key-ons over 100,008 ticks at tempo 27), unlike the one-shots beside it. The ROM driver rendered 48 s: the level settles at -33.5 dBFS and the waveform repeats every 4.9935 s (correlation 0.990; a shorter lag only reaches 0.988, so the cycle is the whole 4.9935 s). Its two channels correlate 1.000, so an ordinary mono mix keeps it. Measured by kamaitachi-ops scripts/sfx_loop_window.py.",
+      "loop_window": {
+        "start_frame": 0,
+        "end_frame": 220215,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      },
+      "ambience_layer": true,
+      "layer_start_cursor": "$09:AD68",
+      "layer_evidence": "Ending 5 fades 70 in at $09:AB76 and starts 67 at $09:AD68 while 70 still sounds (70 is faded down at $09:AD0A and stops at $09:B80A), so the source plays both. The MD plays 67 on the layer slot - no music plays between $09:AD68 and 67's stop at $09:AF12 - and 70 keeps the ambience slot."
+    },
+    {
       "logical_id": 68,
       "sequence_id": 68,
       "loop": true,
@@ -575,6 +592,23 @@
       "sequence_id": 115,
       "loop": false,
       "half": false
+    },
+    {
+      "logical_id": 128,
+      "sequence_id": 116,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "The ROM sequence never ends: decode_seq reads its single channel to the tick limit (11,112 key-ons over 100,008 ticks at tempo 7). The ROM driver rendered 47 s: the level settles at -37.0 dBFS and the waveform repeats every 3.2110 s (correlation 0.997; a shorter lag only reaches 0.972, so the cycle is the whole 3.2110 s). Its two channels correlate 0.999, so an ordinary mono mix keeps it. Measured by kamaitachi-ops scripts/sfx_loop_window.py.",
+      "loop_window": {
+        "start_frame": 0,
+        "end_frame": 141604,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      },
+      "ambience_layer": true,
+      "layer_start_cursor": "$09:A6FC",
+      "layer_evidence": "Ending 5 fades 74 in at $08:F96C and starts 128 at $09:A6FC while 74 still sounds (74 stops at $09:A794), so the source plays both. The MD plays 128 on the layer slot - no music plays between $09:A6FC and 128's stop at $09:A76A - and 74 keeps the ambience slot."
     },
     {
       "logical_id": 129,
@@ -1004,6 +1038,20 @@
       "sequence_id": 173,
       "loop": false,
       "half": true
+    },
+    {
+      "logical_id": 204,
+      "sequence_id": 174,
+      "loop": false,
+      "half": true,
+      "loop_evidence": "A one-shot: decode_seq reads one note on the ROM sequence's single channel and it ends (5 ticks at tempo 10)."
+    },
+    {
+      "logical_id": 205,
+      "sequence_id": 175,
+      "loop": false,
+      "half": false,
+      "loop_evidence": "A one-shot: decode_seq reads one note on the ROM sequence's single channel and it ends (5 ticks at tempo 10)."
     },
     {
       "logical_id": 206,

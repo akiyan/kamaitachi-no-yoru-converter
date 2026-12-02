@@ -100,7 +100,11 @@ def morph_steps(route):
 DAC = (0, 49, 87, 119, 146, 174, 206, 255)    # BlastEM's levels of the MD's 3-bit components
 MORPH_FULL = 30                               # port_route.MORPH_FULL
 INKS = 3                                      # reserved at the end of each line (PAL0: before the text's 13)
-BURN_TABLES = 4                               # tables a picture keeps: (colour, morph step) pairs
+BURN_TABLES = 4           # tables every picture keeps room for: (colour, morph step) pairs.
+# How many a picture needs follows from the way: one for each figure colour at each $103F step it
+# burns through. Ending 5 asked picture 13 for 6 (three steps, two colours), so the count is the
+# most any picture on the way needs, and this is only the floor, which keeps the earlier ways' output
+# unchanged. The runtime scans the tables for its colour and step, so a longer table costs it nothing.
 
 
 def burn_tables(samples, palette, darken, levels, keys):
@@ -659,7 +663,6 @@ def build(route_path, decode, output, background_art=None, extra=()):
                     if mine.any(): samples[k // 16][k % 16] = original[mine]
             figure = sorted(others_here)[:1]
             keys = [(color, step) for step in sorted(steps.get(raw_id, {0})) for color in [SIL_COLOR_BASE] + figure]
-            if len(keys) > BURN_TABLES: raise ValueError(f'Picture {raw_id} needs {len(keys)} burn tables')
             burn = burn_tables(samples, palette, settings['darken'], settings.get('levels', 'linear'), keys)
         burns.append(burn)
         preview = Image.new('RGB', (256,224));preview.putdata(pixels)
@@ -683,6 +686,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
     for entry, offset in zip(entries, offsets): entry['tile_offset'] = offset
     lens_list, lens_blocks = lens_data(decode, rom, lenses, entries, blob, maps, pals, lens_sources)
     lens_header, lens_body = background_lens.sources([lens['md_id'] for lens in lens_list])
+    tables = max([BURN_TABLES] + [len(burn) for burn in burns if burn])
     # Tiles and maps go to the mapper pages (targets/md/engine/scripts/rom_banks.py),
     # which also declares back_tile_data[] and back_map[]; the small tables stay here.
     (output / 'back_tiles.bin').write_bytes(blob)
@@ -693,7 +697,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
         '#define BACK_PACKED_TILES 1\n'
         'extern const u16 back_pal[BACK_IMAGES][4][16];\n'
         'extern const u16 back_numtiles[BACK_IMAGES], back_nsil[BACK_IMAGES];\n'
-        f'#define BACK_BURN_TABLES {BURN_TABLES}\n'
+        f'#define BACK_BURN_TABLES {tables}\n'
         '// Burning people: the table of palette indices of each figure colour at each $103F step\n'
         '// (build_route_backgrounds.burn_tables; colour 0xFFFF: none).\n'
         'extern const u16 back_burn_color[BACK_IMAGES][BACK_BURN_TABLES];\n'
@@ -707,8 +711,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
              'const u16 back_pal[BACK_IMAGES][4][16] = {'+','.join('{'+','.join(numbers(r) for r in p)+'}' for p in pals)+'};']
     if len(burns) != len(pals): raise ValueError('A burn table for each picture')
     def burn_keys(burn):
-        keys = list(burn or {})[:BURN_TABLES]
-        return keys + [(0xFFFF, 0)] * (BURN_TABLES - len(keys))
+        keys = list(burn or {})[:tables]
+        return keys + [(0xFFFF, 0)] * (tables - len(keys))
     lines += ['const u16 back_burn_color[BACK_IMAGES][BACK_BURN_TABLES] = {' + ','.join(numbers(c for c, _ in burn_keys(b)) for b in burns) + '};',
               'const u8 back_burn_step[BACK_IMAGES][BACK_BURN_TABLES] = {' + ','.join(numbers(s for _, s in burn_keys(b)) for b in burns) + '};',
               'const u8 back_burn[BACK_IMAGES][BACK_BURN_TABLES][4][16] = {' + ','.join(
@@ -720,6 +724,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
     (output / 'effect_img.c').write_text(effect_c)
     (output / 'manifest.json').write_text(json.dumps(dict(format='kamaitachi-md-backgrounds', version=4,
         tuning=tuning, route=route['route'], tiles_bytes=len(blob), resources=entries, lenses=lens_list, palettes=pals,
+        burn_table_count=tables,
         burn_tables=[{f'{c}/{s}': rows for (c, s), rows in b.items()} if b else None for b in burns],
         command_load_frames=transition_timing.get('commands', {}),
         from_input_frames=transition_timing.get('from_input', {}),
