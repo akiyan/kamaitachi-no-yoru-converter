@@ -22,7 +22,7 @@ class ResumeBlackTest(unittest.TestCase):
         # fade-out, and the next picture.
         cmd(0x1027, 127, 5); text(); cmd(0x102A, 110); text(); cmd(0x1028, 127); text(); cmd(0x103A, 14); text()
         cmd(0x1028, 127); text(); cmd(0x1027, 127, 5); text()
-        pages, _, program, pcs, _ = extract(dict(names={}, events=events), dict(resources=[dict(sfc_id=5, md_id=0)]),
+        pages, _, program, pcs, *_ = extract(dict(names={}, events=events), dict(resources=[dict(sfc_id=5, md_id=0)]),
                                             compile_port.OPS, compile_port.PUNCT, compile_port.key)
         ops = compile_port.OPS
         # The text under the asynchronous fade resumes on the picture and runs the fade again.

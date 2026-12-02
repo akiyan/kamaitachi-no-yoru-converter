@@ -23,6 +23,7 @@ sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/md'), str(
 
 from prepare_source import prepare  # noqa: E402
 from render_route_sfx import record  # noqa: E402
+import rom_song  # noqa: E402
 from build_route_backgrounds import build as backgrounds  # noqa: E402
 from build_title import build as title_screen  # noqa: E402
 from build_logo import build as logo_screen  # noqa: E402
@@ -78,6 +79,11 @@ def convert(rom, output, target='md', jobs=2, background_art=None, title_art=Non
     if md_mapper not in MD_MAPPERS or (md_mapper != 'sega' and target != 'md'):
         raise ValueError(f'Unsupported Mega Drive mapper {md_mapper!r} for {target}')
     prepare(rom, source, ROOT / 'decoder', later_plays=later_plays)
+    # Every target waits for the sounds' markers from the same measured frame counts, so the table is
+    # checked against the sounds' own sequences before anything is built (rom_song.check_markers).
+    rom_song.check_markers((source / 'original.smc').read_bytes(),
+                           json.loads((ROOT / 'data/audio/early-solution-music.json')
+                                      .read_text()).get('bgm_markers'))
     report = dict(status='running', target=target, source=source_state())
     if target == 'gg':
         return convert_gg(source, output, report, trace_cache, mml2vgm, jobs)

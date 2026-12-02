@@ -25,7 +25,7 @@ def route(*steps):
 class MorphTest(unittest.TestCase):
     def compile(self, *steps):
         backgrounds = dict(resources=[dict(sfc_id=5, md_id=0), dict(sfc_id=6, md_id=1), dict(sfc_id=7, md_id=2)])
-        pages, deferred, program, _, _ = extract(dict(names={}, events=route(*steps)), backgrounds, compile_port.OPS,
+        pages, deferred, program, _, *_ = extract(dict(names={}, events=route(*steps)), backgrounds, compile_port.OPS,
                                                  compile_port.PUNCT, compile_port.key)
         return list(zip(program[::2], program[1::2])), pages, deferred
 
@@ -68,7 +68,7 @@ class LineEffectsTest(unittest.TestCase):
         backgrounds = dict(resources=[dict(sfc_id=5, md_id=0)])
         events = route((0x1027, 127, 5), 'text', (0x103A, 42), 'text', (0x1025,), 'text', (0x1028, 127), (0x103A, 0),
                        (0x1027, 127, 5), 'text', (0x103A, 7), (0x1027, 127, 5), 'text')
-        pages, deferred, program, _, _ = extract(dict(names={}, events=events), backgrounds, ops, compile_port.PUNCT,
+        pages, deferred, program, _, *_ = extract(dict(names={}, events=events), backgrounds, ops, compile_port.PUNCT,
                                                  compile_port.key)
         pairs = list(zip(program[::2], program[1::2]))
         self.assertEqual([arg for op, arg in pairs if op == ops['PORT_WAVE']], [1, 0])

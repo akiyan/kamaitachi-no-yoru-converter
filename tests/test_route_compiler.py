@@ -20,7 +20,7 @@ class RouteCompiler(unittest.TestCase):
             add('control', address + 2, token=0x1025)
             add('text', address + 3, text='x', glyph_codes=[1])
 
-        pages, deferred, program, _, _chapters = extract(dict(names={}, events=events),
+        pages, deferred, program, _, *_ = extract(dict(names={}, events=events),
             dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
             compile_port.PUNCT, compile_port.key)
         modes = [8, 0, 0x0609, 0, 0x2409, 0]
@@ -40,7 +40,7 @@ class RouteCompiler(unittest.TestCase):
         add(0x1000, 10)
         add(0x1027, 100, 2)
         add(0x103B, 7)
-        pages, deferred, program, _, _ = extract(dict(names={}, events=events),
+        pages, deferred, program, _, *_ = extract(dict(names={}, events=events),
             dict(resources=[dict(sfc_id=1, md_id=0), dict(sfc_id=2, md_id=1)]), compile_port.OPS,
             compile_port.PUNCT, compile_port.key)
         ops = {v: k for k, v in compile_port.OPS.items()}
@@ -58,7 +58,7 @@ class RouteCompiler(unittest.TestCase):
                                                           arguments=[dict(value=100), dict(value=bg)])))
         backgrounds = dict(resources=[dict(sfc_id=1, md_id=0), dict(sfc_id=2, md_id=1)],
                            command_load_frames={'$0A:B62C': 13})
-        _, _, program, _, _ = extract(dict(names={}, events=events), backgrounds, compile_port.OPS,
+        _, _, program, _, *_ = extract(dict(names={}, events=events), backgrounds, compile_port.OPS,
                                       compile_port.PUNCT, compile_port.key)
         pairs = list(zip(program[::2], program[1::2]))
         latency = compile_port.OPS['PORT_BG_LATENCY']
@@ -90,7 +90,7 @@ class RouteCompiler(unittest.TestCase):
             events.append(event('choice', selected_option=0, options=[dict(option_index=0,
                 preview=[dict(op='text', glyph_codes=[2])])]))
             route = dict(names=dict(protagonist='透', heroine='真理'), events=events)
-            pages, _, program, pcs, _chapters = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+            pages, _, program, pcs, *_ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
                 compile_port.OPS, compile_port.PUNCT, compile_port.key)
             preceding = ({0x1001: 'WAIT', 0x1025: 'CLEAR'}).get(trailing, 'TEXT')
             self.assertEqual(program[pcs[-1] - 2], compile_port.OPS[preceding])
@@ -131,7 +131,7 @@ class RouteCompiler(unittest.TestCase):
         add('text', text='c', glyph_codes=[43])
         route = dict(names=dict(protagonist='透', heroine='真理'), events=events)
         backgrounds = dict(resources=[dict(sfc_id=1, md_id=0), dict(sfc_id=2, md_id=1)])
-        pages, deferred, program, pcs, _chapters = extract(route, backgrounds, compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        pages, deferred, program, pcs, *_ = extract(route, backgrounds, compile_port.OPS, compile_port.PUNCT, compile_port.key)
         # The clear waits for input after text that had no wait ($00:AC7F).
         self.assertEqual([p['runs'] for p in pages], [[[41]], [[42], '\x10'], [[43]]])
         self.assertEqual([p['scene']['bg'] for p in pages], [0, 1, 1])
@@ -156,7 +156,7 @@ class RouteCompiler(unittest.TestCase):
                               dict(sfc_id=2,steps=[dict(md_id=6,duration=2)])])
         result = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
                          compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
-        pages,deferred,program,pcs,_chapters=result
+        pages,deferred,program,pcs,*_=result
         self.assertEqual([p['scene']['silhouettes'] for p in pages], [[5],[],[6],[]])
         pairs=list(zip(program[::2],program[1::2]))
         sil_wait=compile_port.OPS['PORT_SIL_WAIT']
@@ -170,7 +170,7 @@ class RouteCompiler(unittest.TestCase):
             cursor=dict(bank=1,address=0x8000+index*2,bit_buffer=1)
             events.append(dict(node='test',event=dict(op='control',token=token,arguments=[dict(value=a) for a in args],source_ready_cursor=cursor)))
             events.append(dict(node='test',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor={**cursor,'address':cursor['address']+1})))
-        pages,deferred,program,pcs, _chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+        pages, deferred, program, pcs, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
             compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=dict(bgm={'42':3,'0':7},tempo={'42':128,'0':130}))
         self.assertEqual([p['scene']['bgm'] for p in pages],[3,3,65535,7])
         self.assertEqual(deferred,[])
@@ -188,7 +188,7 @@ class RouteCompiler(unittest.TestCase):
         events.append(dict(node='fixture',event=dict(op='control',token=0x1044,arguments=[dict(value=5),dict(value=7)],
             source_ready_cursor=dict(bank=1,address=0x8011,bit_buffer=1))))
         audio=dict(bgm={'7':17},tempo={'7':100},volume_controls={},selections=[dict(logical=7,control=1,song=117)])
-        pages,deferred,program,_, _chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+        pages, deferred, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
             compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
         pairs=list(zip(program[::2],program[1::2]))
         self.assertEqual([arg for op,arg in pairs if op==compile_port.OPS['BGM']],[117])
@@ -201,7 +201,7 @@ class RouteCompiler(unittest.TestCase):
         for i,args in enumerate([[36],[7],[1]]):
             events.append(dict(node='fixture',event=dict(op='control',token=0x103B,
                 arguments=[dict(value=a) for a in args],source_ready_cursor=dict(bank=1,address=0x8000+i,bit_buffer=1))))
-        _,_,program,_,_chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+        _, _, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
             compile_port.OPS,compile_port.PUNCT,compile_port.key)
         names={v:k for k,v in compile_port.OPS.items()}
         ops=[names[op] for op in program[::2]]
@@ -216,7 +216,7 @@ class RouteCompiler(unittest.TestCase):
                 source_ready_cursor=dict(bank=1,address=0x8001+2*i,bit_buffer=1))))
         section=dict(logical=27,control=1,first_seconds=35.8125,period_seconds=36.75,intro=dict(song=142),theme=dict(song=143))
         audio=dict(bgm={'27':42},tempo={'27':80},volume_controls={},sections=[section])
-        pages,deferred,program,_,_chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+        pages, deferred, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
             compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
         pairs=list(zip(program[::2],program[1::2]))
         self.assertEqual([arg for op,arg in pairs if op==compile_port.OPS['BGM']],[142])
@@ -231,12 +231,39 @@ class RouteCompiler(unittest.TestCase):
             events.append(dict(node='fixture',event=dict(op='control',token=token,
                 arguments=[dict(value=a) for a in args],source_ready_cursor=dict(bank=1,address=0x8000+i,bit_buffer=1))))
         audio=dict(bgm={'21':28},tempo={'21':80},bgm_markers={'21':[600,1200]})
-        _,deferred,program,_,_chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+        _, deferred, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
             compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
         pairs=list(zip(program[::2],program[1::2]))
         # The n-th read waits for the n-th marker; one past the table waits for nothing.
         self.assertEqual([arg for op,arg in pairs if op==compile_port.OPS['PORT_BGM_WAIT']],[600,1200])
         self.assertEqual([d['token'] for d in deferred],[0x1046])
+
+    def test_a_silent_sound_waits_for_its_end_after_every_start(self):
+        """$1046 clears the marker counter, so a sound with no marker of its own waits for its end.
+
+        Sound 22 is silent on the source and the build never plays it; the way starts it and waits for
+        it, and each read after a start takes the sound's own length again (ending 8, 2026-12-02).
+        """
+        events=[]
+        for i,(token,args) in enumerate([(0x1041,[22]),(0x1046,[22]),(0x1041,[22]),(0x1046,[22])]):
+            events.append(dict(node='fixture',event=dict(op='control',token=token,
+                arguments=[dict(value=a) for a in args],source_ready_cursor=dict(bank=1,address=0x8000+i,bit_buffer=1))))
+        audio=dict(bgm={},tempo={},bgm_markers={'22':[14]})
+        _, deferred, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+            compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        pairs=list(zip(program[::2],program[1::2]))
+        self.assertEqual([arg for op,arg in pairs if op==compile_port.OPS['WAIT']],[14,14])
+        self.assertEqual([d['token'] for d in deferred],[0x1041,0x1041])   # the silent starts are left out
+
+    def test_a_second_read_without_a_start_has_no_marker(self):
+        events=[]
+        for i,(token,args) in enumerate([(0x1041,[22]),(0x1046,[22]),(0x1046,[22])]):
+            events.append(dict(node='fixture',event=dict(op='control',token=token,
+                arguments=[dict(value=a) for a in args],source_ready_cursor=dict(bank=1,address=0x8000+i,bit_buffer=1))))
+        audio=dict(bgm={},tempo={},bgm_markers={'22':[14]})
+        with self.assertRaisesRegex(ValueError,'no marker 1'):
+            extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+                compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
 
     def test_bgm_scalar_control_is_emitted_and_saved(self):
         events=[]
@@ -247,7 +274,7 @@ class RouteCompiler(unittest.TestCase):
             source_ready_cursor=dict(bank=1,address=0x8010,bit_buffer=1))))
         audio=dict(bgm={'1':4,'8':11},tempo={'1':80,'8':110},
             volume_controls={'33':dict(kind='ramp',rate=-20,target=56)})
-        pages,deferred,program,_, _chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+        pages, deferred, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
             compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
         pairs=list(zip(program[::2],program[1::2]))
         self.assertEqual(pairs.count((compile_port.OPS['PORT_BGM_TARGET'],56)),1)
@@ -265,7 +292,7 @@ class RouteCompiler(unittest.TestCase):
             events.append(dict(node='test',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor={**cursor,'address':cursor['address']+1})))
         audio=dict(bgm={},sfx=[dict(logical_id=147,md_id=0,loop=True,controls={'1':1,'2':0,'8':2}),
             dict(logical_id=1000,md_id=1,loop=True),dict(logical_id=1001,md_id=2,loop=False)])
-        pages,deferred,program,_, _chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        pages, deferred, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
         self.assertEqual([p['scene']['ambience'] for p in pages],[0,0,1,65535,65535,65535])
         pairs=list(zip(program[::2],program[1::2]))
         self.assertEqual([arg for op,arg in pairs if op == compile_port.OPS['PORT_SFX_PLAY']], [0,1,2])
@@ -280,7 +307,7 @@ class RouteCompiler(unittest.TestCase):
             events.append(dict(node='test',event=dict(op='control',token=token,arguments=[dict(value=a) for a in args],source_ready_cursor=cursor)))
             events.append(dict(node='test',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor={**cursor,'address':cursor['address']+1})))
         audio=dict(bgm={},sfx=[dict(logical_id=139,md_id=0,loop=True,controls={'9':None})])
-        pages,deferred,program,_, _chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        pages, deferred, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
         self.assertEqual([p['scene']['ambience'] for p in pages],[0,65535])     # the unmapped sound starts no page
         self.assertIn((compile_port.OPS['PORT_SFX_STOP'],0),list(zip(program[::2],program[1::2])))
         self.assertEqual([(d['token'],d['arguments'][0]['value']) for d in deferred],[(0x1041,22)])
@@ -293,7 +320,7 @@ class RouteCompiler(unittest.TestCase):
             events.append(dict(node='test',event=dict(op='control',token=token,arguments=[dict(value=a) for a in args],source_ready_cursor=cursor)))
             events.append(dict(node='test',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor={**cursor,'address':cursor['address']+1})))
         audio=dict(bgm={},sfx=[dict(logical_id=80,md_id=0,loop=True),dict(logical_id=81,md_id=1,loop=True),dict(logical_id=82,md_id=2,loop=False)])
-        pages,deferred,program,pcs, _chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+        pages, deferred, program, pcs, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
              compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
         self.assertEqual([p['scene']['ambience'] for p in pages],[0,1,1,1,65535])
         self.assertEqual(deferred,[])
@@ -307,7 +334,7 @@ class RouteCompiler(unittest.TestCase):
         def e(t,values):return dict(node='test',event=dict(op='control',token=t,arguments=[dict(value=v) for v in values],source_ready_cursor=dict(bank=1,address=0x8000,bit_buffer=1)))
         events=[e(0x1000,[3]),e(0x101A,[169]),e(0x103A,[17]),e(0x103A,[1])]
         events.append(dict(node='test',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x8001,bit_buffer=1))))
-        pages,deferred,program,_, _chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        pages, deferred, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
         self.assertEqual(pages[0]['scene']['text_y'],168)
         self.assertEqual(pages[0]['scene']['palette_mode'],1)
         self.assertIn((7,30),list(zip(program[::2],program[1::2])))
@@ -319,7 +346,7 @@ class RouteCompiler(unittest.TestCase):
         cursor=dict(bank=1,address=0x8000,bit_buffer=1)
         events=[dict(node='test',event=dict(op='control',token=0x103A,
             arguments=[dict(value=22)],source_ready_cursor=cursor))]
-        _,deferred,program,_, _chapters=extract(dict(names={},events=events),
+        _, deferred, program, _, *_ = extract(dict(names={},events=events),
             dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,strict=True)
         self.assertIn(compile_port.OPS['PORT_WHITEOUT'],program[::2])
         self.assertEqual(deferred,[])
@@ -332,7 +359,7 @@ class RouteCompiler(unittest.TestCase):
             arguments=[dict(value=58)],source_ready_cursor=cursor))]
         events.append(dict(node='test',event=dict(op='control',token=0x1028,
             arguments=[dict(value=127)],source_ready_cursor=cursor)))
-        _,deferred,program,_, _chapters=extract(dict(names={},events=events),
+        _, deferred, program, _, *_ = extract(dict(names={},events=events),
             dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,strict=True)
         ops=program[::2]
         self.assertLess(ops.index(compile_port.OPS['PORT_RED_WIPE']),ops.index(compile_port.OPS['FADEOUT']))
@@ -342,7 +369,7 @@ class RouteCompiler(unittest.TestCase):
         cursor=dict(bank=1,address=0x8000,bit_buffer=1)
         events=[dict(node='test',event=dict(op='control',token=0x103A,
             arguments=[dict(value=v)],source_ready_cursor=cursor)) for v in (14,69)]
-        _,deferred,program,_, _chapters=extract(dict(names={},events=events),
+        _, deferred, program, _, *_ = extract(dict(names={},events=events),
             dict(resources=[dict(sfc_id=1,md_id=0)]),
             compile_port.OPS,compile_port.PUNCT,compile_port.key)
         ops=program[::2]
@@ -356,7 +383,7 @@ class RouteCompiler(unittest.TestCase):
         events=[dict(node='test',event=dict(op='control',token=t,
             arguments=[dict(value=v)],source_ready_cursor=cursor))
             for t,v in [(0x103A,6),(0x1028,127)]]
-        _,deferred,program,_, _chapters=extract(dict(names={},events=events),
+        _, deferred, program, _, *_ = extract(dict(names={},events=events),
             dict(resources=[dict(sfc_id=1,md_id=0)]),
             compile_port.OPS,compile_port.PUNCT,compile_port.key)
         ops=program[::2]
@@ -372,15 +399,66 @@ class RouteCompiler(unittest.TestCase):
         add('control', token=0x103B, arguments=[dict(value=0x21)])
         add('control', token=0x1027, arguments=[dict(value=100), dict(value=1)])
         add('choice', token=0x1053, selected_option=1, options=[dict(option_index=i, preview=[]) for i in range(5)])
-        pages, deferred, program, _, _ = extract(dict(names={}, events=events),
+        pages, deferred, program, _, *_ = extract(dict(names={}, events=events),
             dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT, compile_port.key)
         ops = {v: k for k, v in compile_port.OPS.items()}
         pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
-        self.assertIn(('PORT_CULPRIT', 1 << 8 | 1), pairs)
-        self.assertLess(pairs.index(('PORT_CULPRIT', 0x101)), [name for name, _ in pairs].index('FADEIN'))
+        # List 1, and a bit for every branch the build has: only the way's option 1 here.
+        self.assertIn(('PORT_CULPRIT', 1 << 8 | 1 << 1), pairs)
+        self.assertLess(pairs.index(('PORT_CULPRIT', 0x102)), [name for name, _ in pairs].index('FADEIN'))
         # A name entry without its check and branch is not compiled.
         with self.assertRaises(ValueError):
             extract(dict(names={}, events=events[:1]), dict(resources=[dict(sfc_id=1, md_id=0)]),
+                    compile_port.OPS, compile_port.PUNCT, compile_port.key)
+
+    def test_name_entry_accepts_every_branch_the_build_has_and_echoes_the_checked_name(self):
+        # A branch rooted at the check's choice (the way to ending 8): the entry takes a name that
+        # leads to either option, and the text of each way prints the name that check left ($101F).
+        events, own = [], []
+        def add(where, op, **kwargs):
+            cursor = dict(bank=14, address=0xF680 + len(events) + len(own), bit_buffer=1)
+            where.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+        add(events, 'control', token=0x103B, arguments=[dict(value=4)])
+        add(events, 'control', token=0x103B, arguments=[dict(value=0x22)])
+        add(events, 'control', token=0x1027, arguments=[dict(value=100), dict(value=1)])
+        add(events, 'choice', token=0x1053, selected_option=0,
+            options=[dict(option_index=i, preview=[]) for i in range(5)])
+        add(events, 'control', token=0x101F)
+        add(events, 'text', text='x', glyph_codes=[1])
+        add(events, 'control', token=0x1025)
+        add(own, 'control', token=0x101F)
+        add(own, 'text', text='y', glyph_codes=[2])
+        add(own, 'control', token=0x1025)
+        route = dict(names={}, events=events, branches=[dict(
+            choice=dict(node='fixture', cursor=[14, 0xF683, 1], index=3), option=1, events=own,
+            merge=None, parent=None)])
+        pages, _, program, _, _, checks = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+                                                  compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        ops = {v: k for k, v in compile_port.OPS.items()}
+        pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
+        # List 2, with a bit for the way's option 0 and one for the branch's option 1.
+        self.assertIn(('PORT_CULPRIT', 2 << 8 | 0b11), pairs)
+        self.assertEqual(checks, [dict(cursor=[14, 0xF683, 1], node='fixture', list=2, options=[0, 1])])
+        self.assertEqual([p['text'] for p in pages if p['text']], ['\x16x\x10', '\x16y\x10'])
+
+    def test_a_checked_name_on_a_later_page_than_its_check_stops_the_build(self):
+        # The name is in RAM for the rest of the play but not in the bookmark, so a resume at a
+        # later page would show nothing (docs/profile.md).
+        events = []
+        def add(op, **kwargs):
+            cursor = dict(bank=14, address=0xF680 + len(events), bit_buffer=1)
+            events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+        add('control', token=0x103B, arguments=[dict(value=4)])
+        add('control', token=0x103B, arguments=[dict(value=0x22)])
+        add('control', token=0x1027, arguments=[dict(value=100), dict(value=1)])
+        add('choice', token=0x1053, selected_option=0,
+            options=[dict(option_index=i, preview=[]) for i in range(5)])
+        add('text', text='x', glyph_codes=[1])
+        add('control', token=0x1025)
+        add('control', token=0x101F)
+        add('text', text='y', glyph_codes=[2])
+        with self.assertRaises(ValueError):
+            extract(dict(names={}, events=events), dict(resources=[dict(sfc_id=1, md_id=0)]),
                     compile_port.OPS, compile_port.PUNCT, compile_port.key)
 
     def test_option_text_after_1016_is_not_shown_again(self):
@@ -396,7 +474,7 @@ class RouteCompiler(unittest.TestCase):
         add('control', token=0x103A, arguments=[dict(value=34)])
         add('text', text='y', glyph_codes=[3])
         add('control', token=0x1058)
-        pages, _, program, _, _ = extract(dict(names={}, events=events),
+        pages, _, program, _, *_ = extract(dict(names={}, events=events),
             dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT, compile_port.key)
         self.assertEqual([page['runs'] for page in pages], [[[3], '。\n']])
 
@@ -416,7 +494,7 @@ class RouteCompiler(unittest.TestCase):
         add('control', token=0x1058)
         add('control', token=0x1004, argument_descriptor=dict(effect_id=14))
         add('text', text='z', glyph_codes=[4])
-        pages, _, program, _, _ = extract(dict(names={}, events=events),
+        pages, _, program, _, *_ = extract(dict(names={}, events=events),
             dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT, compile_port.key)
         self.assertEqual([page['runs'] for page in pages],
                          [['\x12\x03', [1, 2], '。'], ['\x01', [3], '\x12\x01', '。\n', '\x12\x01', [4]]])
@@ -427,7 +505,7 @@ class RouteCompiler(unittest.TestCase):
         add('control', token=0x1025)
         add('control', token=0x1004, argument_descriptor=dict(effect_id=14))
         add('text', text='z', glyph_codes=[4])
-        pages, _, _, _, _ = extract(dict(names={}, events=events),
+        pages, _, _, _, *_ = extract(dict(names={}, events=events),
             dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT, compile_port.key)
         self.assertEqual([page['runs'][0] for page in pages], ['\x12\x03', '\x12\x01'])
         self.assertEqual(pages[1]['key'], list(compile_port.key(events[4]['event']['source_ready_cursor'])))
@@ -442,7 +520,7 @@ class RouteCompiler(unittest.TestCase):
             add(0x1028, 0x8000, 122)
             add(0x1027, 0x8002, 122, 1)
         timing = {'$06:8000': 13, '$06:8002': 57, '$06:8002#2': 70}
-        _, _, program, _, _ = extract(dict(names={}, events=events),
+        _, _, program, _, *_ = extract(dict(names={}, events=events),
             dict(resources=[dict(sfc_id=1, md_id=0)], from_input_frames=timing), compile_port.OPS,
             compile_port.PUNCT, compile_port.key)
         ops = {v: k for k, v in compile_port.OPS.items()}
@@ -456,7 +534,7 @@ class RouteCompiler(unittest.TestCase):
         route=dict(names={},events=[dict(node='fixture',event=dict(op='choice',token=0x1054,
             source_ready_cursor=c,selected_option=1,
             options=[dict(option_index=i,preview=preview) for i in range(2)]))])
-        pages,deferred,program,pcs, _chapters=extract(route,dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        pages, deferred, program, pcs, *_ = extract(route,dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
         self.assertEqual(pages[0]['choice_selected'],1)
         self.assertEqual(pages[0]['choice_options'][1],[[0x68f],[1,2],'。\n'])
         self.assertEqual(program[pcs[0]:pcs[0]+4],[compile_port.OPS['PORT_CHOICE'],0,compile_port.OPS['CLEAR'],0])
@@ -474,7 +552,7 @@ class RouteCompiler(unittest.TestCase):
         add('text',text='c',glyph_codes=[3])
         add('control',token=0x100D,arguments=[])
         add('control',token=0x100E,arguments=[])
-        pages,_,_,_, _chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        pages, _, _, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
         self.assertEqual([p['continuation'] for p in pages],[False,True,False])
         self.assertEqual(pages[0]['runs'][-1],'。\n')
         # The source breaks the line before it waits ($00:A29F).
@@ -520,7 +598,7 @@ class RouteCompiler(unittest.TestCase):
         add('text',text='j',glyph_codes=[10])
         add('control',token=0x1058,arguments=[])
         add('choice',token=0x1054,options=[dict(option_index=0,preview=[dict(op='text',text='k',glyph_codes=[11])])],selected_option=0)
-        pages,_,_,_, _chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        pages, _, _, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
         self.assertEqual([p['runs'] for p in pages if p['runs']],[
             [[1],'。\n',[2],'。','\x10'], [[3],'「',[4],'。','\x10'], [[5],'」\n'], [[6],'\x10'], [[7],'。','\x10'],
             [[8],'。'], ['\x10'], [[9]], [[10],'。\x11']])
@@ -536,7 +614,7 @@ class RouteCompiler(unittest.TestCase):
         cmd(0x102D,80,229);text();cmd(0x102E,80,229);text()
         cmd(0x102E,80,227);cmd(0x102D,80,228);text()
         sil=dict(resources=[dict(sfc_id=raw,steps=[dict(md_id=m,duration=2) for m in masks]) for raw,masks in [(35,[1]),(483,[2]),(485,[3,4]),(484,[5])]])
-        pages,_,program,_, _chapters=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0),dict(sfc_id=7,md_id=1)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+        pages, _, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0),dict(sfc_id=7,md_id=1)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
         self.assertEqual([p['scene']['silhouettes'] for p in pages],[[1,2],[1,2,4],[1,2],[1,5]])
         self.assertIn((compile_port.OPS['SILHOUETTE'], 1|0x4000),list(zip(program[::2],program[1::2])))
 
@@ -550,7 +628,7 @@ class RouteCompiler(unittest.TestCase):
         cmd(0x102C,80,249);cmd(0x102B,80,248);text()
         cmd(0x1034,57);cmd(0x1031,248);text()
         sil=dict(resources=[dict(sfc_id=n,allocation_slots=slots,steps=[dict(md_id=n,duration=2)]) for n,slots in [(57,3),(249,3),(248,4)]])
-        pages,_,_,_, _chapters=extract(dict(names={},events=events),dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+        pages, _, _, _, *_ = extract(dict(names={},events=events),dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
         self.assertEqual([p['scene']['silhouettes'] for p in pages],[[57],[57],[248]])
 
     def test_a_picture_effect_frees_the_people_before_the_next_load(self):
@@ -565,7 +643,7 @@ class RouteCompiler(unittest.TestCase):
             if effect is not None: cmd(0x103A,effect)
             cmd(last,16);cmd(0x1027,80,10);text()
             sil=dict(resources=[dict(sfc_id=n,allocation_slots=slots,steps=[dict(md_id=n-500,duration=2)]) for n,slots in [(523,4),(528,3)]])
-            pages,_,_,_,_=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=31,md_id=0),dict(sfc_id=10,md_id=1)]),
+            pages, _, _, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=31,md_id=0),dict(sfc_id=10,md_id=1)]),
                                   compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
             return [p['scene']['silhouettes'] for p in pages]
         # The shutter ($07) asks the source to free every person; the load after it finds the blocks free.
@@ -583,7 +661,7 @@ class RouteCompiler(unittest.TestCase):
         # The stabbing's step: free the pose and its stock, load the next two, wait 10 frames ($1001).
         cmd(0x1036,1);cmd(0x1030,127,5);cmd(0x1033,2);cmd(0x102F,127,6);cmd(0x1001,10);text()
         sil=dict(resources=[dict(sfc_id=n+512,allocation_slots=slots,steps=[dict(md_id=n,duration=2)]) for n,slots in [(1,3),(5,1),(2,3),(6,1)]])
-        _,deferred,program,_,_=extract(dict(names={},events=events),dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+        _, deferred, program, _, *_ = extract(dict(names={},events=events),dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
         ops=compile_port.OPS
         pairs=[(op,arg) for op,arg in zip(program[::2],program[1::2]) if op in (ops['SILHOUETTE'],ops['UNSILHOUETTE'],ops['WAIT'])]
         # One pass for the first pair; the frees together; the load time of four blocks less the MD's passes;
@@ -606,7 +684,7 @@ class RouteCompiler(unittest.TestCase):
         cmd(0x102B,127,59);cmd(0x103A,29);text();cmd(0x1025)
         cmd(0x1028,127);cmd(0x103A,0);cmd(0x1027,122,10);text()
         sil=dict(resources=[dict(sfc_id=59,allocation_slots=2,steps=[dict(md_id=7,duration=2)])])
-        pages,_,_,_,_=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=10,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+        pages, _, _, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=10,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
         self.assertEqual([p['scene']['silhouettes'] for p in pages],[[],[],[]])
         self.assertEqual(pages[0]['scene']['noise'],1)
 
@@ -621,7 +699,7 @@ class RouteCompiler(unittest.TestCase):
         cmd(0x103A,12);text();cmd(0x1025)
         cmd(0x1028,127);cmd(0x103A,13);cmd(0x1031,60);cmd(0x1027,127,11);text()
         sil=dict(resources=[dict(sfc_id=n,allocation_slots=1,steps=[dict(md_id=m,duration=2)]) for n,m in [(59,7),(60,8)]])
-        _,_,program,_,_=extract(dict(names={},events=events),dict(resources=[dict(sfc_id=10,md_id=0),dict(sfc_id=11,md_id=1)]),
+        _, _, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=10,md_id=0),dict(sfc_id=11,md_id=1)]),
                                 compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
         ops=compile_port.OPS
         pairs=list(zip(program[::2],program[1::2]))
@@ -642,7 +720,7 @@ class RouteCompiler(unittest.TestCase):
         cmd(0x102C,80,57);cmd(0x102B,80,248);text()
         cmd(0x102C,127,248);text()
         sil=dict(resources=[dict(sfc_id=n,allocation_slots=slots,steps=[dict(md_id=n,duration=2)]) for n,slots in [(57,3),(248,4)]])
-        _,_,program,_,_=extract(dict(names={},events=events),dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+        _, _, program, _, *_ = extract(dict(names={},events=events),dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
         blind=compile_port.OPS['PORT_SIL_BLIND']
         pairs=list(zip(program[::2],program[1::2]))
         # A free starts two frames after its command; a load of four blocks once its graphics are in.
@@ -661,7 +739,7 @@ class RouteCompiler(unittest.TestCase):
         cmd(0x1028,122);cmd(0x103A,11);cmd(0x1027,122,5);text();cmd(0x1025)
         cmd(0x1028,122);cmd(0x103A,0);cmd(0x1027,122,5);text()
         backgrounds=dict(resources=[dict(sfc_id=5,md_id=0)],lenses=[dict(sfc_id=5,variant=1,md_id=0),dict(sfc_id=5,variant=0,md_id=0)])
-        pages,deferred,program,_,_=extract(dict(names={},events=events),backgrounds,compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        pages, deferred, program, _, *_ = extract(dict(names={},events=events),backgrounds,compile_port.OPS,compile_port.PUNCT,compile_port.key)
         self.assertEqual([p['scene']['bg'] for p in pages],[0,0])
         self.assertEqual([p['scene']['lens'] for p in pages],[2,0])
         pairs,ops=list(zip(program[::2],program[1::2])),compile_port.OPS
@@ -684,7 +762,7 @@ class RouteCompiler(unittest.TestCase):
         cmd(0x1028,122);cmd(0x1027,122,5);text()
         sil=dict(resources=[dict(sfc_id=n,steps=[dict(md_id=n,duration=2)]) for n in (1,2,3)])
         backgrounds=dict(resources=[dict(sfc_id=5,md_id=0)])
-        pages,deferred,program,_,_=extract(dict(names={},events=events),backgrounds,compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
+        pages, deferred, program, _, *_ = extract(dict(names={},events=events),backgrounds,compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
         red,green,default=10<<10|10<<5|6,31<<10|31,0xFFFF
         self.assertEqual([p['scene']['sil_color'] for p in pages],[red,default,green,default])
         self.assertEqual({p['scene']['bg'] for p in pages},{0})
@@ -703,13 +781,13 @@ class RouteCompiler(unittest.TestCase):
             dict(node='fixture',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x9000,bit_buffer=1))),
             event(0x1046,35),event(0x1025)])
         audio=dict(bgm={},sfx=[dict(logical_id=35,md_id=0,loop=False)])
-        _,deferred,program,_, _chapters=extract(route,dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        _, deferred, program, _, *_ = extract(route,dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
         pairs=list(zip(program[::2],program[1::2]))
         self.assertLess(pairs.index((26,0)),pairs.index((31,0)))
         self.assertLess(pairs.index((31,0)),pairs.index((compile_port.OPS['CLEAR'],0)))
         self.assertEqual(deferred,[])
         audio['sfx'][0]['loop']=True
-        _,pending,program,_,_chapters=extract(route,dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        _, pending, program, _, *_ = extract(route,dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
         self.assertEqual([e['token'] for e in pending],[0x1046])
         self.assertNotIn(31,program[::2])
 
@@ -733,7 +811,7 @@ class RouteCompiler(unittest.TestCase):
             choice=dict(node='fixture', cursor=[1, 0x9000, 1], index=0), option=1, events=branch,
             merge=dict(node='fixture', index=5))])
         backgrounds = dict(resources=[dict(sfc_id=i, md_id=i) for i in range(3)])
-        pages, _, program, pcs, _ = extract(route, backgrounds, compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        pages, _, program, pcs, *_ = extract(route, backgrounds, compile_port.OPS, compile_port.PUNCT, compile_port.key)
         ops = {v: k for k, v in compile_port.OPS.items()}
         pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
         self.assertEqual(pages[0]['choice_movable'], [0, 1])
@@ -775,7 +853,7 @@ class RouteCompiler(unittest.TestCase):
             dict(choice=dict(node='R', cursor=[1, 0x9000, 1], index=0), option=1, events=a, merge=merge, parent=None),
             dict(choice=dict(node='R', cursor=[1, 0x9000, 1], index=0), option=2, events=c, merge=merge, parent=None),
             dict(choice=dict(node='C', cursor=[1, 0xC000, 1], index=0), option=1, events=c1, merge=merge, parent=1)])
-        pages, _, program, _, _ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
+        pages, _, program, _, *_ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
                                           compile_port.PUNCT, compile_port.key)
         ops = {v: k for k, v in compile_port.OPS.items()}
         pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
@@ -804,7 +882,7 @@ class RouteCompiler(unittest.TestCase):
             choice=dict(node='fixture', cursor=[1, 0x9000, 1], index=0), option=1, events=[control(0xA000, 0x1031, 3)],
             merge=dict(node='fixture', index=2))])
         people = dict(resources=[dict(sfc_id=i, steps=[dict(md_id=i + 10)]) for i in (2, 3)])
-        pages, _, program, pcs, _ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
+        pages, _, program, pcs, *_ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
                                             compile_port.PUNCT, compile_port.key, people)
         end = 2 * program[::2].index(compile_port.OPS['END'])
         shown = [(p, pc) for p, pc in zip(pages, pcs) if p['key'][2] == 0x9202]
@@ -831,8 +909,8 @@ class RouteCompiler(unittest.TestCase):
                                         control('B', 0xA101, 0x103B, 36), control('B', 0xA102, 0x1018)]
         route = dict(names={}, events=events, branches=[dict(
             choice=dict(node='R', cursor=[1, 0x9000, 1], index=3), option=1, events=own, merge=None, parent=None)])
-        pages, _, program, _, chapters = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
-                                                 compile_port.PUNCT, compile_port.key)
+        pages, _, program, _, chapters, *_ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+                                                     compile_port.OPS, compile_port.PUNCT, compile_port.key)
         self.assertEqual(chapters, [[[1]], [[2]], [[4]]])
         shown = {p['key'][2]: p['scene'] for p in pages}
         self.assertEqual((shown[0x9200]['chapter'], shown[0xA100]['chapter']), (2, 3))

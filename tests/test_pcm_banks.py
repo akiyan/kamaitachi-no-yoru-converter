@@ -7,7 +7,8 @@ sys.path.insert(0, str(ROOT / 'targets/md/engine/scripts'))
 import pcm_banks
 from pcm_banks import ALIGN, FIRST_BANK, PAGE_BYTES, WINDOW
 
-OPS = dict(PORT_SFX_PLAY=26, GOTO=18, TEXT=8, END=23, PORT_ON_CHOICE=44, WAIT=7)
+OPS = dict(PORT_SFX_PLAY=26, GOTO=18, TEXT=8, END=23, PORT_ON_CHOICE=44, WAIT=7,
+           CLEAR=13, KEYWAIT=21, PORT_SFX_WAIT=31, PORT_BGM_WAIT=60, PORT_CHOICE=32, PORT_CULPRIT=41)
 
 
 class PlayOrderTests(unittest.TestCase):
@@ -27,7 +28,48 @@ class PlayOrderTests(unittest.TestCase):
         self.assertEqual(layered, {5})
 
 
+class ClosePlayTests(unittest.TestCase):
+    def test_sounds_with_only_text_between_them_are_a_pair(self):
+        program = [OPS['PORT_SFX_PLAY'], 1, OPS['TEXT'], 0, OPS['PORT_SFX_PLAY'], 2,
+                   OPS['CLEAR'], 0, OPS['PORT_SFX_PLAY'], 3]
+        # 2 follows 1 with only text in between; 3 is on the other side of the page clear.
+        self.assertEqual(pcm_banks.close_plays(program, OPS), {(1, 2)})
+
+    def test_a_barrier_between_them_is_enough(self):
+        for name in ('PORT_SFX_WAIT', 'KEYWAIT', 'PORT_BGM_WAIT', 'PORT_CHOICE', 'PORT_CULPRIT'):
+            program = [OPS['PORT_SFX_PLAY'], 1, OPS[name], 0, OPS['PORT_SFX_PLAY'], 2]
+            self.assertEqual(pcm_banks.close_plays(program, OPS), set(), name)
+
+    def test_the_walk_follows_jumps_and_both_sides_of_a_branch(self):
+        program = [OPS['PORT_SFX_PLAY'], 1, OPS['PORT_ON_CHOICE'], 0, OPS['GOTO'], 10,
+                   OPS['PORT_SFX_PLAY'], 2, OPS['END'], 0, OPS['PORT_SFX_PLAY'], 3]
+        self.assertEqual(pcm_banks.close_plays(program, OPS), {(1, 3), (1, 2)})
+
+    def test_only_the_sounds_of_the_window_count(self):
+        program = [OPS['PORT_SFX_PLAY'], 1, OPS['TEXT'], 0, OPS['PORT_SFX_PLAY'], 2]
+        self.assertEqual(pcm_banks.close_plays(program, OPS, ids={1}), set())
+
+
 class PackTests(unittest.TestCase):
+    def test_a_pair_that_sounds_together_shares_a_page(self):
+        half = PAGE_BYTES // 2
+        samples = {'a': bytes(half), 'b': bytes(half), 'c': bytes(ALIGN)}
+        # Without the group, next fit fills the first page with a and b and c opens the second one.
+        pages, places = pcm_banks.pack(samples, ['a', 'b', 'c'], together=[('b', 'c')])
+        self.assertEqual(places['b'][0], places['c'][0])
+        self.assertEqual([places[name][0] for name in 'abc'],
+                         [FIRST_BANK, FIRST_BANK + 1, FIRST_BANK + 1])
+        self.assertEqual(pcm_banks.report(pages, places, ['a', 'b', 'c'],
+                                          together=[('b', 'c')])['group_crossings'], [])
+
+    def test_a_group_larger_than_a_page_is_reported(self):
+        samples = {'a': bytes(PAGE_BYTES - ALIGN), 'b': bytes(PAGE_BYTES - ALIGN)}
+        pages, places = pcm_banks.pack(samples, ['a', 'b'], together=[('a', 'b')])
+        self.assertNotEqual(places['a'][0], places['b'][0])
+        self.assertEqual(pcm_banks.report(pages, places, ['a', 'b'],
+                                          together=[('a', 'b')])['group_crossings'], [['a', 'b']])
+
+
     def test_next_fit_keeps_the_play_order_together(self):
         half = PAGE_BYTES // 2
         samples = {'a': bytes(half), 'b': bytes(half), 'c': bytes(ALIGN), 'd': bytes(ALIGN)}

@@ -5407,8 +5407,12 @@ static void portCulprit(u16 arg)
         PAL_setColor(PAL_TEXT * 16 + 13, CHOICE_COLOR);
         PAL_setColor(PAL_TEXT * 16 + 15, RGB24_TO_VDPCOLOR(0xFFFFFF));
     }
-    // The next fade is timed from the end key (the source: its first step 53 frames later).
-    NVL_markInputAt(PRF_culprit(&host, TILE_USER_INDEX, arg >> 8, arg & 0xFF, CULPRIT_SHOW_FRAMES));
+    // The next fade is timed from the end key (the source: its first step 53 frames later). The
+    // argument is the check's list and a bit per branch the build has; the branch the typed name
+    // led to becomes the choice the following PORT_ON_CHOICE reads ($1053 on the source).
+    u16 taken = 0;
+    NVL_markInputAt(PRF_culprit(&host, TILE_USER_INDEX, arg >> 8, arg & 0xFF, CULPRIT_SHOW_FRAMES, &taken));
+    gChosen = taken;
 }
 #endif
 

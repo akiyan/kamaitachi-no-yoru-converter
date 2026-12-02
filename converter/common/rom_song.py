@@ -163,6 +163,38 @@ def trace(rom, logical, seconds, tools=ROOT / 'decoder/tools', clock='render', c
     return events
 
 
+def marker_bytes(rom, logical, tools=ROOT / 'decoder/tools'):
+    """How many $E1 bytes the sound's sequence record holds.
+
+    $E1 is the sequence event that raises the sound slot's marker counter ($03EF + slot, no argument
+    bytes); $1046 reads that counter and clears it, so the story can wait for a point inside a sequence.
+    A $E1 can also be the argument byte of another event, so the count is an upper bound: 0 is the one
+    certain answer, and it says the sound has no marker at all.
+    """
+    if str(tools) not in sys.path:
+        sys.path.insert(0, str(tools))
+    import decode_seq
+    import render_route_sfx
+    sequence, _control = render_route_sfx.sound_descriptor(rom, logical)
+    record, _offset = decode_seq.read_record(rom, sequence)
+    return record.count(0xE1)
+
+
+def check_markers(rom, markers, tools=ROOT / 'decoder/tools'):
+    """Stop when the music table measures several markers for a sound whose sequence has none.
+
+    $1046 on such a sound (22 and 49) waits for the sound itself to end, which happens once per start,
+    so every read after a start waits the same frames and a second, later count is a mistake. Measured
+    on the ROM's driver: 22 ends 12.3 frames after its sequence starts and 49 after 1,895.7, where the
+    table has the 14 and 1,928 frames of the source's own play, which the sample upload of a start
+    makes longer (docs/music.md, 2026-12-02).
+    """
+    for logical, frames in (markers or {}).items():
+        if len(frames) > 1 and not marker_bytes(rom, int(logical), tools):
+            raise ValueError(f'Sound {logical} has no $E1 marker in its sequence, so its $1046 waits for '
+                             f'the sound to end: one frame count, not {len(frames)}')
+
+
 def echo_of(rom, logical, tools=ROOT / 'decoder/tools', control=None, seconds=2.5):
     """{evol, efb, edl, fir, voices}: the echo the driver sets for a sound, read from the S-DSP after
     `seconds` of play. Every song of this ROM runs through it (80 ms and near unity for most), and no
