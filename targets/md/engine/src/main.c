@@ -3383,88 +3383,592 @@ static void portWhiteout(void)
     doVBlankFrame();
 }
 
-// Picture effect $3A ($03:B6AC): red bands sweep out from the middle of the screen, fill it and go
-// out. The source opens a window around x=160 and fills it with its fixed colour over a main screen
-// clipped to black, so the band is a flat red and not the picture tinted (measured on the source's
-// own run of the command: $B4 of $FF, level 5 of the seven here). The edges slant - the left goes a
-// dot left every four lines, the right a dot left every three - so the band leans and narrows
-// downwards. The left edge takes six dots a frame and the right four for three frames ($03:B71D),
-// the band then stands still for 30 ($03:BEBC, which waits that many frames), and both edges then
-// take sixteen until the right passes 336 ($03:B746); the red goes out over the 25 frames of $0100
-// ($03:B770), and the screen is black. That is the 69 frames the source's own run of the command
-// took. The band's block is one tile of the snow's pool, in colour 1 of PAL0 (the text keeps
-// 13-15): no picture is on the screen when it runs.
-#define RED_WIPE_LEVEL 5
+// Picture effect $3A ($03:B6AC) - measured on the source (MesenCE on ending 8's page at $09:FE68,
+// scripts/mesen/red_wipe_probe.lua): the handler fills a window table per scanline ($03:B7E4, sent by
+// HDMA to WH0/WH1 - the left edge a dot left every four lines and clamped at 0, the right one a dot
+// left every three and clamped at 255) and masks BG1, BG2 and OBJ out of the main screen inside it,
+// which leaves the backdrop: $03:B70A sets $0100 to $18, red 24 of 31 = (198,0,0). The people stay on
+// the subscreen and colour math subtracts them, so they stand out of the band 7 of 31 darker than it,
+// (140,0,0) against (198,0,0) - measured on both the hold and the full screen, where the band fades.
+// BG3, the text, is not masked and stays. The edges take six dots left and four right for three frames
+// ($03:B71D), the band then stands still for 30 ($03:BEBC), and both take sixteen until the right
+// passes 336 ($03:B746); the red goes out over the 25 frames of $0100 ($03:B770), the screen is black.
+//
+// The MD has no window at dot precision and no colour math, so the band is made of tiles and sprites
+// (2026-12-03, for the user's 「赤の斜めの輪郭を滑らかにしたい」 and 「赤から浮き出るシルエットが再現されてない」).
+// It needs the two reds at once, and PAL0 holds exactly two colours no picture uses: 13, the chosen
+// choice's pink, and 14, the text's shadow (a background keeps to 1..9 of PAL0 and 0..12 of PAL1-3,
+// the three inks of the people are the rest of those, and 15 is the text's white). 13 takes the band's
+// red and 14 the people's, so the text's shadow is that dark red while the band is on the screen - the
+// lesser of the two to borrow. The backdrop cannot stand in for either: a background's own pixels of
+// index 0 show it, so colouring it turns the picture's blacks red too (measured, the first attempt).
+//  - a cell the band covers whole shows one tile: all of the band's red, or all of the people's where
+//    their mask fills the cell. Both are made once, so the band's inside costs a map entry a cell.
+//  - a cell the people's mask only partly fills gets its own tile, the two reds by that mask.
+//  - an edge falls inside a cell, so it is drawn with sprites, which the text (BG_A, priority 1) stays
+//    above and the picture (BG_B, priority 0, which the converter's maps never flip) below, since they
+//    are of low priority. A row's eight lines shear the left edge over one dot and the right over
+//    three, so each edge is one small step shape that never changes - and a sprite stands at any dot,
+//    so while the band sweeps, a row's two edges are that pair of shapes placed at the dot (wipeAt
+//    gives the edges of the row's first line, and the shape carries the rest). The people are not cut
+//    out of them, which costs the frame an edge passes over someone the band's red instead of theirs,
+//    one frame of a sweep that crosses the screen in eleven. Where the band stands still - the three
+//    frames it grows and the thirty it holds, a third of the whole effect - its edges are made to the
+//    dot instead, cell by cell with the people cut out, so they stand out of the red there too.
+//  - the tiles of the frame to come are made while the frame before it is on the screen and sent by
+//    its VBlank's DMA; their map entries follow right after that VBlank (wipeShow), so an edge's dots
+//    and the red behind them land in the frame they belong to.
+//  - the band's place comes from the frames gone by (wipeAt), not from the number of times the loop
+//    has run, so the sweep keeps the source's 70 frames whatever a frame's work costs: a frame that
+//    takes two moves the band twice as far, and the wipe never lags behind the source.
+//  - a frame only looks at the cells that change - the two edges and what the band has just covered
+//    whole - and reads the people a row at a time as bits, so the stretch of band already on the
+//    screen costs nothing and a sweep over empty picture costs almost nothing.
+// The sprites, their tiles and the RAM the tiles are made in are the snow's, which is stopped first
+// (the source's band masks OBJ as well, so the snow would go out with it).
+#define RED_WIPE_BAND 6                       // the band's red (198,0,0) in the MD's DAC: level 6 (206)
+#define RED_WIPE_FIG 4                        // the people's (140,0,0), 7 of 31 below it: level 4 (146)
+#define RED_WIPE_BAND_IDX 13                  // PAL0's chosen choice (CHOICE_COLOR)
+#define RED_WIPE_FIG_IDX 14                   // PAL0's text shadow
+#define RED_WIPE_BAND_INK 0xDDDDDDDDUL        // a row of eight pixels of index 13
+#define RED_WIPE_FIG_INK 0xEEEEEEEEUL         // ... of index 14
+#define RED_WIPE_SWAP 0x33333333UL            // what a pixel of one takes to be of the other
 #define RED_WIPE_START 160
 #define RED_WIPE_SLOW 3
 #define RED_WIPE_HOLD 30
 #define RED_WIPE_END 336
 #define RED_WIPE_FADE 25
+// Frames of the sweep: the slow part, the hold, and the sixteens until the right edge is past the end.
+#define RED_WIPE_FAST ((RED_WIPE_END - (RED_WIPE_START + 4 * RED_WIPE_SLOW) + 15) / 16)
+#define RED_WIPE_FRAMES (RED_WIPE_SLOW + RED_WIPE_HOLD + RED_WIPE_FAST)
 
-static void redWipeRows(s16 left, s16 right, s16 *covered)
+#define WIPE_POOL (PORT_SNOW_WINDOW_TILES + PORT_SNOW_TAIL_TILES)   // VRAM tiles for the band
+#define WIPE_BAND_SLOT 0                      // all of the band's red
+#define WIPE_FIG_SLOT 1                       // all of the people's
+#define WIPE_LEFT_SLOT 2                      // the left edge's step, to stand at its dot
+#define WIPE_RIGHT_SLOT 3                     // the right edge's, a pair of tiles for each third
+#define WIPE_FIRST_SLOT 9                     // the tiles a frame makes follow them
+#define WIPE_SPRITES 56                       // the snow's own: two a row is enough
+#define WIPE_WIDE 4                           // tiles in the widest sprite
+#define WIPE_REFINE 4                         // the part-cells made good in one frame of the sweep
+#define WIPE_REFINE_IDLE 16                   // ... of a frame with nothing else to do
+#if SIL_COUNT > 0
+#define WIPE_STAGE (PORT_SNOW_FRAME_TILES + 32)   // RAM: the snow's frame buffer and the burn's runs
+#define WIPE_NIB(b) blindNibbles[b]
+#else
+#define WIPE_STAGE PORT_SNOW_FRAME_TILES
+static u32 wipeNib(u8 b)
 {
-    // covered[] holds each cell row's covered span, so only the cells an edge has just passed are
-    // written: at most two short runs a row a frame.
-    const u16 attr = TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, PORT_SNOW_WINDOW_TILE);
+    u32 v = 0;
+    for (u16 i = 0; i < 8; i++) if (b & (0x80 >> i)) v |= 0xFUL << (28 - 4 * i);
+    return v;
+}
+#define WIPE_NIB(b) wipeNib(b)
+#endif
+
+static s8 gWipeLo[BACK_H], gWipeHi[BACK_H];        // the cells each row shows whole (lo > hi: none)
+static s8 gWipeToLo[BACK_H], gWipeToHi[BACK_H];    // ... in the frame whose tiles the VBlank sends
+static u32 gWipeShared[BACK_H];                    // the row's cells drawn with the people's own tile
+static u32 gWipePart[BACK_H];                      // ... the mask only partly fills: they need their own
+static u32 gWipeDone[BACK_H];                      // ... and have it, so the entry points at the cell's
+static u16 gWipeStaged, gWipeSlot, gWipeSprite;
+static u16 gWipeFix[WIPE_REFINE_IDLE], gWipeFixN;  // the cells whose own tile the VBlank has sent
+
+// A frame's tiles are made in RAM and sent by the VBlank's DMA.
+static u32 *wipeStageAt(u16 i)
+{
+#if SIL_COUNT > 0
+    if (i >= PORT_SNOW_FRAME_TILES) return gBurnRun[i - PORT_SNOW_FRAME_TILES];
+#endif
+    return portSnowTiles + (u32)i * 8;
+}
+
+static u16 wipePoolTile(u16 slot)
+{
+    return slot < PORT_SNOW_WINDOW_TILES ? (u16)(PORT_SNOW_WINDOW_TILE + slot)
+                                        : (u16)(PORT_SNOW_TAIL_TILE + slot - PORT_SNOW_WINDOW_TILES);
+}
+
+static u16 wipeCount(u32 v)
+{
+    v = v - ((v >> 1) & 0x55555555UL);
+    v = (v & 0x33333333UL) + ((v >> 2) & 0x33333333UL);
+    v = (v + (v >> 4)) & 0x0F0F0F0FUL;
+    v = v + (v >> 8);
+    return (u16)((v + (v >> 16)) & 0x3F);
+}
+
+// The cells the people cover, taken when the band starts: the ones their mask fills show one made
+// tile, the ones it only touches need their own. A row's cells are its bits, so the sweep can take
+// them a row at a time.
+static void wipeFindFigures(void)
+{
+    memset(gWipeShared, 0, sizeof(gWipeShared));
+    memset(gWipePart, 0, sizeof(gWipePart));
+    memset(gWipeDone, 0, sizeof(gWipeDone));
+#if SIL_COUNT > 0
+    for (u16 i = 0; i < gActiveN; i++)
+    {
+        u16 sil = gActiveSil[i];
+        const SilCell *sc = sil_cells[sil];
+        for (u16 n = sil_ncells[sil]; n; n--, sc++)
+        {
+            u8 all = 0xFF, any = 0;
+            for (u16 k = 0; k < 8; k++) { all &= sc->rows[k]; any |= sc->rows[k]; }
+            if (!any) continue;
+            const u16 row = (u16)(sc->cell / BACK_W), col = (u16)(sc->cell - row * BACK_W);
+            const u32 bit = 1UL << col;
+            if (all == 0xFF) { gWipeShared[row] |= bit; continue; }
+            // Part of the cell: it needs a tile of its own, and until it has one it is drawn with the
+            // red of whichever of the two reds takes the most of it.
+            gWipePart[row] |= bit;
+            if (wipeCount(*(const u32 *)&sc->rows[0]) + wipeCount(*(const u32 *)&sc->rows[4]) >= 32)
+                gWipeShared[row] |= bit;
+        }
+    }
+#endif
+}
+
+// The band's edges `t` frames after it appeared: six dots left and four right for three frames
+// ($03:B71D), thirty standing still ($03:BEBC), then sixteen each way ($03:B746).
+static void wipeAt(u16 t, s16 *l, s16 *r)
+{
+    u16 n = t < RED_WIPE_SLOW ? (u16)(t + 1) : RED_WIPE_SLOW;
+    s16 left = (s16)(RED_WIPE_START - 6 * n), right = (s16)(RED_WIPE_START + 4 * n);
+    if (t >= RED_WIPE_SLOW + RED_WIPE_HOLD)
+    {
+        u16 f = (u16)(t - (RED_WIPE_SLOW + RED_WIPE_HOLD) + 1);
+        left = (s16)(left - 16 * f); right = (s16)(right + 16 * f);
+    }
+    *l = left; *r = right;
+}
+
+// One sprite for a run of cells an edge crosses, from the tiles the run took in the pool.
+static void wipeRunSprite(u16 row, s16 first, u16 tiles, u16 slot)
+{
+    while (tiles && gWipeSprite < WIPE_SPRITES)
+    {
+        u16 w = tiles > WIPE_WIDE ? WIPE_WIDE : tiles;
+        // A sprite reads its tiles in a row, so a run does not straddle the two halves of the pool.
+        if (slot < PORT_SNOW_WINDOW_TILES && slot + w > PORT_SNOW_WINDOW_TILES)
+            w = (u16)(PORT_SNOW_WINDOW_TILES - slot);
+        VDP_setSpriteFull(gWipeSprite, (s16)(first * 8), (s16)(row * 8), SPRITE_SIZE(w, 1),
+                          TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, wipePoolTile(slot)),
+                          (u8)(gWipeSprite + 1));
+        gWipeSprite++;
+        first += w; slot += w; tiles -= w;
+    }
+}
+
+// What the band covers in the frame to come: the people's part-cells and the edges' sprite tiles go
+// into the stage for the VBlank's DMA, and gWipeTo* keeps what each row will then show whole. A row is
+// taken on only if all of it fits, so the band never shows a gap; a row left out catches up next frame.
+static void wipeStageFrame(s16 left, s16 right)
+{
+#if SIL_COUNT > 0
+    // Each person's next cell and its last, as pointers: sil_cells is ascending and so are the cells
+    // this walks, so they only ever step forward (an index into a ten-byte cell costs a multiply).
+    const SilCell *cur[SIL_MAX_ACTIVE], *end[SIL_MAX_ACTIVE];
+    for (u16 i = 0; i < gActiveN; i++)
+    {
+        cur[i] = sil_cells[gActiveSil[i]];
+        end[i] = cur[i] + sil_ncells[gActiveSil[i]];
+    }
+#endif
+    s16 q = 0, rem = 0;                           // the line's third, counted up over the lines
+    gWipeStaged = 0; gWipeSlot = WIPE_FIRST_SLOT; gWipeSprite = 0;
     for (u16 row = 0; row < BACK_H; row++)
     {
-        s16 line = (s16)(row * 8 + 4);
-        s16 l = left - line / 4, r = right - line / 3;
-        if (l < 0) l = 0;
-        if (r > 255) r = 255;
-        if (r < l) continue;
-        s16 lo = (s16)(l >> 3), hi = (s16)(r >> 3), *span = &covered[row * 2];
-        if (span[0] > span[1])
+        const s16 rowQ = q, rowPh = rem;      // the row's first line: its third, and where in one
+        rem += 8; while (rem >= 3) { rem -= 3; q++; }                 // the next row's
+        // Where the window's edges fall over the row's eight lines, from its first line's: the left
+        // edge takes one dot over them (one every four lines) and the right two or three (one every
+        // three), so the ends of the two ranges give the cells the band covers whole and the cells an
+        // edge crosses, without walking the lines.
+        const s16 L0 = (s16)(left - 2 * row), R0 = (s16)(right - rowQ);
+        const s16 tmax = (s16)((rowPh + 7) / 3);
+        const s16 aMax = L0 > 0 ? L0 : 0, aMin = L0 > 1 ? (s16)(L0 - 1) : 0;
+        const s16 bMax = R0 < 255 ? R0 : 255, bMin = (s16)(R0 - tmax) < 255 ? (s16)(R0 - tmax) : 255;
+        s16 cover0 = (s16)(aMin >> 3), cover1 = (s16)(bMax >> 3);
+        s16 whole0 = (s16)((aMax + 7) >> 3), whole1 = (s16)((bMin - 7) >> 3);
+        if (bMin < aMax) { whole0 = BACK_W; whole1 = -1; }    // a line of the row has nothing covered
+        if (bMax < aMin) { cover0 = BACK_W; cover1 = -1; }    // the row has nothing at all
+        // The cell each edge falls in on each line and that cell's covered pixels, for the edges the
+        // band makes to the dot while it stands still.
+        s8 lc[8], rc[8];
+        u8 lm[8], rm[8];
+        for (u16 k = 0; k < 8; k++)
         {
-            VDP_fillTileMapRect(BG_B, attr, BG_MARGIN_X + lo, BG_MARGIN_Y + row, (u16)(hi - lo + 1), 1);
-            span[0] = lo; span[1] = hi;
-            continue;
+            s16 a = (s16)(L0 - (s16)(k >> 2)), b = (s16)(R0 - (s16)((rowPh + k) / 3));
+            if (a < 0) a = 0;
+            if (b > 255) b = 255;
+            lc[k] = (s8)(a >> 3); lm[k] = (u8)(0xFF >> (a & 7));
+            rc[k] = (s8)(b >> 3); rm[k] = (u8)(0xFF << (7 - (b & 7)));
         }
-        if (lo < span[0])
+        s16 was0 = gWipeLo[row], was1 = gWipeHi[row];
+        if (whole0 > whole1) { whole0 = was0; whole1 = was1; }        // nothing whole: keep the row
+        else if (was0 <= was1)
         {
-            VDP_fillTileMapRect(BG_B, attr, BG_MARGIN_X + lo, BG_MARGIN_Y + row, (u16)(span[0] - lo), 1);
-            span[0] = lo;
+            if (was0 < whole0) whole0 = was0;
+            if (was1 > whole1) whole1 = was1;
         }
-        if (hi > span[1])
+        gWipeToLo[row] = (s8)whole0; gWipeToHi[row] = (s8)whole1;
+        if (cover1 < cover0) continue;
+        // The row's four stretches, left to right: the left edge, what the band has just covered whole
+        // on that side, the same on the right, and the right edge. Between the middle two lies what the
+        // row already shows, which needs nothing. With no cell whole and nothing shown yet, all of the
+        // covered cells are edge.
+        s16 part[4][2];
+        part[0][0] = cover0; part[0][1] = cover1;
+        part[1][0] = part[2][0] = part[3][0] = 0;
+        part[1][1] = part[2][1] = part[3][1] = -1;
+        if (whole0 <= whole1)
         {
-            VDP_fillTileMapRect(BG_B, attr, BG_MARGIN_X + span[1] + 1, BG_MARGIN_Y + row, (u16)(hi - span[1]), 1);
-            span[1] = hi;
+            part[0][1] = (s16)(whole0 - 1);
+            part[3][0] = (s16)(whole1 + 1); part[3][1] = cover1;
+            part[1][0] = whole0; part[1][1] = whole1;
+            if (was0 <= was1)
+            {
+                part[1][1] = (s16)(was0 - 1);
+                part[2][0] = (s16)(was1 + 1); part[2][1] = whole1;
+            }
         }
+        // What the row needs: a tile for each cell an edge crosses, and one for each cell the people's
+        // mask only partly fills that the band has just covered whole.
+        const u32 partRow = gWipePart[row], figRow = gWipeShared[row] & ~partRow;
+        u16 need = 0, edges = 0;
+        for (u16 p = 0; p < 4; p++)
+        {
+            s16 a = part[p][0], b = part[p][1];
+            if (b < a) continue;
+            if (p == 0 || p == 3) edges = (u16)(edges + (b - a + 1));
+            else if (partRow)
+                need = (u16)(need + wipeCount((partRow >> a) & (0xFFFFFFFFUL >> (31 - (b - a)))));
+        }
+        need = (u16)(need + edges);
+        if (gWipeStaged + need > WIPE_STAGE || gWipeSlot + edges > WIPE_POOL)
+        {
+            for (u16 r = row; r < BACK_H; r++) { gWipeToLo[r] = gWipeLo[r]; gWipeToHi[r] = gWipeHi[r]; }
+            break;
+        }
+        for (u16 p = 0; p < 4; p++)
+        {
+            s16 a = part[p][0], b = part[p][1];
+            if (b < a) continue;
+            const bool edge = p == 0 || p == 3;
+            const u16 runSlot = gWipeSlot;
+            // The cells of the stretch to look at: all of an edge's, the people's part-cells of the rest
+            u32 bits = edge ? (0xFFFFFFFFUL >> (31 - (b - a))) : (u32)(partRow >> a);
+            u32 *dmaFrom = NULL;              // cells that follow each other go out in one DMA
+            u32 dmaTo = 0;
+            u16 dmaLen = 0;
+            for (s16 c = a; bits && c <= b; c++, bits >>= 1)
+            {
+                if (!(bits & 1)) continue;
+                u16 cell = (u16)(row * BACK_W + c);
+                bool fig = ((figRow >> c) & 1) != 0, split = ((partRow >> c) & 1) != 0;
+                u8 mask[8];
+                if (split)                                // merge the people's mask over this cell
+                {
+                    for (u16 k = 0; k < 8; k++) mask[k] = 0;
+#if SIL_COUNT > 0
+                    for (u16 i = 0; i < gActiveN; i++)
+                    {
+                        const SilCell *sc = cur[i], *last = end[i];
+                        while (sc < last && sc->cell < cell) sc++;
+                        cur[i] = sc;
+                        if (sc < last && sc->cell == cell)
+                            for (u16 k = 0; k < 8; k++) mask[k] |= sc->rows[k];
+                    }
+#endif
+                }
+                u32 *dst = wipeStageAt(gWipeStaged++);
+                u32 to = edge ? (u32)wipePoolTile(gWipeSlot) * 32 : (u32)(TILE_USER_INDEX + cell) * 32;
+                if (dmaLen && (dmaTo + dmaLen * 32 != to || dmaFrom + dmaLen * 8 != dst))
+                {
+                    DMA_queueDmaFast(DMA_VRAM, dmaFrom, dmaTo, (u16)(dmaLen * 16), 2);
+                    dmaLen = 0;
+                }
+                if (!dmaLen) { dmaFrom = dst; dmaTo = to; }
+                dmaLen++;
+                if (edge)
+                {
+                    // The sprite's tile: the two reds where the window covers the line, clear
+                    // elsewhere, so the picture shows until the edge has passed over the cell.
+                    u8 cv[8];
+                    for (u16 k = 0; k < 8; k++)
+                    {
+                        u8 v = 0;
+                        if (c >= lc[k] && c <= rc[k])
+                        {
+                            v = 0xFF;
+                            if (c == lc[k]) v &= lm[k];
+                            if (c == rc[k]) v &= rm[k];
+                        }
+                        cv[k] = v;
+                    }
+                    if (split)
+                        for (u16 k = 0; k < 8; k++)
+                            dst[k] = WIPE_NIB(cv[k])
+                                     & (RED_WIPE_BAND_INK ^ (WIPE_NIB(mask[k]) & RED_WIPE_SWAP));
+                    else
+                    {
+                        // One colour over the cell: the lines of an edge repeat, so each pattern is
+                        // spread out once.
+                        const u32 ink = fig ? RED_WIPE_FIG_INK : RED_WIPE_BAND_INK;
+                        s16 was = -1;
+                        u32 val = 0;
+                        for (u16 k = 0; k < 8; k++)
+                        {
+                            if ((s16)cv[k] != was) { was = (s16)cv[k]; val = WIPE_NIB(cv[k]) & ink; }
+                            dst[k] = val;
+                        }
+                    }
+                    gWipeSlot++;
+                }
+                else
+                {
+                    // Covered whole, the people's mask over part of it: the two reds by that mask, in
+                    // the cell's own tile (packed pictures give every cell one) and in PAL0.
+                    for (u16 k = 0; k < 8; k++)
+                        dst[k] = RED_WIPE_BAND_INK ^ (WIPE_NIB(mask[k]) & RED_WIPE_SWAP);
+                    gWipeDone[row] |= 1UL << c;   // its entry points at it from the next frame on
+                }
+            }
+            if (dmaLen) DMA_queueDmaFast(DMA_VRAM, dmaFrom, dmaTo, (u16)(dmaLen * 16), 2);
+            if (edge) wipeRunSprite(row, a, (u16)(b - a + 1), runSlot);
+        }
+    }
+    if (!gWipeSprite) VDP_setSpriteFull(0, 0, 240, SPRITE_SIZE(1, 1), 0, 0);
+    else VDP_setSpriteLink((u16)(gWipeSprite - 1), 0);
+    VDP_updateSprites(gWipeSprite ? gWipeSprite : 1, DMA_QUEUE);
+}
+
+// The map entries of the cells the band now covers whole, written right after the VBlank that sent
+// their tiles: the band's red, the people's where their mask fills the cell, or the cell's own tile.
+// The sweep moves the band sixteen dots a frame, four times as fast as the eye can follow an edge, so
+// it is drawn to the cell: each row takes the cells the band covers whole over all eight of its lines.
+// Only the people's part-cells among the cells just covered need a tile of their own, so a row without
+// people costs a handful of instructions - with the whole of the exact path above it the sweep ran at a
+// third of the source's rate, and the band has to keep up with it.
+static void wipeSweepFrame(s16 left, s16 right)
+{
+    s16 q = 0, rem = 0;
+    gWipeSprite = 0;
+    for (u16 row = 0; row < BACK_H; row++)
+    {
+        const s16 rowQ = q, rowPh = rem;
+        rem += 8; while (rem >= 3) { rem -= 3; q++; }
+        // The row's worst line: the left edge stands furthest right on its first line, the right edge
+        // furthest left on its last. A cell is covered whole when it lies inside both.
+        const s16 L0 = (s16)(left - 2 * row), R0 = (s16)(right - rowQ - (rowPh + 7) / 3);
+        s16 lo = L0 <= 0 ? 0 : (s16)((L0 + 7) >> 3);
+        s16 hi = R0 >= 255 ? (s16)(BACK_W - 1) : (s16)((R0 - 7) >> 3);
+        const s16 was0 = gWipeLo[row], was1 = gWipeHi[row];
+        if (hi < lo) { gWipeToLo[row] = (s8)was0; gWipeToHi[row] = (s8)was1; continue; }
+        if (was0 <= was1)
+        {
+            if (was0 < lo) lo = was0;
+            if (was1 > hi) hi = was1;
+        }
+        gWipeToLo[row] = (s8)lo; gWipeToHi[row] = (s8)hi;
+    }
+    // The step shapes the hold's edges were drawn with go off the screen: the sweep's edges are cells.
+    VDP_setSpriteFull(0, 0, 240, SPRITE_SIZE(1, 1), 0, 0);
+}
+
+// The entries of the cells whose own tile the VBlank has just sent: from here the cell shows the mask
+// to the dot instead of the one red the band gave it when it passed.
+static void wipeFixEntries(void)
+{
+    if (!gWipeFixN) return;
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT;
+    vu16 *data = (vu16 *)VDP_DATA_PORT;
+    for (u16 i = 0; i < gWipeFixN; i++)
+    {
+        const u16 cell = gWipeFix[i], row = (u16)(cell / BACK_W), col = (u16)(cell - row * BACK_W);
+        *ctrl = VDP_WRITE_VRAM_ADDR((u32)bgb_addr
+                                    + (((u32)(BG_MARGIN_Y + row) << planeWidthSft) + BG_MARGIN_X + col) * 2);
+        *data = (u16)(TILE_USER_INDEX + cell);
+    }
+    gWipeFixN = 0;
+}
+
+// A few of the people's part-cells get the tile that holds their mask to the dot. Making one costs
+// about a twentieth of a frame and the sweep has to keep the source's sixteen dots a frame, so the
+// band leaves them in one red as it passes and they are made good over the frames that follow. The
+// red stands for the whole of the fade, so all of them are exact long before it goes out.
+static void wipeRefine(u16 budget)
+{
+#if SIL_COUNT > 0
+    const SilCell *cur[SIL_MAX_ACTIVE], *end[SIL_MAX_ACTIVE];
+    for (u16 i = 0; i < gActiveN; i++)
+    {
+        cur[i] = sil_cells[gActiveSil[i]];
+        end[i] = cur[i] + sil_ncells[gActiveSil[i]];
+    }
+#endif
+    gWipeStaged = 0;
+    for (u16 row = 0; row < BACK_H; row++)
+    {
+        u32 todo = gWipePart[row] & ~gWipeDone[row];
+        if (!todo) continue;
+        const s16 lo = gWipeLo[row], hi = gWipeHi[row];
+        if (lo > hi) continue;                    // nothing of the row is covered yet
+        for (s16 c = lo; c <= hi; c++)
+        {
+            if (!((todo >> c) & 1)) continue;
+            if (gWipeFixN >= budget) return;
+            const u16 cell = (u16)(row * BACK_W + c);
+            u8 mask[8];
+            for (u16 k = 0; k < 8; k++) mask[k] = 0;
+#if SIL_COUNT > 0
+            for (u16 i = 0; i < gActiveN; i++)
+            {
+                const SilCell *sc = cur[i], *last = end[i];
+                while (sc < last && sc->cell < cell) sc++;
+                cur[i] = sc;
+                if (sc < last && sc->cell == cell)
+                    for (u16 k = 0; k < 8; k++) mask[k] |= sc->rows[k];
+            }
+#endif
+            u32 *dst = wipeStageAt(gWipeStaged++);
+            for (u16 k = 0; k < 8; k++)
+                dst[k] = RED_WIPE_BAND_INK ^ (WIPE_NIB(mask[k]) & RED_WIPE_SWAP);
+            DMA_queueDmaFast(DMA_VRAM, dst, (u32)(TILE_USER_INDEX + cell) * 32, 16, 2);
+            gWipeDone[row] |= 1UL << c;
+            gWipeFix[gWipeFixN++] = cell;
+        }
+    }
+}
+static void wipeShow(void)
+{
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT;
+    vu16 *data = (vu16 *)VDP_DATA_PORT;
+    const u16 band = TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, wipePoolTile(0));
+    const u16 figure = TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, wipePoolTile(1));
+    VDP_setAutoInc(2);
+    for (u16 row = 0; row < BACK_H; row++)
+    {
+        s16 lo = gWipeToLo[row], hi = gWipeToHi[row], was0 = gWipeLo[row], was1 = gWipeHi[row];
+        if (lo > hi) continue;
+        for (u16 side = 0; side < 2; side++)
+        {
+            s16 c0 = side ? (s16)(was1 + 1) : lo, c1 = side ? hi : (s16)(was0 - 1);
+            if (was0 > was1) { if (side) continue; c1 = hi; }         // the row showed nothing yet
+            if (c1 < c0) continue;
+            *ctrl = VDP_WRITE_VRAM_ADDR((u32)bgb_addr
+                                        + (((u32)(BG_MARGIN_Y + row) << planeWidthSft) + BG_MARGIN_X + c0) * 2);
+            if (!(gWipeShared[row] | gWipeDone[row]))
+                for (s16 c = c0; c <= c1; c++) *data = band;
+            else
+            {
+                u32 shared = gWipeShared[row] >> c0, done = gWipeDone[row] >> c0;
+                u16 cell = (u16)(row * BACK_W + c0);
+                for (s16 c = c0; c <= c1; c++, cell++, shared >>= 1, done >>= 1)
+                    *data = (done & 1) ? (u16)(TILE_USER_INDEX + cell) : ((shared & 1) ? figure : band);
+            }
+        }
+        gWipeLo[row] = (s8)lo; gWipeHi[row] = (s8)hi;
     }
 }
 
 static void portRedWipe(void)
 {
-    static u32 block[8];
-    static s16 covered[BACK_H * 2];
     if (gFadeActive) bgFadeRun();
     shadowAbort();
-    for (u16 i = 0; i < 8; i++) block[i] = 0x11111111;
-    VDP_loadTileData(block, PORT_SNOW_WINDOW_TILE, 1, CPU);
-    for (u16 row = 0; row < BACK_H; row++) { covered[row * 2] = 1; covered[row * 2 + 1] = 0; }
-    PAL_setColor(1, (u16)(RED_WIPE_LEVEL * 2));
-    s16 left = RED_WIPE_START, right = RED_WIPE_START;
-    for (u16 frame = 0; frame < RED_WIPE_SLOW; frame++)
+#if SIL_COUNT > 0
+    silBlindFinish();                         // its phases write the tiles the band writes
+    burnSync();                               // and its run buffer is where the band's tiles are made
+#endif
+    if (gSnowActive) snowStop();              // the sprites, their tiles and that RAM are the snow's
+    gTextRestore = FALSE;                     // the band owns 13 and 14 until it is out
+    const u8 page = gBankPage;
+    bankSelect(back_bank[curBg]);             // the people's masks are in the picture's page
+    wipeFindFigures();
+    bankSelect(page);
+    for (u16 row = 0; row < BACK_H; row++)
     {
-        left -= 6; right += 4;
-        redWipeRows(left, right, covered);
-        updateSfxAdvanceBlock(); doVBlankFrame();
+        gWipeLo[row] = gWipeToLo[row] = 1;
+        gWipeHi[row] = gWipeToHi[row] = 0;
     }
-    for (u16 frame = 0; frame < RED_WIPE_HOLD; frame++) { updateSfxAdvanceBlock(); doVBlankFrame(); }
-    while (right < RED_WIPE_END)
+    // The pool's standing tiles: the two reds, and the step shapes the sweep's edges are drawn with.
+    // The left edge takes a dot over the row's eight lines and the right two or three, by where the
+    // row starts in the thirds; a shape's rightmost dot (left edge: its leftmost) is its own.
+    u32 *pool = wipeStageAt(0);
+    for (u16 k = 0; k < 8; k++)
     {
-        left -= 16; right += 16;
-        redWipeRows(left, right, covered);
-        updateSfxAdvanceBlock(); doVBlankFrame();
+        pool[k] = RED_WIPE_BAND_INK;                                  // the band's red
+        pool[8 + k] = RED_WIPE_FIG_INK;                               // the people's
+        pool[16 + k] = WIPE_NIB((u8)(k < 4 ? 0x7F : 0xFF));           // the left edge's step
+        for (u16 ph = 0; ph < 3; ph++)
+        {
+            pool[24 + ph * 16 + k] = RED_WIPE_BAND_INK;               // all of the right pair's left
+            pool[32 + ph * 16 + k] = WIPE_NIB((u8)(0xFF << ((ph + k) / 3)));
+        }
     }
-    for (u16 frame = 0; frame <= RED_WIPE_FADE; frame++)
+    VDP_loadTileData(pool, wipePoolTile(0), WIPE_FIRST_SLOT, CPU);
+    PAL_setColor(RED_WIPE_BAND_IDX, (u16)(RED_WIPE_BAND * 2));
+    PAL_setColor(RED_WIPE_FIG_IDX, (u16)(RED_WIPE_FIG * 2));
+    const u16 began = (u16)vtimer;
+    s16 left = RED_WIPE_START, right = RED_WIPE_START, toL, toR;
+    for (;;)
     {
-        PAL_setColor(1, (u16)((RED_WIPE_LEVEL - RED_WIPE_LEVEL * frame / RED_WIPE_FADE) * 2));
-        updateSfxAdvanceBlock(); doVBlankFrame();
+        u16 t = (u16)((u16)vtimer - began);   // the band's place is the frame's, not the loop's
+        if (t >= RED_WIPE_FRAMES) break;
+        wipeAt(t, &toL, &toR);
+        if (toL != left || toR != right)
+        {
+            left = toL; right = toR;
+            bankSelect(back_bank[curBg]);     // a frame's work may have shown another page
+            // While the band grows and stands still its edges are made to the dot, with the people cut
+            // out of them; the sweep takes the cell path, which keeps up with the source's sixteen dots.
+            if (t < RED_WIPE_SLOW + RED_WIPE_HOLD) wipeStageFrame(left, right);
+            else wipeSweepFrame(left, right);
+            bankSelect(page);
+        }
+        updateSfxAdvanceBlock();
+        doVBlankFrame();
+        wipeShow();                           // the entries of the tiles the VBlank has just sent
+        wipeFixEntries();
+        if (t >= RED_WIPE_SLOW + RED_WIPE_HOLD) wipeRefine(WIPE_REFINE);
     }
-    // Give the borrowed tile back: the plane is blank (black) from here, and what comes next - the
-    // 「終」 glyph of an ending - takes the same pool for its own tiles.
+    // The sweep has to reach the end of the screen before the red goes out, even where the frames it
+    // took held more than one of its steps, and a row the stage could not hold has to catch up.
+    wipeAt((u16)(RED_WIPE_FRAMES - 1), &toL, &toR);
+    for (;;)
+    {
+        bool done = TRUE;
+        for (u16 row = 0; row < BACK_H; row++)
+            if (gWipeLo[row] > 0 || gWipeHi[row] < (s8)(BACK_W - 1)) { done = FALSE; break; }
+        if (done) break;
+        bankSelect(back_bank[curBg]);
+        wipeSweepFrame(toL, toR);
+        bankSelect(page);
+        updateSfxAdvanceBlock();
+        doVBlankFrame();
+        wipeShow();
+        wipeFixEntries();
+        wipeRefine(WIPE_REFINE);
+    }
+    // The red goes out: the source takes its backdrop down, and the people's red with it.
+    for (;;)
+    {
+        u16 f = (u16)((u16)vtimer - began - RED_WIPE_FRAMES);
+        if (f > RED_WIPE_FADE) break;
+        u16 step = (u16)(RED_WIPE_FADE - f);
+        PAL_setColor(RED_WIPE_BAND_IDX, (u16)((RED_WIPE_BAND * step / RED_WIPE_FADE) * 2));
+        PAL_setColor(RED_WIPE_FIG_IDX, (u16)((RED_WIPE_FIG * step / RED_WIPE_FADE) * 2));
+        updateSfxAdvanceBlock(); doVBlankFrame();
+        wipeFixEntries();
+        wipeRefine(WIPE_REFINE_IDLE);
+    }
+    // Give the picture's plane and the borrowed colours back: the plane is blank (black) from here, and
+    // what comes next - the 「終」 glyph of an ending - takes the snow's pool for its own tiles.
     VDP_fillTileMapRect(BG_B, 0, BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H);
+    VDP_setSpriteFull(0, 0, 240, SPRITE_SIZE(1, 1), 0, 0);
+    VDP_updateSprites(1, DMA_QUEUE);
+    setTextReservedColors();
     gScreenBlack = TRUE;
     bgLoaded = FALSE;
 }
