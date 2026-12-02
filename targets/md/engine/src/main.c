@@ -479,7 +479,6 @@ static void setTextReservedColors(void)
 // 11 is where this showed: its last scene snows, and the glyph went in under the snow's first
 // sprite and was gone with the next rebuild (2026-12-02).
 static bool gEndGlyph;
-#define END_GLYPH_TILE PORT_SNOW_WINDOW_TILE
 static u16 gSilColor = SIL_COLOR_DEFAULT;
 
 static u16 silInk(u16 color, u16 k)
@@ -1298,14 +1297,38 @@ enum {
     PORT_SNOW_HEIGHT = 64,
     PORT_SNOW_BLOCK_TILES = 16,
     PORT_SNOW_FRAME_TILES = PORT_SNOW_PATTERN_COLS * 2 * PORT_SNOW_BLOCK_TILES,
+    // Five of the pattern's six blocks go to the VDP, not all six: the sixteen tiles that saves
+    // are the 「終」 glyph's, so an ending can snow under it (2026-12-02, the user). The cells take
+    // their block from port_snow_block below instead of repeating the pattern's own order, so the
+    // grains do not fall into a 96 by 64 grid.
+    PORT_SNOW_BLOCKS = 5,
     PORT_SNOW_WINDOW_TILE = 0xC800 / 32,
     PORT_SNOW_WINDOW_TILES = 64,
     PORT_SNOW_TAIL_TILE = TFB_TAIL_TILE_BASE + TFB_TAIL_TILES,
-    PORT_SNOW_TAIL_TILES = PORT_SNOW_FRAME_TILES - PORT_SNOW_WINDOW_TILES
+    // The region stays the pattern's whole six blocks: the blades and the iris borrow it when no
+    // snow falls, and their tables are made for that size. Only what the snow sends to the VDP
+    // shrinks, which leaves the last sixteen tiles of the tail to the 「終」 glyph.
+    PORT_SNOW_TAIL_TILES = PORT_SNOW_FRAME_TILES - PORT_SNOW_WINDOW_TILES,
+    PORT_SNOW_UPLOAD_TAIL = PORT_SNOW_BLOCKS * PORT_SNOW_BLOCK_TILES - PORT_SNOW_WINDOW_TILES
 };
 #define END_GLYPH_SPRITE (PORT_SNOW_COLS * PORT_SNOW_ROWS)
+// Which of the five blocks each cell of the screen shows. Scattered so that no cell shares a block
+// with the eight around it and the five are used as evenly as 56 cells allow (11, 11, 12, 11, 11).
+static const u8 port_snow_block[PORT_SNOW_ROWS][PORT_SNOW_COLS] = {
+    {3, 4, 0, 2, 1, 4, 2, 1},
+    {0, 1, 3, 4, 0, 3, 0, 3},
+    {2, 4, 2, 1, 2, 1, 4, 2},
+    {3, 0, 3, 4, 0, 3, 0, 1},
+    {4, 2, 1, 2, 1, 4, 2, 3},
+    {0, 3, 0, 4, 3, 0, 1, 4},
+    {2, 1, 2, 1, 2, 4, 3, 0},
+};
 _Static_assert(PORT_SNOW_WINDOW_TILE + PORT_SNOW_WINDOW_TILES <= TFB_EXT_TILE_BASE,
                "Snow exceeds the disabled H32 Window plane");
+// The 「終」 glyph's sixteen tiles are the ones the snow gave up, after its own.
+#define END_GLYPH_TILE (PORT_SNOW_TAIL_TILE + PORT_SNOW_UPLOAD_TAIL)
+_Static_assert(END_GLYPH_TILE + 16 <= PORT_SNOW_TAIL_TILE + PORT_SNOW_TAIL_TILES,
+               "The 'end' glyph's tiles are not the ones the snow gave up");
 _Static_assert(PORT_SNOW_TAIL_TILE + PORT_SNOW_TAIL_TILES <= 0x10000 / 32,
                "Snow exceeds the space after the text tiles");
 _Static_assert(PORT_SNOW_COLS * PORT_SNOW_ROWS <= 64 && PORT_SNOW_COLS * 32 == 256,
@@ -1510,21 +1533,32 @@ static void portSnowLoadFrame(void)
         tiles = portSnowTiles;
 #endif
     }
+    // The sixth block of the pattern stays in RAM: only the five the cells use go up.
     VDP_loadTileData(tiles, PORT_SNOW_WINDOW_TILE, PORT_SNOW_WINDOW_TILES, DMA_QUEUE);
-    VDP_loadTileData(tiles + PORT_SNOW_WINDOW_TILES * 8, PORT_SNOW_TAIL_TILE, PORT_SNOW_TAIL_TILES, DMA_QUEUE);
+    VDP_loadTileData(tiles + PORT_SNOW_WINDOW_TILES * 8, PORT_SNOW_TAIL_TILE, PORT_SNOW_UPLOAD_TAIL, DMA_QUEUE);
 }
 
 static void portSnowShowSprites(void)
 {
     for (u16 row = 0; row < PORT_SNOW_ROWS; row++)
         for (u16 col = 0; col < PORT_SNOW_COLS; col++) {
-            u16 block = (row & 1) * PORT_SNOW_PATTERN_COLS + col % PORT_SNOW_PATTERN_COLS;
+            u16 block = port_snow_block[row][col];
             u16 offset = block * PORT_SNOW_BLOCK_TILES;
             u16 tile = offset < PORT_SNOW_WINDOW_TILES ? PORT_SNOW_WINDOW_TILE + offset
                 : PORT_SNOW_TAIL_TILE + offset - PORT_SNOW_WINDOW_TILES;
             u16 sprite = row * PORT_SNOW_COLS + col;
             u16 link = sprite + 1 == PORT_SNOW_COLS * PORT_SNOW_ROWS
                 ? (gEndGlyph ? (u16)END_GLYPH_SPRITE : 0) : sprite + 1;
+            // The snow's sprites fill every line of the screen, which is all the pixels a line of
+            // them may hold (eight of 32 dots in H32), so nothing else can be drawn over it. The
+            // cells the 「終」 glyph covers go off screen while it is up: they are behind it anyway,
+            // and the line has room for it again.
+            if (gEndGlyph && (s16)(col * 32) <= PORT_END_GLYPH_X + 31 && (s16)(col * 32 + 31) >= PORT_END_GLYPH_X
+                && (s16)(row * 32) <= PORT_END_GLYPH_Y + 31 && (s16)(row * 32 + 31) >= PORT_END_GLYPH_Y)
+            {
+                VDP_setSpriteFull(sprite, 0, 240, SPRITE_SIZE(1, 1), 0, (u8)link);
+                continue;
+            }
             VDP_setSpriteFull(sprite, col * 32, row * 32, SPRITE_SIZE(4, 4),
                 TILE_ATTR_FULL(PAL_TEXT, gSnowHigh, FALSE, FALSE, tile), link);
         }
@@ -4308,11 +4342,10 @@ static void collapseRun(void)
 #if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
 // Picture effect $4B (scripts/end_glyph_tables.py): 「終」 lets more of itself through every 2 frames,
 // the same pixel of every tile at a time, as the source's 8x8 pattern grows ($03:84FA). The glyph is
-// one 32x32 sprite on the snow's window tiles; the next picture takes it away. The snow refills
-// those tiles every frame and owns the sprites from the first one, so the snow is stopped before
-// the glyph goes up: at ending 11, whose last scene snows, the glyph killed the snow's sprite list
-// and came out as snow itself (2026-12-02). The source keeps snowing under its own 「終」; there is
-// no room in VRAM for both here, and the ending ends on this screen.
+// one 32x32 sprite of the sixteen tiles the snow gave up, in the slot after the snow's sprites,
+// which the snow's list links on while the glyph is up (gEndGlyph). The snow goes on falling under
+// it, as the source's does: at ending 11, whose last scene snows, the glyph used to take the snow's
+// first sprite and its tiles and came out as snow itself (2026-12-02).
 // The slot the glyph takes: after the snow's sprites while it falls (the snow rewrites its own
 // every frame), else the first one.
 static u16 endGlyphSlot(void)
@@ -4329,6 +4362,7 @@ static void endGlyphHide(void)
     if (!gEndGlyph) return;
     u16 slot = endGlyphSlot();
     gEndGlyph = FALSE;
+    gSnowPlaneValid = FALSE;                 // the snow's list ends at its own sprites again
     VDP_setSpriteFull(slot, 0, 240, SPRITE_SIZE(1, 1), 0, 0);
     VDP_updateSprites(slot + 1, DMA_QUEUE);
 }
@@ -4340,10 +4374,10 @@ static void endGlyphRun(void)
     u32 tiles[16][8];
 #endif
     u8 mask[8] = {0};
-    snowStop();                              // the glyph takes the snow's tiles and a sprite of its own
     VDP_fillTileData(0, END_GLYPH_TILE, 16, TRUE);
     u16 slot = endGlyphSlot();
     gEndGlyph = TRUE;                        // the snow links the slot on from here
+    gSnowPlaneValid = FALSE;                 // and lays its list out again to do it
     VDP_setSpriteFull(slot, PORT_END_GLYPH_X, PORT_END_GLYPH_Y, SPRITE_SIZE(4, 4),
                       TILE_ATTR_FULL(PAL_TEXT, TRUE, FALSE, FALSE, END_GLYPH_TILE), 0);
     VDP_updateSprites(slot + 1, DMA_QUEUE);
