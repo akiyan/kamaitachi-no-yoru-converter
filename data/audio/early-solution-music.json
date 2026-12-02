@@ -117,6 +117,38 @@
   "bgm_markers_notes": "$1046 on a sound played as a song waits for the ROM sequence's marker ($E1) and the song goes on. By logical ID, the frames from the $1041 that starts the sound to each marker, measured on the source (MesenCE, 2026-11-25): 21 at the stabbing route's ending ($08:A512), $1041 21 at frame 331,425 and the next command after the wait ($1043 [30, 75], the wind) at 340,993. The Mega Drive waits until the song has played as long; the n-th $1046 after the song starts waits for the n-th marker. 49 at the cipher story's ending ($0E:9B2C, 2026-11-26): $1041 49 at frame 3,124 of a play from the bookmark before it; after the wait the screen's brightness goes down a step every 8 frames from 5,052 and is back at 5,172, where the staff roll starts. The Mega Drive waits 112 frames for that fade, so the marker is 1,928 (the roll then starts within 8 frames of the source's).  22 at ending 11 ($0A:9CB2, 2026-12-01): sound 22 is silent on the source and its sequence is there to be timed by - $1041 22 at frame 260,875 of a play from the bookmark and the marker back at 260,889, so 14 frames. The build plays nothing for 22 (port_route.LEFT_OUT), so the way waits those frames outright.",
   "screens_notes": "The name check and name entry screens play a song of their own: the rom_songs entry with that `screen` (318, the sequence of sound 18 with control 32, found by watching the APU ports).",
   "rom_songs": {
+    "350": {
+      "title": "結末4の道の曲（ROMの曲データから変換）",
+      "logical": 50,
+      "seconds": 63.6931,
+      "timing": "exact",
+      "skip": 1.503,
+      "loop_from": 1.869,
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2
+        ],
+        "F3": [
+          3
+        ],
+        "F4": [
+          4
+        ],
+        "F5": [
+          5
+        ]
+      },
+      "md_notes": "Mega Drive (2026-12-02): voices 0 and 1 take turns at the same line (the driver hands it from one to the other), so FM 1 holds both - 5 of their 174 notes shorten, 1 % of their sounding time. FM 2 and 3 are the two bass voices (sample 10 low under AF 80, and sample 45, a 111 Hz tone of its own), FM 4 the busiest line (326 notes of the strings), FM 5 the mallet line (305 notes of sample 15) with the strings and brass it shares its voice with. Every sample here has a pitch (tonality 0.76 to 1.00), so nothing goes to the noise."
+    },
+    "354": {
+      "title": "結末4の道の第二の曲（ROMの曲データから変換）",
+      "logical": 54,
+      "timing": "exact"
+    },
     "212": {
       "title": "12（ROMの曲から変換）",
       "logical": 12,
@@ -1983,6 +2015,16 @@
     "29": 229, "24": 324, "23": 323, "25": 325},
   "rom_songs_notes": "Every song of the route, converted from the ROM's own sequences (converter/common/rom_song.py traces the driver; each console's MML writer turns a trace into music: converter/common/rom_mml.py for the Mega Drive, converter/gg/gg_mml.py, converter/msx/msx_mml.py). `logical` is the sound the story plays, `seconds` its turn and `loop_from` where it repeats; `parts` and the shared `rom_samples` say what each ROM sample is; `md_parts`, `gg_parts` and `msx_parts` put the driver's voices on each console's channels, with that console's voices, levels and drums beside them. An entry with `trace`, `selection`, `section` or `screen` is a version of a song for one place in the story. A sound the game plays whose entry has no parts for a console stops that console's build.",
   "rom_samples": {
+    "45": {
+      "program": 33,
+      "reference": [
+        4096,
+        45
+      ],
+      "voices": "auto",
+      "name": "a bass with a full harmonic series: A2 (111 Hz) at pitch 4096, rising over 70 ms and still at a third of its peak after a second",
+      "fm": "bass_md"
+    },
     "16": {
       "program": 11,
       "reference": [
