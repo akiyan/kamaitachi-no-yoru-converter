@@ -922,7 +922,7 @@ static void loadYield(bool yield, u16 row)
 // 窓を読むのは背景の読み込み、シルエットの焼き込み、名前入力の漢字表の写しだけで、どれも CPU で読む
 // （窓からの DMA はない）。標準マッパーでは SRAM を閉じるとカートリッジがこの窓を戻す。
 // Extended-SSF では SRAM に別の窓を使うので、この窓は隠れない。
-static u8 gBankPage = BANK_FIRST;
+static u8 gBankPage = BANK_NONE;     // ページは PCM の後ろなので、最初の選択で必ず書く
 volatile u16 port_bank_miss;          // 窓にないマスクを焼こうとした回数（検証用。0 のはず）
 static void bankSelect(u8 bank)
 {
@@ -2688,6 +2688,49 @@ typedef struct {
 } PortSfxTimeline;
 static PortSfxTimeline portSfxTimeline[3];
 
+// 効果音の一発ものの PCM は、切り替え窓（$300000〜$37FFFF、$A130FD）のページに置く
+// （scripts/pcm_banks.py）。鳴っている間 Z80 がそのページを読み続けるので、窓を替えるのは
+// 次の一発ものを鳴らす瞬間だけにする。替える先は同じスロット（0）の次の音で、窓に置くのは
+// 一発ものだけだから、替えても失う音はない（場面の環境音は固定部分にある）。
+// 替えた瞬間に前の音がまだ鳴っていると、Z80 が新しい命令を読むまで古い番地で新しいページを
+// 読む。ページはルートの再生順に詰めてあるので起きないはずで、起きた回数を数える。
+#ifdef PORT_PCM_BANK_FIRST
+static u8 gPcmPage = PORT_PCM_BANK_FIRST;
+static u16 gPcmChannels;              // 窓のページから鳴らしたチャンネル
+volatile u16 port_pcm_switch;         // 窓を替えた回数
+volatile u16 port_pcm_cut;            // 鳴っている最中に替えた回数（検証用。0 のはず）
+#endif
+
+static void pcmSelect(u16 page, SoundPCMChannel channel)
+{
+#ifdef PORT_PCM_BANK_FIRST
+    u16 mask = 1 << channel;
+    if (page == PORT_PCM_NO_PAGE) { gPcmChannels &= ~mask; return; }
+    if ((u8)page != gPcmPage)
+    {
+        if (gPcmChannels && XGM2_isPlayingPCM(gPcmChannels)) port_pcm_cut++;
+#ifdef PORT_EVERDRIVE_SSF
+        *(vu16 *)(PORT_PCM_BANK_REGISTER - 1) = page;   // CTRL6 requires a word write.
+#else
+        *(vu8 *)PORT_PCM_BANK_REGISTER = (u8)page;
+#endif
+        gPcmPage = (u8)page;
+        port_pcm_switch++;
+    }
+    gPcmChannels |= mask;
+#else
+    (void)page;
+    (void)channel;
+#endif
+}
+
+// 効果音の PCM を鳴らす唯一の入口。窓のページを選んでから XGM2 に渡す。
+static bool portSfxPlayPCM(const PortSfx *effect, u32 offset, u32 length, SoundPCMChannel channel, u16 loop)
+{
+    pcmSelect(effect->page, channel);
+    return XGM2_playPCMEx(effect->data + offset, length, channel, 15, effect->half, loop);
+}
+
 static u32 portSfxTimelineWrap(const PortSfx *effect, u32 phase)
 {
     u32 end = effect->timeline_size * SFX_SAMPLE_UNITS;
@@ -2734,8 +2777,7 @@ static void portSfxServiceTimeline(const PortSfx *effect, u16 slot)
     u16 rounding = timeline->step / 2;
     u32 skip = late > rounding ? ((late - rounding) / (256 * SFX_SAMPLE_UNITS)) * 256 : 0;
     if (skip < segment->size &&
-        !XGM2_playPCMEx(effect->data + segment->offset + skip, segment->size - skip,
-                       portSfxChannel[slot], 15, effect->half, FALSE))
+        !portSfxPlayPCM(effect, segment->offset + skip, segment->size - skip, portSfxChannel[slot], FALSE))
         port_sfx_failed++;
 }
 
@@ -2837,7 +2879,7 @@ static void portPlaySfxNow(u16 id, bool resume)
 #ifdef PORT_JINGLE_CASES
     if (!segmented && !resume && !effect->release_count) jingle = portPlayJingle(id, slot);
 #endif
-    if (segmented || jingle || XGM2_playPCMEx(effect->data + offset, length, channel, 15, effect->half, effect->loop))
+    if (segmented || jingle || portSfxPlayPCM(effect, offset, length, channel, effect->loop))
     {
 #ifdef PORT_JINGLE_CASES
         if (!jingle) portSfxJingleFrames[slot] = 0;
@@ -2882,8 +2924,8 @@ static void portRestartLayer(void)
         portSfxLayerRestart = TRUE;
         return;
     }
-    XGM2_playPCMEx(effect->data + effect->loop_offset, effect->size - effect->loop_offset, portSfxChannel[2], 15,
-                   effect->half, effect->loop);
+    portSfxPlayPCM(effect, effect->loop_offset, effect->size - effect->loop_offset, portSfxChannel[2],
+                   effect->loop);
 }
 
 static void portPlaySfx(u16 id)
@@ -5503,7 +5545,7 @@ int main(bool hardReset)
 #ifdef PORT_EVERDRIVE_SSF
     // Select the identity mapping even when returning from a console soft reset.
     volatile u16 *const ctrl = (vu16 *)0xA130F0;
-    for (u16 i = 0; i <= BANK_FIRST; i++) ctrl[i] = i ? i : 0x8000;
+    for (u16 i = 0; i < 8; i++) ctrl[i] = i ? i : 0x8000;   // 窓は8枚
 #endif
 
     JOY_init();
