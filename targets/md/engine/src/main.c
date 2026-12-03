@@ -3410,11 +3410,12 @@ static void portWhiteout(void)
 //    are of low priority. A row's eight lines shear the left edge over one dot and the right over
 //    three, so each edge is one small step shape that never changes - and a sprite stands at any dot,
 //    so while the band sweeps, a row's two edges are that pair of shapes placed at the dot (wipeAt
-//    gives the edges of the row's first line, and the shape carries the rest). The people are not cut
-//    out of them, which costs the frame an edge passes over someone the band's red instead of theirs,
-//    one frame of a sweep that crosses the screen in eleven. Where the band stands still - the three
-//    frames it grows and the thirty it holds, a third of the whole effect - its edges are made to the
-//    dot instead, cell by cell with the people cut out, so they stand out of the red there too.
+//    gives the edges of the row's first line, and the shape carries the rest). A shape reaches up to
+//    seven dots into the cells the band has already covered, so the cells the people are in are given
+//    priority: their red stays above the shapes, and only the cell an edge is crossing shows the
+//    band's red over someone, for the one frame of eleven it takes to cross it. Where the band stands
+//    still - the three frames it grows and the thirty it holds, a third of the whole effect - its
+//    edges are made cell by cell with the people cut out of them, which is exact there as well.
 //  - the tiles of the frame to come are made while the frame before it is on the screen and sent by
 //    its VBlank's DMA; their map entries follow right after that VBlank (wipeShow), so an edge's dots
 //    and the red behind them land in the frame they belong to.
@@ -3433,6 +3434,7 @@ static void portWhiteout(void)
 #define RED_WIPE_BAND_INK 0xDDDDDDDDUL        // a row of eight pixels of index 13
 #define RED_WIPE_FIG_INK 0xEEEEEEEEUL         // ... of index 14
 #define RED_WIPE_SWAP 0x33333333UL            // what a pixel of one takes to be of the other
+#define RED_WIPE_OVER 0x8000                  // priority: above the edges' sprites, below the text
 #define RED_WIPE_START 160
 #define RED_WIPE_SLOW 3
 #define RED_WIPE_HOLD 30
@@ -3449,8 +3451,9 @@ static void portWhiteout(void)
 #define WIPE_RIGHT_SLOT 3                     // the right edge's, a pair of tiles for each third
 #define WIPE_FIRST_SLOT 9                     // the tiles a frame makes follow them
 #define WIPE_SPRITES 56                       // the snow's own: two a row is enough
+_Static_assert(WIPE_SPRITES >= 2 * BACK_H, "the sweep gives every row two sprites");
 #define WIPE_WIDE 4                           // tiles in the widest sprite
-#define WIPE_REFINE 4                         // the part-cells made good in one frame of the sweep
+#define WIPE_REFINE 2                         // the part-cells made good in one frame of the sweep
 #define WIPE_REFINE_IDLE 16                   // ... of a frame with nothing else to do
 #if SIL_COUNT > 0
 #define WIPE_STAGE (PORT_SNOW_FRAME_TILES + 32)   // RAM: the snow's frame buffer and the burn's runs
@@ -3559,6 +3562,15 @@ static void wipeRunSprite(u16 row, s16 first, u16 tiles, u16 slot)
         first += w; slot += w; tiles -= w;
     }
 }
+
+// An edge's step shape, at the dot the row's first line puts the edge on: one tile for the left edge
+// (its leftmost dot is the line's) and two for the right (its rightmost is), which carry the dot the
+// edge takes over the row's eight lines - a quarter of one on the left, a third on the right. The
+// sweep writes the whole list of them every frame, two longs a sprite straight into the cache: with
+// VDP_setSpriteFull's calls the frame no longer held one of the source's sixteen-dot steps (measured).
+#define WIPE_SPR_FIRST(y, size, link) (((u32)((y) + 128) << 16) | ((u32)(size) << 8) | (link))
+#define WIPE_SPR_SECOND(attr, x) (((u32)(attr) << 16) | (u16)((x) + 128))
+#define WIPE_SPR_HIDDEN 240
 
 // What the band covers in the frame to come: the people's part-cells and the edges' sprite tiles go
 // into the stage for the VBlank's DMA, and gWipeTo* keeps what each row will then show whole. A row is
@@ -3744,17 +3756,22 @@ static void wipeStageFrame(s16 left, s16 right)
     VDP_updateSprites(gWipeSprite ? gWipeSprite : 1, DMA_QUEUE);
 }
 
-// The map entries of the cells the band now covers whole, written right after the VBlank that sent
-// their tiles: the band's red, the people's where their mask fills the cell, or the cell's own tile.
-// The sweep moves the band sixteen dots a frame, four times as fast as the eye can follow an edge, so
-// it is drawn to the cell: each row takes the cells the band covers whole over all eight of its lines.
-// Only the people's part-cells among the cells just covered need a tile of their own, so a row without
-// people costs a handful of instructions - with the whole of the exact path above it the sweep ran at a
-// third of the source's rate, and the band has to keep up with it.
+// The cells the band covers whole in the frame to come, and the step shape each of the row's two edges
+// stands on. A row is a handful of instructions, which is what the sweep needs: with the exact path's
+// per-cell edges above it the band ran at a third of the source's sixteen dots a frame, and it has to
+// keep up with them. The cells the people are in keep the red the band gave them as it passed, since
+// their entries are of priority and the shapes' sprites are not.
 static void wipeSweepFrame(s16 left, s16 right)
 {
     s16 q = 0, rem = 0;
-    gWipeSprite = 0;
+    u32 *sp = (u32 *)vdpSpriteCache;
+    const u16 leftAttr = TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, wipePoolTile(WIPE_LEFT_SLOT));
+    const u16 rightAttr[3] = {
+        TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, wipePoolTile(WIPE_RIGHT_SLOT)),
+        TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, wipePoolTile(WIPE_RIGHT_SLOT + 2)),
+        TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, wipePoolTile(WIPE_RIGHT_SLOT + 4)),
+    };
+    gWipeSprite = 2 * BACK_H;
     for (u16 row = 0; row < BACK_H; row++)
     {
         const s16 rowQ = q, rowPh = rem;
@@ -3765,6 +3782,16 @@ static void wipeSweepFrame(s16 left, s16 right)
         s16 lo = L0 <= 0 ? 0 : (s16)((L0 + 7) >> 3);
         s16 hi = R0 >= 255 ? (s16)(BACK_W - 1) : (s16)((R0 - 7) >> 3);
         const s16 was0 = gWipeLo[row], was1 = gWipeHi[row];
+        // The edges to the dot: the shapes bridge from the edge to the cells covered whole, which the
+        // row's worst line puts at most seven dots (left) or fifteen (right) away from it. A row whose
+        // edge has left the screen hides its sprite, so the list and its links never change shape.
+        const u16 n = (u16)(2 * row);
+        sp[0] = WIPE_SPR_FIRST(L0 > 0 ? (s16)(row * 8) : WIPE_SPR_HIDDEN, SPRITE_SIZE(1, 1), n + 1);
+        sp[1] = WIPE_SPR_SECOND(leftAttr, (s16)(L0 - 1));
+        sp[2] = WIPE_SPR_FIRST(R0 < 255 ? (s16)(row * 8) : WIPE_SPR_HIDDEN, SPRITE_SIZE(2, 1),
+                               n + 2 < 2 * BACK_H ? n + 2 : 0);
+        sp[3] = WIPE_SPR_SECOND(rightAttr[rowPh], (s16)(right - rowQ - 15));
+        sp += 4;
         if (hi < lo) { gWipeToLo[row] = (s8)was0; gWipeToHi[row] = (s8)was1; continue; }
         if (was0 <= was1)
         {
@@ -3773,8 +3800,7 @@ static void wipeSweepFrame(s16 left, s16 right)
         }
         gWipeToLo[row] = (s8)lo; gWipeToHi[row] = (s8)hi;
     }
-    // The step shapes the hold's edges were drawn with go off the screen: the sweep's edges are cells.
-    VDP_setSpriteFull(0, 0, 240, SPRITE_SIZE(1, 1), 0, 0);
+    VDP_updateSprites(gWipeSprite, DMA_QUEUE);
 }
 
 // The entries of the cells whose own tile the VBlank has just sent: from here the cell shows the mask
@@ -3789,7 +3815,7 @@ static void wipeFixEntries(void)
         const u16 cell = gWipeFix[i], row = (u16)(cell / BACK_W), col = (u16)(cell - row * BACK_W);
         *ctrl = VDP_WRITE_VRAM_ADDR((u32)bgb_addr
                                     + (((u32)(BG_MARGIN_Y + row) << planeWidthSft) + BG_MARGIN_X + col) * 2);
-        *data = (u16)(TILE_USER_INDEX + cell);
+        *data = (u16)(RED_WIPE_OVER | (TILE_USER_INDEX + cell));
     }
     gWipeFixN = 0;
 }
@@ -3846,7 +3872,7 @@ static void wipeShow(void)
     vu32 *ctrl = (vu32 *)VDP_CTRL_PORT;
     vu16 *data = (vu16 *)VDP_DATA_PORT;
     const u16 band = TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, wipePoolTile(0));
-    const u16 figure = TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, wipePoolTile(1));
+    const u16 figure = TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, wipePoolTile(1));
     VDP_setAutoInc(2);
     for (u16 row = 0; row < BACK_H; row++)
     {
@@ -3866,7 +3892,8 @@ static void wipeShow(void)
                 u32 shared = gWipeShared[row] >> c0, done = gWipeDone[row] >> c0;
                 u16 cell = (u16)(row * BACK_W + c0);
                 for (s16 c = c0; c <= c1; c++, cell++, shared >>= 1, done >>= 1)
-                    *data = (done & 1) ? (u16)(TILE_USER_INDEX + cell) : ((shared & 1) ? figure : band);
+                    *data = (done & 1) ? (u16)(RED_WIPE_OVER | (TILE_USER_INDEX + cell))
+                                       : ((shared & 1) ? figure : band);
             }
         }
         gWipeLo[row] = (s8)lo; gWipeHi[row] = (s8)hi;
@@ -3900,11 +3927,13 @@ static void portRedWipe(void)
     {
         pool[k] = RED_WIPE_BAND_INK;                                  // the band's red
         pool[8 + k] = RED_WIPE_FIG_INK;                               // the people's
-        pool[16 + k] = WIPE_NIB((u8)(k < 4 ? 0x7F : 0xFF));           // the left edge's step
+        // The shapes are of the band's red where they are set and clear elsewhere, so the picture
+        // shows through until the edge has passed over the dot.
+        pool[16 + k] = WIPE_NIB((u8)(k < 4 ? 0x7F : 0xFF)) & RED_WIPE_BAND_INK;   // the left edge's step
         for (u16 ph = 0; ph < 3; ph++)
         {
             pool[24 + ph * 16 + k] = RED_WIPE_BAND_INK;               // all of the right pair's left
-            pool[32 + ph * 16 + k] = WIPE_NIB((u8)(0xFF << ((ph + k) / 3)));
+            pool[32 + ph * 16 + k] = WIPE_NIB((u8)(0xFF << ((ph + k) / 3))) & RED_WIPE_BAND_INK;
         }
     }
     VDP_loadTileData(pool, wipePoolTile(0), WIPE_FIRST_SLOT, CPU);
