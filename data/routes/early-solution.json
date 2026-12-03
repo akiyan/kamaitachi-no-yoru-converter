@@ -1631,6 +1631,36 @@
           "target": "n_0e_ed68_0bf4"
         }
       ]
+    },
+    {
+      "choice": {
+        "node": "n_06_bade_1534",
+        "cursor": {
+          "bank": 6,
+          "address": 52936,
+          "bit_buffer": 36461
+        }
+      },
+      "option": 1,
+      "target": "n_06_ced2_00f4",
+      "merge": "n_06_d52a_9434",
+      "expected_nodes": [
+        "n_06_ced2_00f4",
+        "n_06_d3da_6f74",
+        "n_06_d44c_24e5"
+      ],
+      "choices": [
+        {
+          "node": "n_06_ced2_00f4",
+          "cursor": {
+            "bank": 6,
+            "address": 54222,
+            "bit_buffer": 621
+          },
+          "option": 0,
+          "target": "n_06_d3da_6f74"
+        }
+      ]
     }
   ],
   "endpoint": {
