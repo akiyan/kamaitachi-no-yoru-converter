@@ -253,6 +253,11 @@ def build(route_path,music_path,decode,output,menu=None):
                                      if not rom_song.marker_bytes(rom,int(logical),decode/'tools'))
     converted={};entries=[]
     for raw in sorted(ids):
+        if raw not in aliases:
+            # The source package renders the sounds data/audio/early-solution-sfx.json lists
+            # (render_route_sfx.record), so a sound a new way plays has to be listed there first.
+            raise ValueError(f'Logical sound {raw} is on the way but not in the sound table: give it an '
+                             f'entry in data/audio/early-solution-sfx.json so it is rendered')
         record=aliases[raw];sid=record['sequence_record_id']
         sid=int(sid[1:],16) if isinstance(sid,str) else sid
         expected_sid,control=sound_descriptor(rom,raw)
