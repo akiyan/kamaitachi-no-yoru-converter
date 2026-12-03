@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from extract_route import inventory, picture_ids, resolve
+from extract_route import inventory, overlay_ids, picture_ids, resolve
 
 ROOT=Path(__file__).resolve().parents[2]
 SUPPORTED_SHA1='4c8f357bd86f9ed909d6a89afb0dbe74913fb333'
@@ -44,7 +44,9 @@ def prepare(rom_path,output,decode,later_plays=False):
         (route_dir/'route.json').write_text(json.dumps(route,ensure_ascii=False,indent=2)+'\n')
         (route_dir/'inventory.json').write_text(json.dumps(inventory(route),indent=2)+'\n')
         run('decompress_backgrounds.py')
-        ids=picture_ids(route)
+        # The overlay pictures ($1037) are not pictures of their own: the MD conversion reads them
+        # to build the second state of the picture they blink over.
+        ids=sorted(set(picture_ids(route))|set(overlay_ids(route)))
         run('render_backgrounds.py',*[f'{i:02x}' for i in ids])
         run('decompress_silhouettes.py')
         run('render_silhouettes.py')
