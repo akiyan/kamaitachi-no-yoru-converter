@@ -1143,6 +1143,186 @@
           "expected_nodes": []
         }
       ]
+    },
+    {
+      "choice": {
+        "node": "n_06_949e_01b4",
+        "cursor": {
+          "bank": 6,
+          "address": 38956,
+          "bit_buffer": 18
+        }
+      },
+      "option": 1,
+      "target": "n_08_bae0_0001",
+      "merge": "n_06_98ca_09be",
+      "expected_nodes": [
+        "n_08_bae0_0001"
+      ]
+    },
+    {
+      "choice": {
+        "node": "n_06_949e_01b4",
+        "cursor": {
+          "bank": 6,
+          "address": 38956,
+          "bit_buffer": 18
+        }
+      },
+      "option": 2,
+      "target": "n_09_8842_000c",
+      "merge": "n_06_98ca_09be",
+      "expected_nodes": [
+        "n_09_8842_000c"
+      ]
+    },
+    {
+      "choice": {
+        "node": "n_06_98ca_09be",
+        "cursor": {
+          "bank": 6,
+          "address": 40284,
+          "bit_buffer": 29
+        }
+      },
+      "option": 1,
+      "target": "n_08_bc00_d8b4",
+      "merge": "n_06_9dc0_0015",
+      "expected_nodes": [
+        "n_08_bc00_d8b4"
+      ]
+    },
+    {
+      "choice": {
+        "node": "n_06_a41c_0015",
+        "cursor": {
+          "bank": 6,
+          "address": 42580,
+          "bit_buffer": 56
+        }
+      },
+      "option": 1,
+      "target": "n_08_c30a_000c",
+      "merge": "n_06_a68a_0d0f",
+      "expected_nodes": [
+        "n_08_c30a_000c"
+      ]
+    },
+    {
+      "choice": {
+        "node": "n_06_a41c_0015",
+        "cursor": {
+          "bank": 6,
+          "address": 42580,
+          "bit_buffer": 56
+        }
+      },
+      "option": 2,
+      "target": "n_09_892e_2974",
+      "merge": "n_06_a68a_0d0f",
+      "expected_nodes": [
+        "n_09_892e_2974"
+      ]
+    },
+    {
+      "choice": {
+        "node": "n_06_a68a_0d0f",
+        "cursor": {
+          "bank": 6,
+          "address": 43842,
+          "bit_buffer": 1
+        }
+      },
+      "option": 1,
+      "target": "n_08_c354_0004",
+      "merge": "n_06_ab96_01e5",
+      "expected_nodes": [
+        "n_08_c354_0004"
+      ]
+    },
+    {
+      "choice": {
+        "node": "n_06_ab96_01e5",
+        "cursor": {
+          "bank": 6,
+          "address": 44852,
+          "bit_buffer": 914
+        }
+      },
+      "option": 0,
+      "target": "n_06_af44_0262",
+      "merge": "n_06_af8c_0ce5",
+      "expected_nodes": [
+        "n_06_af44_0262",
+        "n_06_af54_0065"
+      ]
+    },
+    {
+      "choice": {
+        "node": "n_06_ab96_01e5",
+        "cursor": {
+          "bank": 6,
+          "address": 44852,
+          "bit_buffer": 914
+        }
+      },
+      "option": 1,
+      "target": "n_08_c11c_000c",
+      "merge": "n_06_af8c_0ce5",
+      "expected_nodes": [
+        "n_08_c11c_000c",
+        "n_06_af54_0065"
+      ]
+    },
+    {
+      "choice": {
+        "node": "n_06_af8c_0ce5",
+        "cursor": {
+          "bank": 6,
+          "address": 45668,
+          "bit_buffer": 2
+        }
+      },
+      "option": 1,
+      "target": "n_08_c19a_1262",
+      "merge": "n_06_b35e_1eb4",
+      "expected_nodes": [
+        "n_08_c19a_1262",
+        "n_08_c278_01f4"
+      ]
+    },
+    {
+      "choice": {
+        "node": "n_06_af8c_0ce5",
+        "cursor": {
+          "bank": 6,
+          "address": 45668,
+          "bit_buffer": 2
+        }
+      },
+      "option": 2,
+      "target": "n_09_8a34_06b8",
+      "merge": "n_06_b35e_1eb4",
+      "expected_nodes": [
+        "n_09_8a34_06b8",
+        "n_08_c278_01f4"
+      ]
+    },
+    {
+      "choice": {
+        "node": "n_0a_a106_0abe",
+        "cursor": {
+          "bank": 10,
+          "address": 43478,
+          "bit_buffer": 13
+        }
+      },
+      "option": 1,
+      "target": "n_0a_a9e2_0074",
+      "merge": "n_0a_ab7c_0014",
+      "expected_nodes": [
+        "n_0a_a9e2_0074"
+      ]
     }
   ],
   "endpoint": {
