@@ -1260,6 +1260,19 @@ static void portWaitBgm(u16 frames)
 }
 #endif
 
+#ifdef NVL_OP_PORT_BGM_FADE_WAIT
+// $1046 on a song whose sequence has no marker ($E1): the source's wait ends when the sound stops,
+// and what stops such a song is the $1044 fade-out before it. Wait until that fade has run out,
+// however long the pages between the two commands took - the source waits for the same thing.
+static void portWaitBgmFade(void)
+{
+    while (port_bgm_fade_active && portBgmStopAtEnd)
+    {
+        bgFadeTick(); snowTick(FALSE); doVBlankFrame();
+    }
+}
+#endif
+
 // ---- デバッグ表示（START で ON/OFF） ----
 //   BG_B の最下部 2 行を PAL0 の黒地/白文字タイルへ丸ごと差し替える。
 //   背景は全セル固有タイルなので、OFF 時は ROM から元タイルを戻せる。
@@ -5213,6 +5226,9 @@ static void execAsyncOp(u16 op, u16 arg)
 #ifdef NVL_OP_PORT_BGM_WAIT
         case NVL_OP_PORT_BGM_WAIT: portWaitBgm(arg); break;
 #endif
+#ifdef NVL_OP_PORT_BGM_FADE_WAIT
+        case NVL_OP_PORT_BGM_FADE_WAIT: (void)arg; portWaitBgmFade(); break;
+#endif
 #ifdef PORT_BGM_SECTION_COUNT
         case NVL_OP_PORT_BGM_SECTION: portBgmSection(arg); break;
 #endif
@@ -6207,6 +6223,9 @@ int main(bool hardReset)
 #endif
 #ifdef NVL_OP_PORT_BGM_WAIT
                 case NVL_OP_PORT_BGM_WAIT:
+#endif
+#ifdef NVL_OP_PORT_BGM_FADE_WAIT
+                case NVL_OP_PORT_BGM_FADE_WAIT:
 #endif
 #ifdef PORT_BGM_SECTION_COUNT
                 case NVL_OP_PORT_BGM_SECTION:

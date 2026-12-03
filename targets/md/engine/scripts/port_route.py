@@ -45,7 +45,15 @@ def background_fade_arg(token, selector, maximum):
     # Source $01:8030 table equals floor(32768/(1+6*(127-selector))).
     # $1029 increments the selector and returns before completion; $102A
     # keeps the selector and requests the asynchronous fade-out variant.
-    if token == 0x1029: selector += 1
+    if token == 0x1029:
+        selector += 1
+        if selector == 128:
+            # $1029 127 (first on the way to ending 9, $0A:8112) takes the source one word past its
+            # own table: it reads 16,416 there instead of the 32,768 of the fastest step it holds, so
+            # the fade takes two frames (one frame at threshold 14) where 32,768 takes one. The
+            # table's fastest step is the same fade to within that frame, so the way takes it. A
+            # selector past the table that the command itself names is still an error.
+            selector = 127
     if not 0 <= selector <= 127 or not 0 <= maximum <= 31:
         raise ValueError('Invalid source background fade parameter')
     return 0x4000 | (0x8000 if token in (0x1029, 0x102A) else 0) | maximum << 7 | selector
@@ -255,6 +263,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # entry: the wait then ends with the sound itself (docs/music.md).
     song_markers = {int(k): v for k, v in (audio or {}).get('bgm_markers', {}).items()}
     song_marker_reads = {}
+    # The songs whose sequence has no marker at all (converter/md/build_route_sfx.py, from the ROM): a
+    # $1046 on one of them waits for the sound to end, which is what the $1044 before it does to it.
+    markerless = set((audio or {}).get('markerless_songs', ()))
     # $1048 [control, sound] starts a song at the selector that the control sets (music table "selections").
     selections = {(e['control'], e['logical']): e['song'] for e in (audio or {}).get('selections', [])}
     # A song played in parts (music table "sections"): its intro first, then $1047 [control, logical] goes
@@ -264,6 +275,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     effects_by_id = {effect['md_id']: effect for effect in sound_effects.values()}
     active_ambience = None
     active_sound = None
+    # The song a $1044 faded out, until another song starts: its $1046 waits for the fade's end.
+    fading_song = None
     if (silhouettes or {}).get('format') == 'kamaitachi-md-silhouettes':
         if silhouettes.get('version', 0) < 2 or any('allocation_slots' not in r for r in silhouettes['resources']):
             raise ValueError('Stale silhouette allocation metadata: rebuild source assets')
@@ -505,7 +518,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return raw_id in sections and sections[raw_id][1]['control'] == control
 
     def compile_event(index, item):
-        nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, pending_sil, black, fade_resume, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
+        nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, fading_song, pending_sil, black, fade_resume, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -894,11 +907,13 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                     selections[(event['arguments'][0]['value'], raw_id)] if token == 0x1048 else \
                     sections[raw_id][1]['intro']['song'] if raw_id in sections else music[raw_id]
                 scene['bgm'] = song; scene['bgm_level'] = 128; active_sound = raw_id
+                fading_song = None
                 emit('BGM', scene['bgm'])
                 if token == 0x1043: emit('BGMFADEIN_FRAMES', music_fade_frames(event['arguments'][0]['value'], audio['tempo'][str(raw_id)]))
             elif active_sound == raw_id:
                 emit('BGMSTOP' if token == 0x1042 else 'BGMFADEOUT_FRAMES', 0 if token == 0x1042 else music_fade_frames(event['arguments'][0]['value'], audio['tempo'][str(raw_id)]))
                 scene['bgm'] = 0xFFFF; active_sound = None
+                fading_song = raw_id if token == 0x1044 else None
         elif (token == 0x1047 and event['arguments'][1]['value'] in sections and active_sound == event['arguments'][1]['value']
               and event['arguments'][0]['value'] == sections[active_sound][1]['control']):
             index, section = sections[active_sound]
@@ -994,6 +1009,15 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if not 0 < frames < 0x10000: raise ValueError('Invalid song marker frames')
             song_marker_reads[raw_id] = read + 1
             flush(); emit('WAIT', frames)
+        elif (token == 0x1046 and event['arguments'][0]['value'] == fading_song
+              and fading_song in markerless):
+            # The source's $1046 ends when the sound stops, and a song whose sequence has no marker
+            # ($E1) is stopped by the $1044 fade-out before it (sound 8 at ending 9, $0A:836E). The
+            # engine waits for the fade's remainder, so nothing has to be measured: how long the
+            # pages between the two commands took does not matter, on the source either.
+            # A song that does have a marker keeps its own handling: the source's wait there ends at
+            # the marker or at the fade, whichever comes first (45 and 68 on the route, LEFT_OUT).
+            flush(); emit('PORT_BGM_FADE_WAIT', 0)
         elif token == 0x1046 and event['arguments'][0]['value'] in sound_effects:
             raw_id = event['arguments'][0]['value']
             effect_id = current_effects.get(raw_id, sound_effects[raw_id]['md_id'])
@@ -1052,7 +1076,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         if chars is not None:
             text += chars; runs.append(chars)
             sources.append(dict(cursor=event['source_ready_cursor'], control=token))
-    STATE = ('blades_open', 'iris_open', 'slit_open', 'morph', 'current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound',
+    STATE = ('blades_open', 'iris_open', 'slit_open', 'morph', 'current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound', 'fading_song',
              'song_marker_reads', 'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
              'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
              'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'glyph_frames', 'title',
@@ -1060,7 +1084,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
 
     def snapshot():
         return deepcopy(dict(blades_open=blades_open, iris_open=iris_open, slit_open=slit_open, morph=morph, current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
-                             fade_runs=fade_runs, active_ambience=active_ambience, active_sound=active_sound,
+                             fade_runs=fade_runs, active_ambience=active_ambience, active_sound=active_sound, fading_song=fading_song,
                              song_marker_reads=song_marker_reads, pending_sil=pending_sil, black=black, active_controls=active_controls,
                              overlay_fade_max=overlay_fade_max, picture_effect=picture_effect, palette_full=palette_full,
                              silhouette_slots=silhouette_slots, scene=scene, text=text, runs=runs, sources=sources,
@@ -1071,13 +1095,13 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                              people_reset=people_reset))
 
     def restore(state):
-        nonlocal blades_open, iris_open, slit_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, song_marker_reads, pending_sil, black, \
+        nonlocal blades_open, iris_open, slit_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
             skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume, people_reset
         state = deepcopy(state)
         fade_resume = None
-        (blades_open, iris_open, slit_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, song_marker_reads, pending_sil, black,
+        (blades_open, iris_open, slit_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
          skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, people_reset) = (state[name] for name in STATE)

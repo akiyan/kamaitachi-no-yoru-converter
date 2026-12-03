@@ -955,6 +955,30 @@
                 "n_0e_f6b8_000f",
                 "n_09_ec96_0218"
               ]
+            },
+            {
+              "choice": {
+                "node": "n_09_acde_0269",
+                "cursor": {
+                  "bank": 9,
+                  "address": 45030,
+                  "bit_buffer": 152
+                }
+              },
+              "option": 1,
+              "target": "n_09_ff08_16ad",
+              "endpoint": {
+                "node": "n_09_ff08_16ad",
+                "cursor": {
+                  "bank": 10,
+                  "address": 34186,
+                  "bit_buffer": 34
+                },
+                "token": 4120
+              },
+              "expected_nodes": [
+                "n_09_ff08_16ad"
+              ]
             }
           ]
         }

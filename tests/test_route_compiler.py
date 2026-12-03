@@ -73,8 +73,12 @@ class RouteCompiler(unittest.TestCase):
             self.assertEqual(bool(arg & 0x8000), token in (0x1029, 0x102A))
             self.assertEqual(arg & 127, 91 if token == 0x1029 else 90)
             self.assertEqual((arg >> 7) & 31, 27)
-        with self.assertRaises(ValueError): background_fade_arg(0x1029, 127, 31)
+        # $1029 127 sends the source one word past its own step table (16,416 instead of 32,768,
+        # so two frames instead of one): the way takes the table's fastest step, which is that fade
+        # to within a frame (the way to ending 9, $0A:8112).
+        self.assertEqual(background_fade_arg(0x1029, 127, 31) & 127, 127)
         with self.assertRaises(ValueError): background_fade_arg(0x1027, 128, 31)
+        with self.assertRaises(ValueError): background_fade_arg(0x1029, 128, 31)
 
     def test_choice_intro_preserves_the_source_controls_and_clear(self):
         for trailing in (None, 0x100E, 0x1001, 0x1025):
@@ -254,6 +258,44 @@ class RouteCompiler(unittest.TestCase):
         pairs=list(zip(program[::2],program[1::2]))
         self.assertEqual([arg for op,arg in pairs if op==compile_port.OPS['WAIT']],[14,14])
         self.assertEqual([d['token'] for d in deferred],[0x1041,0x1041])   # the silent starts are left out
+
+    def test_a_fading_song_is_waited_for_by_its_fade(self):
+        """$1046 on the song a $1044 is fading out waits for that fade, not for a measured time.
+
+        The source's wait ends when the sound stops, and a looping song with no $E1 in its sequence
+        is stopped by the fade itself (sound 8 at ending 9, $0A:836E). The engine knows how far its
+        own fade has come, so the way needs no frame count for it.
+        """
+        events=[]
+        for i,(token,args) in enumerate([(0x1041,[8]),(0x1044,[20,8]),(0x1046,[8]),(0x1046,[8]),
+                                         (0x1041,[8]),(0x1046,[8])]):
+            events.append(dict(node='fixture',event=dict(op='control',token=token,
+                arguments=[dict(value=a) for a in args],source_ready_cursor=dict(bank=1,address=0x8000+i,bit_buffer=1))))
+        audio=dict(bgm={'8':11},tempo={'8':110},bgm_markers={},markerless_songs=[8])
+        _, deferred, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+            compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        pairs=list(zip(program[::2],program[1::2]))
+        self.assertEqual([arg for op,arg in pairs if op==compile_port.OPS['BGMFADEOUT_FRAMES']],[140])
+        # Both reads after the fade wait for it; the song started again is not fading, so its read
+        # has nothing to wait for and the build stops on it instead of inventing a wait.
+        self.assertEqual([op for op,_ in pairs].count(compile_port.OPS['PORT_BGM_FADE_WAIT']),2)
+        self.assertEqual([d['token'] for d in deferred],[0x1046])
+
+    def test_a_fading_song_with_a_marker_keeps_its_own_handling(self):
+        """The same fade on a song whose sequence does have a marker is not the fade wait.
+
+        The source's wait ends at the marker or at the fade, whichever comes first, and 45 and 68 on
+        the route are left out with a reason (LEFT_OUT); only a markerless song waits for the fade.
+        """
+        events=[]
+        for i,(token,args) in enumerate([(0x1041,[45]),(0x1044,[100,45]),(0x1046,[45])]):
+            events.append(dict(node='fixture',event=dict(op='control',token=token,
+                arguments=[dict(value=a) for a in args],source_ready_cursor=dict(bank=1,address=0x8000+i,bit_buffer=1))))
+        audio=dict(bgm={'45':45},tempo={'45':108},bgm_markers={},markerless_songs=[8])
+        _, deferred, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+            compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        self.assertNotIn(compile_port.OPS['PORT_BGM_FADE_WAIT'],program[::2])
+        self.assertEqual([d['token'] for d in deferred],[0x1046])
 
     def test_a_second_read_without_a_start_has_no_marker(self):
         events=[]
