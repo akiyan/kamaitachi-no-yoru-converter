@@ -108,7 +108,8 @@
     "25": 80,
     "50": 142,
     "54": 88,
-    "15": 50
+    "15": 50,
+    "28": 80
   },
   "bgm_markers": {
     "21": [
@@ -3124,6 +3125,33 @@
           6
         ]
       }
+    },
+    "328": {
+      "title": "結末9の道の曲（ROMの曲データから変換）",
+      "logical": 28,
+      "seconds": 36.6417,
+      "timing": "exact",
+      "loop_from": 0.513,
+      "evidence": "2026-12-03: on the ROM's driver (420 s from the play command) the key-ons repeat every 36.1287 s (1157565 DSP samples, the same turn as sound 27); the first note comes 0.097 s after the command, and every later turn has the notes from 0.600 s on.",
+      "skip": 0.077,
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4,
+          5
+        ]
+      },
+      "fm_voices": {
+        "19": "bell4_md"
+      },
+      "notes": "Sound 28 is the other sequence of すてきな宝物 (sound 27): the same 36.13 s turn, the same music box (sample 19) in three registers, each a pair of the driver's voices taking turns. FM 1 = the high register (voices 0 and 1), 2 = the middle one (2 and 3), 3 = the low one (4 and 5, 1.5 s gates). No drums."
     }
   },
   "rom_bgm": {
@@ -3151,7 +3179,8 @@
     "25": 325,
     "50": 350,
     "54": 354,
-    "15": 315
+    "15": 315,
+    "28": 328
   },
   "rom_songs_notes": "Every song of the route, converted from the ROM's own sequences (converter/common/rom_song.py traces the driver; each console's MML writer turns a trace into music: converter/common/rom_mml.py for the Mega Drive, converter/gg/gg_mml.py, converter/msx/msx_mml.py). `logical` is the sound the story plays, `seconds` its turn and `loop_from` where it repeats; `parts` and the shared `rom_samples` say what each ROM sample is; `md_parts`, `gg_parts` and `msx_parts` put the driver's voices on each console's channels, with that console's voices, levels and drums beside them. An entry with `trace`, `selection`, `section` or `screen` is a version of a song for one place in the story. A sound the game plays whose entry has no parts for a console stops that console's build.",
   "rom_samples": {
