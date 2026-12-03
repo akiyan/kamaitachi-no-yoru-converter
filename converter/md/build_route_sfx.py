@@ -243,6 +243,14 @@ def build(route_path,music_path,decode,output,menu=None):
     ids|=set(menu)
     output.mkdir(parents=True,exist_ok=True);pcm=output/'pcm';pcm.mkdir(exist_ok=True)
     rom=(decode/'original.smc').read_bytes()
+    # The sounds played as songs whose own sequence has no marker ($E1) at all. A $1046 on one of them
+    # cannot be waiting for a point inside the sequence, so it waits for the sound itself to end
+    # (docs/music.md), which for a looping song is where the $1044 fade-out before it runs out. The way
+    # then waits for that fade and needs no measured frame count (port_route's PORT_BGM_FADE_WAIT).
+    # `marker_bytes` is an upper bound, so only its zero is used.
+    import rom_song
+    music['markerless_songs']=sorted(int(logical) for logical in music['bgm']
+                                     if not rom_song.marker_bytes(rom,int(logical),decode/'tools'))
     converted={};entries=[]
     for raw in sorted(ids):
         record=aliases[raw];sid=record['sequence_record_id']
