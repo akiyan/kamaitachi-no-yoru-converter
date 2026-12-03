@@ -2,7 +2,7 @@ import sys
 import unittest
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'converter/common')]
-from way_survey import ways
+from way_survey import option_ways, ways
 
 
 def event(op, index, **kwargs):
@@ -62,6 +62,36 @@ class WaySurveyTests(unittest.TestCase):
         self.assertEqual((row['ending'], row['own_nodes'], row['own_events']), (7, 0, 0))
         self.assertEqual((row['commands'], row['backgrounds'], row['effects']), ([], [], []))
 
+
+    def test_the_options_the_profile_does_not_take_are_reported(self):
+        """Once the endings are in, what is left to carry is asked of each option in turn."""
+        rows = option_ways(self.ir, self.profile)
+        self.assertEqual([(row['choice'], row['option'], row['ends'], row['ending']) for row in rows],
+                         [('start', 1, 'ending', 7)])
+        row = rows[0]
+        # The option ends at the ending, so it goes back to no node of the route.
+        self.assertEqual((row['target'], row['merge'], row['own_nodes'], row['own_events']), ('bad', None, 1, 5))
+        self.assertEqual((row['backgrounds'], row['effects']), ([46], [58]))
+
+    def test_an_option_that_goes_back_to_the_route_says_where(self):
+        """The option's own nodes, and the first node of the route it walks into: a branch's merge."""
+        ir = dict(format='kamaitachi-sfc-scenario-ir', version=0, source=dict(rom_sha1='fixture'), edges=[],
+                  nodes=[
+            dict(id='start', events=[
+                event('choice', 1, header_values=[9], options=[dict(option_index=0, target=dict(target_node_id='away')),
+                                                               dict(option_index=1, target=dict(target_node_id='on'))])]),
+            dict(id='away', events=[control(2, 0x1027, 122, 46), event('jump', 3, target=dict(target_node_id='on'))]),
+            dict(id='on', events=[control(4, 0x1025)]),
+            dict(id='launch', events=[control(5, 0x1027, 122, 125)]),
+        ], roots=[dict(role='launcher_path_0', node_id='launch'), dict(role='new_game_story', node_id='start')])
+        profile = dict(format='kamaitachi-fixed-route', version=1, id='test', source_sha1='fixture', root='start',
+            names={}, initial_persistent_flags=[], initial_working_flags=[],
+            choices=[dict(node='start', cursor=dict(bank=1, address=1, bit_buffer=1), option=1, target='on')],
+            endpoint=dict(node='on', cursor=dict(bank=1, address=4, bit_buffer=1), token=0x1025),
+            expected_nodes=['start', 'on'])
+        row = option_ways(ir, profile)[0]
+        self.assertEqual((row['choice'], row['option'], row['target'], row['merge']), ('start', 0, 'away', 'on'))
+        self.assertEqual((row['own_nodes'], row['nodes'], row['backgrounds']), (1, ['away'], [46]))
 
     def test_the_cheapest_way_wins_over_the_one_found_first(self):
         """Two ways meet at one choice: the measure is the way that adds nothing, not the first seen."""

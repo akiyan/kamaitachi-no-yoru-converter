@@ -43,6 +43,7 @@ EFFECT = 0x103A
 # behaviour and not just another picture or sound: the picture effects, the engine services and the
 # sound markers $1046 waits for.
 BY_ARGUMENT = (0x103A, 0x103B, 0x1046)
+OPTION_NAMES = 'ABCDE'
 
 
 def key_of(event):
@@ -91,7 +92,22 @@ def verdict(token, args, token_is_new):
     return 'the build has code for this command'
 
 
-def cheapest(nodes, fallthrough, profile, have_nodes):
+def taken_options(profile):
+    """The (choice node, option) pairs the profile's ways already take."""
+    out = {(choice['node'], choice['option']) for choice in profile['choices']}
+
+    def walk(branches):
+        for branch in branches:
+            if 'choice' in branch:
+                out.add((branch['choice']['node'], branch['option']))
+            out.update((choice['node'], choice['option']) for choice in branch.get('choices', ()))
+            walk(branch.get('branches', ()))
+
+    walk(profile.get('branches', ()))
+    return out
+
+
+def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None):
     """Per ending, the way that adds the fewest nodes the profile has not: (its nodes, line, node).
 
     Uniform-cost search. A way is walked (`scenario_survey.step`) as soon as it is put on the heap,
@@ -103,9 +119,10 @@ def cheapest(nodes, fallthrough, profile, have_nodes):
         flags = set(working)
         what, trail = step(nodes, fallthrough, node_id, first, flags, {})
         walked = walked | set(trail)
-        return len(walked - have_nodes), (what, frozenset(flags), walked, line)
+        return len(walked - have_nodes), (what, frozenset(flags), walked, line), trail
 
-    cost, item = advance(profile['root'], 0, profile['initial_working_flags'], frozenset(), ())
+    cost, item, _ = advance(profile['root'], 0, profile['initial_working_flags'], frozenset(), ())
+    # each_option sees every option as it is put on the heap, cheapest ways first (option_ways).
     queue, settled, best, tie = [(cost, 0, item)], set(), {}, 0
     while queue:
         _, _, (what, flags, walked, line) = heapq.heappop(queue)
@@ -121,38 +138,83 @@ def cheapest(nodes, fallthrough, profile, have_nodes):
         cursor = cursor_key(what[3]['source_ready_cursor'])
         for option in what[3]['options']:
             tie += 1
-            cost, item = advance(option['target']['target_node_id'], 0, flags, walked,
-                                 line + ((what[1], cursor, option['option_index']),))
+            cost, item, trail = advance(option['target']['target_node_id'], 0, flags, walked,
+                                        line + ((what[1], cursor, option['option_index']),))
+            if each_option is not None:
+                each_option(what[1], cursor, option['option_index'], cost, item, trail)
             heapq.heappush(queue, (cost, tie, item))
     return best
+
+
+def carried(ir, profile):
+    """What the profile's ways already carry: their nodes, their commands and their assets."""
+    route = extract_route.resolve(ir, profile)
+    have_nodes = set(route['nodes']) | {n for b in route['branches'] for n in b['nodes']}
+    have_events = [item['event'] for item in extract_route.all_events(route)]
+    have_keys = {key_of(e) for e in have_events if e['op'] == 'control' and e.get('token')}
+    return have_nodes, have_keys, {token for token, _ in have_keys}, assets(have_events)
+
+
+def adds(nodes, own, have_keys, have_tokens, have):
+    """What walking these nodes asks of a build that carries the profile's ways."""
+    events = [e for name in own for e in nodes[name]['events']]
+    new = Counter(key_of(e) for e in events if e['op'] == 'control' and e.get('token'))
+    new = Counter({key: count for key, count in new.items() if key not in have_keys})
+    mine = assets(events)
+    return dict(
+        own_nodes=len(own), own_events=len(events), nodes=own,
+        commands=[dict(token=token, arguments=list(args), count=count,
+                       token_is_new=token not in have_tokens, left_out=excuse(token, args),
+                       verdict=verdict(token, args, token not in have_tokens))
+                  for (token, args), count in sorted(new.items())],
+        **{name: sorted(mine[name] - have[name]) for name in assets([])})
 
 
 def ways(ir, profile):
     """Per ending, what the cheapest way to it adds to what the profile carries."""
     nodes = {n['id']: n for n in ir['nodes']}
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
-    route = extract_route.resolve(ir, profile)
-    have_nodes = set(route['nodes']) | {n for b in route['branches'] for n in b['nodes']}
-    have_events = [item['event'] for item in extract_route.all_events(route)]
-    have_keys = {key_of(e) for e in have_events if e['op'] == 'control' and e.get('token')}
-    have_tokens = {token for token, _ in have_keys}
-    have = assets(have_events)
+    have_nodes, have_keys, have_tokens, have = carried(ir, profile)
     rows = []
     for number, (walked, line, node) in sorted(cheapest(nodes, fallthrough, profile, have_nodes).items(),
                                                key=lambda item: (item[0] is None, item[0])):
-        own = sorted(walked - have_nodes)
-        events = [e for name in own for e in nodes[name]['events']]
-        new = Counter(key_of(e) for e in events if e['op'] == 'control' and e.get('token'))
-        new = Counter({key: count for key, count in new.items() if key not in have_keys})
-        mine = assets(events)
-        rows.append(dict(
-            ending=number, node=node, own_nodes=len(own), own_events=len(events), nodes=own,
-            choices=len(line), line=[[at, list(cursor), option] for at, cursor, option in line],
-            commands=[dict(token=token, arguments=list(args), count=count,
-                           token_is_new=token not in have_tokens, left_out=excuse(token, args),
-                           verdict=verdict(token, args, token not in have_tokens))
-                      for (token, args), count in sorted(new.items())],
-            **{name: sorted(mine[name] - have[name]) for name in assets([])}))
+        rows.append(dict(ending=number, node=node,
+                         choices=len(line), line=[[at, list(cursor), option] for at, cursor, option in line],
+                         **adds(nodes, sorted(walked - have_nodes), have_keys, have_tokens, have)))
+    return rows
+
+
+def option_ways(ir, profile):
+    """Per choice option the profile does not take, what the cheapest way that takes it adds.
+
+    Once every ending is in the build, what is left to carry are the options that lead back into the
+    story, so the same question is asked of each of them. The way is walked to the option's own next
+    stop (another choice, or an ending), which is where a branch of the profile either rejoins the
+    fixed route or ends; `ends` says which, and `merge` the first node of the profile's ways the
+    option walks into, which is where a merging branch goes back.
+    """
+    nodes = {n['id']: n for n in ir['nodes']}
+    fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
+    have_nodes, have_keys, have_tokens, have = carried(ir, profile)
+    taken, best = taken_options(profile), {}
+
+    def keep(node, cursor, option, cost, item, trail):
+        key = (node, option)
+        if key in taken or (key in best and best[key][0] <= cost):
+            return
+        best[key] = (cost, cursor, item, trail)
+
+    cheapest(nodes, fallthrough, profile, have_nodes, keep)
+    rows = []
+    for (node, option), (_, cursor, (what, _flags, walked, line), trail) in sorted(
+            best.items(), key=lambda item: (item[1][0], item[0])):
+        rows.append(dict(choice=node, cursor=list(cursor), option=option, ends=what[0],
+                         ending=what[1] if what[0] == 'ending' else None,
+                         target=trail[0] if trail else None,
+                         merge=next((n for n in trail if n in have_nodes), None),
+                         trail=trail,
+                         choices=len(line), line=[[at, list(c), o] for at, c, o in line],
+                         **adds(nodes, sorted(walked - have_nodes), have_keys, have_tokens, have)))
     return rows
 
 
@@ -161,16 +223,26 @@ def main():
     p.add_argument('ir', type=Path)
     p.add_argument('profile', type=Path)
     p.add_argument('--ending', type=int, action='append', help='only these endings')
+    p.add_argument('--options', action='store_true',
+                   help='the choice options the profile does not take, instead of the endings')
     p.add_argument('--line', action='store_true', help='also print the way: every choice and option')
     p.add_argument('--json', type=Path)
     a = p.parse_args()
-    rows = ways(json.loads(a.ir.read_text()), json.loads(a.profile.read_text()))
+    ir, profile = json.loads(a.ir.read_text()), json.loads(a.profile.read_text())
+    rows = option_ways(ir, profile) if a.options else ways(ir, profile)
     if a.ending:
         rows = [row for row in rows if row['ending'] in a.ending]
     for row in rows:
-        print(f"ending {row['ending']}  {row['node']}  {row['choices']} choices, "
-              f"adds {row['own_nodes']} node(s) and {row['own_events']} event(s)"
-              + ('  (the profile reaches it already)' if not row['own_nodes'] else ''))
+        if a.options:
+            ends = f"ending {row['ending']}" if row['ends'] == 'ending' else row['ends']
+            print(f"${row['cursor'][0]:02X}:{row['cursor'][1]:04X} {row['choice']}  "
+                  f"option {OPTION_NAMES[row['option']]}  -> {ends}"
+                  + (f", merges at {row['merge']}" if row['merge'] else '')
+                  + f"  adds {row['own_nodes']} node(s) and {row['own_events']} event(s)")
+        else:
+            print(f"ending {row['ending']}  {row['node']}  {row['choices']} choices, "
+                  f"adds {row['own_nodes']} node(s) and {row['own_events']} event(s)"
+                  + ('  (the profile reaches it already)' if not row['own_nodes'] else ''))
         if a.line:
             for at, cursor, option in row['line']:
                 print(f"    ${cursor[0]:02X}:{cursor[1]:04X} {at}  option {option}")
