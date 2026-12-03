@@ -234,7 +234,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
     # The flashback lens of a picture: its number in the lens data (converter/md/background_lens.py).
     lens_numbers = {(e['sfc_id'], e['variant']): n + 1 for n, e in enumerate(backgrounds.get('lenses', []))}
-    vignette = vignette_ended = None
+    vignette = None
     blades_open = False                 # $14: the next background opens with the blades
     iris_open = False                   # $0D: the next background opens with the iris
     slit_open = False                   # $17: the next background opens from a vertical line
@@ -524,7 +524,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return raw_id in sections and sections[raw_id][1]['control'] == control
 
     def compile_event(index, item):
-        nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, vignette_ended, active_ambience, active_sound, fading_song, pending_sil, black, fade_resume, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
+        nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, pending_sil, black, fade_resume, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -666,7 +666,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             effect = event['arguments'][0]['value']
             if effect in RESET_PEOPLE_EFFECTS: people_reset = True
             # $0B/$37 turn the vignette on and $00 off, all on a black screen: the next
-            # transitions show their picture under the lens (PORT_LENS).
+            # transitions show their picture under the lens (PORT_LENS). Whether this $103A is the
+            # one that ends the lens is read below, by this same event: it is a local, not state,
+            # so two ways that merge are not told apart by the last $103A each of them passed.
             vignette_ended = effect == 0 and vignette is not None
             if effect in VIGNETTE_EFFECTS: vignette = VIGNETTE_EFFECTS[effect]
             elif effect == 0: vignette = None
@@ -1088,14 +1090,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         if chars is not None:
             text += chars; runs.append(chars)
             sources.append(dict(cursor=event['source_ready_cursor'], control=token))
-    STATE = ('blades_open', 'iris_open', 'slit_open', 'morph', 'current_effects', 'vignette', 'vignette_ended', 'fade_runs', 'active_ambience', 'active_sound', 'fading_song',
+    STATE = ('blades_open', 'iris_open', 'slit_open', 'morph', 'current_effects', 'vignette', 'fade_runs', 'active_ambience', 'active_sound', 'fading_song',
              'song_marker_reads', 'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
              'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
              'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'glyph_frames', 'title',
              'next_tint', 'sil_tints', 'noise_people', 'people_reset')
 
     def snapshot():
-        return deepcopy(dict(blades_open=blades_open, iris_open=iris_open, slit_open=slit_open, morph=morph, current_effects=current_effects, vignette=vignette, vignette_ended=vignette_ended,
+        return deepcopy(dict(blades_open=blades_open, iris_open=iris_open, slit_open=slit_open, morph=morph, current_effects=current_effects, vignette=vignette,
                              fade_runs=fade_runs, active_ambience=active_ambience, active_sound=active_sound, fading_song=fading_song,
                              song_marker_reads=song_marker_reads, pending_sil=pending_sil, black=black, active_controls=active_controls,
                              overlay_fade_max=overlay_fade_max, picture_effect=picture_effect, palette_full=palette_full,
@@ -1107,13 +1109,13 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                              people_reset=people_reset))
 
     def restore(state):
-        nonlocal blades_open, iris_open, slit_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black, \
+        nonlocal blades_open, iris_open, slit_open, morph, current_effects, vignette, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
             skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume, people_reset
         state = deepcopy(state)
         fade_resume = None
-        (blades_open, iris_open, slit_open, morph, current_effects, vignette, vignette_ended, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black,
+        (blades_open, iris_open, slit_open, morph, current_effects, vignette, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
          skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, people_reset) = (state[name] for name in STATE)
