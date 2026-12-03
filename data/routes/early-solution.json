@@ -979,6 +979,31 @@
               "expected_nodes": [
                 "n_09_ff08_16ad"
               ]
+            },
+            {
+              "choice": {
+                "node": "n_0e_f680_7618",
+                "cursor": {
+                  "bank": 14,
+                  "address": 63128,
+                  "bit_buffer": 15
+                }
+              },
+              "option": 3,
+              "target": "n_0e_f762_5297",
+              "endpoint": {
+                "node": "n_0a_858c_01a9",
+                "cursor": {
+                  "bank": 10,
+                  "address": 39164,
+                  "bit_buffer": 482
+                },
+                "token": 4120
+              },
+              "expected_nodes": [
+                "n_0e_f762_5297",
+                "n_0a_858c_01a9"
+              ]
             }
           ]
         }
