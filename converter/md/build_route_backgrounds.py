@@ -559,7 +559,11 @@ def build(route_path, decode, output, background_art=None, extra=()):
             primary = next(v for v in resources[raw_id]['variants'] if v['role'] == 'primary')
             source = decode / primary['output'][0]
             settings = conversion_settings(tuning, raw_id, raw_id in needs_silhouette)
-            if raw_id in snowy: settings['palette'] = 'off'
+            # The snow's colors take PAL0 1-7 and the curtain's particles PAL0 1-12 (main.c
+            # setSnowReservedColors, PORT_CURTAIN_BG), so those pictures are quantized into PAL1-3.
+            # Without this the choice is the quantizer's, and a person on the picture can tip it:
+            # silhouette 354 on the curtain room (picture 45) at ending 10 made it take PAL0.
+            if raw_id in snowy or raw_id in curtains: settings['palette'] = 'off'
             source_kind = 'rom'
         name = settings.get('name')
         if source_kind == 'rom' and background_art is not None and name:
