@@ -104,7 +104,13 @@ SIL_GOLD, GOLD_TINT = 18, 0x7C00
 # (PORT_RED_WIPE in main.c). The screen is black under it on the ways so far.
 RED_WIPE = 58
 END_GLYPH = 75             # picture effect $4B: 「終」 (end_glyph_tables.py)
-TEXT_DISSOLVE = 80         # picture effect $50: the text goes pixel by pixel (end_glyph_tables.py)
+# Picture effects $50 ($03:85FD) and $51 ($03:8602) are the same routine with a different buffer
+# length: the text layer's WRAM buffer is masked two pixels of every 8x8 tile at a time (32 steps,
+# end_glyph_tables.py), over $2C00 bytes for $50 and $3800 for $51. The buffer holds 2bpp tiles of
+# 16 bytes, so that is 704 tiles (rows 0-21, where the text is) against 896 (rows 0-27, the whole
+# plane, so the 「終」 glyph of rows 22-25 goes with the text). The Mega Drive's glyph is a sprite,
+# which the argument tells PORT_TEXT_DISSOLVE to take along.
+TEXT_DISSOLVE, TEXT_DISSOLVE_ALL = 80, 81
 # Picture effects that ask the source to free every person ($03:AA3B sets $1684): the squeeze, the
 # stretch, the shutter, the scanline waves and $4C. The source frees them ($00:B0C4, $02:8259) just
 # before the next person's load ($102B-$1033) or background transition ($1027, $1029), not at a
@@ -853,8 +859,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # Picture effect $0E: red runs down the black screen and fills it, and the text waits.
             # The argument: frames from the input to the first red, measured on the source.
             flush(); emit('PORT_RED', RED_DELAY); scene['red'] = 1
-        elif token == 0x103A and effect == TEXT_DISSOLVE:
-            flush(); emit('PORT_TEXT_DISSOLVE', 0)
+        elif token == 0x103A and effect in (TEXT_DISSOLVE, TEXT_DISSOLVE_ALL):
+            flush(); emit('PORT_TEXT_DISSOLVE', 1 if effect == TEXT_DISSOLVE_ALL else 0)
         elif token == 0x103A and effect == END_GLYPH:
             flush(); emit('PORT_END_GLYPH', 0)
         elif token == 0x103A and effect == BLADES_CLOSE:

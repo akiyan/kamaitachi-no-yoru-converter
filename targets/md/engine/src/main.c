@@ -4990,15 +4990,50 @@ static void endGlyphRun(void)
 #endif
 
 #ifdef NVL_OP_PORT_TEXT_DISSOLVE
-// Picture effect $50 ($03:85FD): the text goes away two pixels of every 8x8 tile at a time, 32 steps
-// six frames apart, in the order scripts/end_glyph_tables.py takes from the 「終」 glyph's own sequence
-// with the row one less (measured on the source at ending 12: 64 positions, 32 steps, 6 frames each).
-// TFB_service sends the tiles at its own budget, which is what fills those six frames.
-static void textDissolveRun(void)
+// Picture effects $50 ($03:85FD) and $51 ($03:8602): the text goes away two pixels of every 8x8 tile
+// at a time, 32 steps six frames apart, in the order scripts/end_glyph_tables.py takes from the
+// 「終」 glyph's own sequence with the row one less (measured on the source at ending 12: 64
+// positions, 32 steps, 6 frames each). TFB_service sends the tiles at its own budget, which is what
+// fills those six frames.
+// The two commands are the same routine over a different length of the source's text buffer: $50
+// masks the 704 tiles the text sits in, $51 all 896 of the plane, which takes the 「終」 glyph of
+// rows 22-25 with it (ending 10). The glyph here is a sprite, so the same pattern is taken out of
+// its tiles step by step, which leaves it empty - and so invisible - at the last step.
+static void textDissolveRun(u16 withGlyph)
 {
+#if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
+#ifdef BACK_PACKED_TILES
+    u32 (*tiles)[8] = gBurnRun;                       // the people's burn buffer, idle here
+#else
+    u32 tiles[16][8];
+#endif
+    u8 gone[8] = {0};
+#else
+    (void)withGlyph;
+#endif
     for (u16 step = 0; step < PORT_TEXT_DISSOLVE_STEPS; step++)
     {
         TFB_dissolveStep(port_text_dissolve_order[2 * step], port_text_dissolve_order[2 * step + 1]);
+#if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
+        if (withGlyph && gEndGlyph)
+        {
+            u32 rows[8];
+            for (u16 k = 0; k < 2; k++)
+            {
+                u8 at = port_text_dissolve_order[2 * step + k];
+                gone[at >> 3] |= (u8)(0x80 >> (at & 7));
+            }
+            for (u16 r = 0; r < 8; r++)
+            {
+                u32 m = 0;
+                for (u16 p = 0; p < 8; p++) if (!(gone[r] & (0x80 >> p))) m |= 0xFUL << (28 - 4 * p);
+                rows[r] = m;
+            }
+            for (u16 i = 0; i < 16; i++)
+                for (u16 r = 0; r < 8; r++) tiles[i][r] = port_end_glyph_tiles[i * 8 + r] & rows[r];
+            VDP_loadTileData(tiles[0], END_GLYPH_TILE, 16, DMA_QUEUE);
+        }
+#endif
         for (u16 f = 0; f < PORT_TEXT_DISSOLVE_STEP || TFB_isClearing(); f++)
         {
             updateSfxAdvanceBlock();
@@ -5156,7 +5191,7 @@ static void execAsyncOp(u16 op, u16 arg)
         case NVL_OP_PORT_END_GLYPH: endGlyphRun(); break;
 #endif
 #ifdef NVL_OP_PORT_TEXT_DISSOLVE
-        case NVL_OP_PORT_TEXT_DISSOLVE: textDissolveRun(); break;
+        case NVL_OP_PORT_TEXT_DISSOLVE: textDissolveRun(arg); break;
 #endif
 #if defined(PORT_COLLAPSES) && defined(PORT_SOURCE_GLYPHS)
         case NVL_OP_PORT_COLLAPSE: if (arg) collapseShow(arg); else collapseRun(); break;
