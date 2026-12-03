@@ -147,12 +147,12 @@ def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None):
 
 
 def carried(ir, profile):
-    """What the profile's ways already carry: their nodes, their commands and their assets."""
+    """What the profile's ways already carry: their nodes in order, their commands and their assets."""
     route = extract_route.resolve(ir, profile)
     have_nodes = set(route['nodes']) | {n for b in route['branches'] for n in b['nodes']}
     have_events = [item['event'] for item in extract_route.all_events(route)]
     have_keys = {key_of(e) for e in have_events if e['op'] == 'control' and e.get('token')}
-    return have_nodes, have_keys, {token for token, _ in have_keys}, assets(have_events)
+    return have_nodes, have_keys, {token for token, _ in have_keys}, assets(have_events), route['nodes']
 
 
 def adds(nodes, own, have_keys, have_tokens, have):
@@ -174,7 +174,7 @@ def ways(ir, profile):
     """Per ending, what the cheapest way to it adds to what the profile carries."""
     nodes = {n['id']: n for n in ir['nodes']}
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
-    have_nodes, have_keys, have_tokens, have = carried(ir, profile)
+    have_nodes, have_keys, have_tokens, have, _route = carried(ir, profile)
     rows = []
     for number, (walked, line, node) in sorted(cheapest(nodes, fallthrough, profile, have_nodes).items(),
                                                key=lambda item: (item[0] is None, item[0])):
@@ -184,7 +184,64 @@ def ways(ir, profile):
     return rows
 
 
-def option_ways(ir, profile):
+def where_back(trail, have_nodes, back_to):
+    """Where a walk gets back to the profile's ways: (the node a branch may end at, left the branch).
+
+    The first node of `back_to` the walk reaches is where a branch merges. A node of the profile the
+    walk reaches before that is not a merge the compiler would take (`extract_route` wants one the
+    route walks after the choice), and the walk has left what a branch may own, so there is no way
+    back along it."""
+    merge = next((n for n in trail if n in back_to), None)
+    left = next((n for n in trail if n in have_nodes and n not in back_to), None)
+    if merge and left and trail.index(left) < trail.index(merge):
+        return None, True
+    return merge, merge is None and left is not None
+
+
+def way_back(nodes, fallthrough, have_nodes, back_to, what, flags, walked, path):
+    """The cheapest way on from a choice an option stopped at, back to a node of `back_to`.
+
+    An option that stops at another choice becomes a branch with `choices` of its own: the profile
+    has to say which option that inner choice takes, and the one after it, until the way walks back
+    to where the branch may end. `back_to` is where that is - for a choice on the fixed route, the
+    route's nodes after it, since `extract_route` takes a merge only there - and the search is the
+    same uniform cost in the nodes the profile does not carry. It returns the inner choices the
+    cheapest such way takes, the node it comes back at and its own nodes in walking order. A way
+    that only reaches endings has no way back and returns None, which is a branch with an `endpoint`
+    instead."""
+    queue, settled, tie = [(len(walked - have_nodes), 0, ('choice', what, flags, walked, (), path))], set(), 0
+    while queue:
+        _, _, item = heapq.heappop(queue)
+        if item[0] == 'merge':
+            _, merge, line, own, path = item
+            return dict(merge=merge, choices=[[at, list(c), o] for at, c, o in line],
+                        nodes=own, path=path)
+        _, what, flags, walked, line, path = item
+        key = (what[1], what[2], flags)
+        if key in settled:
+            continue
+        settled.add(key)
+        cursor = cursor_key(what[3]['source_ready_cursor'])
+        for option in what[3]['options']:
+            tie += 1
+            working = set(flags)
+            got, trail = step(nodes, fallthrough, option['target']['target_node_id'], 0, working, {})
+            took = line + ((what[1], cursor, option['option_index']),)
+            merge, left = where_back(trail, have_nodes, back_to)
+            if merge:
+                # The way is back where the branch may end: it owns what it walked before that node.
+                own, more = walked | set(trail[:trail.index(merge)]), path + tuple(trail[:trail.index(merge)])
+                heapq.heappush(queue, (len(own - have_nodes), tie, ('merge', merge, took, own, more)))
+            elif not left and got[0] == 'choice':
+                own = walked | set(trail)
+                heapq.heappush(queue, (len(own - have_nodes), tie,
+                                       ('choice', got, frozenset(working), own, took, path + tuple(trail))))
+            # A way that walks into the route somewhere a branch may not end is no way back: a branch
+            # cannot walk the route's own nodes, so it is dropped instead of followed further.
+    return None
+
+
+def option_ways(ir, profile, back=False):
     """Per choice option the profile does not take, what the cheapest way that takes it adds.
 
     Once every ending is in the build, what is left to carry are the options that lead back into the
@@ -192,10 +249,15 @@ def option_ways(ir, profile):
     stop (another choice, or an ending), which is where a branch of the profile either rejoins the
     fixed route or ends; `ends` says which, and `merge` the first node of the profile's ways the
     option walks into, which is where a merging branch goes back.
+
+    `back` walks on through the choices an option stops at until it comes back to a node the
+    compiler would take as a merge (`way_back`), so the row counts the whole branch: `merge` is that
+    node or None where no way comes back, `inner` the choices the branch has to take on the way and
+    `path` its own nodes in walking order, which is a branch's `expected_nodes`.
     """
     nodes = {n['id']: n for n in ir['nodes']}
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
-    have_nodes, have_keys, have_tokens, have = carried(ir, profile)
+    have_nodes, have_keys, have_tokens, have, route = carried(ir, profile)
     taken, best = taken_options(profile), {}
 
     def keep(node, cursor, option, cost, item, trail):
@@ -205,14 +267,27 @@ def option_ways(ir, profile):
         best[key] = (cost, cursor, item, trail)
 
     cheapest(nodes, fallthrough, profile, have_nodes, keep)
+    # Where a branch at a choice may end: `extract_route` takes a merge only at a node the route
+    # walks after the choice, so an option of a choice on the fixed route is measured against those.
+    after = {node: set(route[index + 1:]) for index, node in enumerate(route)}
     rows = []
-    for (node, option), (_, cursor, (what, _flags, walked, line), trail) in sorted(
+    for (node, option), (_, cursor, (what, flags, walked, line), trail) in sorted(
             best.items(), key=lambda item: (item[1][0], item[0])):
+        merge, inner, path = next((n for n in trail if n in have_nodes), None), [], list(trail)
+        if back:
+            back_to = after.get(node, have_nodes)
+            merge, left = where_back(trail, have_nodes, back_to)
+            if merge:
+                path = list(trail[:trail.index(merge)])
+            elif not left and what[0] == 'choice':
+                found = way_back(nodes, fallthrough, have_nodes, back_to, what, flags, walked, tuple(trail))
+                if found:
+                    merge, inner, walked, path = (found['merge'], found['choices'],
+                                                  set(found['nodes']), list(found['path']))
         rows.append(dict(choice=node, cursor=list(cursor), option=option, ends=what[0],
                          ending=what[1] if what[0] == 'ending' else None,
                          target=trail[0] if trail else None,
-                         merge=next((n for n in trail if n in have_nodes), None),
-                         trail=trail,
+                         merge=merge, trail=trail, inner=inner, path=path,
                          choices=len(line), line=[[at, list(c), o] for at, c, o in line],
                          **adds(nodes, sorted(walked - have_nodes), have_keys, have_tokens, have)))
     return rows
@@ -225,11 +300,14 @@ def main():
     p.add_argument('--ending', type=int, action='append', help='only these endings')
     p.add_argument('--options', action='store_true',
                    help='the choice options the profile does not take, instead of the endings')
+    p.add_argument('--back', action='store_true',
+                   help='with --options: walk on through the choices an option stops at until it '
+                        'comes back to the route, and report the inner choices a branch has to take')
     p.add_argument('--line', action='store_true', help='also print the way: every choice and option')
     p.add_argument('--json', type=Path)
     a = p.parse_args()
     ir, profile = json.loads(a.ir.read_text()), json.loads(a.profile.read_text())
-    rows = option_ways(ir, profile) if a.options else ways(ir, profile)
+    rows = option_ways(ir, profile, a.back) if a.options else ways(ir, profile)
     if a.ending:
         rows = [row for row in rows if row['ending'] in a.ending]
     for row in rows:
@@ -239,6 +317,8 @@ def main():
                   f"option {OPTION_NAMES[row['option']]}  -> {ends}"
                   + (f", merges at {row['merge']}" if row['merge'] else '')
                   + f"  adds {row['own_nodes']} node(s) and {row['own_events']} event(s)")
+            for at, cursor, option in row['inner']:
+                print(f"    inner ${cursor[0]:02X}:{cursor[1]:04X} {at}  option {OPTION_NAMES[option]}")
         else:
             print(f"ending {row['ending']}  {row['node']}  {row['choices']} choices, "
                   f"adds {row['own_nodes']} node(s) and {row['own_events']} event(s)"
