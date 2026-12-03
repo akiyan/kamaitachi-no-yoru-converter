@@ -60,6 +60,12 @@
       "duration_evidence": "The ROM driver outputs no sample above silence."
     },
     {
+      "logical_id": 33,
+      "sequence_id": 33,
+      "loop": false,
+      "half": true
+    },
+    {
       "logical_id": 34,
       "sequence_id": 34,
       "loop": false,
