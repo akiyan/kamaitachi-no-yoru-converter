@@ -281,6 +281,23 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual([op for op,_ in pairs].count(compile_port.OPS['PORT_BGM_FADE_WAIT']),2)
         self.assertEqual([d['token'] for d in deferred],[0x1046])
 
+    def test_the_whole_plane_dissolve_takes_the_end_glyph(self):
+        """Picture effects $50 and $51 are one op; the argument says whether the glyph goes too.
+
+        The source runs the same routine over $2C00 bytes of its text buffer for $50 and $3800 for
+        $51: 704 of its 16-byte tiles against all 896 of the plane, so $51 also takes rows 22-25,
+        where the 「終」 glyph is ($03:85FD, $03:8602). The Mega Drive draws that glyph as a sprite,
+        so the argument carries the difference.
+        """
+        events=[]
+        for i,effect in enumerate([80, 81]):
+            events.append(dict(node='fixture',event=dict(op='control',token=0x103A,
+                arguments=[dict(value=effect)],source_ready_cursor=dict(bank=1,address=0x8000+i,bit_buffer=1))))
+        _, _, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),
+            compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        pairs=list(zip(program[::2],program[1::2]))
+        self.assertEqual([arg for op,arg in pairs if op==compile_port.OPS['PORT_TEXT_DISSOLVE']],[0,1])
+
     def test_a_fading_song_with_a_marker_keeps_its_own_handling(self):
         """The same fade on a song whose sequence does have a marker is not the fade wait.
 
