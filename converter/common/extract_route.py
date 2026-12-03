@@ -16,6 +16,12 @@ def choice_preview(nodes, fallthrough, target, persistent, working):
 
     Visual/audio commands are not executed while displaying alternatives.
     Keep glyph/control events, including names and punctuation, for lowering.
+
+    The prepass that lays the text out runs over an option's preview as over the body
+    ($00:9917-$9995), so what it reads belongs in the preview too: $1002/$1003 set $04 and keep the
+    next punctuation from breaking the line ($00:99FD), and $100E is a line break of its own
+    ($00:AC02). Without them an option's lines are not the source's: $06:8EF8's A reads
+    `「きれいだ」……外国映画の男優のように、スマートに決めた。` on two lines, not three.
     """
     result, hidden, seen = [], False, set()
     while target not in seen:
@@ -38,7 +44,8 @@ def choice_preview(nodes, fallthrough, target, persistent, working):
                     following = event['true_target']['target_node_id']; break
             elif op == 'choice':
                 raise ValueError(f'Nested choice before preview terminator: {target} {len(result)}')
-            elif op == 'text' or token in (0x101B, 0x101C, 0x1001, 0x1019, 0x101A) or token in range(0x1058, 0x1062):
+            elif (op == 'text' or token in (0x101B, 0x101C, 0x1001, 0x1002, 0x1003, 0x100E, 0x1019, 0x101A)
+                  or token in range(0x1058, 0x1062)):
                 result.append(event)
         if following is None: break
         target = following

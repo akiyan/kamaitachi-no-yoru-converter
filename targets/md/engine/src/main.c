@@ -5835,6 +5835,9 @@ static u32 port_flags;
 static bool port_force_new;
 static u16 port_book;                          // selected bookmark (SRAM book)
 static u16 portClears;                         // endings completed in this bookmark
+// The chapter title last shown ($1024, PORT_CHAPTER). The bookmark names it, so it is runtime state:
+// a branch that shows a title of its own goes on through the route's pages with its own chapter.
+static u16 portChapter;
 // The source's persistent flags 0-63 (SRAM +$18: the endings reached, with the bookmark across plays)
 // and the flags this play has set (+$10). An ending adds the latter to the former (portCountEnding).
 static u8 portPersistent[SAVE_FLAG_BYTES], portPending[SAVE_FLAG_BYTES];
@@ -6029,6 +6032,7 @@ static u16 portBoot(void)
         portPending[i] = resume ? chosen.record.pending[i] : 0;
     }
     port_boot_state = 2;
+    portChapter = resume ? chosen.record.chapter : 0;
     if (resume) { portRestoreScene(page); return PORT_RESUMES[page].pc; }
     /* The profile screens used background tiles without changing runtime scene state. */
     bgLoaded = FALSE;
@@ -6048,7 +6052,7 @@ static void portSavePage(u16 page)
     record.clears = portClears;
     memcpy(record.persistent, portPersistent, SAVE_FLAG_BYTES);
     memcpy(record.pending, portPending, SAVE_FLAG_BYTES);
-    record.chapter = PORT_RESUMES[page].chapter;
+    record.chapter = portChapter;
     port_save_status = savegame_write(port_book, &record, port_force_new);
     if (port_save_status == SAVE_VALID) port_force_new = FALSE;
     port_save_checkpoint();
@@ -6311,6 +6315,10 @@ int main(bool hardReset)
                 case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
                 case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:
                     execAsyncOp(op, arg); break;
+                case NVL_OP_PORT_CHAPTER:
+                    // The chapter title just shown; the bookmark saves it with the page.
+                    portChapter = arg;
+                    break;
                 case NVL_OP_PORT_SIL_WAIT:
                     // A silhouette animation step. The source shows each step on time; during the
                     // staff roll, count the frames spent drawing the step against its duration.

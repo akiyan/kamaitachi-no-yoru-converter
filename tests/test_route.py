@@ -53,6 +53,16 @@ class RouteTests(unittest.TestCase):
         self.assertEqual([e.get('token') for e in preview],[None,0x101B,0x1058])
         self.assertEqual(preview[0]['glyph_codes'],[7,8])
 
+    def test_choice_preview_keeps_what_lays_the_text_out(self):
+        # The prepass reads $1002 (no break at the next punctuation) and $100E (a line break) in an
+        # option's preview as in the body text, so the scan keeps them; a sound command it drops.
+        from extract_route import choice_preview
+        nodes={'a':dict(events=[event('control',1,token=0x1002),event('control',2,token=0x1059),
+            event('control',3,token=0x1041),event('control',4,token=0x100E),
+            event('text',5,text='on',glyph_codes=[7]),event('control',6,token=0x1015)])}
+        preview=choice_preview(nodes,{},'a',set(),set())
+        self.assertEqual([e.get('token') for e in preview],[0x1002,0x1059,0x100E,None])
+
     def test_missing_and_stale_policy_rejected(self):
         for mutation in ('remove', 'target', 'endpoint', 'revision', 'path'):
             p = copy.deepcopy(self.profile)

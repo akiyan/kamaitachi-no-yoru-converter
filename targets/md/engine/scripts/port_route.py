@@ -564,7 +564,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                             if token not in (0x105E, 0x105F): option_suppress = False
                             rr.append(value)
                         elif token == 0x100E: rr.append('\x01')
-                        elif token == 0x1002: option_suppress = True
+                        # $1002/$1003 keep the next punctuation from breaking the line ($00:99FD),
+                        # as in the body text. An option that ends its quote with one reads on in
+                        # the same line, which is how the source lays it out.
+                        elif token in (0x1002, 0x1003): option_suppress = True
                         elif token in NAME_MARKERS: rr.append(NAME_MARKERS[token])
                     choice_runs.append(rr)
                 page_key, shown = place_page(event['source_ready_cursor'], dict(
@@ -589,7 +592,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             here = (item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer']))
             jumps = branch_jumps.get(here)
             if jumps is not None:
-                if jumps: raise ValueError('A choice with branches is compiled twice')
+                if jumps: raise ValueError(f'A choice with branches is compiled twice: {here}')
                 for option in sorted(b['option'] for b in route['branches'] if (b['choice']['node'], tuple(b['choice']['cursor'])) == here):
                     emit('PORT_ON_CHOICE', option)
                     emit('GOTO', 0)
@@ -642,6 +645,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 title_ids[at] = len(chapters)
             scene['chapter'] = title_ids[at]
             scene['chapter_number'] += 1
+            # The chapter a bookmark names is the runtime's, not the page's: a branch with a title
+            # of its own goes on through the route's pages with its own chapter (main.c portChapter).
+            emit('PORT_CHAPTER', scene['chapter'])
             return
         if token == 0x1025:
             if unwaited and not hidden and not skip_clear_wait:
@@ -1115,8 +1121,13 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     def same(a, b):
         # The route's code after the merge must fit both ways. The run counts of the fade timing
         # are per way; one-shot sounds may differ, the current sound of a raw ID both ways may not.
+        # The chapter is the runtime's (PORT_CHAPTER), so a way that passed a title of its own fits
+        # the same code and keeps its own chapter until the next title.
         if any(a[name] != b[name] for name in STATE
-               if name not in ('fade_runs', 'current_effects', 'song_marker_reads')):
+               if name not in ('fade_runs', 'current_effects', 'song_marker_reads', 'scene')):
+            return False
+        if any(a['scene'][k] != b['scene'][k] for k in a['scene']
+               if k not in ('chapter', 'chapter_number')) or set(a['scene']) != set(b['scene']):
             return False
         return all(a['current_effects'][k] == b['current_effects'][k]
                    for k in set(a['current_effects']) & set(b['current_effects']))
