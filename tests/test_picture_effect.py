@@ -8,8 +8,8 @@ sys.path[:0] = [str(ROOT / 'decoder/tools'), str(ROOT / 'converter/md')]
 import picture_effect_30 as effect  # noqa: E402
 import picture_effect_0b as vignette  # noqa: E402
 import background_lens  # noqa: E402
-from build_route_backgrounds import (check_one_conversion, curtain_backgrounds, curtain_files, silhouette_backgrounds,  # noqa: E402
-                                    vignette_backgrounds)
+from build_route_backgrounds import (blink_pair, check_one_conversion, curtain_backgrounds, effect_files,  # noqa: E402
+                                    silhouette_backgrounds, vignette_backgrounds)
 
 
 class Decompress(unittest.TestCase):
@@ -51,7 +51,7 @@ class CurtainAsset(unittest.TestCase):
                          tiles=[[[15 if x == y == 1 else 0 for x in range(8)] for y in range(8)]] * 2,
                          tiles_per_class=1, classes=[[r % 2] * 64 for r in range(56)], colors=[2, 4],
                          hide_x=144, hide_y=99, hide_width=1, hide=[[[0]], [[128]], [[1]]])
-        header, body = curtain_files(3, sides, tiles, ([(2, 0), (4, 1)], particles))
+        header, body = effect_files(3, sides, tiles, ([(2, 0), (4, 1)], particles))
         self.assertIn('#define SNOW_TILES_PER_CLASS 1', header)
         self.assertIn('#define SNOW_HIDE_X 144', header)
         self.assertIn('snow_hide[3][SNOW_HIDE_HEIGHT][SNOW_HIDE_WIDTH] = {{{0}},{{128}},{{1}}}', body)
@@ -64,9 +64,38 @@ class CurtainAsset(unittest.TestCase):
         self.assertIn('snow_motion[] = {511,32768,256,32768,', body)
         self.assertIn('snow_motion_start[8] = {0,2,4,6,8,10,12,14}', body)
         self.assertIn('snow_tiles[SNOW_PARTICLE_TILES][8] = {{0,251658240,', body)
-        none_header, none_body = curtain_files(None, {}, None, None)
+        none_header, none_body = effect_files(None, {}, None, None)
         self.assertIn('#define PORT_CURTAIN_BG 65535', none_header)
         self.assertNotIn('curtain_tiles', none_body)
+        self.assertIn('#define PORT_BLINK_BG 65535', none_header)
+
+
+class BlinkAsset(unittest.TestCase):
+    """Picture effect $2C: the overlay ($1037) on BG2, shown and hidden every frame."""
+    def test_pair_detection(self):
+        def event(token, *values):
+            return dict(event=dict(token=token, arguments=[dict(value=v) for v in values]))
+        blink = [event(0x1037, 112), event(0x1027, 127, 111), event(0x103A, 44), event(0x103A, 0)]
+        self.assertEqual(blink_pair(dict(events=blink)), (111, 112))
+        self.assertIsNone(blink_pair(dict(events=[event(0x1027, 127, 111)])))
+        with self.assertRaises(ValueError):      # a blink over a picture with no overlay
+            blink_pair(dict(events=blink[1:]))
+        with self.assertRaises(ValueError):      # an overlay no effect blinks
+            blink_pair(dict(events=blink[:2]))
+        with self.assertRaises(ValueError):      # a second pair
+            blink_pair(dict(events=blink + [event(0x1037, 113), event(0x1027, 127, 110), event(0x103A, 44)]))
+
+    def test_runs_and_tiles(self):
+        cells = [3, 4, 9]
+        states = [{cell: bytes(32) for cell in cells}, {cell: bytes([255] * 32) for cell in cells}]
+        header, body = effect_files(None, {}, None, None, blink=(5, cells, states))
+        self.assertIn('#define PORT_BLINK_BG 5', header)
+        self.assertIn('#define BLINK_CELLS 3', header)
+        self.assertIn('const u16 blink_run_count = 2;', body)
+        self.assertIn('blink_run_first[BLINK_RUNS] = {3,9}', body)
+        self.assertIn('blink_run_len[BLINK_RUNS] = {2,1}', body)
+        self.assertIn('blink_tiles[2][BLINK_CELLS * 8] = {{0,0,', body)
+        self.assertIn('4294967295}}', body)
 
 
 class CurtainSnow(unittest.TestCase):

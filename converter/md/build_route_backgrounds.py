@@ -237,6 +237,71 @@ def curtain_backgrounds(route):
     return shown
 
 
+BLINK_EFFECT = 44         # picture effect $2C ($03:9051): BG2 off and on again every frame
+
+
+def blink_pair(route):
+    """(picture, overlay) the ways blink, or None.
+
+    OVERLAY ($1037, source $03:B240) puts a picture on BG2 and the BGTRANS that follows puts the
+    page's picture on BG1; picture effect $2C then shows and hides BG2 every frame until $103A $00.
+    The runtime keeps the cells of one such pair (effect_img.h blink_tiles), so a second pair, a
+    blink over a picture with no overlay, or an overlay no effect blinks stops the build."""
+    pairs, blinked = set(), set()
+    for events in route_paths(route):
+        overlay, picture = None, None
+        for item in events:
+            event = item['event']
+            token = event.get('token')
+            if token == 0x1037:
+                overlay = event['arguments'][0]['value']
+            elif token in (0x1027, 0x1029):
+                picture = event['arguments'][1]['value']
+                if overlay is not None: pairs.add((picture, overlay)); overlay = None
+            elif token == 0x103A and event['arguments'][0]['value'] == BLINK_EFFECT:
+                blinked.add(picture)
+    if not pairs and not blinked: return None
+    if len(pairs) != 1 or {picture for picture, _ in pairs} != blinked:
+        raise ValueError(f'The ways blink over {sorted(blinked)} and overlay {sorted(pairs)}: '
+                         'the runtime holds the cells of one pair')
+    return next(iter(pairs))
+
+
+def overlay_source(decode, rom, picture, overlay, base_path, output):
+    """The picture with the overlay's own pixels on it, and the cells where the two differ.
+
+    BG2 shows through colour 0 of the overlay, so those pixels stay the picture's. The overlay's
+    palette record is loaded before the picture's (OVERLAY runs before BGTRANS), so the rows the
+    picture loads are the picture's and the rest the overlay's."""
+    if str(decode / 'tools') not in sys.path: sys.path.insert(0, str(decode / 'tools'))
+    import render_backgrounds as render
+    resource = {r['gfx_id']: r for r in json.loads(
+        (decode / 'out/backgrounds/background_manifest_rom_v000.json').read_text())['resources']}[overlay]
+    primary = next(v for v in resource['variants'] if v['role'] == 'primary')
+    tileset = (decode / resource['tileset_source']).read_bytes()
+    tilemap = (decode / primary['tilemap_source']).read_bytes()
+    colors = render.palette_cgram(rom, overlay)
+    for row in render.palette_metadata(rom, picture)['rows']:
+        colors[row * 16:row * 16 + 16] = render.palette_cgram(rom, picture)[row * 16:row * 16 + 16]
+    base = np.asarray(Image.open(base_path).convert('RGB'), dtype=np.uint8)
+    image = base.copy()
+    for ty in range(28):
+        for tx in range(32):
+            entry = tilemap[(ty * 32 + tx) * 2] | tilemap[(ty * 32 + tx) * 2 + 1] << 8
+            tile, row = entry & 0x03FF, (entry >> 10) & 7
+            for py in range(8):
+                y = 7 - py if entry & 0x8000 else py
+                for px in range(8):
+                    x = 7 - px if entry & 0x4000 else px
+                    value = render.decode_tile_pixel(tileset, tile, x, y)
+                    if value: image[ty * 8 + py, tx * 8 + px] = colors[row * 16 + value]
+    output.mkdir(parents=True, exist_ok=True)
+    path = output / f'overlay-{overlay:03d}.png'
+    Image.fromarray(image).save(path)
+    differs = (image != base).any(2).reshape(28, 8, 32, 8).any((1, 3)).reshape(-1)
+    return path, [int(cell) for cell in np.nonzero(differs)[0]]
+
+
 def snow_backgrounds(route):
     """Backgrounds shown while snow falls (picture effects $08 and $09 until $00): the snow's colors
     take PAL0 1-7 (main.c setSnowReservedColors), so these pictures must leave PAL0 alone."""
@@ -424,20 +489,49 @@ def curtain_sources(decode, rom, picture_path, output):
     return base, variants, sides, (data['script'], particles)
 
 
-def curtain_files(md_id, sides, variant_tiles, effect_data):
-    """effect_img.h/.c for the runtime: per-side runs of cells and their tiles."""
+def cell_runs(cells):
+    """Neighbouring cells as (first, length), so the runtime loads each run in one go."""
+    runs = []
+    for cell in sorted(cells):
+        if runs and runs[-1][0] + runs[-1][1] == cell: runs[-1][1] += 1
+        else: runs.append([cell, 1])
+    return runs
+
+
+def blink_tables(blink):
+    """The two states of the cells picture effect $2C swaps every frame (blink_pair)."""
+    if blink is None: return ['#define PORT_BLINK_BG 65535'], []
+    md_id, cells, states = blink
+    runs = cell_runs(cells)
+    header = [f'#define PORT_BLINK_BG {md_id}', f'#define BLINK_CELLS {len(cells)}',
+              f'#define BLINK_RUNS {len(runs)}',
+              'extern const u16 blink_run_count, blink_run_first[BLINK_RUNS], blink_run_len[BLINK_RUNS];',
+              'extern const u32 blink_tiles[2][BLINK_CELLS * 8];']
+    words = []
+    for state in states:
+        values = []
+        for cell in sorted(cells):
+            data = state[cell]
+            values += [int.from_bytes(data[i:i + 4], 'big') for i in range(0, 32, 4)]
+        words.append('{' + ','.join(str(value) for value in values) + '}')
+    body = [f'const u16 blink_run_count = {len(runs)};',
+            'const u16 blink_run_first[BLINK_RUNS] = {' + ','.join(str(run[0]) for run in runs) + '};',
+            'const u16 blink_run_len[BLINK_RUNS] = {' + ','.join(str(run[1]) for run in runs) + '};',
+            'const u32 blink_tiles[2][BLINK_CELLS * 8] = {' + ','.join(words) + '};']
+    return header, body
+
+
+def effect_files(md_id, sides, variant_tiles, effect_data, blink=None):
+    """effect_img.h/.c for the runtime: the curtain's per-side runs of cells and their tiles,
+    and the two states of the cells the blink swaps."""
     header = ['#ifndef _EFFECT_IMG_H_', '#define _EFFECT_IMG_H_', '#include <genesis.h>',
               f'#define PORT_CURTAIN_BG {md_id if md_id is not None else 0xFFFF}']
+    blink_header, blink_body = blink_tables(blink)
     if md_id is None:
-        return '\n'.join(header + ['#endif']) + '\n', '#include "effect_img.h"\n'
+        return ('\n'.join(header + blink_header + ['#endif']) + '\n',
+                '\n'.join(['#include "effect_img.h"'] + blink_body) + '\n')
     script, particles = effect_data
-    runs = {}
-    for side, cells in sides.items():
-        side_runs = []
-        for cell in sorted(cells):
-            if side_runs and side_runs[-1][0] + side_runs[-1][1] == cell: side_runs[-1][1] += 1
-            else: side_runs.append([cell, 1])
-        runs[side] = side_runs
+    runs = {side: cell_runs(cells) for side, cells in sides.items()}
     max_cells = max(len(c) for c in sides.values())
     max_runs = max(len(r) for r in runs.values())
     header += [f'#define CURTAIN_MAX_CELLS {max_cells}', f'#define CURTAIN_MAX_RUNS {max_runs}',
@@ -453,7 +547,7 @@ def curtain_files(md_id, sides, variant_tiles, effect_data):
                'extern const u8 snow_tile_index[8];',
                'extern const u32 snow_tiles[SNOW_PARTICLE_TILES][8];',
                'extern const u8 snow_class[56][64];',
-               'extern const u8 snow_hide[3][SNOW_HIDE_HEIGHT][SNOW_HIDE_WIDTH];', '#endif']
+               'extern const u8 snow_hide[3][SNOW_HIDE_HEIGHT][SNOW_HIDE_WIDTH];'] + blink_header + ['#endif']
     def numbers(values): return '{' + ','.join(str(v) for v in values) + '}'
     def padded(values, size):
         values = list(values)
@@ -488,7 +582,7 @@ def curtain_files(md_id, sides, variant_tiles, effect_data):
              'const u8 snow_class[56][64] = {' + ','.join(numbers(row) for row in particles['classes']) + '};',
              'const u8 snow_hide[3][SNOW_HIDE_HEIGHT][SNOW_HIDE_WIDTH] = {' +
              ','.join('{' + ','.join(numbers(row) for row in state) + '}' for state in particles['hide']) + '};']
-    return '\n'.join(header) + '\n', '\n'.join(body) + '\n'
+    return '\n'.join(header) + '\n', '\n'.join(body + blink_body) + '\n'
 
 
 def conversion_settings(profile, raw_id, needs_silhouette):
@@ -519,7 +613,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
     lenses = sorted(vignette_backgrounds(route))
     lens_pictures = {raw_id for raw_id, _ in lenses}
     if len(curtains) > 1: raise ValueError(f'Picture effect $30 shown on several backgrounds: {sorted(curtains)}')
-    curtain_md_id, curtain_data = None, None
+    blink = blink_pair(route)
+    curtain_md_id, curtain_data, blink_data = None, None, None
     ids = picture_ids(route)
     spec = importlib.util.spec_from_file_location('genback', ENGINE / 'scripts/genback.py')
     gen = importlib.util.module_from_spec(spec)
@@ -575,10 +670,17 @@ def build(route_path, decode, output, background_art=None, extra=()):
         variants = None
         label = raw_id.lower() if source_kind == 'profile' else f'{raw_id:03d}'
         if raw_id in lens_pictures: lens_sources[raw_id] = source
+        blink_cells = None
         if raw_id in curtains:
             # Picture effect $30: quantize the curtain overlay with the room and
             # every cel state of the moving cells with the same palettes.
             source, variants, sides, effect_data = curtain_sources(decode, rom, source, output / f'effect-{raw_id:03d}')
+        elif blink and raw_id == blink[0]:
+            # Picture effect $2C: quantize the picture with the overlay on it with the same
+            # palettes, so the runtime can swap the cells where the two differ.
+            overlay_png, blink_cells = overlay_source(decode, rom, raw_id, blink[1], source,
+                                                      output / f'effect-{raw_id:03d}')
+            variants = [(overlay_png, blink_cells)]
         source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
         cache = output / f'cache-{label}.json'
         sil_colors = None
@@ -618,7 +720,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
             record = dict(params=params, tiles=tiles.hex(), tilemap=tilemap, palette=palette)
             if variant_tiles: record['variant_tiles'] = [{str(k): v.hex() for k, v in item.items()} for item in variant_tiles]
             cache.write_text(json.dumps(record))
-        if variants:
+        if raw_id in curtains:
             curtain_md_id, curtain_data = len(entries), (sides, variant_tiles, effect_data)
             # The curtain snow takes PAL0 1-12, which this picture must leave unused.
             colors = effect_data[1]['colors']
@@ -630,6 +732,11 @@ def build(route_path, decode, output, background_art=None, extra=()):
         indices = [word & TILE_INDEX_MASK for word in tilemap]
         tiles, indices = gen.dedup_tiles(tiles, indices)
         tilemap = [(word & ~TILE_INDEX_MASK) | index for word, index in zip(tilemap, indices)]
+        if blink_cells:
+            # The picture's own tiles are the first state, the ones with the overlay on them the second.
+            plain = {cell: tiles[(tilemap[cell] & TILE_INDEX_MASK) * 32:(tilemap[cell] & TILE_INDEX_MASK) * 32 + 32]
+                     for cell in blink_cells}
+            blink_data = (len(entries), blink_cells, [plain, variant_tiles[0]])
         tile_count = len(tiles)//32
         counts.append(tile_count)
         nsils.append(settings['silhouette_colors'])
@@ -682,6 +789,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
             # Under a lens the fade levels are still the picture's: the source subtracts after them.
             entries.append(dict(source_load_frames=transition_timing['backgrounds'].get(str(raw_id), 14), source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, sfc_id=raw_id, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
         print(f'BG {label}: {len(tiles)} bytes', flush=True)
+    if blink and blink_data is None: raise ValueError(f'The blinking picture {blink[0]} was not converted')
     if len(blob)//32 > 65535: raise ValueError('Tile offsets exceed u16; change resource ABI first')
     check_one_conversion(entries)
     count = len(entries)
@@ -723,7 +831,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
                   '{' + ','.join('{' + ','.join(numbers(row) for row in (b[k] if b and k in b else [[0] * 16] * 4)) + '}'
                                  for k in burn_keys(b)) + '}' for b in burns) + '};']
     (output / 'back_img.c').write_text('\n'.join(lines + lens_body)+'\n')
-    effect_h, effect_c = curtain_files(curtain_md_id, *(curtain_data or ({}, None, None)))
+    effect_h, effect_c = effect_files(curtain_md_id, *(curtain_data or ({}, None, None)), blink=blink_data)
     (output / 'effect_img.h').write_text(effect_h)
     (output / 'effect_img.c').write_text(effect_c)
     (output / 'manifest.json').write_text(json.dumps(dict(format='kamaitachi-md-backgrounds', version=4,

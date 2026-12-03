@@ -298,6 +298,35 @@ static void waveTick(void);
 static void waveStop(void);
 static bool gWaveOn;
 #endif
+#if PORT_BLINK_BG != 0xFFFF
+// Picture effect $2C ($03:9051): the source turns BG2 off and on again every frame, so the picture
+// $1037 put on BG2 and the picture under it alternate until $103A 0 ends the effect. The two differ
+// in BLINK_RUNS runs of cells, and the background is loaded with one VRAM tile per cell (as for the
+// curtain), so swapping those cells' tiles every frame shows the same two pictures in turn.
+static bool gBlinkActive;
+static u16 gBlinkState;              // 0: the picture under the overlay, 1: the overlay
+static void blinkShow(u16 state)
+{
+    u16 offset = 0;
+    for (u16 r = 0; r < blink_run_count; r++)
+    {
+        u16 first = blink_run_first[r], count = blink_run_len[r];
+        VDP_loadTileData(&blink_tiles[state][offset * 8], TILE_USER_INDEX + first, count, DMA_QUEUE);
+        offset += count;
+    }
+    gBlinkState = state;
+}
+static void blinkStop(bool restore)
+{
+    if (!gBlinkActive) return;
+    gBlinkActive = FALSE;
+    if (restore && gBlinkState) blinkShow(0);
+}
+static void blinkTick(void)
+{
+    if (gBlinkActive) blinkShow(gBlinkState ^ 1);
+}
+#endif
 #ifdef PORT_NOISES
 static void noiseTick(void);
 static bool gNoiseOn;
@@ -310,6 +339,9 @@ static void doVBlankFrame(void)
 {
 #if PORT_CURTAIN_BG != 0xFFFF
     curtainTick();
+#endif
+#if PORT_BLINK_BG != 0xFFFF
+    blinkTick();
 #endif
     TFB_service();
     if (gTextRestore && !TFB_isClearing())
@@ -1084,6 +1116,10 @@ static void loadBackgroundTilesHidden(u16 i)
 #if PORT_CURTAIN_BG != 0xFFFF
     curtainStop();
     if (i == PORT_CURTAIN_BG) ownTiles = TRUE;
+#endif
+#if PORT_BLINK_BG != 0xFFFF
+    blinkStop(FALSE);                 // the picture that is loading takes the cells over
+    if (i == PORT_BLINK_BG) ownTiles = TRUE;
 #endif
 #if BACK_LENSES
     lensSelect(i);
@@ -3292,10 +3328,34 @@ static void portShutterTable(s16 *rows, s16 s)
     }
 }
 #endif
+#ifdef NVL_OP_PORT_SQUEEZE
+/* Source $03:A3EE (picture effect $05, the picture squeezed to the middle): the table builder
+ * $03:A82B for the top line s = 0, 2 ... 110, with the bottom line at 223 - s (`boundary` here).
+ * Every line is black but those between them, which show the whole picture spread over them:
+ * the top one shows row 0 and each line after it advances by one row plus the source's
+ * Bresenham share of the 223 - span rows that do not fit. Two frames a step, so 112 frames.
+ */
+static void portSqueezeTable(s16 *rows, s16 boundary)
+{
+    u16 bottom = (u16)boundary, top = (u16)(223 - boundary);
+    for (u16 y = 0; y < 224; y++) rows[y] = (s16)(224 - y);   // row 224: the black rows under the picture
+    if (bottom <= top) return;
+    u16 span = bottom - top, rest = 223 - span, acc = rest >> 1;
+    s16 offset = -(s16)top;
+    rows[top] = offset;
+    for (u16 y = top + 1; y < bottom; y++)
+    {
+        acc += rest;
+        offset += (s16)(acc / span);
+        acc %= span;
+        rows[y] = offset;
+    }
+}
+#endif
 // Picture effects that remap the picture's lines by a per-line vertical scroll of plane B, one
-// table per frame from first down to last by step, then a black screen (the source's HDMA on
-// BG1VOFS/BG2VOFS; people are burned into the picture and move with it, the text stays).
-static void portLineEffect(void (*table)(s16 *, s16), s16 step, s16 last)
+// table every `hold` frames from first down to last by step, then a black screen (the source's HDMA
+// on BG1VOFS/BG2VOFS; people are burned into the picture and move with it, the text stays).
+static void portLineEffect(void (*table)(s16 *, s16), s16 step, s16 last, u16 hold)
 {
 #ifdef PORT_BLADES
     bladesStop();                             // the blades stage their tiles in portStretchOffsets
@@ -3320,6 +3380,7 @@ static void portLineEffect(void (*table)(s16 *, s16), s16 step, s16 last)
         VDP_setHIntCounter(0);
         VDP_setHInterrupt(TRUE);
         port_stretch_frames++;
+        for (u16 held = 1; held < hold; held++) { doVBlankFrame(); port_stretch_frames++; }
         buffer ^= 1;
     }
     doVBlankFrame();
@@ -3331,7 +3392,7 @@ static void portLineEffect(void (*table)(s16 *, s16), s16 step, s16 last)
     doVBlankFrame();
     port_stretch_active = 0;
 }
-static void portStretch(void) { portLineEffect(portStretchTable, 2, -63); }
+static void portStretch(void) { portLineEffect(portStretchTable, 2, -63, 1); }
 static void portFlash(void)
 {
     static u16 original[64], palette[64];
@@ -4428,16 +4489,20 @@ static void bladesArm(void)
 #endif
 
 #ifdef NVL_OP_PORT_SLIT
-// Picture effects $18 (close the picture) and $17 (open the next one): the picture, with its
-// people, closes from both sides to a vertical line in the middle and opens from it, 8 dots a side
-// a frame ($03:B168, $03:B117: 16 frames). The text stays. A step is a column of plane B's cells
-// on each side: the blank tile, or the picture's map entries again.
+// Picture effects $18 (close the picture), $2E (close it in finer steps) and $17 (open the next
+// one): the picture, with its people, closes from both sides to a vertical line in the middle and
+// opens from it. The source's window moves PORT_SLIT's dots a side a frame until the two sides meet
+// at dot 128 ($03:B168 and $03:B117 by 8, so 16 frames; $03:B163 by 3, so 43). The text stays.
+// A step here is a column of plane B's cells on each side - the blank tile, or the picture's map
+// entries again - so a finer source step shows the same columns, each held for its own frames.
 #define SLIT_OPENS 0x8000
-#define SLIT_FRAMES (BACK_W / 2)
+#define SLIT_DOTS 8                           // dots in a cell column
+#define SLIT_FRAMES (BACK_W / 2)              // columns a side
 enum { SLIT_NONE, SLIT_CLOSING, SLIT_OPENING };
 static u8 gSlitMode;
+static u16 gSlitStep = SLIT_DOTS;             // dots a side a frame
 static u32 gSlitStart;                        // vtimer of frame 0
-static s16 gSlitDone;                         // the last frame shown, -1 before the first
+static s16 gSlitDone;                         // the last column shown, -1 before the first
 static u16 gSlitOpenNext;                     // PORT_SLIT of the next load (opening), 0 if none
 
 static void slitColumn(u16 x, bool show)
@@ -4459,23 +4524,30 @@ static void slitTick(void)
     if (gSlitMode == SLIT_NONE) return;
     s32 f = (s32)(vtimer - gSlitStart);
     if (f < 0) return;
-    if (f > SLIT_FRAMES - 1) f = SLIT_FRAMES - 1;
+    // The source's last frame is the one its window reaches dot 128 on; here the last column.
+    s32 last = (SLIT_FRAMES * SLIT_DOTS + gSlitStep - 1) / gSlitStep - 1;
+    bool done = f >= last;
+    s16 column = done ? SLIT_FRAMES - 1 : (s16)(f * gSlitStep / SLIT_DOTS);
     u8 page = gBankPage;
     bankSelect(back_bank[curBg]);
-    for (s16 k = gSlitDone + 1; k <= (s16)f; k++)
+    for (s16 k = gSlitDone + 1; k <= column; k++)
     {
         u16 x = gSlitMode == SLIT_CLOSING ? (u16)k : (u16)(SLIT_FRAMES - 1 - k);
         slitColumn(x, gSlitMode == SLIT_OPENING);
         slitColumn(BACK_W - 1 - x, gSlitMode == SLIT_OPENING);
     }
     bankSelect(page);
-    gSlitDone = (s16)f;
-    if (f == SLIT_FRAMES - 1) gSlitMode = SLIT_NONE;
+    gSlitDone = column;
+    if (done) gSlitMode = SLIT_NONE;
 }
 
-// $18: close the picture on the screen; the text waits until it is closed.
-static void slitClose(u16 delay)
+// $18 and $2E: close the picture on the screen; the text waits until it is closed.
+// PORT_SLIT: SLIT_OPENS | the source's dots a frame << 8 | the frames from the command.
+static void slitClose(u16 arg)
 {
+    u16 delay = arg & 0xFF;
+    gSlitStep = (arg >> 8) & 0x7F;
+    if (!gSlitStep) gSlitStep = SLIT_DOTS;
     u32 start = vtimer + delay;
     if (gSourceNextInputDelay != 0xFFFF)
     {
@@ -4496,7 +4568,9 @@ static void slitArm(void)
 {
     gSlitMode = SLIT_NONE;
     if (!gSlitOpenNext) return;
-    u16 delay = gSlitOpenNext & ~SLIT_OPENS;
+    u16 delay = gSlitOpenNext & 0xFF;
+    gSlitStep = (gSlitOpenNext >> 8) & 0x7F;
+    if (!gSlitStep) gSlitStep = SLIT_DOTS;
     gSlitOpenNext = 0;
     VDP_fillTileMapRect(BG_B, 0, BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H);
     gSlitMode = SLIT_OPENING;
@@ -5149,7 +5223,18 @@ static void execAsyncOp(u16 op, u16 arg)
         case NVL_OP_PORT_RED_WIPE: portRedWipe(); break;
         case NVL_OP_PORT_STRETCH: portStretch(); break;
 #ifdef NVL_OP_PORT_SHUTTER
-        case NVL_OP_PORT_SHUTTER: portLineEffect(portShutterTable, 1, -128); break;
+        case NVL_OP_PORT_SHUTTER: portLineEffect(portShutterTable, 1, -128, 1); break;
+#endif
+#ifdef NVL_OP_PORT_SQUEEZE
+        case NVL_OP_PORT_SQUEEZE: portLineEffect(portSqueezeTable, 2, 113, 2); break;
+#endif
+#ifdef NVL_OP_PORT_BLINK
+        case NVL_OP_PORT_BLINK:
+#if PORT_BLINK_BG != 0xFFFF
+            if (arg) { gBlinkActive = TRUE; blinkShow(1); }
+            else blinkStop(TRUE);
+#endif
+            break;
 #endif
         case NVL_OP_PORT_LUMA: portApplyLuma(); break;
 #ifdef NVL_OP_PORT_SIL_COLOR
@@ -6275,6 +6360,12 @@ int main(bool hardReset)
 #endif
 #ifdef NVL_OP_PORT_SHUTTER
                 case NVL_OP_PORT_SHUTTER:
+#endif
+#ifdef NVL_OP_PORT_SQUEEZE
+                case NVL_OP_PORT_SQUEEZE:
+#endif
+#ifdef NVL_OP_PORT_BLINK
+                case NVL_OP_PORT_BLINK:
 #endif
 #ifdef NVL_OP_PORT_RED
                 case NVL_OP_PORT_RED:

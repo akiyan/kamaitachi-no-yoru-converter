@@ -159,6 +159,12 @@
       "half": false
     },
     {
+      "logical_id": 59,
+      "sequence_id": 59,
+      "loop": false,
+      "half": false
+    },
+    {
       "logical_id": 63,
       "sequence_id": 63,
       "loop": true,

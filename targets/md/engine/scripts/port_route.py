@@ -71,8 +71,16 @@ BLADES_CLOSE, BLADES_OPEN = 30, 20
 # picture the other way ($03:B117). 16 frames each. PORT_SLIT: SLIT_OPENS | the frames from the
 # background command to the first opening frame (58 puts it on the source's frame in the cipher
 # story, side by side 2026-11-26), else the frames from the command to the first closing frame.
-SLIT_CLOSE, SLIT_OPEN = 24, 23
+# $2E ($03:B163) is the same routine as $18 with three dots a side a frame instead of eight, so it
+# closes in 43 frames instead of 16. PORT_SLIT carries the dots in bits 8-14 (main.c gSlitStep).
+SLIT_CLOSE, SLIT_OPEN, SLIT_CLOSE_SLOW = 24, 23, 46
+SLIT_DOTS = {SLIT_CLOSE: 8, SLIT_CLOSE_SLOW: 3}
 SLIT_OPENS, SLIT_OPEN_DELAY, SLIT_CLOSE_DELAY = 0x8000, 58, 6
+# $05 ($03:A3EE): the picture squeezes to the middle line, two frames a step, and ends black.
+SQUEEZE = 5
+# $2C ($03:9051): the picture and the overlay $1037 put on BG2 alternate every frame until $103A 0
+# (converter/md/build_route_backgrounds.py blink_pair; PORT_BLINK 1 / 0).
+BLINK = 44
 # $0C closes the picture with the round iris, $0D opens the next one with it (scripts/iris_tables.py):
 # PORT_IRIS (the scene, | OPEN), then PORT_IRIS_BG (the picture) and PORT_IRIS_SIL (its people).
 IRIS_CLOSE, IRIS_OPEN = 12, 13
@@ -196,6 +204,9 @@ LEFT_OUT = {
     0x1015: 'puts the last argument into the palette override\'s blue again ($00:B405): no change on the ways so far',
     0x1017: 'keeps the state for the restart from a chapter (state service $29); there is no such restart here',
     0x1018: 'the page break a way ends at',
+    # The overlay is the second state of the picture that follows it, baked into the conversion
+    # (build_route_backgrounds.blink_pair, which stops the build on an overlay nothing blinks).
+    0x1037: 'puts the picture the blink alternates with on BG2 (PORT_BLINK)',
     0x103A: {0: 'ends an effect; the effects here end by themselves',
              36: 'takes drawing state down; the picture does not change (docs/branches.md)',
              48: 'the curtain flaps with its picture (PORT_CURTAIN_BG)'},
@@ -300,7 +311,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # the picture change with them (PORT_SIL_COLOR); the picture has one conversion.
     next_tint, sil_tints = None, {}
     pages, deferred, program, pcs = [], [], [], []
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, black=0, red=0)
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, blink=0, black=0, red=0)
     # The hidden $1024 blocks hold the chapter titles that the source shows on
     # the bookmarks; pages after the n-th title belong to chapter n.
     chapters = []
@@ -741,7 +752,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if blades_open:
                 emit('PORT_BLADES', blades.OPEN | blades.OPEN_DELAY); blades_open = False
             if slit_open:
-                emit('PORT_SLIT', SLIT_OPENS | SLIT_OPEN_DELAY); slit_open = False
+                emit('PORT_SLIT', SLIT_OPENS | SLIT_DOTS[SLIT_CLOSE] << 8 | SLIT_OPEN_DELAY); slit_open = False
             if iris_open:
                 # The iris's frames are made from the plain picture (a picture that has a lens elsewhere
                 # loads without it here: PORT_LENS follows BG only where it is on).
@@ -786,6 +797,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             emit('PORT_CURY', scene['text_y'])
         elif token == 0x103A and event['arguments'][0]['value'] == 6:
             flush(); emit('PORT_STRETCH'); black = True; fade_resume = None; scene['lines_black'] = 1
+        elif token == 0x103A and effect == SQUEEZE:
+            # The picture closes to the middle line and the screen ends black ($03:A3EE).
+            flush(); emit('PORT_SQUEEZE'); black = True; fade_resume = None; scene['lines_black'] = 1
+        elif token == 0x103A and effect == BLINK:
+            # The picture and its overlay alternate every frame; the text goes on.
+            flush(); emit('PORT_BLINK', 1); scene['blink'] = 1
+        elif token == 0x103A and effect == 0 and scene['blink']:
+            flush(); emit('PORT_BLINK', 0); scene['blink'] = 0
         elif token == 0x103A and event['arguments'][0]['value'] == 7:
             # Venetian blinds closing from the bottom ($03:A6E4): the screen ends black.
             flush(); emit('PORT_SHUTTER'); black = True; fade_resume = None; scene['lines_black'] = 1
@@ -875,9 +894,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # The text waits until the blades have closed the picture; they start after the
             # command, and no earlier after the input than on the source (from_input).
             flush(); input_delay(event); emit('PORT_BLADES', blades.CLOSE_DELAY)
-        elif token == 0x103A and effect == SLIT_CLOSE:
+        elif token == 0x103A and effect in SLIT_DOTS:
             # The text waits until the picture is closed; it stays hidden until the next one.
-            flush(); input_delay(event); emit('PORT_SLIT', SLIT_CLOSE_DELAY)
+            flush(); input_delay(event); emit('PORT_SLIT', SLIT_DOTS[effect] << 8 | SLIT_CLOSE_DELAY)
         elif token == 0x103A and effect == SLIT_OPEN:
             slit_open = True
         elif token == 0x103A and effect == BLADES_OPEN:

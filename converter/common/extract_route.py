@@ -116,6 +116,15 @@ def picture_ids(route):
     return sorted({e['arguments'][1]['value'] for e in events if e.get('token') in (0x1027, 0x1029)})
 
 
+def overlay_ids(route):
+    """Pictures OVERLAY ($1037, source $03:B240) puts on BG2 over the picture that follows.
+
+    They are source material for the picture that follows, not pictures of their own: picture
+    effect $2C shows and hides that layer every frame (converter/md/build_route_backgrounds.py)."""
+    events = [e['event'] for e in all_events(route)]
+    return sorted({e['arguments'][0]['value'] for e in events if e.get('token') == 0x1037})
+
+
 def _walk(nodes, fallthrough, node_id, persistent, working, fields, choices, stop, endpoint=None, first=0):
     """Evaluate the IR from node_id (from its event `first`) like the source: flags, conditions, jumps and
     the chosen options.
