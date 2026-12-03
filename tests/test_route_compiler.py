@@ -888,6 +888,38 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual(branch_bgs, [2, 1])
         self.assertEqual(pcs[3], 2 * pairs.index(('TEXT', 3)))
 
+    def test_a_way_that_ended_the_lens_merges_with_one_that_did_not(self):
+        """$103A 0 after a lens is only the end of that lens for its own event ($0B/$37 on, $00 off).
+
+        The route turns the flashback lens on and off between the choice and the merge; the branch
+        passes neither. Both reach the merge with no lens, so the branch must take the route's code.
+        """
+        def item(op, address, **kw):
+            return dict(node='fixture', event=dict(op=op, source_ready_cursor=dict(bank=1, address=address, bit_buffer=1), **kw))
+        def control(address, token, *args):
+            return item('control', address, token=token, arguments=[dict(value=x) for x in args])
+        preview = [dict(op='text', text='o', glyph_codes=[9])]
+        choice = item('choice', 0x9000, token=0x1054, selected_option=0,
+                      options=[dict(option_index=i, preview=preview) for i in range(2)])
+        events = [choice, control(0x9010, 0x103A, 11), control(0x9012, 0x103A, 0),
+                  control(0x9100, 0x1028, 122), control(0x9102, 0x1027, 122, 1),
+                  item('text', 0x9104, text='m', glyph_codes=[1]), control(0x9106, 0x1058),
+                  item('text', 0x9200, text='x', glyph_codes=[2]), control(0x9202, 0x1058), control(0x9204, 0x1025),
+                  item('text', 0x9206, text='y', glyph_codes=[3]), control(0x9208, 0x1025)]
+        branch = [control(0xA000, 0x1028, 122), control(0xA002, 0x1027, 122, 2),
+                  item('text', 0xA004, text='b', glyph_codes=[4]), control(0xA006, 0x1025),
+                  control(0xA008, 0x1028, 122), control(0xA00A, 0x1027, 122, 1)]
+        route = dict(names={}, events=events, branches=[dict(
+            choice=dict(node='fixture', cursor=[1, 0x9000, 1], index=0), option=1, events=branch,
+            merge=dict(node='fixture', index=7))])
+        backgrounds = dict(resources=[dict(sfc_id=i, md_id=i) for i in range(3)])
+        _, _, program, *_ = extract(route, backgrounds, compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        ops = {v: k for k, v in compile_port.OPS.items()}
+        pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
+        back = pairs[-1]
+        self.assertEqual(back[0], 'GOTO')                       # the branch goes back into the route
+        self.assertLess(back[1] // 2, pairs.index(('END', 0)))
+
     def test_nested_branches_rejoin_the_code_of_an_earlier_branch(self):
         def item(node, op, address, **kw):
             return dict(node=node, event_index=address & 0xFF, event=dict(op=op, source_ready_cursor=dict(bank=1, address=address, bit_buffer=1), **kw))
