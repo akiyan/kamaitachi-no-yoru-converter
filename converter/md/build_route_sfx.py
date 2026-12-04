@@ -17,8 +17,8 @@ from pcm_loop import ALIGNMENT, convert_loop, pack_silent_loop, quantize_pcm
 ROOT=Path(__file__).resolve().parents[2]
 
 
-def volume_controls(rom):
-    """Recover scalar controls from the user's boot-upload stream, not a ROM dump."""
+def driver_aram(rom):
+    """The sound driver as the game uploads it, from the user's boot-upload stream."""
     if len(rom) % 0x8000 == 512: rom = rom[512:]
     aram = bytearray(65536); offset = 0x3A3F
     while True:
@@ -28,6 +28,52 @@ def volume_controls(rom):
         if not size: break
         if dest+size > 65536 or offset+size > len(rom): raise ValueError('Invalid SPC block')
         aram[dest:dest+size] = rom[offset:offset+size]; offset += size
+    return aram
+
+
+CONTROL_TABLE = 0x931       # the 39 control programs $1040/$1047/$1048 run (ARAM)
+SET_SELECTOR = 0x05         # the program opcode that sets the repetition selector ($03F7)
+SELECTOR_END_TICKS = 64     # a branch this short that ends the channel is the sound stopping
+
+
+def control_selector(rom, control):
+    """The repetition selector a control program sets, or None when it does anything else."""
+    aram = driver_aram(rom)
+    at = int.from_bytes(aram[CONTROL_TABLE+control*2:CONTROL_TABLE+control*2+2], 'little')
+    return aram[at+1] if aram[at] == SET_SELECTOR and aram[at+2] == 0xFF else None
+
+
+def selector_branch(decode, rom, sequence, control):
+    """What a $1047 selector does to a sound, read from the ROM: 'stop', 'same' or None.
+
+    The control program sets the repetition selector and the sequence's next $E0 takes the branch
+    that matches it, once (the driver clears the selector after it; decode_seq.py). Decoding the
+    channels with and without the selector says whether the branch runs to the end of the sequence
+    at once - the port stops the sound - or leaves every channel as it was - the port keeps playing
+    it. Anything else is a phrase of its own, which only a rendered transition can play, so the
+    table has to say how to render it.
+    """
+    selector = control_selector(rom, control)
+    if selector is None: return None
+    if str(decode/'tools') not in sys.path: sys.path.insert(0, str(decode/'tools'))
+    import decode_seq
+    record, _ = decode_seq.read_record(rom, sequence)
+    _, _, offsets = decode_seq.parse_header(record)
+    plain = [decode_seq.decode_channel(record, at) for at in offsets]
+    picked = [decode_seq.decode_channel(record, at, repetition_selector=selector) for at in offsets]
+    keyons = lambda decoded: sum(1 for note in decoded.notes if note.number > 0)
+    if all(c.end_reason == 'end' and c.total_ticks <= SELECTOR_END_TICKS and keyons(c) <= 1
+           for c in picked):
+        return 'stop'
+    if all(a.end_reason == b.end_reason and a.total_ticks == b.total_ticks and keyons(a) == keyons(b)
+           for a, b in zip(plain, picked)):
+        return 'same'
+    return None
+
+
+def volume_controls(rom):
+    """Recover scalar controls from the user's boot-upload stream, not a ROM dump."""
+    aram = driver_aram(rom)
     controls = {}
     for control in range(39):
         at = int.from_bytes(aram[0x931+control*2:0x933+control*2], 'little')
@@ -40,16 +86,13 @@ def volume_controls(rom):
     return controls
 
 
-def mono_mix_policy(source):
-    """Preserve surround SFX whose stereo channels have opposite polarity.
+def mono_mix_decision(data):
+    """How a stereo sound is mixed down, from its samples.
 
-    Do not normalize every effect: keep authored relative levels. Invert the
-    right channel only when anticorrelation makes ordinary mono lose >6 dB.
+    Separate from the WAV reader so the same decision can be taken on samples
+    already in hand: the tool that measures a sustained sound's cycle looks for
+    it in the mix the port will play (ops scripts/sfx_loop_window.py).
     """
-    with wave.open(str(source)) as wav:
-        if wav.getsampwidth() != 2 or wav.getnchannels() != 2:
-            raise ValueError('Expected stereo signed 16-bit source WAV')
-        data = np.frombuffer(wav.readframes(wav.getnframes()), dtype='<i2').astype(np.float64).reshape(-1, 2)
     energy = np.mean(data * data, axis=0)
     mono_energy = np.mean(np.mean(data, axis=1) ** 2)
     reference = float(np.mean(energy))
@@ -60,6 +103,26 @@ def mono_mix_policy(source):
                 ordinary_mono_rms=float(np.sqrt(mono_energy)),
                 filter='pan=mono|c0=0.5*c0-0.5*c1' if invert else 'pan=mono|c0=0.5*c0+0.5*c1')
 
+
+def mono_mix(data, policy=None):
+    """The mono signal the port plays: the average, with the right channel's polarity
+    flipped when the two channels would cancel."""
+    policy = policy or mono_mix_decision(data)
+    sign = -1 if policy['method'] == 'phase_corrected_average' else 1
+    return (data[:, 0] + sign * data[:, 1]) / 2
+
+
+def mono_mix_policy(source):
+    """Preserve surround SFX whose stereo channels have opposite polarity.
+
+    Do not normalize every effect: keep authored relative levels. Invert the
+    right channel only when anticorrelation makes ordinary mono lose >6 dB.
+    """
+    with wave.open(str(source)) as wav:
+        if wav.getsampwidth() != 2 or wav.getnchannels() != 2:
+            raise ValueError('Expected stereo signed 16-bit source WAV')
+        data = np.frombuffer(wav.readframes(wav.getnframes()), dtype='<i2').astype(np.float64).reshape(-1, 2)
+    return mono_mix_decision(data)
 
 
 def convert_pcm(source, target, half, duration=None, *, loop_window=None, trim_start_samples=0):
@@ -281,10 +344,28 @@ def build(route_path,music_path,decode,output,menu=None):
             target=pcm/f'seq-{sid:03d}-control-{control:02d}-{int(half)}-{int(loop)}{suffix}.pcm'
             converted[key]=convert_pcm(source,target,half,duration,loop_window=loop_window)
         entries.append(dict(logical_id=raw,sequence_id=sid,initial_control_id=control,md_id=len(entries),loop=loop,half=half,marker_min_frames=settings.get('marker_min_frames',0),marker_frames=settings.get('marker_frames',[]),ambience_layer=settings.get('ambience_layer',False),**converted[key]))
+    # The selectors the way sends to each sound ($1047 control, sound).
+    selectors={}
+    for events in route_paths(route):
+        for item in events:
+            e=item['event']
+            if e.get('token')==0x1047 and len(e.get('arguments',[]))==2:
+                selectors.setdefault(e['arguments'][1]['value'],set()).add(e['arguments'][0]['value'])
     # Selector renders include the finite release phrase, not just a stop.
     for base in list(entries):
         transitions=timing.get(base['logical_id'],{}).get('controls',{})
         base['controls']={}
+        # A selector the table says nothing about is read from the ROM instead: the branch it picks
+        # either ends the sound or changes nothing, and anything else stops the build here rather
+        # than reaching the port as a command with no code.
+        for control in sorted(selectors.get(base['logical_id'],())):
+            if str(control) in transitions: continue
+            branch=selector_branch(decode,rom,base['sequence_id'],control)
+            if branch is None:
+                raise ValueError(f"Sound {base['logical_id']}'s selector {control} plays a phrase of "
+                                 f"its own: give sequence {base['sequence_id']} a `controls` rule in "
+                                 'data/audio/early-solution-sfx.json that says how to render it')
+            base['controls'][str(control)]=None if branch=='stop' else base['md_id']
         for control,rule in transitions.items():
             if rule.get('stop'):
                 base['controls'][control] = None    # the selector ends the sound: the port stops it

@@ -1,10 +1,12 @@
 {
   "version": 1,
-  "method": "Minimum observed command-to-first-palette-step latency per background; pending prior work is excluded by taking the minimum. A new way's pictures are measured the same way from a run of that way (ops scripts/record_sfc.py --no-video --probe scripts/mesen/fade_timing_trace.lua --sram a bookmark of the page before the choice --choose FIELD=OPTION, then scripts/measure_fade_timing.py --backgrounds; with compare_lockstep.py --probe it comes from a comparison run instead): the laser animation 113-120 of $09:96CC B and, on 2026-12-04, the 29 pictures that only the branches show. Pictures with no value here take the build's default, which converter/md/build_route_backgrounds.py reports. Picture 75 (the television way of the repeat plays) was measured on 2026-12-04 from a run resumed at its page 25 bookmark: 13 frames. That run also saw picture 2 at 13 frames, under the 15 here, which is left as it is until a run of the main route sees it again.",
+  "method": "Minimum observed command-to-first-palette-step latency per background; pending prior work is excluded by taking the minimum. A new way's pictures are measured the same way from a run of that way (ops scripts/record_sfc.py --no-video --probe scripts/mesen/fade_timing_trace.lua --sram a bookmark of the page before the choice --choose FIELD=OPTION, then scripts/measure_fade_timing.py --backgrounds; with compare_lockstep.py --probe it comes from a comparison run instead): the laser animation 113-120 of $09:96CC B and, on 2026-12-04, the 29 pictures that only the branches show. Pictures with no value here take the build's default, which converter/md/build_route_backgrounds.py reports. Picture 75 (the television way of the repeat plays) was measured on 2026-12-04 from a run resumed at its page 25 bookmark: 13 frames. That run also saw picture 2 at 13 frames, under the 15 here, which is left as it is until a run of the main route sees it again. The four pictures only ending 13's way shows (4, 5, 57 and 58) were measured on 2026-12-04 the same way, from a run resumed at the page before its choice: 15 frames each.",
   "backgrounds": {
     "1": 88,
     "2": 15,
     "3": 39,
+    "4": 15,
+    "5": 15,
     "6": 16,
     "7": 20,
     "8": 14,
@@ -53,6 +55,8 @@
     "54": 15,
     "55": 16,
     "56": 15,
+    "57": 15,
+    "58": 15,
     "68": 13,
     "69": 13,
     "70": 13,
