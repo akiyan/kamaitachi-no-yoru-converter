@@ -79,8 +79,25 @@ SLIT_OPENS, SLIT_OPEN_DELAY, SLIT_CLOSE_DELAY = 0x8000, 58, 6
 # $05 ($03:A3EE): the picture squeezes to the middle line, two frames a step, and ends black.
 SQUEEZE = 5
 # $2C ($03:9051): the picture and the overlay $1037 put on BG2 alternate every frame until $103A 0
-# (converter/md/build_route_backgrounds.py blink_pair; PORT_BLINK 1 / 0).
+# (converter/md/build_route_backgrounds.py overlay_pairs; PORT_BLINK 1 / 0).
 BLINK = 44
+# Engine services $11 ($00:9080) and $12 ($00:909B): BG2 on and off, which shows and hides the
+# overlay $1037 put there, over this picture and the ones that load until $12 (PORT_OVERLAY 1 / 0).
+OVERLAY_ON, OVERLAY_OFF = 17, 18
+# Engine services $2C ($00:90BC) and $2D ($00:90D3): BG2 comes on at every background transition
+# from now on ($091A bit 2, read by the fade in at $01:D18F) until $2D. The Mega Drive's
+# PORT_OVERLAY keeps the overlay over the pictures that load as well, so these are the same op as
+# $11 and $12 - a way that uses both ($11 to turn BG2 on now and $2C to keep it on) emits it twice.
+OVERLAY_KEEP, OVERLAY_DROP = 44, 45
+# $2F ($03:A46F): the television goes off - the picture squeezes to a line and closes to a point
+# between the window's edges, brightening as it goes, and the screen ends black with BG1 off
+# (converter/md/television.py; PORT_TV_OFF).
+TV_OFF = 47
+# $0F ($03:A135): BG1's tilemap is sent again from its copy in WRAM ($7E:4E0C, 896 entries) and BG1
+# goes back on the main screen, which is how the television's way brings the picture back after
+# $2F took it off. The Mega Drive's map is already the one it had, so the picture only has to show
+# again (PORT_SHOW).
+SHOW = 15
 # $0C closes the picture with the round iris, $0D opens the next one with it (scripts/iris_tables.py):
 # PORT_IRIS (the scene, | OPEN), then PORT_IRIS_BG (the picture) and PORT_IRIS_SIL (its people).
 IRIS_CLOSE, IRIS_OPEN = 12, 13
@@ -205,8 +222,8 @@ LEFT_OUT = {
     0x1017: 'keeps the state for the restart from a chapter (state service $29); there is no such restart here',
     0x1018: 'the page break a way ends at',
     # The overlay is the second state of the picture that follows it, baked into the conversion
-    # (build_route_backgrounds.blink_pair, which stops the build on an overlay nothing blinks).
-    0x1037: 'puts the picture the blink alternates with on BG2 (PORT_BLINK)',
+    # (build_route_backgrounds.overlay_pairs, which stops the build on a blink with no overlay).
+    0x1037: 'puts the picture on BG2 that PORT_BLINK and PORT_OVERLAY show',
     0x103A: {0: 'ends an effect; the effects here end by themselves',
              36: 'takes drawing state down; the picture does not change (docs/branches.md)',
              48: 'the curtain flaps with its picture (PORT_CURTAIN_BG)'},
@@ -818,6 +835,17 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); emit('PORT_BLINK', 1); scene['blink'] = 1
         elif token == 0x103A and effect == 0 and scene['blink']:
             flush(); emit('PORT_BLINK', 0); scene['blink'] = 0
+        elif token == 0x103B and event['arguments'][0]['value'] in (OVERLAY_ON, OVERLAY_OFF,
+                                                                    OVERLAY_KEEP, OVERLAY_DROP):
+            # BG2 on and off: the overlay of this picture and of the ones that load until it is off.
+            on = event['arguments'][0]['value'] in (OVERLAY_ON, OVERLAY_KEEP)
+            flush(); emit('PORT_OVERLAY', 1 if on else 0)
+        elif token == 0x103A and effect == TV_OFF:
+            # The television goes off: the picture closes to a point and the screen ends black.
+            flush(); emit('PORT_TV_OFF'); black = True; fade_resume = None; scene['lines_black'] = 1
+        elif token == 0x103A and effect == SHOW and black:
+            # BG1 goes back on: the picture that $2F took off the screen is on it again.
+            flush(); emit('PORT_SHOW'); black = False; scene['lines_black'] = 0
         elif token == 0x103A and event['arguments'][0]['value'] == 7:
             # Venetian blinds closing from the bottom ($03:A6E4): the screen ends black.
             flush(); emit('PORT_SHUTTER'); black = True; fade_resume = None; scene['lines_black'] = 1

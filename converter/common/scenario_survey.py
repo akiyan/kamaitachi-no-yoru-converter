@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Every choice and every ending a first play can reach, from the scenario IR.
+"""Every choice and every ending a play can reach, from the scenario IR.
 
 The main scenario is what a first play reaches: no ending has been seen, so every persistent flag is
 clear and the ways a loop flag opens are shut - the cipher story behind flag 52 at `$06:BAD2`, flag 51's
-extra choices, flag 53's way at `$0D:C05C`. This walks the IR from the route profile's root like the
-source does (`extract_route._walk`'s rules for flags, conditions and jumps), taking *every* option of
+extra choices, flag 53's way at `$0D:C05C`. `--persistent 51` (and so on) surveys a later play
+instead, the one that holds those flags, so the ways they open are in the report too. The flags a
+play sets with `$1020` are not these: the source tests the carried-over copy (`$70:0018...`) and
+adds this play's at the ending, so they only matter to the next play.
+This walks the IR from the route profile's root like the source does (`extract_route._walk`'s rules for flags, conditions and jumps), taking *every* option of
 *every* choice, as deep as the story goes, and reports:
 
   choices  each choice it reaches, in the order it first reaches them: its node and cursor, the route
@@ -39,13 +42,14 @@ def label(node, cursor):
     return f'${cursor[0]:02X}:{cursor[1]:04X} {node}'
 
 
-def step(nodes, fallthrough, node_id, first, working, gates):
+def step(nodes, fallthrough, node_id, first, working, gates, persistent=frozenset()):
     """Walk from (node_id, first) as the source would until something stops it.
 
     Returns (what, trail of nodes): ('choice', node, index, event), ('ending', number, node),
     ('nowhere', node) where the IR falls off, or ('loop',) where it returns to where it has been.
-    `working` is updated in place; a persistent condition is recorded in `gates` (a first play has none
-    of those flags, so it always takes the same side)."""
+    `working` is updated in place; a persistent condition is recorded in `gates` and decided by
+    `persistent`, the flags this play carries (none on a first play, so it always takes the same
+    side)."""
     trail, seen = [], set()
     for _ in range(LIMIT):
         if node_id is None:
@@ -73,7 +77,7 @@ def step(nodes, fallthrough, node_id, first, working, gates):
                 token, flag = event['token'], event['condition_value']
                 if token in (0x1010, 0x1011):
                     gates.setdefault((node_id, cursor, flag), token == 0x1010)
-                    taken = token == 0x1011            # a first play holds no persistent flag
+                    taken = (flag in persistent) == (token == 0x1010)
                 else:
                     taken = (flag in working) == (token == 0x1012)
                 if taken:
@@ -89,8 +93,12 @@ def step(nodes, fallthrough, node_id, first, working, gates):
     raise ValueError('Step limit exceeded')
 
 
-def survey(ir, profile):
-    """{'choices': [...], 'endings': {...}, 'gates': [...], 'nodes': how many the first play reaches}."""
+def survey(ir, profile, persistent=()):
+    """{'choices': [...], 'endings': {...}, 'gates': [...], 'nodes': how many the play reaches}.
+
+    `persistent`: the flags a later play carries on top of the profile's, which open the ways behind
+    the loop flags. The fixed route itself is resolved as the profile says, so the report still tells
+    where an option rejoins the route the ports carry."""
     nodes = {n['id']: n for n in ir['nodes']}
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
     # The fixed route the Mega Drive already carries, to say where an option rejoins it.
@@ -103,6 +111,7 @@ def survey(ir, profile):
             order.setdefault(item['node'], len(order))
     taken = {(c['node'], cursor_key(c['cursor'])): c['option'] for c in profile['choices']}
     choices, endings, gates, reached = {}, {}, {}, set()
+    carries = frozenset(profile['initial_persistent_flags']) | frozenset(persistent)
 
     def outcome(target, working, from_order):
         """What an option leads to, as the table reads it: the fixed route again, another choice, an
@@ -110,7 +119,7 @@ def survey(ir, profile):
         flags, where = set(working), order.get(target)
         if where is not None:
             return dict(kind='route' if where > from_order else 'route-back', node=target)
-        what, _ = step(nodes, fallthrough, target, 0, flags, {})
+        what, _ = step(nodes, fallthrough, target, 0, flags, {}, carries)
         if what[0] == 'choice':
             cursor = cursor_key(what[3]['source_ready_cursor'])
             return dict(kind='choice', node=what[1], at=f'{cursor[0]:02X}:{cursor[1]:04X}')
@@ -127,7 +136,7 @@ def survey(ir, profile):
             continue
         done.add((node_id, first, working))
         flags = set(working)
-        what, trail = step(nodes, fallthrough, node_id, first, flags, gates)
+        what, trail = step(nodes, fallthrough, node_id, first, flags, gates, carries)
         reached.update(trail)
         walked = walked | set(trail)
         if what[0] == 'choice':
@@ -156,7 +165,7 @@ def survey(ir, profile):
                 own = sorted(walked - set(route_path))
                 row.update(own_nodes=len(own),
                            own_events=sum(len(nodes[node]['events']) for node in own))
-    return dict(nodes=len(reached), route_nodes=len(route_path),
+    return dict(nodes=len(reached), route_nodes=len(route_path), persistent=sorted(carries),
                 choices=sorted(choices.values(), key=lambda row: row['order']),
                 endings=dict(sorted(endings.items(), key=lambda item: (item[1]['number'] is None,
                                                                       item[1]['number'] or 0))),
@@ -168,12 +177,16 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('ir', type=Path)
     p.add_argument('profile', type=Path)
+    p.add_argument('--persistent', type=int, action='append', metavar='FLAG',
+                   help='survey a later play that carries this persistent flag (51, 52, 53, 45, ...)')
     p.add_argument('--json', type=Path)
     a = p.parse_args()
-    result = survey(json.loads(a.ir.read_text()), json.loads(a.profile.read_text()))
+    result = survey(json.loads(a.ir.read_text()), json.loads(a.profile.read_text()), a.persistent or ())
     if a.json:
         a.json.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
-    print(f'{result["nodes"]} nodes on a first play ({result["route_nodes"]} on the fixed route), '
+    play = ('a first play' if not result['persistent']
+            else 'a play with flag(s) ' + ', '.join(map(str, result['persistent'])))
+    print(f'{result["nodes"]} nodes on {play} ({result["route_nodes"]} on the fixed route), '
           f'{len(result["choices"])} choices, {len(result["endings"])} endings, '
           f'{len(result["gates"])} persistent-flag gates')
     def said(way):

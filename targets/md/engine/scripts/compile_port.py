@@ -7,6 +7,7 @@ script/DSL is generated or reparsed.
 """
 import argparse
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -16,7 +17,7 @@ NODES = ("n_05_fe6c_0054", "n_05_ff2c_03f4")
 OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
            WAIT=7, TEXT=8, RESTART=9, SILHOUETTE=10, UNSILHOUETTE=11, LABEL=12,
            CLEAR=13, ONTYPED=14, SNOWSTART=15, SNOWSTOP=16, SFX=17, GOTO=18,
-           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48, PORT_MORPH=49, PORT_SHUTTER=50, PORT_WAVE=51, PORT_NOISE=52, PORT_NOISE_SIL=53, PORT_COLLAPSE=54, PORT_COLLAPSE_SIL=55, PORT_END_GLYPH=56, PORT_IRIS=57, PORT_IRIS_BG=58, PORT_IRIS_SIL=59, PORT_BGM_WAIT=60, PORT_COUNT_ENDING=61, PORT_BGM_SECTION=62, PORT_IF_FLAG=63, PORT_SET_FLAG=64, PORT_CLEAR_FLAG=65, PORT_SLIT=66, PORT_TEXT_DISSOLVE=67, PORT_WHITEOUT=68, PORT_RED_WIPE=69, PORT_BGM_FADE_WAIT=70, PORT_CHAPTER=71, PORT_SQUEEZE=72, PORT_BLINK=73)
+           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48, PORT_MORPH=49, PORT_SHUTTER=50, PORT_WAVE=51, PORT_NOISE=52, PORT_NOISE_SIL=53, PORT_COLLAPSE=54, PORT_COLLAPSE_SIL=55, PORT_END_GLYPH=56, PORT_IRIS=57, PORT_IRIS_BG=58, PORT_IRIS_SIL=59, PORT_BGM_WAIT=60, PORT_COUNT_ENDING=61, PORT_BGM_SECTION=62, PORT_IF_FLAG=63, PORT_SET_FLAG=64, PORT_CLEAR_FLAG=65, PORT_SLIT=66, PORT_TEXT_DISSOLVE=67, PORT_WHITEOUT=68, PORT_RED_WIPE=69, PORT_BGM_FADE_WAIT=70, PORT_CHAPTER=71, PORT_SQUEEZE=72, PORT_BLINK=73, PORT_OVERLAY=74, PORT_TV_OFF=75, PORT_SHOW=76)
 PUNCT = dict(zip(range(0x1058, 0x1062), "。」』、！？！？「『"))
 NAME_MAX = 6  # source name entry box
 MIN_PCM_SEGMENT_GAP = 4 * 256  # keep enough silence to quantize starts to video frames
@@ -60,6 +61,19 @@ def sfx_segments(effect):
             or cycle_start - loop_offset + timeline - previous_end < MIN_PCM_SEGMENT_GAP):
         raise ValueError('Sparse PCM loop segments must cover the packed file and leave silence across the wrap')
     return result
+
+
+def check_op_handlers(src):
+    """Every op the ROM can carry needs a `case NVL_OP_<name>` in the engine's sources.
+
+    The interpreter sends anything it does not handle itself to execAsyncOp (main.c), so a new op
+    only needs its case there - but an op with no case anywhere would be run and do nothing, with
+    nothing to show for it. Read as text, so a case behind an #ifdef counts: what is looked for is
+    that the op has code, not that this build turns it on."""
+    text = ''.join(path.read_text() for path in sorted(src.glob('*.c')))
+    missing = [name for name in OPS if not re.search(r'case\s+NVL_OP_' + name + r'\s*:', text)]
+    if missing:
+        raise ValueError('Ops with no case in the engine: ' + ', '.join(sorted(missing)))
 
 
 def key(cursor, context=1):
@@ -403,6 +417,7 @@ def jingle_cases(effects, jingles):
 def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silhouettes=None, audio=None,
                title_art=None, title_source=None, profile=None, credits=None, logo=None):
     ir = json.loads(ir_path.read_text())
+    check_op_handlers(header.parent)
     audio_config = json.loads(audio.read_text()) if audio else None
     route_mode = ir.get("format") == "kamaitachi-resolved-route"
     source_sha1 = ir.get("source_sha1") if route_mode else ir.get("source", {}).get("rom_sha1")
@@ -734,6 +749,13 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         # Picture effect $50: the text goes two pixels of every tile at a time (end_glyph_tables.py).
         import end_glyph_tables
         lines += end_glyph_tables.dissolve_lines()
+    if OPS['PORT_TV_OFF'] in program[::2]:
+        # Picture effect $2F (converter/md/television.py): the television's steps, from the ROM's table.
+        steps = json.loads(Path(backgrounds).read_text())['television']['steps']
+        lines.append(f'#define PORT_TV_STEPS {len(steps)}')
+        lines += [f'static const unsigned char port_tv_{key}[PORT_TV_STEPS] = {{'
+                  + ','.join(str(step[key]) for step in steps) + '};'
+                  for key in ('top', 'bottom', 'left', 'right', 'white')]
     if OPS['PORT_WAVE'] in program[::2]:
         # Picture effect $2A: the source's 128-step sine ($5F:BE92 equals the rounded sine).
         import math

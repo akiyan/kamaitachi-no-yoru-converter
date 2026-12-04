@@ -18,6 +18,7 @@ import end_glyph  # noqa: E402
 import blood_fall  # noqa: E402
 import iris  # noqa: E402
 import snow_flakes  # noqa: E402
+import television  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import background_lens  # noqa: E402
 
@@ -244,14 +245,16 @@ def curtain_backgrounds(route):
 BLINK_EFFECT = 44         # picture effect $2C ($03:9051): BG2 off and on again every frame
 
 
-def blink_pair(route):
-    """(picture, overlay) the ways blink, or None.
+def overlay_pairs(route):
+    """{picture: overlay} for every picture a way puts an overlay on.
 
     OVERLAY ($1037, source $03:B240) puts a picture on BG2 and the BGTRANS that follows puts the
-    page's picture on BG1; picture effect $2C then shows and hides BG2 every frame until $103A $00.
-    The runtime keeps the cells of one such pair (effect_img.h blink_tiles), so a second pair, a
-    blink over a picture with no overlay, or an overlay no effect blinks stops the build."""
-    pairs, blinked = set(), set()
+    page's picture on BG1. The ways show that layer in two ways: picture effect $2C alternates it
+    with the picture every frame until $103A $00 (PORT_BLINK), and engine services $11 and $12 turn
+    it on and off until the next picture (PORT_OVERLAY, the television of the 弟切草 way). The
+    runtime keeps the cells where each pair differs (effect_img.h overlay_tiles), so every blinked
+    picture needs its overlay, and a picture two ways overlay differently stops the build."""
+    pairs, blinked = {}, set()
     for events in route_paths(route):
         overlay, picture = None, None
         for item in events:
@@ -261,14 +264,16 @@ def blink_pair(route):
                 overlay = event['arguments'][0]['value']
             elif token in (0x1027, 0x1029):
                 picture = event['arguments'][1]['value']
-                if overlay is not None: pairs.add((picture, overlay)); overlay = None
+                if overlay is not None:
+                    if pairs.setdefault(picture, overlay) != overlay:
+                        raise ValueError(f'Picture {picture} takes overlay {pairs[picture]} on one way '
+                                         f'and {overlay} on another: the runtime holds one per picture')
+                    overlay = None
             elif token == 0x103A and event['arguments'][0]['value'] == BLINK_EFFECT:
                 blinked.add(picture)
-    if not pairs and not blinked: return None
-    if len(pairs) != 1 or {picture for picture, _ in pairs} != blinked:
-        raise ValueError(f'The ways blink over {sorted(blinked)} and overlay {sorted(pairs)}: '
-                         'the runtime holds the cells of one pair')
-    return next(iter(pairs))
+    if blinked - set(pairs):
+        raise ValueError(f'The ways blink over {sorted(blinked - set(pairs))} with no overlay on it')
+    return pairs
 
 
 def overlay_source(decode, rom, picture, overlay, base_path, output):
@@ -502,38 +507,51 @@ def cell_runs(cells):
     return runs
 
 
-def blink_tables(blink):
-    """The two states of the cells picture effect $2C swaps every frame (blink_pair)."""
-    if blink is None: return ['#define PORT_BLINK_BG 65535'], []
-    md_id, cells, states = blink
-    runs = cell_runs(cells)
-    header = [f'#define PORT_BLINK_BG {md_id}', f'#define BLINK_CELLS {len(cells)}',
-              f'#define BLINK_RUNS {len(runs)}',
-              'extern const u16 blink_run_count, blink_run_first[BLINK_RUNS], blink_run_len[BLINK_RUNS];',
-              'extern const u32 blink_tiles[2][BLINK_CELLS * 8];']
+def overlay_tables(overlays):
+    """The two states of the cells each overlay pair covers [(picture, cells, [plain, overlay])].
+
+    The runtime loads a pair's cells run by run, so each pair says where its runs and its cells
+    start; `overlay_bg` names the picture it belongs to (main.c overlaySelect)."""
+    if not overlays: return ['#define PORT_OVERLAYS 0'], []
+    runs = [cell_runs(cells) for _, cells, _ in overlays]
+    run_at, cell_at, at, cells_at = [], [], 0, 0
+    for pair, (_, cells, _) in zip(runs, overlays):
+        run_at.append(at); cell_at.append(cells_at)
+        at += len(pair); cells_at += len(cells)
+    run_at.append(at); cell_at.append(cells_at)
+    header = [f'#define PORT_OVERLAYS {len(overlays)}',
+              f'#define OVERLAY_CELLS {cells_at}', f'#define OVERLAY_RUNS {at}',
+              'extern const u16 overlay_bg[PORT_OVERLAYS];',
+              'extern const u16 overlay_run_at[PORT_OVERLAYS + 1], overlay_cell_at[PORT_OVERLAYS + 1];',
+              'extern const u16 overlay_run_first[OVERLAY_RUNS], overlay_run_len[OVERLAY_RUNS];',
+              'extern const u32 overlay_tiles[2][OVERLAY_CELLS * 8];']
     words = []
-    for state in states:
+    for state in range(2):
         values = []
-        for cell in sorted(cells):
-            data = state[cell]
-            values += [int.from_bytes(data[i:i + 4], 'big') for i in range(0, 32, 4)]
+        for _, cells, states in overlays:
+            for cell in sorted(cells):
+                data = states[state][cell]
+                values += [int.from_bytes(data[i:i + 4], 'big') for i in range(0, 32, 4)]
         words.append('{' + ','.join(str(value) for value in values) + '}')
-    body = [f'const u16 blink_run_count = {len(runs)};',
-            'const u16 blink_run_first[BLINK_RUNS] = {' + ','.join(str(run[0]) for run in runs) + '};',
-            'const u16 blink_run_len[BLINK_RUNS] = {' + ','.join(str(run[1]) for run in runs) + '};',
-            'const u32 blink_tiles[2][BLINK_CELLS * 8] = {' + ','.join(words) + '};']
+    flat = [run for pair in runs for run in pair]
+    body = ['const u16 overlay_bg[PORT_OVERLAYS] = {' + ','.join(str(md_id) for md_id, _, _ in overlays) + '};',
+            'const u16 overlay_run_at[PORT_OVERLAYS + 1] = {' + ','.join(map(str, run_at)) + '};',
+            'const u16 overlay_cell_at[PORT_OVERLAYS + 1] = {' + ','.join(map(str, cell_at)) + '};',
+            'const u16 overlay_run_first[OVERLAY_RUNS] = {' + ','.join(str(run[0]) for run in flat) + '};',
+            'const u16 overlay_run_len[OVERLAY_RUNS] = {' + ','.join(str(run[1]) for run in flat) + '};',
+            'const u32 overlay_tiles[2][OVERLAY_CELLS * 8] = {' + ','.join(words) + '};']
     return header, body
 
 
-def effect_files(md_id, sides, variant_tiles, effect_data, blink=None):
+def effect_files(md_id, sides, variant_tiles, effect_data, overlays=()):
     """effect_img.h/.c for the runtime: the curtain's per-side runs of cells and their tiles,
-    and the two states of the cells the blink swaps."""
+    and the two states of the cells each overlay pair covers."""
     header = ['#ifndef _EFFECT_IMG_H_', '#define _EFFECT_IMG_H_', '#include <genesis.h>',
               f'#define PORT_CURTAIN_BG {md_id if md_id is not None else 0xFFFF}']
-    blink_header, blink_body = blink_tables(blink)
+    overlay_header, overlay_body = overlay_tables(overlays)
     if md_id is None:
-        return ('\n'.join(header + blink_header + ['#endif']) + '\n',
-                '\n'.join(['#include "effect_img.h"'] + blink_body) + '\n')
+        return ('\n'.join(header + overlay_header + ['#endif']) + '\n',
+                '\n'.join(['#include "effect_img.h"'] + overlay_body) + '\n')
     script, particles = effect_data
     runs = {side: cell_runs(cells) for side, cells in sides.items()}
     max_cells = max(len(c) for c in sides.values())
@@ -551,7 +569,7 @@ def effect_files(md_id, sides, variant_tiles, effect_data, blink=None):
                'extern const u8 snow_tile_index[8];',
                'extern const u32 snow_tiles[SNOW_PARTICLE_TILES][8];',
                'extern const u8 snow_class[56][64];',
-               'extern const u8 snow_hide[3][SNOW_HIDE_HEIGHT][SNOW_HIDE_WIDTH];'] + blink_header + ['#endif']
+               'extern const u8 snow_hide[3][SNOW_HIDE_HEIGHT][SNOW_HIDE_WIDTH];'] + overlay_header + ['#endif']
     def numbers(values): return '{' + ','.join(str(v) for v in values) + '}'
     def padded(values, size):
         values = list(values)
@@ -586,7 +604,7 @@ def effect_files(md_id, sides, variant_tiles, effect_data, blink=None):
              'const u8 snow_class[56][64] = {' + ','.join(numbers(row) for row in particles['classes']) + '};',
              'const u8 snow_hide[3][SNOW_HIDE_HEIGHT][SNOW_HIDE_WIDTH] = {' +
              ','.join('{' + ','.join(numbers(row) for row in state) + '}' for state in particles['hide']) + '};']
-    return '\n'.join(header) + '\n', '\n'.join(body + blink_body) + '\n'
+    return '\n'.join(header) + '\n', '\n'.join(body + overlay_body) + '\n'
 
 
 def conversion_settings(profile, raw_id, needs_silhouette):
@@ -618,8 +636,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
     lenses = sorted(vignette_backgrounds(route))
     lens_pictures = {raw_id for raw_id, _ in lenses}
     if len(curtains) > 1: raise ValueError(f'Picture effect $30 shown on several backgrounds: {sorted(curtains)}')
-    blink = blink_pair(route)
-    curtain_md_id, curtain_data, blink_data = None, None, None
+    overlays = overlay_pairs(route)
+    curtain_md_id, curtain_data, overlay_data = None, None, []
     ids = picture_ids(route)
     spec = importlib.util.spec_from_file_location('genback', ENGINE / 'scripts/genback.py')
     gen = importlib.util.module_from_spec(spec)
@@ -675,17 +693,17 @@ def build(route_path, decode, output, background_art=None, extra=()):
         variants = None
         label = raw_id.lower() if source_kind == 'profile' else f'{raw_id:03d}'
         if raw_id in lens_pictures: lens_sources[raw_id] = source
-        blink_cells = None
+        overlay_cells = None
         if raw_id in curtains:
             # Picture effect $30: quantize the curtain overlay with the room and
             # every cel state of the moving cells with the same palettes.
             source, variants, sides, effect_data = curtain_sources(decode, rom, source, output / f'effect-{raw_id:03d}')
-        elif blink and raw_id == blink[0]:
-            # Picture effect $2C: quantize the picture with the overlay on it with the same
-            # palettes, so the runtime can swap the cells where the two differ.
-            overlay_png, blink_cells = overlay_source(decode, rom, raw_id, blink[1], source,
-                                                      output / f'effect-{raw_id:03d}')
-            variants = [(overlay_png, blink_cells)]
+        elif raw_id in overlays:
+            # OVERLAY ($1037): quantize the picture with the overlay on it with the same palettes,
+            # so the runtime can swap the cells where the two differ (PORT_BLINK, PORT_OVERLAY).
+            overlay_png, overlay_cells = overlay_source(decode, rom, raw_id, overlays[raw_id], source,
+                                                        output / f'effect-{raw_id:03d}')
+            variants = [(overlay_png, overlay_cells)]
         source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
         cache = output / f'cache-{label}.json'
         sil_colors = None
@@ -737,11 +755,11 @@ def build(route_path, decode, output, background_art=None, extra=()):
         indices = [word & TILE_INDEX_MASK for word in tilemap]
         tiles, indices = gen.dedup_tiles(tiles, indices)
         tilemap = [(word & ~TILE_INDEX_MASK) | index for word, index in zip(tilemap, indices)]
-        if blink_cells:
+        if overlay_cells:
             # The picture's own tiles are the first state, the ones with the overlay on them the second.
             plain = {cell: tiles[(tilemap[cell] & TILE_INDEX_MASK) * 32:(tilemap[cell] & TILE_INDEX_MASK) * 32 + 32]
-                     for cell in blink_cells}
-            blink_data = (len(entries), blink_cells, [plain, variant_tiles[0]])
+                     for cell in overlay_cells}
+            overlay_data.append((len(entries), overlay_cells, [plain, variant_tiles[0]]))
         tile_count = len(tiles)//32
         counts.append(tile_count)
         nsils.append(settings['silhouette_colors'])
@@ -802,7 +820,9 @@ def build(route_path, decode, output, background_art=None, extra=()):
         print(f'BG {label}: {len(tiles)} bytes', flush=True)
     if unmeasured_load:
         print(f'BG load latency: no measurement for {sorted(unmeasured_load)} ({DEFAULT_LOAD_FRAMES} frames each). Measure them with a run of their way (ops record_sfc.py --no-video --probe scripts/mesen/fade_timing_trace.lua --sram a bookmark of the page before the choice --choose FIELD=OPTION, then measure_fade_timing.py --backgrounds) and put them in data/config/background-transition-timing.json.', flush=True)
-    if blink and blink_data is None: raise ValueError(f'The blinking picture {blink[0]} was not converted')
+    if len(overlay_data) != len(overlays):
+        raise ValueError(f'{len(overlays) - len(overlay_data)} of the pictures with an overlay '
+                         f'{sorted(overlays)} were not converted')
     if len(blob)//32 > 65535: raise ValueError('Tile offsets exceed u16; change resource ABI first')
     check_one_conversion(entries)
     count = len(entries)
@@ -844,7 +864,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
                   '{' + ','.join('{' + ','.join(numbers(row) for row in (b[k] if b and k in b else [[0] * 16] * 4)) + '}'
                                  for k in burn_keys(b)) + '}' for b in burns) + '};']
     (output / 'back_img.c').write_text('\n'.join(lines + lens_body)+'\n')
-    effect_h, effect_c = effect_files(curtain_md_id, *(curtain_data or ({}, None, None)), blink=blink_data)
+    effect_h, effect_c = effect_files(curtain_md_id, *(curtain_data or ({}, None, None)), overlays=overlay_data)
     (output / 'effect_img.h').write_text(effect_h)
     (output / 'effect_img.c').write_text(effect_c)
     (output / 'manifest.json').write_text(json.dumps(dict(format='kamaitachi-md-backgrounds', version=4,
@@ -860,7 +880,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
         blood_fall=blood_fall.extract(rom, decode)
         if any(blood_fall.used(events) for events in route_paths(route)) else None,
         iris=iris.extract(rom) if any(iris.used(events) for events in route_paths(route)) else None,
-        snow_flakes=snow_flakes.extract(rom) if any(snow_flakes.used(events) for events in route_paths(route)) else None),
+        snow_flakes=snow_flakes.extract(rom) if any(snow_flakes.used(events) for events in route_paths(route)) else None,
+        television=television.extract(rom) if any(television.used(events) for events in route_paths(route)) else None),
         indent=2)+'\n')
 
 

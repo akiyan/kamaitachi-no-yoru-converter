@@ -18,7 +18,10 @@ ways either has code or a reason in LEFT_OUT. A command whose token the ways alr
 nothing of the build - its new arguments only name another picture or sound, which the report lists
 on its own - unless the token's first argument is what chooses its behaviour (BY_ARGUMENT).
 
-usage: way_survey.py SCENARIO_IR ROUTE_PROFILE [--ending N] [--json OUT]
+`--persistent 51` asks the same of a later play: the ways the loop flags open are walked too (and
+the profile's own ways of a later play count as carried, as `--later-plays` builds them).
+
+usage: way_survey.py SCENARIO_IR ROUTE_PROFILE [--ending N] [--persistent FLAG] [--json OUT]
 """
 import argparse
 from collections import Counter
@@ -107,7 +110,7 @@ def taken_options(profile):
     return out
 
 
-def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None):
+def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None, persistent=frozenset()):
     """Per ending, the way that adds the fewest nodes the profile has not: (its nodes, line, node).
 
     Uniform-cost search. A way is walked (`scenario_survey.step`) as soon as it is put on the heap,
@@ -117,7 +120,7 @@ def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None):
     def advance(node_id, first, working, walked, line):
         """Walk from here to the next choice or ending, and say what it cost."""
         flags = set(working)
-        what, trail = step(nodes, fallthrough, node_id, first, flags, {})
+        what, trail = step(nodes, fallthrough, node_id, first, flags, {}, persistent)
         walked = walked | set(trail)
         return len(walked - have_nodes), (what, frozenset(flags), walked, line), trail
 
@@ -146,9 +149,11 @@ def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None):
     return best
 
 
-def carried(ir, profile):
-    """What the profile's ways already carry: their nodes in order, their commands and their assets."""
-    route = extract_route.resolve(ir, profile)
+def carried(ir, profile, later_plays=False):
+    """What the profile's ways already carry: their nodes in order, their commands and their assets.
+
+    later_plays: count the profile's ways behind a loop flag too, as a `--later-plays` build has them."""
+    route = extract_route.resolve(ir, profile, later_plays)
     have_nodes = set(route['nodes']) | {n for b in route['branches'] for n in b['nodes']}
     have_events = [item['event'] for item in extract_route.all_events(route)]
     have_keys = {key_of(e) for e in have_events if e['op'] == 'control' and e.get('token')}
@@ -170,13 +175,15 @@ def adds(nodes, own, have_keys, have_tokens, have):
         **{name: sorted(mine[name] - have[name]) for name in assets([])})
 
 
-def ways(ir, profile):
+def ways(ir, profile, persistent=()):
     """Per ending, what the cheapest way to it adds to what the profile carries."""
     nodes = {n['id']: n for n in ir['nodes']}
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
-    have_nodes, have_keys, have_tokens, have, _route = carried(ir, profile)
+    carries = frozenset(profile['initial_persistent_flags']) | frozenset(persistent)
+    have_nodes, have_keys, have_tokens, have, _route = carried(ir, profile, bool(persistent))
     rows = []
-    for number, (walked, line, node) in sorted(cheapest(nodes, fallthrough, profile, have_nodes).items(),
+    for number, (walked, line, node) in sorted(cheapest(nodes, fallthrough, profile, have_nodes,
+                                                        persistent=carries).items(),
                                                key=lambda item: (item[0] is None, item[0])):
         rows.append(dict(ending=number, node=node,
                          choices=len(line), line=[[at, list(cursor), option] for at, cursor, option in line],
@@ -198,7 +205,7 @@ def where_back(trail, have_nodes, back_to):
     return merge, merge is None and left is not None
 
 
-def way_back(nodes, fallthrough, have_nodes, back_to, what, flags, walked, path):
+def way_back(nodes, fallthrough, have_nodes, back_to, what, flags, walked, path, persistent=frozenset()):
     """The cheapest way on from a choice an option stopped at, back to a node of `back_to`.
 
     An option that stops at another choice becomes a branch with `choices` of its own: the profile
@@ -225,7 +232,8 @@ def way_back(nodes, fallthrough, have_nodes, back_to, what, flags, walked, path)
         for option in what[3]['options']:
             tie += 1
             working = set(flags)
-            got, trail = step(nodes, fallthrough, option['target']['target_node_id'], 0, working, {})
+            got, trail = step(nodes, fallthrough, option['target']['target_node_id'], 0, working, {},
+                              persistent)
             took = line + ((what[1], cursor, option['option_index']),)
             merge, left = where_back(trail, have_nodes, back_to)
             if merge:
@@ -241,7 +249,7 @@ def way_back(nodes, fallthrough, have_nodes, back_to, what, flags, walked, path)
     return None
 
 
-def option_ways(ir, profile, back=False):
+def option_ways(ir, profile, back=False, persistent=()):
     """Per choice option the profile does not take, what the cheapest way that takes it adds.
 
     Once every ending is in the build, what is left to carry are the options that lead back into the
@@ -257,7 +265,8 @@ def option_ways(ir, profile, back=False):
     """
     nodes = {n['id']: n for n in ir['nodes']}
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
-    have_nodes, have_keys, have_tokens, have, route = carried(ir, profile)
+    carries = frozenset(profile['initial_persistent_flags']) | frozenset(persistent)
+    have_nodes, have_keys, have_tokens, have, route = carried(ir, profile, bool(persistent))
     taken, best = taken_options(profile), {}
 
     def keep(node, cursor, option, cost, item, trail):
@@ -266,7 +275,7 @@ def option_ways(ir, profile, back=False):
             return
         best[key] = (cost, cursor, item, trail)
 
-    cheapest(nodes, fallthrough, profile, have_nodes, keep)
+    cheapest(nodes, fallthrough, profile, have_nodes, keep, carries)
     # Where a branch at a choice may end: `extract_route` takes a merge only at a node the route
     # walks after the choice, so an option of a choice on the fixed route is measured against those.
     after = {node: set(route[index + 1:]) for index, node in enumerate(route)}
@@ -280,7 +289,8 @@ def option_ways(ir, profile, back=False):
             if merge:
                 path = list(trail[:trail.index(merge)])
             elif not left and what[0] == 'choice':
-                found = way_back(nodes, fallthrough, have_nodes, back_to, what, flags, walked, tuple(trail))
+                found = way_back(nodes, fallthrough, have_nodes, back_to, what, flags, walked,
+                                 tuple(trail), carries)
                 if found:
                     merge, inner, walked, path = (found['merge'], found['choices'],
                                                   set(found['nodes']), list(found['path']))
@@ -303,11 +313,14 @@ def main():
     p.add_argument('--back', action='store_true',
                    help='with --options: walk on through the choices an option stops at until it '
                         'comes back to the route, and report the inner choices a branch has to take')
+    p.add_argument('--persistent', type=int, action='append', metavar='FLAG',
+                   help='a later play that carries this persistent flag (51, 52, 53, 45, ...)')
     p.add_argument('--line', action='store_true', help='also print the way: every choice and option')
     p.add_argument('--json', type=Path)
     a = p.parse_args()
     ir, profile = json.loads(a.ir.read_text()), json.loads(a.profile.read_text())
-    rows = option_ways(ir, profile, a.back) if a.options else ways(ir, profile)
+    rows = (option_ways(ir, profile, a.back, a.persistent or ())
+            if a.options else ways(ir, profile, a.persistent or ()))
     if a.ending:
         rows = [row for row in rows if row['ending'] in a.ending]
     for row in rows:

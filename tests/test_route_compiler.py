@@ -1009,3 +1009,25 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual((shown[0x9200]['chapter_number'], shown[0xA100]['chapter_number']), (2, 2))
         self.assertEqual(program[-2], compile_port.OPS['END'])
         self.assertEqual(program[::2].count(compile_port.OPS['END']), 2)
+
+
+class OpHandlers(unittest.TestCase):
+    """Every op the compiler can emit needs code in the engine (compile_port.check_op_handlers).
+
+    The interpreter sends what it does not handle itself to execAsyncOp, so a new op only needs its
+    case there; an op with no case anywhere would run and do nothing. PORT_OVERLAY, PORT_TV_OFF and
+    PORT_SHOW were dropped that way until 2026-12-04."""
+    SRC = Path(__file__).resolve().parents[1] / 'targets/md/engine/src'
+
+    def test_every_op_has_a_case(self):
+        compile_port.check_op_handlers(self.SRC)
+
+    def test_an_op_without_a_case_stops_the_build(self):
+        ops = dict(compile_port.OPS)
+        try:
+            compile_port.OPS['PORT_NO_CODE'] = max(ops.values()) + 1
+            with self.assertRaises(ValueError) as caught:
+                compile_port.check_op_handlers(self.SRC)
+        finally:
+            compile_port.OPS.clear(); compile_port.OPS.update(ops)
+        self.assertIn('PORT_NO_CODE', str(caught.exception))
