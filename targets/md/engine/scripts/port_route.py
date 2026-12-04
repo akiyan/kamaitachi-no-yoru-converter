@@ -341,7 +341,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # the picture change with them (PORT_SIL_COLOR); the picture has one conversion.
     next_tint, sil_tints = None, {}
     pages, deferred, program, pcs = [], [], [], []
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, blink=0, black=0, red=0)
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, blink=0, black=0, red=0, overlay=0, overlay_later=0, alone=0)
+
     # The hidden $1024 blocks hold the chapter titles that the source shows on
     # the bookmarks; pages after the n-th title belong to chapter n.
     chapters = []
@@ -718,7 +719,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 palette_full = True
             elif effect == 0:
                 if picture_effect == 48:
-                    flush(); input_delay(event); emit('PORT_BLANK'); black = True; fade_resume = None
+                    flush(); input_delay(event); emit('PORT_BLANK'); black = True; scene['alone'] = 0; fade_resume = None
                 picture_effect = None
             # Overlay driver $03:DDF8 selects palette rows 0 and 8 as well as
             # the BG rows. The retained row-0 colors reach component 27;
@@ -775,6 +776,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             palette_full = False
             raw_bg = event['arguments'][1]['value']
             scene['bg'] = mapping[raw_bg]
+            scene['alone'] = 0                       # the picture that loads takes the screen
+            # $2C's flag puts the overlay on every picture that loads from here on ($01:D18F).
+            if scene['overlay_later']: scene['overlay'] = 1
             scene['lens'] = 0 if vignette is None else lens_numbers[(raw_bg, vignette)]
             emit('BG', scene['bg'])
             # BG takes the lens off; people that follow are drawn on the darkened picture.
@@ -800,13 +804,15 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             for raw in pending_sil: active_controls[raw] = sil_map[raw]['steps'][0]['md_id']
             if pending_sil: sync_silhouettes()
             input_delay(event)
-            emit('FADEIN', background_fade_arg(token, event['arguments'][0]['value'], max(fade_max[scene['bg']], overlay_fade_max))); black = False; fade_resume = None
+            emit('FADEIN', background_fade_arg(token, event['arguments'][0]['value'], max(fade_max[scene['bg']], overlay_fade_max))); black = False; scene['alone'] = 0; fade_resume = None
             for raw in pending_sil:
                 if len(sil_map[raw]['steps']) > 1: show_sil(raw)
             pending_sil = []
         elif token in (0x1028, 0x102A):
             flush(); scene['red'] = 0; at = len(program); input_delay(event)
             emit('FADEOUT', background_fade_arg(token, event['arguments'][0]['value'], max(0, (fade_luma_max if scene['palette_mode'] else fade_max)[scene['bg']] - (0 if palette_full else 1))))
+            # The casing the television left stays: the source's fade-out works on the picture's
+            # palette rows, not BG2's (measured; the MD skips a fade-out on a black screen).
             fade_resume = at if token == 0x102A and not black else None; black = True
             silhouette_slots[:] = [None]*4
             overlay_fade_max = 0
@@ -826,10 +832,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); scene['text_y'] = event['arguments'][0]['value'] & 0xF8
             emit('PORT_CURY', scene['text_y'])
         elif token == 0x103A and event['arguments'][0]['value'] == 6:
-            flush(); emit('PORT_STRETCH'); black = True; fade_resume = None; scene['lines_black'] = 1
+            flush(); emit('PORT_STRETCH'); black = True; scene['alone'] = 0; fade_resume = None; scene['lines_black'] = 1
         elif token == 0x103A and effect == SQUEEZE:
             # The picture closes to the middle line and the screen ends black ($03:A3EE).
-            flush(); emit('PORT_SQUEEZE'); black = True; fade_resume = None; scene['lines_black'] = 1
+            flush(); emit('PORT_SQUEEZE'); black = True; scene['alone'] = 0; fade_resume = None; scene['lines_black'] = 1
         elif token == 0x103A and effect == BLINK:
             # The picture and its overlay alternate every frame; the text goes on.
             flush(); emit('PORT_BLINK', 1); scene['blink'] = 1
@@ -837,18 +843,38 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); emit('PORT_BLINK', 0); scene['blink'] = 0
         elif token == 0x103B and event['arguments'][0]['value'] in (OVERLAY_ON, OVERLAY_OFF,
                                                                     OVERLAY_KEEP, OVERLAY_DROP):
-            # BG2 on and off: the overlay of this picture and of the ones that load until it is off.
-            on = event['arguments'][0]['value'] in (OVERLAY_ON, OVERLAY_KEEP)
-            flush(); emit('PORT_OVERLAY', 1 if on else 0)
+            # BG2 on and off. $11 and $12 ($00:9080, $00:909B) set and clear the TM shadow
+            # ($0377.1), so they show and hide it now; $2C and $2D ($00:90BC, $00:90D3) only set and
+            # clear $091A.2, which says whether the pictures that load from now on come up with it
+            # (the fade-in $01:D18F reads it). PORT_OVERLAY keeps the two apart in its argument:
+            # bit1 picks the standing flag, bit0 is on or off.
+            service = event['arguments'][0]['value']
+            later = service in (OVERLAY_KEEP, OVERLAY_DROP)
+            on = service in (OVERLAY_ON, OVERLAY_KEEP)
+            # The flag reaches the screen through the transition that reads it, so a $2C right
+            # after the picture's transition is taken up by the transition still running. The Mega
+            # Drive runs a transition to its end before the next command, so bit2 tells the runtime
+            # that this one is that case and the overlay goes on at once (the television way).
+            during = later and on and (seq[index - 1]['event'].get('token') if index else None) in (0x1027, 0x1029)
+            flush(); emit('PORT_OVERLAY', (4 if during else 0) | (2 if later else 0) | (1 if on else 0))
+            scene['overlay_later' if later else 'overlay'] = 1 if on else 0
+            if during: scene['overlay'] = 1
+            if not on:
+                # $12 clears the TM bit and $2D restores BG2's tiles: either way the overlay goes
+                # off the screen (measured 2026-12-04: the casing goes at the $2D, 6 frames later).
+                scene['overlay'] = 0
+                scene['alone'] = 0
         elif token == 0x103A and effect == TV_OFF:
             # The television goes off: the picture closes to a point and the screen ends black.
+            # The source turns BG1 off and leaves BG2 on, so a page here is on the overlay alone.
             flush(); emit('PORT_TV_OFF'); black = True; fade_resume = None; scene['lines_black'] = 1
+            scene['alone'] = scene['overlay']
         elif token == 0x103A and effect == SHOW and black:
             # BG1 goes back on: the picture that $2F took off the screen is on it again.
-            flush(); emit('PORT_SHOW'); black = False; scene['lines_black'] = 0
+            flush(); emit('PORT_SHOW'); black = False; scene['alone'] = 0; scene['lines_black'] = 0
         elif token == 0x103A and event['arguments'][0]['value'] == 7:
             # Venetian blinds closing from the bottom ($03:A6E4): the screen ends black.
-            flush(); emit('PORT_SHUTTER'); black = True; fade_resume = None; scene['lines_black'] = 1
+            flush(); emit('PORT_SHUTTER'); black = True; scene['alone'] = 0; fade_resume = None; scene['lines_black'] = 1
         elif token == 0x103A and event['arguments'][0]['value'] == 17:
             flush(); emit('PORT_FLASH')
         elif token == 0x103A and effect == WHITEOUT:
@@ -856,7 +882,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x103A and effect == SIL_GOLD:
             flush(); set_sil_color(GOLD_TINT)
         elif token == 0x103A and effect == RED_WIPE:
-            flush(); emit('PORT_RED_WIPE'); black = True; fade_resume = None; scene['lines_black'] = 1
+            flush(); emit('PORT_RED_WIPE'); black = True; scene['alone'] = 0; fade_resume = None; scene['lines_black'] = 1
         elif token == 0x103A and event['arguments'][0]['value'] == 1:
             flush(); emit('PORT_LUMA'); scene['palette_mode'] = 1
         elif token == 0x103A and effect in (8, 9):
@@ -950,7 +976,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             emit('PORT_IRIS', iris_scenes); emit('PORT_IRIS_BG', scene['bg'])
             people = [sil_map[raw]['steps'][-1]['md_id'] for raw in pending_sil] if black else list(active_controls.values())
             for md_id in people: emit('PORT_IRIS_SIL', md_id)
-            black = True; fade_resume = None
+            black = True; scene['alone'] = 0; fade_resume = None
         elif token == 0x103A and effect == IRIS_OPEN:
             iris_open = True
         elif token == 0x103A and event['arguments'][0]['value'] in (22, 34, 69):
@@ -966,7 +992,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 if frames: emit('WAIT', frames)
             else:
                 emit('FADEOUT', 0x2000 | frames if frames else 1 if value == 69 else 0)
-            black = True; fade_resume = None
+            black = True; scene['alone'] = 0; fade_resume = None
             silhouette_slots[:] = [None]*4
         elif audio and event.get('arguments') and event['arguments'][-1]['value'] in music and (
                 token in (0x1041, 0x1042, 0x1043, 0x1044) or

@@ -781,14 +781,19 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
               "static const unsigned short NVL_LABEL_PC[] = {0};",
               "typedef struct { const unsigned char *s; unsigned long len; unsigned char half; } NvlSfx;",
               "#define NVL_SFX_COUNT 0", "static const NvlSfx NVL_SFX[] = {{0,0,0}};",
-              "typedef struct { ResumeKey key; unsigned short pc, bg, bgm, snow, sil_count, sil[8], ambience, ambience_layer, text_y, palette_mode, bgm_level, sil_color, lens, morph, wave, noise, black, red; } PortResume;",
+              # screen: bit0 the page is on a black screen, bit1 BG2 is on ($0377.1), bit2 the
+              # flag that puts BG2 on the pictures that load ($091A.2), bit3 the red screen,
+              # bit4 the screen the television leaves (the picture off, the overlay on). The
+              # fixed ROM area is full (3103 pages), so they share one word (main.c RESUME_BLACK,
+              # RESUME_OVERLAY, RESUME_OVERLAY_LATER, RESUME_RED).
+              "typedef struct { ResumeKey key; unsigned short pc, bg, bgm, snow, sil_count, sil[8], ambience, ambience_layer, text_y, palette_mode, bgm_level, sil_color, lens, morph, wave, noise, screen; } PortResume;",
               "static const PortResume PORT_RESUMES[] = {"]
     for page, pc in resumes:
         scene = page["scene"]
         sils = scene['silhouettes']
         if len(sils) > 8: raise ValueError('Too many active silhouettes')
         lines.append("{{" + ','.join(f"0x{v:08x}UL" for v in page["key"]) +
-                     f"}}, {pc}, {scene['bg']}, {scene['bgm']}, {scene['snow']}, {len(sils)}, {{{','.join(map(str,sils)) or '0'}}}, {scene.get('ambience', 65535)}, {scene.get('ambience_layer', 65535)}, {scene.get('text_y', 65535)}, {scene.get('palette_mode', 0)}, {scene.get('bgm_level', 128)}, {scene.get('sil_color', 65535)}, {scene.get('lens', 0)}, {scene.get('morph', 0)}, {scene.get('wave', 0)}, {scene.get('noise', 0)}, {scene.get('black', 0)}, {scene.get('red', 0)}" + "},")
+                     f"}}, {pc}, {scene['bg']}, {scene['bgm']}, {scene['snow']}, {len(sils)}, {{{','.join(map(str,sils)) or '0'}}}, {scene.get('ambience', 65535)}, {scene.get('ambience_layer', 65535)}, {scene.get('text_y', 65535)}, {scene.get('palette_mode', 0)}, {scene.get('bgm_level', 128)}, {scene.get('sil_color', 65535)}, {scene.get('lens', 0)}, {scene.get('morph', 0)}, {scene.get('wave', 0)}, {scene.get('noise', 0)}, {scene.get('black', 0) | scene.get('overlay', 0) * 2 | scene.get('overlay_later', 0) * 4 | scene.get('red', 0) * 8 | scene.get('alone', 0) * 16}" + "},")
     lines += ["};", "#endif"]
     header.write_text('\n'.join(lines) + '\n')
     (header.parent / 'profile_data.h').write_text(profile_text)
