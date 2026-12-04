@@ -14,7 +14,7 @@ class RouteCompiler(unittest.TestCase):
             events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
 
         for address, effect in [(0x834C, 8), (0x8446, 0), (0xC080, 9),
-                                (0xC2B8, 0), (0xC6DA, 9), (0xC87E, 0), (0xD000, 36)]:
+                                (0xC2B8, 0), (0xC6DA, 9), (0xC87E, 36)]:
             add('control', address, token=0x103A, arguments=[dict(value=effect)])
             add('text', address + 1, text='x', glyph_codes=[1])
             add('control', address + 2, token=0x1025)
@@ -23,12 +23,65 @@ class RouteCompiler(unittest.TestCase):
         pages, deferred, program, _, *_ = extract(dict(names={}, events=events),
             dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
             compile_port.PUNCT, compile_port.key)
-        modes = [8, 0, 0x0609, 0, 0x2409, 0]
-        self.assertEqual([p['scene']['snow'] for p in pages], [mode for mode in modes for _ in range(2)] + [0])
+        modes = [8, 0, 0x0609, 0, 0x2409]
+        # $24 breaks no page of its own (it writes nothing), so the last effect leaves one page.
+        self.assertEqual([p['scene']['snow'] for p in pages],
+                         [mode for mode in modes for _ in range(2)] + [0x2409])
         start, stop = compile_port.OPS['SNOWSTART'], compile_port.OPS['SNOWSTOP']
         self.assertEqual([(op, arg) for op, arg in zip(program[::2], program[1::2]) if op in (start, stop)],
-                         [(start if mode else stop, mode) for mode in modes])
-        self.assertEqual([e['token'] for e in deferred], [0x103A])
+                         [(start, 8), (stop, 0), (start, 0x0609), (stop, 0), (start, 0x2409)])
+        # $24 ($103A 36) only takes the mode down: the snow of the last page falls on.
+        self.assertEqual([e['token'] for e in deferred], [])
+
+    def test_effect_24_leaves_the_snow_falling_until_25_and_a_fade_out(self):
+        events = []
+        def add(op, address, **kwargs):
+            cursor = dict(bank=6, address=address, bit_buffer=1)
+            events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+        # The way to ending 13: $0D:8512 starts the snow, $0D:8518 takes the mode down, and the
+        # fade-outs that follow leave the snow falling until $25 ($0C:F988) puts the mode back.
+        add('control', 0x8100, token=0x103A, arguments=[dict(value=9)])
+        add('control', 0x8101, token=0x103A, arguments=[dict(value=36)])
+        add('text', 0x8102, text='x', glyph_codes=[1])
+        add('control', 0x8103, token=0x1025)
+        add('control', 0x8104, token=0x1028, arguments=[dict(value=2)])
+        add('text', 0x8105, text='x', glyph_codes=[1])
+        add('control', 0x8106, token=0x1025)
+        add('control', 0x8108, token=0x103A, arguments=[dict(value=37)])
+        add('control', 0x8109, token=0x1028, arguments=[dict(value=2)])
+        add('text', 0x810A, text='x', glyph_codes=[1])
+        pages, deferred, program, _, *_ = extract(dict(names={}, events=events),
+            dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
+            compile_port.PUNCT, compile_port.key)
+        self.assertEqual([p['scene']['snow'] for p in pages], [9, 9, 0])
+        start, stop = compile_port.OPS['SNOWSTART'], compile_port.OPS['SNOWSTOP']
+        self.assertEqual([(op, arg) for op, arg in zip(program[::2], program[1::2]) if op in (start, stop)],
+                         [(start, 9), (stop, 0)])
+        self.assertEqual([e['token'] for e in deferred], [])
+
+    def test_the_fade_out_ends_the_snow_and_the_picture_after_it_keeps_it(self):
+        events = []
+        def add(op, address, **kwargs):
+            cursor = dict(bank=6, address=address, bit_buffer=1)
+            events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+        # The source's own order where the snow starts ($06:8346): fade-out, snow, picture. The
+        # snow goes on over the picture and ends at the next fade-out ($06:8444).
+        add('control', 0x8100, token=0x1028, arguments=[dict(value=2)])
+        add('control', 0x8101, token=0x103A, arguments=[dict(value=9)])
+        add('control', 0x8102, token=0x1027, arguments=[dict(value=2), dict(value=1)])
+        add('text', 0x8103, text='x', glyph_codes=[1])
+        add('control', 0x8104, token=0x1025)
+        add('text', 0x8105, text='x', glyph_codes=[1])
+        add('control', 0x8106, token=0x1025)
+        add('control', 0x8108, token=0x1028, arguments=[dict(value=2)])
+        add('text', 0x810A, text='x', glyph_codes=[1])
+        pages, deferred, program, _, *_ = extract(dict(names={}, events=events),
+            dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
+            compile_port.PUNCT, compile_port.key)
+        self.assertEqual([p['scene']['snow'] for p in pages], [9, 9, 0])
+        start, stop = compile_port.OPS['SNOWSTART'], compile_port.OPS['SNOWSTOP']
+        self.assertEqual([(op, arg) for op, arg in zip(program[::2], program[1::2]) if op in (start, stop)],
+                         [(start, 9), (stop, 0)])
 
     def test_engine_service_1_starts_the_staff_roll_beside_the_pictures(self):
         events = []

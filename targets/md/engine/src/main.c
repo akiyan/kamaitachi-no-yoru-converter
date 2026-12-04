@@ -310,6 +310,8 @@ static u16 gOverlayPair = 0xFFFF;    // the pair of the picture on screen, 0xFFF
 static u16 gOverlayState;            // 0: the picture under the overlay, 1: the overlay
 static u16 gOverlayOn;               // service $11 until service $12: the overlay is on, this picture and the next
 static u16 gOverlayLater;            // service $2C until $2D: the pictures that load come up with it
+static u16 gOverlayNext;             // $1037 armed the overlay for the picture to come ($0916)
+static bool gOverlayOnce;            // the overlay on screen came from that arming: one picture only
 static bool gOverlayAlone;           // the picture is off the screen and the overlay's cells alone are drawn
 static u16 overlayOf(u16 i)
 {
@@ -1243,6 +1245,10 @@ static void loadBackgroundTilesHidden(u16 i)
     // Service $11 turns BG2 on before the picture that goes under it loads, so the overlay comes
     // up with it (the source has it on screen as the picture fades in), and service $2C's flag
     // turns it on for every picture that loads from then on ($01:D18F reads $091A.2).
+    // $1037 arms it for one picture only ($0916, taken and cleared at $00:AB17), so the load after
+    // that one drops it, as the source's $01:CF54 takes BG2 down at every load.
+    if (gOverlayOnce) { gOverlayOn = 0; gOverlayOnce = FALSE; }
+    if (gOverlayNext) { gOverlayOn = 1; gOverlayOnce = TRUE; gOverlayNext = 0; }
     if (gOverlayLater) gOverlayOn = 1;
     if (gOverlayOn) overlayShow(1);
 #endif
@@ -1449,6 +1455,12 @@ enum {
     PORT_SNOW_UPLOAD_TAIL = PORT_SNOW_BLOCKS * PORT_SNOW_BLOCK_TILES - PORT_SNOW_WINDOW_TILES
 };
 #define END_GLYPH_SPRITE (PORT_SNOW_COLS * PORT_SNOW_ROWS)
+// The choice cursor's sprite, in the slot after the 「終」 glyph's, which the snow's list links on
+// while a choice is up (portSnowShowSprites). The source keeps the snow falling behind a choice,
+// and the cursor used to be written over the snow's first sprite: that ended the list there and
+// took every grain off the screen until something laid the list out again (2026-12-05, the way to
+// ending 13, where the choices in the blizzard left the rest of the way without snow).
+#define CHOICE_CURSOR_SPRITE (PORT_SNOW_COLS * PORT_SNOW_ROWS + 1)
 // Which of the five blocks each cell of the screen shows. Scattered so that no cell shares a block
 // with the eight around it and the five are used as evenly as 56 cells allow (11, 11, 12, 11, 11).
 static const u8 port_snow_block[PORT_SNOW_ROWS][PORT_SNOW_COLS] = {
@@ -1468,7 +1480,7 @@ _Static_assert(END_GLYPH_TILE + 16 <= PORT_SNOW_TAIL_TILE + PORT_SNOW_TAIL_TILES
                "The 'end' glyph's tiles are not the ones the snow gave up");
 _Static_assert(PORT_SNOW_TAIL_TILE + PORT_SNOW_TAIL_TILES <= 0x10000 / 32,
                "Snow exceeds the space after the text tiles");
-_Static_assert(PORT_SNOW_COLS * PORT_SNOW_ROWS <= 64 && PORT_SNOW_COLS * 32 == 256,
+_Static_assert(CHOICE_CURSOR_SPRITE < 64 && PORT_SNOW_COLS * 32 == 256,
                "Snow exceeds the H32 sprite limits");
 
 typedef struct { u16 phase; s8 x, y; } PortSnowWind;
@@ -1645,30 +1657,39 @@ static void portSnowLoadFrame(void)
 {
     // Sprite patterns are laid out in row-major blocks of 32×32 pixels.
     // The Window is disabled, so the first four blocks can use its VRAM.
+    // The frames themselves are in the mapper window (scripts/rom_banks.py): the CPU reads them
+    // here and nowhere else, so the window goes back to the page the frame's work held, and the
+    // light frame is copied to RAM because the DMA below is queued for the next VBlank.
     const u32 *tiles;
+    const u8 page = gBankPage;
     if (portSnowIsHeavy()) {
-        const u16 *columns = (const u16 *)port_snow_heavy;
+        const u16 *columns = (const u16 *)BANK_SNOW_HEAVY_DATA;
         const u16 *rows = columns + PORT_SNOW_WIDTH * 2;
         const u8 *points = (const u8 *)(rows + PORT_SNOW_HEIGHT * 2)
             + (u32)portSnowPattern * PORT_SNOW_HEAVY_FRAME_BYTES;
         memsetU32(portSnowTiles, 0, PORT_SNOW_FRAME_TILES * 8);
+        bankSelect(BANK_SNOW_HEAVY);
         // Palette indices 1, 3 and 7 preserve the brightest overlapping grain with OR.
         for (u8 shade = 1; shade <= 7; shade = (shade << 1) | 1) {
             points = portSnowDrawLayer(points, columns + portSnowFarX, rows + portSnowFarY, portSnowFarX, shade);
             points = portSnowDrawLayer(points, columns + portSnowNearX, rows + portSnowNearY, portSnowNearX, shade);
         }
+        if (page != BANK_NONE) bankSelect(page);   // the title's snow runs before any page is held
 #ifdef PORT_FLAKES
         portFlakesDraw(TRUE, portSnowNearX, portSnowNearY);
 #endif
         // The next frame's composition runs after the previous VBlank queue has flushed.
         tiles = portSnowTiles;
     } else {
-        tiles = (const u32 *)(port_snow_light + (u32)portSnowPattern * PORT_SNOW_FRAME_TILES * 32);
+        bankSelect(BANK_SNOW_LIGHT);
+        memcpy(portSnowTiles, (const u32 *)(BANK_SNOW_LIGHT_DATA
+                                            + (u32)portSnowPattern * PORT_SNOW_FRAME_TILES * 32),
+               sizeof(portSnowTiles));
+        if (page != BANK_NONE) bankSelect(page);
 #ifdef PORT_FLAKES
-        memcpy(portSnowTiles, tiles, sizeof(portSnowTiles));
         portFlakesDraw(FALSE, 0, 0);
-        tiles = portSnowTiles;
 #endif
+        tiles = portSnowTiles;
     }
     // The sixth block of the pattern stays in RAM: only the five the cells use go up.
     VDP_loadTileData(tiles, PORT_SNOW_WINDOW_TILE, PORT_SNOW_WINDOW_TILES, DMA_QUEUE);
@@ -1677,6 +1698,8 @@ static void portSnowLoadFrame(void)
 
 static void portSnowShowSprites(void)
 {
+    s16 cx = 0, cy = 0;
+    const bool cursor = TFB_spriteCursorBox(&cx, &cy);     // a choice is up behind the snow
     for (u16 row = 0; row < PORT_SNOW_ROWS; row++)
         for (u16 col = 0; col < PORT_SNOW_COLS; col++) {
             u16 block = port_snow_block[row][col];
@@ -1685,7 +1708,8 @@ static void portSnowShowSprites(void)
                 : PORT_SNOW_TAIL_TILE + offset - PORT_SNOW_WINDOW_TILES;
             u16 sprite = row * PORT_SNOW_COLS + col;
             u16 link = sprite + 1 == PORT_SNOW_COLS * PORT_SNOW_ROWS
-                ? (gEndGlyph ? (u16)END_GLYPH_SPRITE : 0) : sprite + 1;
+                ? (gEndGlyph ? (u16)END_GLYPH_SPRITE : cursor ? (u16)CHOICE_CURSOR_SPRITE : 0)
+                : sprite + 1;
             // The snow's sprites fill every line of the screen, which is all the pixels a line of
             // them may hold (eight of 32 dots in H32), so nothing else can be drawn over it. The
             // cells the 「終」 glyph covers go off screen while it is up: they are behind it anyway,
@@ -1696,10 +1720,21 @@ static void portSnowShowSprites(void)
                 VDP_setSpriteFull(sprite, 0, 240, SPRITE_SIZE(1, 1), 0, (u8)link);
                 continue;
             }
+            // The choice cursor's cell goes with it, for the same reason: its eight pixels have no
+            // room on those lines while every one of them is the snow's. It is 8 by 16 at the far
+            // left, so this is one cell of the screen, or two where it sits across a row.
+            if (cursor && (s16)(col * 32) <= cx + 7 && (s16)(col * 32 + 31) >= cx
+                && (s16)(row * 32) <= cy + 15 && (s16)(row * 32 + 31) >= cy)
+            {
+                VDP_setSpriteFull(sprite, 0, 240, SPRITE_SIZE(1, 1), 0, (u8)link);
+                continue;
+            }
             VDP_setSpriteFull(sprite, col * 32, row * 32, SPRITE_SIZE(4, 4),
                 TILE_ATTR_FULL(PAL_TEXT, gSnowHigh, FALSE, FALSE, tile), link);
         }
-    VDP_updateSprites(PORT_SNOW_COLS * PORT_SNOW_ROWS + (gEndGlyph ? 1 : 0), DMA_QUEUE);
+    VDP_updateSprites(PORT_SNOW_COLS * PORT_SNOW_ROWS
+                      + (gEndGlyph ? 1 : cursor ? CHOICE_CURSOR_SPRITE + 1 - PORT_SNOW_COLS * PORT_SNOW_ROWS : 0),
+                      DMA_QUEUE);
     gSnowPlaneValid = TRUE;
 }
 
@@ -1730,6 +1765,9 @@ static void snowStart(u16 mode)
     portFlakesInit();
 #endif
     portSnowLoadFrame();
+    // The snow's first sprite is its own again: the cursor goes after them, and the list is laid
+    // out once more to link it on.
+    if (TFB_spriteCursorSlot(CHOICE_CURSOR_SPRITE)) gSnowPlaneValid = FALSE;
     if (!gSnowPlaneValid) portSnowShowSprites();
     setSnowReservedColors();
 }
@@ -1741,6 +1779,7 @@ static void snowStop(void)
     portSnowMode = 0;
     NVL_setFastForwardFrameBudget(4);
     hideSnowSprites();
+    TFB_spriteCursorSlot(0);                      // nothing links the far slot on any more
 }
 
 static void portSnowTick(void)
@@ -5675,7 +5714,8 @@ static void execAsyncOp(u16 op, u16 arg)
 #if PORT_OVERLAYS
             // Engine services $11/$12 (bit1 clear) show and hide BG2 now; $2C/$2D (bit1 set) only
             // say whether the pictures that load from now on come up with it, and leave what is on
-            // screen alone.
+            // screen alone. Bit3 is $1037 itself: it arms the picture to come, and that one only.
+            if (arg & 8) { gOverlayNext = 1; break; }
             if (arg & 2) gOverlayLater = arg & 1;    // $2C/$2D: the pictures that load from now on
             if (arg & 1)
             {
@@ -5702,6 +5742,7 @@ static void execAsyncOp(u16 op, u16 arg)
 #endif
                 }
                 gOverlayOn = 0;
+                gOverlayOnce = FALSE;
                 overlayShow(0);
             }
 #endif
@@ -6424,6 +6465,8 @@ static s16 portFindResume(const ResumeKey *key)
 #define RESUME_OVERLAY_LATER 4  // and the pictures that load come up with it ($091A.2, $2C/$2D)
 #define RESUME_RED 8            // the page is on the red screen (PORT_RED)
 #define RESUME_ALONE 16         // and on the screen the television leaves: BG1 off, BG2 on
+#define RESUME_OVERLAY_ONCE 32  // BG2 belongs to this picture alone: the next load drops it ($0916)
+#define RESUME_OVERLAY_NEXT 64  // $1037 has armed it for the picture still to come
 
 static void portRestoreScene(u16 page)
 {
@@ -6442,6 +6485,8 @@ static void portRestoreScene(u16 page)
     // it; the picture loaded below shows it ($0377.1 and $091A.2, PORT_OVERLAY).
     gOverlayOn = (resume->screen & RESUME_OVERLAY) != 0;
     gOverlayLater = (resume->screen & RESUME_OVERLAY_LATER) != 0;
+    gOverlayOnce = (resume->screen & RESUME_OVERLAY_ONCE) != 0;
+    gOverlayNext = (resume->screen & RESUME_OVERLAY_NEXT) != 0;
     gOverlayAlone = FALSE;
 #endif
 #ifdef NVL_OP_PORT_SIL_COLOR
@@ -6873,6 +6918,9 @@ int main(bool hardReset)
                     NVL_showFixedChoice(choice->options, choice->intro, choice->count, initial,
                                         restoreChoice, portChoiceRevealFrame);
                     restoreChoice = FALSE;
+#ifdef PORT_SOURCE_GLYPHS
+                    gSnowPlaneValid = FALSE;   // the snow lays its list out with the cursor's cell out
+#endif
                     port_choice_active = 1;
                     port_choice_selected = initial;
                     u16 pj = JOY_readJoypad(JOY_1);
@@ -6890,10 +6938,18 @@ int main(bool hardReset)
                         {
                             s16 k = (s16)port_choice_selected + ((pressed & BUTTON_UP) ? -1 : 1);
                             if (k >= 0 && k < (s16)choice->count)
-                                { NVL_selectChoice(k); port_choice_selected = k; blink = 0; cursorOn = TRUE; }
+                            {
+                                NVL_selectChoice(k); port_choice_selected = k; blink = 0; cursorOn = TRUE;
+#ifdef PORT_SOURCE_GLYPHS
+                                gSnowPlaneValid = FALSE;   // the cursor is over another cell now
+#endif
+                            }
                         }
                     }
                     NVL_hideChoiceCursor();
+#ifdef PORT_SOURCE_GLYPHS
+                    gSnowPlaneValid = FALSE;   // and the cell it covered snows again
+#endif
                     NVL_markInput();
                     gChosen = port_choice_selected;
                     port_choice_active = 0;

@@ -983,13 +983,21 @@ bool TFB_glyphSprite(u16 code, u32 tiles[16], s16 *dx, s16 *dy)
 
 // A cursor glyph as a sprite (the choice cursor at x 7, left of the text area) on the tiles after the
 // snow's (2045-2046); on FALSE takes it away. TFB_spriteCursorBlink hides or shows it in place.
+// The slot it goes in is the first one by default. Whoever else owns the sprite list moves it with
+// TFB_spriteCursorSlot and reads where it is with TFB_spriteCursorBox: the snow's sprites are a
+// list of their own that ends at its last one, and a cursor written over the first of them would
+// cut the rest off the list (main.c links the cursor's slot on instead).
 #define SPRITE_CURSOR_TILE 2045
 static s16 spriteCursorX, spriteCursorY;
+static u16 spriteCursorSlot;            // where the cursor's sprite is written
+static bool spriteCursorUp;             // the choice is up: the cursor has a place on the screen
+static bool spriteCursorShown;          // and the blink has it visible just now
 void TFB_spriteCursorBlink(bool on)
 {
-    VDP_setSpriteFull(0, spriteCursorX, on ? spriteCursorY : 240, SPRITE_SIZE(1, 2),
+    spriteCursorShown = on;
+    VDP_setSpriteFull(spriteCursorSlot, spriteCursorX, on ? spriteCursorY : 240, SPRITE_SIZE(1, 2),
                       TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, SPRITE_CURSOR_TILE), 0);
-    VDP_updateSprites(1, DMA_QUEUE);
+    VDP_updateSprites(spriteCursorSlot + 1, DMA_QUEUE);
 }
 void TFB_spriteCursor(u16 code, s16 px, s16 py, bool on)
 {
@@ -1003,7 +1011,30 @@ void TFB_spriteCursor(u16 code, s16 px, s16 py, bool on)
         loaded = code;
     }
     spriteCursorX = px + dx; spriteCursorY = py + dy;
+    spriteCursorUp = on;
     TFB_spriteCursorBlink(on);
+}
+
+// Where the cursor's sprite is (its top left, 8x16), for whoever shares the sprite lines with it.
+bool TFB_spriteCursorBox(s16 *px, s16 *py)
+{
+    if (!spriteCursorUp) return FALSE;
+    *px = spriteCursorX; *py = spriteCursorY;
+    return TRUE;
+}
+
+// Move the cursor's sprite to another slot, leaving the one it had empty. TRUE when it moved.
+bool TFB_spriteCursorSlot(u16 slot)
+{
+    if (slot == spriteCursorSlot) return FALSE;
+    u16 last = spriteCursorSlot > slot ? spriteCursorSlot : slot;
+    VDP_setSpriteFull(spriteCursorSlot, 0, 240, SPRITE_SIZE(1, 1), 0, 0);
+    spriteCursorSlot = slot;
+    if (spriteCursorUp)
+        VDP_setSpriteFull(slot, spriteCursorX, spriteCursorShown ? spriteCursorY : 240,
+                          SPRITE_SIZE(1, 2), TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, SPRITE_CURSOR_TILE), 0);
+    VDP_updateSprites(last + 1, DMA_QUEUE);
+    return TRUE;
 }
 
 // ROM glyphs include their original shape and shadow; preserve the same underlay.

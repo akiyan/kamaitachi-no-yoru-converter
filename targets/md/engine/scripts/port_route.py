@@ -221,11 +221,7 @@ LEFT_OUT = {
     0x1015: 'puts the last argument into the palette override\'s blue again ($00:B405): no change on the ways so far',
     0x1017: 'keeps the state for the restart from a chapter (state service $29); there is no such restart here',
     0x1018: 'the page break a way ends at',
-    # The overlay is the second state of the picture that follows it, baked into the conversion
-    # (build_route_backgrounds.overlay_pairs, which stops the build on a blink with no overlay).
-    0x1037: 'puts the picture on BG2 that PORT_BLINK and PORT_OVERLAY show',
     0x103A: {0: 'ends an effect; the effects here end by themselves',
-             36: 'takes drawing state down; the picture does not change (docs/branches.md)',
              48: 'the curtain flaps with its picture (PORT_CURTAIN_BG)'},
     0x103B: {7: 'waits for the pending effect; the effects here are done when their command returns',
              # Every name check is read by name_check and carried in PORT_CULPRIT's argument, so the
@@ -234,7 +230,15 @@ LEFT_OUT = {
              **{service: f'checks the culprit\'s name with list {index} '
                          '(name_check puts it in PORT_CULPRIT)'
                 for service, index in NAME_CHECKS.items()},
-             38: 'cleans up after an effect'},
+             38: 'cleans up after an effect',
+             # $28 ($00:8EB0) runs state service $2B ($04:9E20) and $29 ($00:8EB4) state service
+             # $2A ($04:9E19): the pair sets and clears bit 3 of the byte the source keeps through a
+             # reset ($70:0005), and $2B also marks $70:000F's bit 7, the source's own bookmark
+             # housekeeping. Nothing in the ROM reads bit 3 - no engine service reaches the state
+             # service that reads the byte ($1C) - and the port keeps its own bookmarks
+             # (docs/save-format.md), so neither changes anything here.
+             40: 'clears bit 3 of the save byte the source keeps, and marks its bookmark byte',
+             41: 'sets that bit 3: the pair marks the source\'s own save, not the screen'},
     0x1040: 'chooses the sound slots of the next commands; no sound of its own',
     0x1041: {22: 'sound 22 is silent on the source'},
     0x1046: {18: 'the marker of the opening\'s sound; the way waits as the source does without it',
@@ -337,11 +341,15 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     palette_full = False
     silhouette_slots = [None] * 4
     people_reset = False                # a picture effect asked to free every person (source $1684)
+    # The mode the snow's own loop watches ($1CF2). $103A 8/9 put it up, $24 takes it down and
+    # $25 puts it back; only a fade-out that finds it up ends the snow (see the fade-out below).
+    snow_mode = 0
     # $103C-$103E: the color for the next person loaded, and those of the people loaded. The inks of
     # the picture change with them (PORT_SIL_COLOR); the picture has one conversion.
     next_tint, sil_tints = None, {}
     pages, deferred, program, pcs = [], [], [], []
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, blink=0, static=0, black=0, red=0, overlay=0, overlay_later=0, alone=0)
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, blink=0, static=0, black=0, red=0, overlay=0, overlay_later=0,
+                 overlay_next=0, overlay_once=0, alone=0)
 
     # The hidden $1024 blocks hold the chapter titles that the source shows on
     # the bookmarks; pages after the n-th title belong to chapter n.
@@ -566,7 +574,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return raw_id in sections and sections[raw_id][1]['control'] == control
 
     def compile_event(index, item):
-        nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, pending_sil, black, fade_resume, overlay_fade_max, picture_effect, palette_full, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
+        nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, pending_sil, black, fade_resume, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -778,7 +786,16 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             scene['bg'] = mapping[raw_bg]
             scene['alone'] = 0                       # the picture that loads takes the screen
             scene['static'] = 0                      # ... and its map, so the static is over
-            # $2C's flag puts the overlay on every picture that loads from here on ($01:D18F).
+            # Every load takes BG2 down ($01:CF54); what puts it back is the overlay $1037 armed
+            # for this one picture ($0916, taken and cleared at $00:AB17) or $2C's standing flag
+            # ($091A.2, read by the fade in at $01:D18F).
+            if scene['overlay_once']:
+                scene['overlay'] = 0
+                scene['overlay_once'] = 0
+            if scene['overlay_next']:
+                scene['overlay'] = 1
+                scene['overlay_once'] = 1
+                scene['overlay_next'] = 0
             if scene['overlay_later']: scene['overlay'] = 1
             scene['lens'] = 0 if vignette is None else lens_numbers[(raw_bg, vignette)]
             emit('BG', scene['bg'])
@@ -810,7 +827,24 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 if len(sil_map[raw]['steps']) > 1: show_sil(raw)
             pending_sil = []
         elif token in (0x1028, 0x102A):
-            flush(); scene['red'] = 0; at = len(program); input_delay(event)
+            flush(); scene['red'] = 0
+            # The fade-out is what ends the snow. The snow runs in a loop of its own ($03:DCE4
+            # steps the story from inside it) that leaves only once its mode ($1CF2) has reached
+            # 2, and the mode goes from 1 to 2 when the animation's frame routine ($03:DDC1)
+            # finds $091C bit 7, which the fade-out's two sites ($00:AAA6, $00:B1A9) set; the
+            # teardown ($03:DDD8) then takes the snow's bits ($1611 $8080) down. The picture that
+            # follows ($1027/$1029) does not touch it: a page that starts the snow does it between
+            # the two, and the snow goes on over the picture. A fade-out that finds the mode down
+            # (snow_mode: $24 took it down) leaves the snow falling, since the loop has no way
+            # left to finish. Measured on the source (scripts/mesen/sfc_snow_probe.lua in ops):
+            # at $06:834C the snow began 35 frames into the fade-out before it and ran on over
+            # the $1027 at $06:834E; the next fade-out ($06:8444) took it down two frames in, as
+            # did $0D:948E on the way to ending 13.
+            if scene['snow'] and snow_mode:
+                scene['snow'] = 0
+                snow_mode = 0
+                emit('SNOWSTOP')
+            at = len(program); input_delay(event)
             emit('FADEOUT', background_fade_arg(token, event['arguments'][0]['value'], max(0, (fade_luma_max if scene['palette_mode'] else fade_max)[scene['bg']] - (0 if palette_full else 1))))
             # The casing the television left stays: the source's fade-out works on the picture's
             # palette rows, not BG2's (measured; the MD skips a fade-out on a black screen).
@@ -844,6 +878,21 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # $00 finishes the effects that run until they are cancelled.
             if scene['blink']: flush(); emit('PORT_BLINK', 0); scene['blink'] = 0
             if scene['static']: flush(); emit('PORT_STATIC', 0); scene['static'] = 0
+        elif token == 0x1037:
+            # $00:B240 loads the picture on BG2 and arms it for the next one: it leaves the layer
+            # in $0916, which $00:AB17 takes when the picture comes up (clearing it as it does), so
+            # the overlay shows over that one picture and the next load drops it. The picture's
+            # cells already hold the overlay (build_route_backgrounds.overlay_pairs), so the
+            # runtime only needs the arming: PORT_OVERLAY bit3.
+            if not black:
+                # $00:B318: with BG1 already up, $1037 puts BG2 on at once, over the picture on
+                # screen - which would need an overlay of its own in the conversion.
+                raise ValueError(f'${token:04X} puts overlay {event["arguments"][0]["value"]} up while '
+                                 f'a picture is on screen ({event.get("source_ready_cursor", {}).get("lorom")}): $00:B318 shows it '
+                                 'there and then, over the picture that is up, so that picture needs '
+                                 'the pair (build_route_backgrounds.overlay_pairs pairs it with the next)')
+            flush(); emit('PORT_OVERLAY', 8)
+            scene['overlay_next'] = 1
         elif token == 0x103B and event['arguments'][0]['value'] in (OVERLAY_ON, OVERLAY_OFF,
                                                                     OVERLAY_KEEP, OVERLAY_DROP):
             # BG2 on and off. $11 and $12 ($00:9080, $00:909B) set and clear the TM shadow
@@ -891,11 +940,27 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); emit('PORT_RED_WIPE'); black = True; scene['alone'] = 0; fade_resume = None; scene['lines_black'] = 1
         elif token == 0x103A and event['arguments'][0]['value'] == 1:
             flush(); emit('PORT_LUMA'); scene['palette_mode'] = 1
+        elif token == 0x103A and effect == 36:
+            # $24 ($03:DD97) takes the mode down (STZ $1CF2, TRB $1611 #$80FF). It does NOT end
+            # the snow: the loop that draws it leaves only on mode 2, so with the mode down the
+            # snow falls on until $25 puts the mode back and a fade-out ends it. Measured on the
+            # source: $0D:8518 took the mode down 45 frames after the snow of $0D:8512 began, and
+            # the snow was still falling 6,100 frames and three fade-outs later, to the end of the
+            # span recorded (the way to ending 13, 2026-12-04).
+            snow_mode = 0
+        elif token == 0x103A and effect == 37:
+            # $25 ($03:DDA6) is 36's counterpart: it puts the mode back up ($1CF2 = 1) and the
+            # snow's bits with it ($1611 |= $8080). It loads no animation of its own, so it only
+            # matters where one is still running - and there it gives the fade-out after it a way
+            # to end the snow again. Measured on the source: $0C:F988 put the mode back up and
+            # the fade-out of the command after it ($0C:F98C) ended the snow three frames later.
+            snow_mode = 1 if scene['snow'] else 0
         elif token == 0x103A and effect in (8, 9):
             flush()
             cursor = event['source_ready_cursor']
             phase = SNOW_WIND_PHASES.get((cursor['bank'], cursor['address']), 0)
             scene['snow'] = effect | (phase << 8)
+            snow_mode = 1
             emit('SNOWSTART', scene['snow'])
         elif token == 0x103A and effect == COLLAPSE_PREPARE:
             pass
@@ -937,6 +1002,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 emit('PORT_WAVE', 0)
             if scene['snow']:
                 scene['snow'] = 0
+                snow_mode = 0
                 emit('SNOWSTOP')
         elif token == 0x103A and (effect in VIGNETTE_EFFECTS or vignette_ended):
             pass
