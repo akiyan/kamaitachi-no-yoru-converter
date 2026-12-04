@@ -180,6 +180,26 @@ def marker_bytes(rom, logical, tools=ROOT / 'decoder/tools'):
     return record.count(0xE1)
 
 
+def tempo_of(rom, logical, tools=ROOT / 'decoder/tools'):
+    """The driver's tempo of a sound: the first byte of its sequence record ($23:82EC).
+
+    The source's fades run at 0.8 x tempo steps a second (docs/music.md), so every port reads this to
+    turn a fade rate into frames. It is read from the ROM rather than kept in the table: the 35 tempi
+    the table used to hold were all this byte (2026-12-04), and a song on a new way would otherwise
+    need a hand-written entry before it could fade.
+    """
+    if str(tools) not in sys.path:
+        sys.path.insert(0, str(tools))
+    import decode_seq
+    import render_route_sfx
+    sequence, _control = render_route_sfx.sound_descriptor(rom, logical)
+    record, _offset = decode_seq.read_record(rom, sequence)
+    tempo = record[0]
+    if not 1 <= tempo <= 255:
+        raise ValueError(f'Sound {logical}: its sequence has no tempo')
+    return tempo
+
+
 def check_markers(rom, markers, tools=ROOT / 'decoder/tools'):
     """Stop when the music table measures several markers for a sound whose sequence has none.
 

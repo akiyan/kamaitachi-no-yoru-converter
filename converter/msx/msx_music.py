@@ -346,7 +346,8 @@ def build(output, rom, cache=None, mml2vgm=None, jobs=1):
     result = dict(format='kamaitachi-msx-music', version=2, source='rom', mml2vgm=revision,
                   songs=report, bytes=len(data), bgm=where['bgm'], markers=table.get('bgm_markers', {}),
                   screens=where['screens'], selections=where['selections'],
-                  tempo=table['tempo'], controls=build_route_sfx.volume_controls(rom))
+                  controls=build_route_sfx.volume_controls(rom),
+                  tempo={str(logical): rom_song.tempo_of(rom, int(logical)) for logical in where['bgm']})
     (output / 'music.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
     return result
 

@@ -403,7 +403,10 @@ def build_rom(output, rom, cache=None, mml2vgm=None, jobs=1):
     result = dict(format='kamaitachi-gg-music', version=2, source='rom', mml2vgm=revision,
                   songs=report, bytes=len(data),
                   bgm=where['bgm'], screens=where['screens'], selections=where['selections'], sections=sections,
-                  groups=where['groups'], tempo=table['tempo'], controls=build_route_sfx.volume_controls(rom))
+                  groups=where['groups'], controls=build_route_sfx.volume_controls(rom),
+                  # The fade rates become frames at the tempo of the ROM's own sequence header
+                  # (rom_song.tempo_of), not of a hand-written table.
+                  tempo={str(logical): rom_song.tempo_of(rom, int(logical)) for logical in where['bgm']})
     (output / 'music.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
     # Say what the songs came to: their sizes are what the user's reports give (2026-11-29), and the
     # largest are the ones that run over a bank, which this stream may do (song_bytes).

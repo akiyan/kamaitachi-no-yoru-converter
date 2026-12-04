@@ -74,43 +74,6 @@
   "screens": {
     "profile": 2
   },
-  "tempo": {
-    "0": 130,
-    "1": 80,
-    "3": 80,
-    "5": 120,
-    "6": 95,
-    "7": 115,
-    "8": 110,
-    "9": 60,
-    "10": 105,
-    "11": 120,
-    "12": 70,
-    "16": 90,
-    "20": 80,
-    "21": 80,
-    "27": 80,
-    "29": 80,
-    "40": 67,
-    "42": 128,
-    "43": 78,
-    "44": 100,
-    "45": 108,
-    "48": 156,
-    "49": 156,
-    "51": 110,
-    "52": 114,
-    "62": 60,
-    "68": 52,
-    "70": 55,
-    "24": 45,
-    "23": 90,
-    "25": 80,
-    "50": 142,
-    "54": 88,
-    "15": 50,
-    "28": 80
-  },
   "bgm_markers": {
     "21": [
       9568
@@ -3152,6 +3115,38 @@
         "19": "bell4_md"
       },
       "notes": "Sound 28 is the other sequence of すてきな宝物 (sound 27): the same 36.13 s turn, the same music box (sample 19) in three registers, each a pair of the driver's voices taking turns. FM 1 = the high register (voices 0 and 1), 2 = the middle one (2 and 3), 3 = the low one (4 and 5, 1.5 s gates). No drums."
+    },
+    "360": {
+      "title": "弟切草のテレビの曲（ROMの曲データから変換）",
+      "logical": 60,
+      "seconds": 91.0744,
+      "skip": 1.386,
+      "loop_from": 21.484,
+      "evidence": "rom_song.py loop 60 (2026-12-04): the sequence's first note comes 1.406 s after the play command and its turn is 69.59 s long, repeating from 22.88 s.",
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          4
+        ],
+        "S1": [
+          5
+        ]
+      },
+      "notes": "The lead with its vibrato (sample 34, the title screen's voice-like sample) on voice 0, the bass (1) on voice 1 - it gives way to a long organ note (46) at the end - the organ's figure (46) on voices 2 and 3, and a pad (20) in two lines on voices 4 and 5, the second from 18 s. No drums. Six lines for five FM channels, so the second pad line (voice 5) plays on a PSG square, where the chord keeps its other line on FM.",
+      "fm_voices": {
+        "46": "organ_bright"
+      }
     }
   },
   "rom_bgm": {
@@ -3180,7 +3175,9 @@
     "50": 350,
     "54": 354,
     "15": 315,
-    "28": 328
+    "28": 328,
+    "18": 318,
+    "60": 360
   },
   "rom_songs_notes": "Every song of the route, converted from the ROM's own sequences (converter/common/rom_song.py traces the driver; each console's MML writer turns a trace into music: converter/common/rom_mml.py for the Mega Drive, converter/gg/gg_mml.py, converter/msx/msx_mml.py). `logical` is the sound the story plays, `seconds` its turn and `loop_from` where it repeats; `parts` and the shared `rom_samples` say what each ROM sample is; `md_parts`, `gg_parts` and `msx_parts` put the driver's voices on each console's channels, with that console's voices, levels and drums beside them. An entry with `trace`, `selection`, `section` or `screen` is a version of a song for one place in the story. A sound the game plays whose entry has no parts for a console stops that console's build.",
   "rom_samples": {
