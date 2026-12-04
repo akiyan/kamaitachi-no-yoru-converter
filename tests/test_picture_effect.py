@@ -9,7 +9,9 @@ import picture_effect_30 as effect  # noqa: E402
 import picture_effect_0b as vignette  # noqa: E402
 import background_lens  # noqa: E402
 from build_route_backgrounds import (overlay_pairs, check_one_conversion, curtain_backgrounds, effect_files,  # noqa: E402
-                                    silhouette_backgrounds, vignette_backgrounds)
+                                    silhouette_backgrounds, static_backgrounds, static_room,
+                                    vignette_backgrounds)
+import television  # noqa: E402
 
 
 class Decompress(unittest.TestCase):
@@ -252,3 +254,47 @@ class Lens(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TelevisionStatic(unittest.TestCase):
+    """Picture effect $0F ($03:A135): the static between the television's channels."""
+    def rom(self, seed=None, flips=0xA0):
+        rom = bytearray(0x300000)
+        def put(at, data): rom[television.lorom(*at):television.lorom(*at) + len(data)] = data
+        # The $2F table the same module reads: one step, then its end mark.
+        put(television.STEPS, bytes([10, 20, 0, 255, 0xE0 | 7, 0xFF, 0xFF]))
+        # The seed tile: every pixel colour 8 (planes 0-2 clear, plane 3 set).
+        put(television.STATIC_SEED, seed if seed is not None else bytes(16) + bytes([0, 255] * 8))
+        put(television.STATIC_RAMP, b''.join(c.to_bytes(2, 'little') for c in range(1, 9)))
+        put(television.STATIC_SPAN, bytes([0xA9, 0xDF, 0x01]))       # LDA #$01DF: 16 tiles with the seed
+        put(television.STATIC_FLIPS, bytes([0xA9, flips, 0x00]))     # LDA #$00A0
+        put(television.STATIC_CELLS, bytes([0xE0, 0x00, 0x07]))      # CPX #$0700: 896 map entries
+        return bytes(rom)
+
+    def test_the_rom_gives_the_ramp_the_seed_and_the_counts(self):
+        static = television.extract(self.rom())['static']
+        self.assertEqual(static, dict(ramp=list(range(1, 9)), color=8, flips=0xA0, tiles=16, cells=896))
+
+    def test_a_seed_of_two_colours_or_a_moved_instruction_stops_the_build(self):
+        with self.assertRaises(ValueError) as caught:
+            television.extract(self.rom(seed=bytes([1] + [0] * 15) + bytes([0, 255] * 8)))
+        self.assertIn('not one colour', str(caught.exception))
+        rom = bytearray(self.rom())
+        rom[television.lorom(*television.STATIC_FLIPS)] = 0xAD        # LDA abs, not LDA #
+        with self.assertRaises(ValueError) as caught:
+            television.extract(bytes(rom))
+        self.assertIn('$03:A1C3', str(caught.exception))
+
+    def test_the_pictures_the_static_runs_on_are_found(self):
+        def event(token, *values):
+            return dict(event=dict(token=token, arguments=[dict(value=v) for v in values]))
+        events = [event(0x1027, 127, 122), event(0x103A, 0x2F), event(0x103A, 0x0F),
+                  event(0x1027, 127, 110)]
+        self.assertEqual(static_backgrounds(dict(events=events)), {122})
+        self.assertEqual(static_backgrounds(dict(events=events[3:])), set())
+
+    def test_an_overlay_that_leaves_no_room_for_the_noise_tiles_stops_the_build(self):
+        static_room(122, set(range(0, 896, 20)), 16)                  # 19 free cells between them
+        with self.assertRaises(ValueError) as caught:
+            static_room(122, set(range(0, 896, 8)), 16)                # only 7
+        self.assertIn('7 cells in a row', str(caught.exception))

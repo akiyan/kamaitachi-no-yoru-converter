@@ -93,11 +93,11 @@ OVERLAY_KEEP, OVERLAY_DROP = 44, 45
 # between the window's edges, brightening as it goes, and the screen ends black with BG1 off
 # (converter/md/television.py; PORT_TV_OFF).
 TV_OFF = 47
-# $0F ($03:A135): BG1's tilemap is sent again from its copy in WRAM ($7E:4E0C, 896 entries) and BG1
-# goes back on the main screen, which is how the television's way brings the picture back after
-# $2F took it off. The Mega Drive's map is already the one it had, so the picture only has to show
-# again (PORT_SHOW).
-SHOW = 15
+# $0F ($03:A135): the static between the television's channels. The handler fills BG1's map with
+# sixteen noise tiles it builds in WRAM, turns BG1 on and then flips bits of those tiles and shuffles
+# their colours every frame until $103A 0 cancels it (converter/md/television.py; PORT_STATIC 1 / 0).
+# It is not the picture coming back: the picture returns with the next transition.
+STATIC = 15
 # $0C closes the picture with the round iris, $0D opens the next one with it (scripts/iris_tables.py):
 # PORT_IRIS (the scene, | OPEN), then PORT_IRIS_BG (the picture) and PORT_IRIS_SIL (its people).
 IRIS_CLOSE, IRIS_OPEN = 12, 13
@@ -341,7 +341,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # the picture change with them (PORT_SIL_COLOR); the picture has one conversion.
     next_tint, sil_tints = None, {}
     pages, deferred, program, pcs = [], [], [], []
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, blink=0, black=0, red=0, overlay=0, overlay_later=0, alone=0)
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, blink=0, static=0, black=0, red=0, overlay=0, overlay_later=0, alone=0)
 
     # The hidden $1024 blocks hold the chapter titles that the source shows on
     # the bookmarks; pages after the n-th title belong to chapter n.
@@ -777,6 +777,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             raw_bg = event['arguments'][1]['value']
             scene['bg'] = mapping[raw_bg]
             scene['alone'] = 0                       # the picture that loads takes the screen
+            scene['static'] = 0                      # ... and its map, so the static is over
             # $2C's flag puts the overlay on every picture that loads from here on ($01:D18F).
             if scene['overlay_later']: scene['overlay'] = 1
             scene['lens'] = 0 if vignette is None else lens_numbers[(raw_bg, vignette)]
@@ -839,8 +840,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x103A and effect == BLINK:
             # The picture and its overlay alternate every frame; the text goes on.
             flush(); emit('PORT_BLINK', 1); scene['blink'] = 1
-        elif token == 0x103A and effect == 0 and scene['blink']:
-            flush(); emit('PORT_BLINK', 0); scene['blink'] = 0
+        elif token == 0x103A and effect == 0 and (scene['blink'] or scene['static']):
+            # $00 finishes the effects that run until they are cancelled.
+            if scene['blink']: flush(); emit('PORT_BLINK', 0); scene['blink'] = 0
+            if scene['static']: flush(); emit('PORT_STATIC', 0); scene['static'] = 0
         elif token == 0x103B and event['arguments'][0]['value'] in (OVERLAY_ON, OVERLAY_OFF,
                                                                     OVERLAY_KEEP, OVERLAY_DROP):
             # BG2 on and off. $11 and $12 ($00:9080, $00:909B) set and clear the TM shadow
@@ -869,9 +872,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # The source turns BG1 off and leaves BG2 on, so a page here is on the overlay alone.
             flush(); emit('PORT_TV_OFF'); black = True; fade_resume = None; scene['lines_black'] = 1
             scene['alone'] = scene['overlay']
-        elif token == 0x103A and effect == SHOW and black:
-            # BG1 goes back on: the picture that $2F took off the screen is on it again.
-            flush(); emit('PORT_SHOW'); black = False; scene['alone'] = 0; scene['lines_black'] = 0
+        elif token == 0x103A and effect == STATIC:
+            # The television's static comes up where the picture was. The source's save holds the
+            # scene, not the effect, so a page here resumes with the picture: the screen is neither
+            # black nor the casing alone any more.
+            flush(); emit('PORT_STATIC', 1); scene['static'] = 1
+            black = False; scene['alone'] = 0; scene['lines_black'] = 0
         elif token == 0x103A and event['arguments'][0]['value'] == 7:
             # Venetian blinds closing from the bottom ($03:A6E4): the screen ends black.
             flush(); emit('PORT_SHUTTER'); black = True; scene['alone'] = 0; fade_resume = None; scene['lines_black'] = 1

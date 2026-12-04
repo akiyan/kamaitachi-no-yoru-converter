@@ -1011,12 +1011,52 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual(program[::2].count(compile_port.OPS['END']), 2)
 
 
+class TelevisionStatic(unittest.TestCase):
+    """Picture effect $0F is the static between the television's channels ($0D:B32C, the way of
+    ending 20): it comes up where the picture was and runs until $103A 0 cancels it."""
+    def events(self):
+        events = []
+        def add(token, *values, text=None):
+            cursor = dict(bank=13, address=0xB300 + len(events), bit_buffer=1)
+            if text is not None:
+                events.append(dict(node='fixture', event=dict(op='text', source_ready_cursor=cursor,
+                                                              text=text, glyph_codes=[1])))
+                return
+            events.append(dict(node='fixture', event=dict(op='control', token=token, source_ready_cursor=cursor,
+                                                          arguments=[dict(value=v) for v in values])))
+        add(0x1027, 127, 2)                    # the picture with the television
+        add(None, text='x')
+        add(0x1025)                            # a page under it
+        add(0x103A, 0x2F)                      # the television goes off
+        add(0x103A, 0x0F)                      # the static
+        add(None, text='y')
+        add(0x1025)                            # a page under the static
+        add(0x103A, 0)                         # cancelled
+        add(0x1027, 127, 2)                    # the next channel
+        add(None, text='z')
+        add(0x1025)
+        return events
+
+    def test_the_static_starts_and_is_cancelled(self):
+        pages, _, program, _, *_ = extract(dict(names={}, events=self.events()),
+            dict(resources=[dict(sfc_id=1, md_id=0), dict(sfc_id=2, md_id=1)]), compile_port.OPS,
+            compile_port.PUNCT, compile_port.key)
+        ops = {v: k for k, v in compile_port.OPS.items()}
+        emitted = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])
+                   if ops[op] in ('PORT_TV_OFF', 'PORT_STATIC')]
+        self.assertEqual(emitted, [('PORT_TV_OFF', 0), ('PORT_STATIC', 1), ('PORT_STATIC', 0)])
+        # The source's save holds the scene, not the effect: the page under the static resumes
+        # with the picture, neither on a black screen (bit0) nor on the casing alone (bit4).
+        screens = [p['scene']['black'] | p['scene']['alone'] * 16 for p in pages]
+        self.assertEqual(screens, [0, 0, 0])
+
+
 class OpHandlers(unittest.TestCase):
     """Every op the compiler can emit needs code in the engine (compile_port.check_op_handlers).
 
     The interpreter sends what it does not handle itself to execAsyncOp, so a new op only needs its
     case there; an op with no case anywhere would run and do nothing. PORT_OVERLAY, PORT_TV_OFF and
-    PORT_SHOW were dropped that way until 2026-12-04."""
+    PORT_STATIC were dropped that way until 2026-12-04."""
     SRC = Path(__file__).resolve().parents[1] / 'targets/md/engine/src'
 
     def test_every_op_has_a_case(self):

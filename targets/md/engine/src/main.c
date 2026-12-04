@@ -343,6 +343,10 @@ static void blinkTick(void)
 static void noiseTick(void);
 static bool gNoiseOn;
 #endif
+#ifdef NVL_OP_PORT_STATIC
+static void staticTick(void);
+static void staticStop(void);
+#endif
 static bool gBgOwnTiles;             // the loaded picture has a VRAM tile per cell (else shared patterns)
 static bool gBgDisplayPaused;        // a hidden background load turned the display off
 static u16 *gBgPendingPalette;       // lives in the DMA scratch buffer until the next flush
@@ -354,6 +358,9 @@ static void doVBlankFrame(void)
 #endif
 #if PORT_OVERLAYS
     blinkTick();
+#endif
+#ifdef NVL_OP_PORT_STATIC
+    staticTick();
 #endif
     TFB_service();
     if (gTextRestore && !TFB_isClearing())
@@ -1166,6 +1173,11 @@ static void loadBackgroundTilesHidden(u16 i)
     gOverlayPair = overlayOf(i);
     gOverlayState = 0;
     gOverlayAlone = FALSE;            // this load writes the whole map and the palette again
+#endif
+#ifdef NVL_OP_PORT_STATIC
+    staticStop();                     // ... and the static's tiles with it
+#endif
+#if PORT_OVERLAYS
     if (gOverlayPair != 0xFFFF) ownTiles = TRUE;
 #endif
 #if BACK_LENSES
@@ -4730,6 +4742,9 @@ static void portTvOff(void)
 #ifdef PORT_WAVES
     waveStop();                               // and so does the wave
 #endif
+#ifdef NVL_OP_PORT_STATIC
+    staticStop();                             // the effect that runs takes the static's slot
+#endif
     if (gFadeActive) bgFadeRun();
     // The source works on BG1: with the picture off the screen (its own BG1 off), the steps run and
     // nothing shows. The way turns the television off again while the screen is already black, so
@@ -4836,6 +4851,155 @@ static void portTvOff(void)
     while (hiddenLeft) portMapColumn(--hiddenLeft, TRUE);
     while (hiddenRight) portMapColumn(BACK_W - hiddenRight--, TRUE);
     bankSelect(page);
+}
+#endif
+
+#ifdef NVL_OP_PORT_STATIC
+/* Picture effect $0F ($03:A135): the static between the television's channels
+ * (converter/md/television.py). The source builds PORT_STATIC_TILES noise tiles in WRAM out of a
+ * seed tile of one colour, fills BG1's map with them at random, turns BG1 on, and then every frame
+ * until $103A 0 cancels it flips PORT_STATIC_FLIPS random bits of those tiles - one bit of one
+ * pixel, never the top one, so a pixel stays in the seed's run of eight colours - and writes those
+ * eight colours with eight picks of a ramp, which makes the whole field flicker.
+ *
+ * Here the tiles are in VRAM, among the picture's own cell tiles: the static takes the tiles of
+ * PORT_STATIC_TILES cells in a row that the casing does not use (the picture is off the screen
+ * while it runs, so those cells show the noise themselves, and the next picture writes every tile
+ * again). Its colours are PAL0 1-8 - the pictures the static runs on are quantized without PAL0
+ * (build_route_backgrounds.static_backgrounds), as the snow's and the curtain's are - so a pixel
+ * holds 1 + the source's three-bit value.
+ */
+_Static_assert(PORT_STATIC_TILES && !(PORT_STATIC_TILES & (PORT_STATIC_TILES - 1)),
+               "The static's tiles are picked with a mask, so there must be a power of two of them");
+static u16 gStaticOn;                         // the static is running (PORT_STATIC 1 until 0)
+static u16 gStaticBase;                       // the first cell whose VRAM tile the noise took
+static u16 gStaticAttr;                       // the map word of that first tile
+
+// One bit of one pixel, read back and written in VRAM as the source's flips are in WRAM.
+static void staticFlip(u16 tile, u16 x, u16 y, u16 bit)
+{
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT;
+    vu16 *data = (vu16 *)VDP_DATA_PORT;
+    u32 at = (u32)tile * 32 + y * 4 + ((x >> 1) & 2);
+    u16 shift = (3 - (x & 3)) * 4;
+    *ctrl = VDP_READ_VRAM_ADDR(at);
+    u16 word = *data;
+    u16 value = ((((word >> shift) & 0xF) - 1) ^ (1 << bit)) & 7;
+    *ctrl = VDP_WRITE_VRAM_ADDR(at);
+    *data = (u16)((word & ~(0xF << shift)) | ((value + 1) << shift));
+}
+
+// The eight colours as $03:A1CE picks them: v = (5v + $17) & $0E a step from a random start, into
+// PAL0 1-8 (the source writes colours 8-15, the run its seed tile starts).
+static void staticColors(void)
+{
+    u16 colors[PORT_STATIC_COLORS], v = random() & 0x1E;
+    for (u16 i = 0; i < PORT_STATIC_COLORS; i++)
+    {
+        v = (u16)(v * 5 + 0x17) & 0x0E;
+        colors[i] = port_static_colors[v >> 1];
+    }
+    PAL_setColors(1, colors, PORT_STATIC_COLORS, DMA_QUEUE_COPY);   // the colours are on the stack
+}
+
+// Plane B with the static on it: the casing's cells keep the picture, every other cell takes one of
+// the noise tiles at random, as the source fills BG1's map with its tiles 1-16 ($03:A1AC).
+static void staticMap(void)
+{
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT;
+    vu16 *data = (vu16 *)VDP_DATA_PORT;
+    VDP_setAutoInc(2);                        // a transfer before may have left another step
+#if PORT_OVERLAYS
+    u16 run = 0, runEnd = 0;
+    if (gOverlayPair != 0xFFFF)
+    {
+        run = overlay_run_at[gOverlayPair];
+        runEnd = overlay_run_at[gOverlayPair + 1];
+    }
+#endif
+    for (u16 y = 0; y < BACK_H; y++)
+    {
+        *ctrl = VDP_WRITE_VRAM_ADDR((u32)bgb_addr + ((((u32)BG_MARGIN_Y + y) << planeWidthSft) + BG_MARGIN_X) * 2);
+        for (u16 cell = y * BACK_W, end = cell + BACK_W; cell < end; cell++)
+        {
+            bool casing = FALSE;
+#if PORT_OVERLAYS
+            while (run < runEnd && overlay_run_first[run] + overlay_run_len[run] <= cell) run++;
+            casing = run < runEnd && overlay_run_first[run] <= cell;
+#endif
+            if (casing)
+            {
+                u16 word = back_map[curBg][cell];
+                *data = (u16)(((word & 0xF800) | (gBgOwnTiles ? cell : (word & 0x07FF))) + TILE_USER_INDEX);
+            }
+            else *data = (u16)(gStaticAttr + (random() & (PORT_STATIC_TILES - 1)));
+        }
+    }
+}
+
+// The first run of PORT_STATIC_TILES cells the casing does not cover; the converter has checked
+// that the pictures the static runs on leave one (build_route_backgrounds.static_room).
+static u16 staticCells(void)
+{
+#if PORT_OVERLAYS
+    if (gOverlayPair != 0xFFFF)
+    {
+        u16 run = overlay_run_at[gOverlayPair], runEnd = overlay_run_at[gOverlayPair + 1], free = 0;
+        for (u16 cell = 0; cell < BACK_W * BACK_H; cell++)
+        {
+            while (run < runEnd && overlay_run_first[run] + overlay_run_len[run] <= cell) run++;
+            if (run < runEnd && overlay_run_first[run] <= cell) free = 0;
+            else if (++free == PORT_STATIC_TILES) return cell + 1 - PORT_STATIC_TILES;
+        }
+    }
+#endif
+    return 0;                                 // no casing: every cell is the static's anyway
+}
+
+// The tiles the source's seed tile gives: every pixel the first colour of the run (its value 0).
+static void staticSeed(void)
+{
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT;
+    vu16 *data = (vu16 *)VDP_DATA_PORT;
+    VDP_setAutoInc(2);
+    *ctrl = VDP_WRITE_VRAM_ADDR((u32)(TILE_USER_INDEX + gStaticBase) * 32);
+    for (u16 word = 0; word < PORT_STATIC_TILES * 16; word++) *data = 0x1111;
+}
+
+static void staticTick(void)
+{
+    if (!gStaticOn) return;
+    for (u16 k = 0; k < PORT_STATIC_FLIPS; k++)
+    {
+        // $03:A21B: a random byte of the tiles and a random bit of it, drawn again while the byte
+        // is the top plane's (the pixel would leave the run of eight).
+        u16 r, at;
+        do { r = random(); at = (u16)((r >> 8) | (r << 8)) & (PORT_STATIC_TILES * 32 - 1); }
+        while ((at & 0x11) == 0x11);           // XBA and AND, as $03:A225 does
+        staticFlip((u16)(TILE_USER_INDEX + gStaticBase + (at >> 5)), (u16)(7 - ((r >> 1) & 7)),
+                   (u16)((at >> 1) & 7), (u16)((at & 1) | ((at & 0x10) >> 3)));
+    }
+    staticColors();
+}
+
+// The picture that loads takes the map and every tile back (loadBackgroundTilesHidden), and the
+// screen going black takes the static with it.
+static void staticStop(void) { gStaticOn = 0; }
+
+static void portStatic(u16 on)
+{
+    if (!on || !bgLoaded) { gStaticOn = 0; return; }
+    gStaticBase = staticCells();
+    gStaticAttr = TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, TILE_USER_INDEX + gStaticBase);
+    u8 page = gBankPage;
+    bankSelect(back_bank[curBg]);
+    staticSeed();
+    staticMap();
+    bankSelect(page);
+    staticColors();
+    gStaticOn = 1;
+    gScreenBlack = FALSE;
+    gFadeActive = FALSE;
 }
 #endif
 
@@ -5491,27 +5655,11 @@ static void execAsyncOp(u16 op, u16 arg)
 #if defined(NVL_OP_PORT_TV_OFF) && defined(PORT_TV_STEPS)
         case NVL_OP_PORT_TV_OFF: portTvOff(); break;
 #endif
-#ifdef NVL_OP_PORT_SHOW
-        case NVL_OP_PORT_SHOW:
-            // Picture effect $0F: BG1 goes back on with the tilemap it had, so the picture the
-            // television took off the screen shows again, with its own colours.
-            if (bgLoaded)
-            {
-#if PORT_OVERLAYS && defined(NVL_OP_PORT_TV_OFF)
-                // While the casing alone was on screen the picture's cells were left blank.
-                if (gOverlayAlone)
-                {
-                    u8 page = gBankPage;
-                    bankSelect(back_bank[curBg]);
-                    overlayMapAlone(FALSE);
-                    bankSelect(page);
-                    gOverlayAlone = FALSE;
-                }
-#endif
-                setBackgroundPaletteInstant(curBg);
-                gFadeActive = FALSE;
-                gScreenBlack = FALSE;
-            }
+#ifdef NVL_OP_PORT_STATIC
+        case NVL_OP_PORT_STATIC:
+            // Picture effect $0F: the television's static comes up where the picture was, and runs
+            // until $103A 0 cancels it (PORT_STATIC 0). The casing stays on the screen with it.
+            portStatic(arg);
             break;
 #endif
 #ifdef NVL_OP_PORT_BLINK
@@ -5540,11 +5688,18 @@ static void execAsyncOp(u16 op, u16 arg)
             {
                 // $12 clears the TM bit and $2D restores BG2's tiles: either way the overlay goes
                 // off the screen. With the casing alone on it, nothing is left to see.
-                if (gOverlayAlone)
+                if (gOverlayAlone
+#ifdef NVL_OP_PORT_STATIC
+                    || gStaticOn
+#endif
+                    )
                 {
                     setBackgroundPaletteBlack();
                     VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);
                     gOverlayAlone = FALSE;
+#ifdef NVL_OP_PORT_STATIC
+                    staticStop();
+#endif
                 }
                 gOverlayOn = 0;
                 overlayShow(0);
