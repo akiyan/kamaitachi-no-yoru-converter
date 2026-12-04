@@ -28,7 +28,7 @@ SFC版『かまいたちの夜』のROMから他機種向けROMを作る変換�
   曲の音量はそのrevisionの出力に合わせて調整してあるので、固定を動かしたら測り直して調整し直す。
 - 対応表（`data/audio/early-solution-music.json`）に残るのは**道の事実**だけ：どの音をBGMとして鳴らすか（`bgm`、
   `rom_bgm`）、ジングル（`jingles`）、曲の途中から始める版（`selections`）、2部に分かれる曲（`sections`）、
-  画面の曲（`screens`）、音ごとのテンポ（`tempo`）、$1046が待つ印（`bgm_markers`）、曲そのもの（`rom_songs`、
+  画面の曲（`screens`）、$1046が待つ印（`bgm_markers`）、曲そのもの（`rom_songs`、
   `rom_samples`）。各項目の `song` はビルドが埋める。
 - 対象は早期解決ルート（美樹本を見破り追加の犠牲者が出ない結末）を完走するROM。
   田中は犯人が使う名で、美樹本と同一人物。固定ルートから外れて戻る分岐を、ルート定義の `branches` で

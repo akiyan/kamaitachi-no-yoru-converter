@@ -42,8 +42,9 @@ class RomSongTest(unittest.TestCase):
         for logical, song in table.get('rom_bgm', {}).items():
             self.assertIn(str(song), table['rom_songs'])
             # A sound may be in `bgm` as well (the sounds the story plays as BGM): every one of them
-            # comes from the ROM's own sequences since 2026-11-29.
-            self.assertIn(logical, table['tempo'])
+            # comes from the ROM's own sequences since 2026-11-29. Its tempo is not in the table: every
+            # port reads it from the ROM's sequence header (rom_song.tempo_of, 2026-12-04).
+            self.assertNotIn('tempo', table)
             # A song converted from the ROM's sequence takes its parts from `rom_samples`.
             entry = rom_song.with_samples(table, table['rom_songs'][str(song)])
             for part in entry['parts'].values():

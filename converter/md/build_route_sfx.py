@@ -251,6 +251,10 @@ def build(route_path,music_path,decode,output,menu=None):
     import rom_song
     music['markerless_songs']=sorted(int(logical) for logical in music['bgm']
                                      if not rom_song.marker_bytes(rom,int(logical),decode/'tools'))
+    # The tempo each port turns a fade rate into frames with, read from the ROM's own sequence header
+    # (rom_song.tempo_of) instead of a hand-written table: a song on a new way needs no entry.
+    music['tempo']={str(logical):rom_song.tempo_of(rom,int(logical),decode/'tools')
+                    for logical in music['bgm']}
     converted={};entries=[]
     for raw in sorted(ids):
         if raw not in aliases:
