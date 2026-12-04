@@ -242,6 +242,35 @@ def curtain_backgrounds(route):
     return shown
 
 
+def static_room(raw_id, overlay_cells, tiles):
+    """The static needs a row of cells the overlay does not cover, whose VRAM tiles it can take
+    (main.c staticCells): the picture is off the screen while it runs, so those cells show the
+    noise themselves. Stop the build rather than let the runtime overwrite the casing's tiles."""
+    free, best = 0, 0
+    for cell in range(BACK_CELLS):
+        free = 0 if cell in overlay_cells else free + 1
+        best = max(best, free)
+    if best < tiles:
+        raise ValueError(f'Picture {raw_id} runs the television\'s static, but its overlay leaves '
+                         f'only {best} cells in a row free of the {tiles} the noise needs')
+
+
+def static_backgrounds(route):
+    """Backgrounds shown while the television's static runs (picture effect $0F, television.py):
+    the static's eight greys take PAL0 1-8 (main.c PORT_STATIC), so these pictures leave PAL0
+    alone, as the snow's and the curtain's do."""
+    shown = set()
+    for events in route_paths(route):
+        current = None
+        for item in events:
+            e = item['event']; t = e.get('token', 0)
+            if t in (0x1027, 0x1029): current = e['arguments'][1]['value']
+            elif (t == 0x103A and e['arguments'][0]['value'] == television.STATIC_EFFECT
+                  and current is not None): shown.add(current)
+    return shown
+
+
+BACK_CELLS = 32 * 28      # the screen in cells (main.c BACK_W * BACK_H)
 BLINK_EFFECT = 44         # picture effect $2C ($03:9051): BG2 off and on again every frame
 
 
@@ -633,6 +662,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
     steps = morph_steps(route)
     curtains = curtain_backgrounds(route)
     snowy = snow_backgrounds(route)
+    statics = static_backgrounds(route)
     lenses = sorted(vignette_backgrounds(route))
     lens_pictures = {raw_id for raw_id, _ in lenses}
     if len(curtains) > 1: raise ValueError(f'Picture effect $30 shown on several backgrounds: {sorted(curtains)}')
@@ -646,6 +676,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
     resources = {r['gfx_id']: r for r in manifest['resources']}
     rom = (decode / 'original.smc').read_bytes()
     if len(rom) % 32768 == 512: rom = rom[512:]
+    static_tiles = television.extract_static(rom)['tiles'] if statics else 0
     def source_fade_max(resource, luma=False):
         offset = int(resource['palette_pointer']['file_offset'].replace('$', ''), 16)
         size = resource['palette']['color_count'] * 2
@@ -681,7 +712,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
             # setSnowReservedColors, PORT_CURTAIN_BG), so those pictures are quantized into PAL1-3.
             # Without this the choice is the quantizer's, and a person on the picture can tip it:
             # silhouette 354 on the curtain room (picture 45) at ending 10 made it take PAL0.
-            if raw_id in snowy or raw_id in curtains: settings['palette'] = 'off'
+            if raw_id in snowy or raw_id in curtains or raw_id in statics: settings['palette'] = 'off'
             source_kind = 'rom'
         name = settings.get('name')
         if source_kind == 'rom' and background_art is not None and name:
@@ -760,6 +791,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
             plain = {cell: tiles[(tilemap[cell] & TILE_INDEX_MASK) * 32:(tilemap[cell] & TILE_INDEX_MASK) * 32 + 32]
                      for cell in overlay_cells}
             overlay_data.append((len(entries), overlay_cells, [plain, variant_tiles[0]]))
+            if raw_id in statics: static_room(raw_id, overlay_cells, static_tiles)
         tile_count = len(tiles)//32
         counts.append(tile_count)
         nsils.append(settings['silhouette_colors'])
@@ -881,7 +913,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
         if any(blood_fall.used(events) for events in route_paths(route)) else None,
         iris=iris.extract(rom) if any(iris.used(events) for events in route_paths(route)) else None,
         snow_flakes=snow_flakes.extract(rom) if any(snow_flakes.used(events) for events in route_paths(route)) else None,
-        television=television.extract(rom) if any(television.used(events) for events in route_paths(route)) else None),
+        television=(dict(television.extract(rom), static_backgrounds=sorted(statics))
+                    if any(television.used(events) for events in route_paths(route)) else None)),
         indent=2)+'\n')
 
 
