@@ -263,15 +263,28 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     from_input = backgrounds.get('from_input_frames', {})
     effect_frames = backgrounds.get('effect_fade_frames', {})
     fade_runs = {}
+    delay_misses = []                   # fades the table has no measurement for (reported below)
+    delay_hits = 0
 
     def input_delay(event):
+        nonlocal delay_hits
         lorom = event['source_ready_cursor'].get('lorom')
         if lorom is None: return
         fade_runs[lorom] = fade_runs.get(lorom, 0) + 1
-        frames = from_input.get(lorom if fade_runs[lorom] == 1 else f'{lorom}#{fade_runs[lorom]}')
-        if frames is not None:
-            if not 0 <= frames < 0x8000: raise ValueError('Invalid fade timing')
-            emit('PORT_INPUT_DELAY', frames)
+        key = lorom if fade_runs[lorom] == 1 else f'{lorom}#{fade_runs[lorom]}'
+        if key not in from_input:
+            # Unmeasured: the fade then starts as soon as the picture is ready, which can be
+            # earlier than the source's own first step. kamaitachi-ops measures a way's commands
+            # with scripts/measure_fade_timing.py; a "#n" key needs a run that reaches that pass.
+            delay_misses.append(key)
+            return
+        delay_hits += 1
+        frames = from_input[key]
+        # null: the fade was measured and has no palette step to wait for (the screen is black
+        # already, or the cut is instant), so the MD fades where it reaches the command.
+        if frames is None: return
+        if not 0 <= frames < 0x8000: raise ValueError('Invalid fade timing')
+        emit('PORT_INPUT_DELAY', frames)
     music = {int(k): v for k,v in (audio or {}).get('bgm', {}).items()}
     # $1046 on a sound: the frames from its start to each marker (music table "bgm_markers"), and how many
     # markers the way has read since the sound started. The source's marker is sequence event $E1, which
@@ -1214,4 +1227,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         raise ValueError('Commands without code on the ways: ' + '; '.join(
             f"${u['token']:04X} {[a.get('value') for a in u.get('arguments', [])]} at {u['cursor'].get('lorom', u['cursor'])} ({u['node']})"
             for u in unknown[:20]))
+    if delay_misses:
+        keys = sorted(set(delay_misses))
+        print(f'BG input delay: no measurement for {len(delay_misses)} of '
+              f'{len(delay_misses) + delay_hits} fades: '
+              + ' '.join(keys[:40]) + (' ...' if len(keys) > 40 else ''))
     return pages, deferred, program, pcs, chapters, name_checks
