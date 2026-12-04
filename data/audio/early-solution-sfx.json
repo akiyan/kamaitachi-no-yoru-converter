@@ -392,6 +392,13 @@
       }
     },
     {
+      "logical_id": 83,
+      "sequence_id": 82,
+      "loop": false,
+      "half": true,
+      "duration_evidence": "The ROM driver's render (12 s) holds 9.41 s of sound and then silence: a rumble whose rms falls from -26 to -38 dBFS over its last 4 s, so it ends by itself. All of its energy is under 500 Hz (the peak at 50 Hz, 19.6 dB down by 500-1000 Hz), so the conversion takes it at half rate. The television way plays it twice before the set is switched off ($0D:A226 and $0D:A236)."
+    },
+    {
       "logical_id": 84,
       "sequence_id": 83,
       "loop": false,
@@ -447,6 +454,21 @@
       "sequence_id": 85,
       "loop": false,
       "half": false
+    },
+    {
+      "logical_id": 91,
+      "sequence_id": 86,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "The sequence keys on once and never ends (one channel, one note): the ROM driver's render rises from -54 to -41.5 dBFS over 4 s and then holds that level to the end of the 22 s measured (every second within 0.08 dB), with its energy around 1.5 kHz. The television way plays it as each channel comes back ($0D:B34C) and stops it about 130 frames later ($1042), so what is heard is the rise; the cycle is two seconds of the steady part.",
+      "loop_window": {
+        "start_frame": 176400,
+        "end_frame": 264600,
+        "max_cycles": 1,
+        "crossfade_frames": 11025,
+        "preserve_intro": true,
+        "equal_power": true
+      }
     },
     {
       "logical_id": 94,

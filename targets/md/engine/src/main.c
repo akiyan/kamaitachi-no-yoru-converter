@@ -298,33 +298,43 @@ static void waveTick(void);
 static void waveStop(void);
 static bool gWaveOn;
 #endif
-#if PORT_BLINK_BG != 0xFFFF
-// Picture effect $2C ($03:9051): the source turns BG2 off and on again every frame, so the picture
-// $1037 put on BG2 and the picture under it alternate until $103A 0 ends the effect. The two differ
-// in BLINK_RUNS runs of cells, and the background is loaded with one VRAM tile per cell (as for the
-// curtain), so swapping those cells' tiles every frame shows the same two pictures in turn.
+#if PORT_OVERLAYS
+// OVERLAY ($1037, source $03:B240) puts a picture on BG2 under the page's picture. The source shows
+// that layer two ways: picture effect $2C ($03:9051) turns BG2 off and on again every frame, so the
+// two pictures alternate until $103A 0 (PORT_BLINK), and engine services $11 and $12 ($00:9080,
+// $00:909B) turn it on and off until the next picture (PORT_OVERLAY, the television of the 弟切草
+// way). A pair differs in runs of cells, and the background is loaded with one VRAM tile per cell
+// (as for the curtain), so loading those cells' tiles shows one or the other.
 static bool gBlinkActive;
-static u16 gBlinkState;              // 0: the picture under the overlay, 1: the overlay
-static void blinkShow(u16 state)
+static u16 gOverlayPair = 0xFFFF;    // the pair of the picture on screen, 0xFFFF for a picture with none
+static u16 gOverlayState;            // 0: the picture under the overlay, 1: the overlay
+static u16 gOverlayOn;               // service $11 until service $12: the overlay is on, this picture and the next
+static u16 overlayOf(u16 i)
 {
-    u16 offset = 0;
-    for (u16 r = 0; r < blink_run_count; r++)
+    for (u16 p = 0; p < PORT_OVERLAYS; p++) if (overlay_bg[p] == i) return p;
+    return 0xFFFF;
+}
+static void overlayShow(u16 state)
+{
+    if (gOverlayPair == 0xFFFF) return;
+    u16 offset = overlay_cell_at[gOverlayPair];
+    for (u16 r = overlay_run_at[gOverlayPair]; r < overlay_run_at[gOverlayPair + 1]; r++)
     {
-        u16 first = blink_run_first[r], count = blink_run_len[r];
-        VDP_loadTileData(&blink_tiles[state][offset * 8], TILE_USER_INDEX + first, count, DMA_QUEUE);
+        u16 first = overlay_run_first[r], count = overlay_run_len[r];
+        VDP_loadTileData(&overlay_tiles[state][offset * 8], TILE_USER_INDEX + first, count, DMA_QUEUE);
         offset += count;
     }
-    gBlinkState = state;
+    gOverlayState = state;
 }
 static void blinkStop(bool restore)
 {
     if (!gBlinkActive) return;
     gBlinkActive = FALSE;
-    if (restore && gBlinkState) blinkShow(0);
+    if (restore && gOverlayState != gOverlayOn) overlayShow(gOverlayOn);
 }
 static void blinkTick(void)
 {
-    if (gBlinkActive) blinkShow(gBlinkState ^ 1);
+    if (gBlinkActive) overlayShow(gOverlayState ^ 1);
 }
 #endif
 #ifdef PORT_NOISES
@@ -340,7 +350,7 @@ static void doVBlankFrame(void)
 #if PORT_CURTAIN_BG != 0xFFFF
     curtainTick();
 #endif
-#if PORT_BLINK_BG != 0xFFFF
+#if PORT_OVERLAYS
     blinkTick();
 #endif
     TFB_service();
@@ -1143,9 +1153,11 @@ static void loadBackgroundTilesHidden(u16 i)
     curtainStop();
     if (i == PORT_CURTAIN_BG) ownTiles = TRUE;
 #endif
-#if PORT_BLINK_BG != 0xFFFF
-    blinkStop(FALSE);                 // the picture that is loading takes the cells over
-    if (i == PORT_BLINK_BG) ownTiles = TRUE;
+#if PORT_OVERLAYS
+    gBlinkActive = FALSE;             // the picture that is loading takes the cells over
+    gOverlayPair = overlayOf(i);
+    gOverlayState = 0;
+    if (gOverlayPair != 0xFFFF) ownTiles = TRUE;
 #endif
 #if BACK_LENSES
     lensSelect(i);
@@ -1206,6 +1218,11 @@ static void loadBackgroundTilesHidden(u16 i)
 #if PORT_CURTAIN_BG != 0xFFFF
     if (i == PORT_CURTAIN_BG) curtainStart();
 #endif
+#if PORT_OVERLAYS
+    // Service $11 turns BG2 on before the picture that goes under it loads, so the overlay comes
+    // up with it (the source has it on screen as the picture fades in).
+    if (gOverlayOn) overlayShow(1);
+#endif
 }
 
 // フェードイン開始（黒からタイルを隠して読み込み、溶明をステップ駆動で開始）。
@@ -1231,8 +1248,8 @@ static bool bgLoadIsShort(u16 i)
 #if PORT_CURTAIN_BG != 0xFFFF
     if (i == PORT_CURTAIN_BG) return FALSE;
 #endif
-#if PORT_BLINK_BG != 0xFFFF
-    if (i == PORT_BLINK_BG) return FALSE;
+#if PORT_OVERLAYS
+    if (overlayOf(i) != 0xFFFF) return FALSE;
 #endif
 #if BACK_LENSES
     if (gLensNext) return FALSE;
@@ -3376,16 +3393,14 @@ static void portShutterTable(s16 *rows, s16 s)
     }
 }
 #endif
-#ifdef NVL_OP_PORT_SQUEEZE
-/* Source $03:A3EE (picture effect $05, the picture squeezed to the middle): the table builder
- * $03:A82B for the top line s = 0, 2 ... 110, with the bottom line at 223 - s (`boundary` here).
- * Every line is black but those between them, which show the whole picture spread over them:
- * the top one shows row 0 and each line after it advances by one row plus the source's
- * Bresenham share of the 223 - span rows that do not fit. Two frames a step, so 112 frames.
+#if defined(NVL_OP_PORT_SQUEEZE) || defined(NVL_OP_PORT_TV_OFF)
+/* The source's line table builder $03:A82B, which the squeeze (picture effect $05) and the
+ * television ($2F) share: every line is black but those of the band from `top` to `bottom`, which
+ * show the whole picture spread over them - the top one shows row 0 and each line after it advances
+ * by one row plus the source's Bresenham share of the 223 - span rows that do not fit.
  */
-static void portSqueezeTable(s16 *rows, s16 boundary)
+static void portBandTable(s16 *rows, u16 top, u16 bottom)
 {
-    u16 bottom = (u16)boundary, top = (u16)(223 - boundary);
     for (u16 y = 0; y < 224; y++) rows[y] = (s16)(224 - y);   // row 224: the black rows under the picture
     if (bottom <= top) return;
     u16 span = bottom - top, rest = 223 - span, acc = rest >> 1;
@@ -3398,6 +3413,15 @@ static void portSqueezeTable(s16 *rows, s16 boundary)
         acc %= span;
         rows[y] = offset;
     }
+}
+#endif
+#ifdef NVL_OP_PORT_SQUEEZE
+/* Source $03:A3EE (picture effect $05, the picture squeezed to the middle): the band's top line is
+ * s = 0, 2 ... 110 and its bottom 223 - s (`boundary` here). Two frames a step, so 112 frames.
+ */
+static void portSqueezeTable(s16 *rows, s16 boundary)
+{
+    portBandTable(rows, (u16)(223 - boundary), (u16)boundary);
 }
 #endif
 // Picture effects that remap the picture's lines by a per-line vertical scroll of plane B, one
@@ -4536,6 +4560,24 @@ static void bladesArm(void)
 }
 #endif
 
+#if defined(NVL_OP_PORT_SLIT) || defined(NVL_OP_PORT_TV_OFF)
+// A cell column of plane B: the picture's map entries again, or the blank tile. The picture effects
+// whose source hides it behind a window ($18, $2E and $17 from the sides, $2F from both) close it
+// here by whole columns, since the Mega Drive's window is not at dot precision.
+static void portMapColumn(u16 x, bool show)
+{
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT;
+    vu16 *data = (vu16 *)VDP_DATA_PORT;
+    VDP_setAutoInc((u8)(2 << planeWidthSft));     // down the column
+    *ctrl = VDP_WRITE_VRAM_ADDR((u32)bgb_addr + (((u32)BG_MARGIN_Y << planeWidthSft) + BG_MARGIN_X + x) * 2);
+    for (u16 cell = x; cell < BACK_W * BACK_H; cell += BACK_W)
+    {
+        u16 word = back_map[curBg][cell];
+        *data = show ? (u16)(((word & 0xF800) | (gBgOwnTiles ? cell : (word & 0x07FF))) + TILE_USER_INDEX) : 0;
+    }
+    VDP_setAutoInc(2);
+}
+#endif
 #ifdef NVL_OP_PORT_SLIT
 // Picture effects $18 (close the picture), $2E (close it in finer steps) and $17 (open the next
 // one): the picture, with its people, closes from both sides to a vertical line in the middle and
@@ -4553,20 +4595,6 @@ static u32 gSlitStart;                        // vtimer of frame 0
 static s16 gSlitDone;                         // the last column shown, -1 before the first
 static u16 gSlitOpenNext;                     // PORT_SLIT of the next load (opening), 0 if none
 
-static void slitColumn(u16 x, bool show)
-{
-    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT;
-    vu16 *data = (vu16 *)VDP_DATA_PORT;
-    VDP_setAutoInc((u8)(2 << planeWidthSft));     // down the column
-    *ctrl = VDP_WRITE_VRAM_ADDR((u32)bgb_addr + (((u32)BG_MARGIN_Y << planeWidthSft) + BG_MARGIN_X + x) * 2);
-    for (u16 cell = x; cell < BACK_W * BACK_H; cell += BACK_W)
-    {
-        u16 word = back_map[curBg][cell];
-        *data = show ? (u16)(((word & 0xF800) | (gBgOwnTiles ? cell : (word & 0x07FF))) + TILE_USER_INDEX) : 0;
-    }
-    VDP_setAutoInc(2);
-}
-
 static void slitTick(void)
 {
     if (gSlitMode == SLIT_NONE) return;
@@ -4581,8 +4609,8 @@ static void slitTick(void)
     for (s16 k = gSlitDone + 1; k <= column; k++)
     {
         u16 x = gSlitMode == SLIT_CLOSING ? (u16)k : (u16)(SLIT_FRAMES - 1 - k);
-        slitColumn(x, gSlitMode == SLIT_OPENING);
-        slitColumn(BACK_W - 1 - x, gSlitMode == SLIT_OPENING);
+        portMapColumn(x, gSlitMode == SLIT_OPENING);
+        portMapColumn(BACK_W - 1 - x, gSlitMode == SLIT_OPENING);
     }
     bankSelect(page);
     gSlitDone = column;
@@ -4625,6 +4653,116 @@ static void slitArm(void)
     gSlitDone = -1;
     gSlitStart = gSourceBgIssuedAt + delay;
     if ((s32)(vtimer - gSlitStart) > 0) gSlitStart = vtimer;
+}
+#endif
+
+#if defined(NVL_OP_PORT_TV_OFF) && defined(PORT_TV_STEPS)
+/* Picture effect $2F ($03:A46F): the television goes off. The source walks the steps of its table
+ * ($03:A546, converter/md/television.py) one frame apart, and each of them
+ *  - squeezes the picture's lines into the band between its top and bottom (the line table of
+ *    $03:A82B, portBandTable, sent to BG1's vertical scroll by HDMA),
+ *  - hides the picture outside its window's two edges (window 1 inverted over BG1), which close by
+ *    eight dots a side a step, and
+ *  - adds its fixed colour to BG1 (COLDATA, white at an intensity of 0 up to 28 of 31), so the
+ *    band brightens as it shrinks.
+ * The source then puts the colour back to black and turns BG1 off ($03:A5A7).
+ *
+ * Here the band is the same line table over plane B (as the squeeze's is), the window is whole cell
+ * columns of plane B's map (portMapColumn, as $18's eight dots a side a frame are), and the fixed
+ * colour is added to the picture's colours and to the figures' inks, the text's three in PAL0 left
+ * alone (as the whiteout leaves them). The text stays on the screen, as it does on the source.
+ */
+#define TV_SETUP 2            // frames from the command to the first step. The source takes 23 from
+                              // the command to the $0F that follows it (MesenCE, the way of ending
+                              // 20, 2026-12-04), so its own wait is four; two of those four are
+                              // spent here by the loop itself, whose first band and palette reach
+                              // the screen a frame after they are written. Measured with the two
+                              // runs side by side: with four, every stage of the squeeze came two
+                              // frames after the source's; with two they are on the same frames.
+static void portTvOff(void)
+{
+    static const u16 blackScreen[64] = {[15]=RGB24_TO_VDPCOLOR(0xFFFFFF)};
+    static u16 original[64], palette[64];
+#ifdef PORT_BLADES
+    bladesStop();                             // the blades stage their tiles in portStretchOffsets
+#endif
+#ifdef PORT_WAVES
+    waveStop();                               // and so does the wave
+#endif
+    if (gFadeActive) bgFadeRun();
+    // The source works on BG1: with the picture off the screen (its own BG1 off), the steps run and
+    // nothing shows. The way turns the television off again while the screen is already black, so
+    // spend the frames and leave it black - otherwise the step's palette would bring the picture back.
+    if (gScreenBlack || !bgLoaded)
+    {
+        for (u16 frame = 0; frame < TV_SETUP + PORT_TV_STEPS + 1; frame++) doVBlankFrame();
+        return;
+    }
+    readBackgroundPalette(original);
+    /* The original clears these off-screen rows before enabling HDMA. */
+    VDP_fillTileMapRect(BG_B, 0, 0, 28, 32, 4);
+    port_stretch_active = 1; port_stretch_frames = 0;
+    for (u16 frame = 0; frame < TV_SETUP; frame++) doVBlankFrame();
+    u16 buffer = 0, hiddenLeft = 0, hiddenRight = 0;
+    for (u16 step = 0; step < PORT_TV_STEPS; step++)
+    {
+        portBandTable(portStretchOffsets[buffer], port_tv_top[step], port_tv_bottom[step]);
+        // The step's white, in the Mega Drive's three bits a component, added to every colour of the
+        // picture and of the people on it; 13, 14 and 15 of PAL0 are the text's and stay. Colour 0
+        // is the screen behind the band (the rows outside it show no tile), and the source leaves it
+        // black as well: its colour maths is on BG1 alone (CGADSUB $01), not on the backdrop.
+        u16 add = (port_tv_white[step] * 7 + 15) / 31;
+        for (u16 i = 0; i < 64; i++)
+        {
+            u16 color = original[i];
+            if (i && ((i >> 4) || (i & 15) < 13))
+            {
+                u16 lit = 0;
+                for (u16 shift = 1; shift <= 9; shift += 4)
+                {
+                    u16 c = ((color >> shift) & 7) + add;
+                    lit |= (c > 7 ? 7 : c) << shift;
+                }
+                color = lit;
+            }
+            palette[i] = color;
+        }
+        PAL_setColors(0, palette, 64, DMA_QUEUE);
+        doVBlankFrame();
+        portStretchRows = portStretchOffsets[buffer];
+        VDP_setVerticalScroll(BG_B, portStretchRows[0]);
+        SYS_setHIntCallback(portStretchHInt);
+        VDP_setHIntCounter(0);
+        VDP_setHInterrupt(TRUE);
+        // The columns the window has left behind: one is hidden once all eight of its dots are
+        // outside the edge, so the eight dots a step are a column a step.
+        u16 left = port_tv_left[step] / 8, right = BACK_W - 1 - port_tv_right[step] / 8;
+        if (left > hiddenLeft || right > hiddenRight)
+        {
+            u8 page = gBankPage;
+            bankSelect(back_bank[curBg]);
+            while (hiddenLeft < left) portMapColumn(hiddenLeft++, FALSE);
+            while (hiddenRight < right) portMapColumn(BACK_W - 1 - hiddenRight++, FALSE);
+            bankSelect(page);
+        }
+        port_stretch_frames++;
+        buffer ^= 1;
+    }
+    doVBlankFrame();
+    VDP_setHInterrupt(FALSE);
+    SYS_setHIntCallback(NULL);
+    PAL_setColors(0, blackScreen, 64, CPU);
+    VDP_setVerticalScroll(BG_B, 0);
+    gScreenBlack = TRUE;
+    doVBlankFrame();
+    port_stretch_active = 0;
+    // The hidden columns come back now that the screen is black: the next picture is loaded over
+    // them, but the same picture loaded again keeps the map it has (bgLoadIsShort).
+    u8 page = gBankPage;
+    bankSelect(back_bank[curBg]);
+    while (hiddenLeft) portMapColumn(--hiddenLeft, TRUE);
+    while (hiddenRight) portMapColumn(BACK_W - hiddenRight--, TRUE);
+    bankSelect(page);
 }
 #endif
 
@@ -5277,11 +5415,36 @@ static void execAsyncOp(u16 op, u16 arg)
 #ifdef NVL_OP_PORT_SQUEEZE
         case NVL_OP_PORT_SQUEEZE: portLineEffect(portSqueezeTable, 2, 113, 2); break;
 #endif
+#if defined(NVL_OP_PORT_TV_OFF) && defined(PORT_TV_STEPS)
+        case NVL_OP_PORT_TV_OFF: portTvOff(); break;
+#endif
+#ifdef NVL_OP_PORT_SHOW
+        case NVL_OP_PORT_SHOW:
+            // Picture effect $0F: BG1 goes back on with the tilemap it had, so the picture the
+            // television took off the screen shows again, with its own colours.
+            if (bgLoaded)
+            {
+                setBackgroundPaletteInstant(curBg);
+                gFadeActive = FALSE;
+                gScreenBlack = FALSE;
+            }
+            break;
+#endif
 #ifdef NVL_OP_PORT_BLINK
         case NVL_OP_PORT_BLINK:
-#if PORT_BLINK_BG != 0xFFFF
-            if (arg) { gBlinkActive = TRUE; blinkShow(1); }
+#if PORT_OVERLAYS
+            if (arg) { gBlinkActive = TRUE; overlayShow(1); }
             else blinkStop(TRUE);
+#endif
+            break;
+#endif
+#ifdef NVL_OP_PORT_OVERLAY
+        case NVL_OP_PORT_OVERLAY:
+#if PORT_OVERLAYS
+            // Engine services $11 and $12: BG2 stays on over this picture and the ones after it
+            // until $12, so the pictures that load meanwhile come up with their overlay.
+            gOverlayOn = arg;
+            overlayShow(arg);
 #endif
             break;
 #endif
@@ -6383,77 +6546,13 @@ int main(bool hardReset)
                         for (u16 i = 0; i < 10; i++) portChoiceRevealFrame(FALSE);
 #endif
                     break;
-                // 背景/BGM 系は execAsyncOp に集約（ONTYPED 発火と同じ処理を使う）。BG/FADEIN/FADEOUT/
-                // CUT は本文を自動で消さない（消すのは CLEAR）。arg 最上位ビット(0x8000)＝非同期。
-                case NVL_OP_BG: case NVL_OP_FADEIN: case NVL_OP_CUT: case NVL_OP_FADEOUT:
-                case NVL_OP_BGM: case NVL_OP_BGMSTOP: case NVL_OP_BGMFADE:
-#ifdef PORT_BGM_CASES
-                case NVL_OP_PORT_BGM_LEVEL: case NVL_OP_PORT_BGM_TARGET: case NVL_OP_PORT_BGM_RAMP:
-                case NVL_OP_BGMFADEIN_FRAMES: case NVL_OP_BGMFADEOUT_FRAMES:
-#endif
-#ifdef PORT_SFX_COUNT
-                case NVL_OP_PORT_SFX_PLAY: case NVL_OP_PORT_SFX_STOP: case NVL_OP_PORT_SFX_WAIT:
-#endif
-#ifdef NVL_OP_PORT_BGM_WAIT
-                case NVL_OP_PORT_BGM_WAIT:
-#endif
-#ifdef NVL_OP_PORT_BGM_FADE_WAIT
-                case NVL_OP_PORT_BGM_FADE_WAIT:
-#endif
-#ifdef PORT_BGM_SECTION_COUNT
-                case NVL_OP_PORT_BGM_SECTION:
-#endif
-#ifdef NVL_PORT_SAVE
-                case NVL_OP_PORT_CURY: case NVL_OP_PORT_FLASH: case NVL_OP_PORT_WHITEOUT: case NVL_OP_PORT_RED_WIPE: case NVL_OP_PORT_LUMA: case NVL_OP_PORT_BLANK: case NVL_OP_PORT_STRETCH:
-                case NVL_OP_PORT_BG_LATENCY: case NVL_OP_PORT_INPUT_DELAY: case NVL_OP_PORT_SIL_BLIND:
-#endif
-#ifdef NVL_OP_PORT_SHUTTER
-                case NVL_OP_PORT_SHUTTER:
-#endif
-#ifdef NVL_OP_PORT_SQUEEZE
-                case NVL_OP_PORT_SQUEEZE:
-#endif
-#ifdef NVL_OP_PORT_BLINK
-                case NVL_OP_PORT_BLINK:
-#endif
-#ifdef NVL_OP_PORT_RED
-                case NVL_OP_PORT_RED:
-#endif
-#ifdef NVL_OP_PORT_SIL_COLOR
-                case NVL_OP_PORT_SIL_COLOR:
-#endif
-#ifdef NVL_OP_PORT_LENS
-                case NVL_OP_PORT_LENS:
-#endif
-#ifdef PORT_BLADES
-                case NVL_OP_PORT_BLADES:
-#endif
-#ifdef NVL_OP_PORT_SLIT
-                case NVL_OP_PORT_SLIT:
-#endif
-#ifdef PORT_IRIS
-                case NVL_OP_PORT_IRIS: case NVL_OP_PORT_IRIS_BG: case NVL_OP_PORT_IRIS_SIL:
-#endif
-#ifdef PORT_MORPHS
-                case NVL_OP_PORT_MORPH:
-#endif
-#ifdef PORT_WAVES
-                case NVL_OP_PORT_WAVE:
-#endif
-#ifdef PORT_NOISES
-                case NVL_OP_PORT_NOISE: case NVL_OP_PORT_NOISE_SIL:
-#endif
-#if defined(PORT_COLLAPSES) && defined(PORT_SOURCE_GLYPHS)
-                case NVL_OP_PORT_COLLAPSE: case NVL_OP_PORT_COLLAPSE_SIL:
-#endif
-#if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
-                case NVL_OP_PORT_END_GLYPH:
-#endif
-#ifdef NVL_OP_PORT_TEXT_DISSOLVE
-                case NVL_OP_PORT_TEXT_DISSOLVE:
-#endif
-                case NVL_OP_SILHOUETTE: case NVL_OP_UNSILHOUETTE:
-                case NVL_OP_SNOWSTART: case NVL_OP_SNOWSTOP: case NVL_OP_SFX: case NVL_OP_SFX_SYNC:
+                // 本文の流れに関わらない命令（背景・BGM・効果音・演出）は execAsyncOp に集約する
+                // （ONTYPED 発火と同じ処理を使う）。BG/FADEIN/FADEOUT/CUT は本文を自動で消さない
+                // （消すのは CLEAR）。arg 最上位ビット(0x8000)＝非同期。
+                // ここを既定にしてあるのは、命令を足したときに execAsyncOp だけに書いて、この一覧へ
+                // 足し忘れた命令が黙って捨てられるのを防ぐため（PORT_OVERLAY/PORT_TV_OFF/PORT_SHOW で
+                // 起きた）。どの命令にも手がないことは compile_port.py がビルド時に見る。
+                default:
                     execAsyncOp(op, arg); break;
                 case NVL_OP_PORT_CHAPTER:
                     // The chapter title just shown; the bookmark saves it with the page.
