@@ -309,6 +309,8 @@ static bool gBlinkActive;
 static u16 gOverlayPair = 0xFFFF;    // the pair of the picture on screen, 0xFFFF for a picture with none
 static u16 gOverlayState;            // 0: the picture under the overlay, 1: the overlay
 static u16 gOverlayOn;               // service $11 until service $12: the overlay is on, this picture and the next
+static u16 gOverlayLater;            // service $2C until $2D: the pictures that load come up with it
+static bool gOverlayAlone;           // the picture is off the screen and the overlay's cells alone are drawn
 static u16 overlayOf(u16 i)
 {
     for (u16 p = 0; p < PORT_OVERLAYS; p++) if (overlay_bg[p] == i) return p;
@@ -950,6 +952,12 @@ static void bgFadeTick(void)
             bgFadeLoadNow();
         return;
     }
+#if PORT_OVERLAYS
+    // Service $2C's flag ($091A.2) is read by the source's transition ($01:D18F), so the overlay
+    // comes up with the picture the transition is showing - including one whose transition had
+    // already started when the service ran, as on the television way (BGTRANS, then $2C).
+    if (gOverlayLater && !gOverlayOn && gFadeDir > 0) { gOverlayOn = 1; overlayShow(1); }
+#endif
     bgFadeApply();
     if (gFadeStep >= gFadeFrames)
     {
@@ -1157,6 +1165,7 @@ static void loadBackgroundTilesHidden(u16 i)
     gBlinkActive = FALSE;             // the picture that is loading takes the cells over
     gOverlayPair = overlayOf(i);
     gOverlayState = 0;
+    gOverlayAlone = FALSE;            // this load writes the whole map and the palette again
     if (gOverlayPair != 0xFFFF) ownTiles = TRUE;
 #endif
 #if BACK_LENSES
@@ -1220,7 +1229,9 @@ static void loadBackgroundTilesHidden(u16 i)
 #endif
 #if PORT_OVERLAYS
     // Service $11 turns BG2 on before the picture that goes under it loads, so the overlay comes
-    // up with it (the source has it on screen as the picture fades in).
+    // up with it (the source has it on screen as the picture fades in), and service $2C's flag
+    // turns it on for every picture that loads from then on ($01:D18F reads $091A.2).
+    if (gOverlayLater) gOverlayOn = 1;
     if (gOverlayOn) overlayShow(1);
 #endif
 }
@@ -4578,6 +4589,36 @@ static void portMapColumn(u16 x, bool show)
     VDP_setAutoInc(2);
 }
 #endif
+#if PORT_OVERLAYS && defined(NVL_OP_PORT_TV_OFF)
+// Plane B with the overlay's cells alone, or the whole picture again. The source keeps the two on
+// separate layers: the television that goes off takes BG1 (the picture) off the screen and leaves
+// BG2 (its casing) on, until service $12 takes BG2 off as well or picture effect $0F puts BG1 back.
+// The Mega Drive carries both in plane B, a cell being the picture or the overlay, so "the casing
+// alone" is this picture's map with every cell outside the pair's runs left blank; those cells
+// already hold the overlay's tiles, so nothing more has to be stored for it.
+static void overlayMapAlone(bool alone)
+{
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT;
+    vu16 *data = (vu16 *)VDP_DATA_PORT;
+    u16 run = overlay_run_at[gOverlayPair], runEnd = overlay_run_at[gOverlayPair + 1];
+    for (u16 y = 0; y < BACK_H; y++)
+    {
+        *ctrl = VDP_WRITE_VRAM_ADDR((u32)bgb_addr + ((((u32)BG_MARGIN_Y + y) << planeWidthSft) + BG_MARGIN_X) * 2);
+        for (u16 cell = y * BACK_W, end = cell + BACK_W; cell < end; cell++)
+        {
+            bool keep = TRUE;
+            if (alone)
+            {
+                // The runs are in order, so one cursor walks them as the cells go by.
+                while (run < runEnd && overlay_run_first[run] + overlay_run_len[run] <= cell) run++;
+                keep = run < runEnd && overlay_run_first[run] <= cell;
+            }
+            u16 word = back_map[curBg][cell];
+            *data = keep ? (u16)(((word & 0xF800) | (gBgOwnTiles ? cell : (word & 0x07FF))) + TILE_USER_INDEX) : 0;
+        }
+    }
+}
+#endif
 #ifdef NVL_OP_PORT_SLIT
 // Picture effects $18 (close the picture), $2E (close it in finer steps) and $17 (open the next
 // one): the picture, with its people, closes from both sides to a vertical line in the middle and
@@ -4695,7 +4736,26 @@ static void portTvOff(void)
     // spend the frames and leave it black - otherwise the step's palette would bring the picture back.
     if (gScreenBlack || !bgLoaded)
     {
-        for (u16 frame = 0; frame < TV_SETUP + PORT_TV_STEPS + 1; frame++) doVBlankFrame();
+        u16 left = TV_SETUP + PORT_TV_STEPS + 1;
+#if PORT_OVERLAYS
+        // The steps write the picture's palette to CGRAM again, so the colours the fade took away
+        // come back - and with BG2 on, its casing shows on the black screen while BG1 stays off.
+        // Measured 2026-12-04: the casing is there 4 frames into the effect (the two frames of the
+        // run-up and the first step), and stays at one brightness to the end (the white is added
+        // to BG1 alone), so the rest of the frames are just spent.
+        if (bgLoaded && gOverlayOn && gOverlayPair != 0xFFFF)
+        {
+            for (u16 frame = 0; frame < TV_SETUP + 2; frame++) doVBlankFrame();
+            left -= TV_SETUP + 2;
+            u8 bank = gBankPage;
+            bankSelect(back_bank[curBg]);
+            overlayMapAlone(TRUE);
+            bankSelect(bank);
+            gOverlayAlone = TRUE;
+            setBackgroundPaletteInstant(curBg);
+        }
+#endif
+        for (u16 frame = 0; frame < left; frame++) doVBlankFrame();
         return;
     }
     readBackgroundPalette(original);
@@ -4760,6 +4820,19 @@ static void portTvOff(void)
     // them, but the same picture loaded again keeps the map it has (bgLoadIsShort).
     u8 page = gBankPage;
     bankSelect(back_bank[curBg]);
+#if PORT_OVERLAYS && defined(NVL_OP_PORT_TV_OFF)
+    // A television's casing over this picture stays on screen, as the source's BG2 does: write the
+    // map with the overlay's cells alone (they cover every column, hidden ones included) and give
+    // the picture's colours back. What goes off the screen is the picture, not the casing.
+    if (gOverlayOn && gOverlayPair != 0xFFFF)
+    {
+        overlayMapAlone(TRUE);
+        gOverlayAlone = TRUE;
+        PAL_setColors(0, original, 64, CPU);
+        bankSelect(page);
+        return;
+    }
+#endif
     while (hiddenLeft) portMapColumn(--hiddenLeft, TRUE);
     while (hiddenRight) portMapColumn(BACK_W - hiddenRight--, TRUE);
     bankSelect(page);
@@ -5424,6 +5497,17 @@ static void execAsyncOp(u16 op, u16 arg)
             // television took off the screen shows again, with its own colours.
             if (bgLoaded)
             {
+#if PORT_OVERLAYS && defined(NVL_OP_PORT_TV_OFF)
+                // While the casing alone was on screen the picture's cells were left blank.
+                if (gOverlayAlone)
+                {
+                    u8 page = gBankPage;
+                    bankSelect(back_bank[curBg]);
+                    overlayMapAlone(FALSE);
+                    bankSelect(page);
+                    gOverlayAlone = FALSE;
+                }
+#endif
                 setBackgroundPaletteInstant(curBg);
                 gFadeActive = FALSE;
                 gScreenBlack = FALSE;
@@ -5441,10 +5525,30 @@ static void execAsyncOp(u16 op, u16 arg)
 #ifdef NVL_OP_PORT_OVERLAY
         case NVL_OP_PORT_OVERLAY:
 #if PORT_OVERLAYS
-            // Engine services $11 and $12: BG2 stays on over this picture and the ones after it
-            // until $12, so the pictures that load meanwhile come up with their overlay.
-            gOverlayOn = arg;
-            overlayShow(arg);
+            // Engine services $11/$12 (bit1 clear) show and hide BG2 now; $2C/$2D (bit1 set) only
+            // say whether the pictures that load from now on come up with it, and leave what is on
+            // screen alone.
+            if (arg & 2) gOverlayLater = arg & 1;    // $2C/$2D: the pictures that load from now on
+            if (arg & 1)
+            {
+                // $11 shows it now. $2C only arms the flag, unless the compiler's bit2 says the
+                // source's transition was still running when the service ran: the Mega Drive's has
+                // already finished by then, so it goes on here instead.
+                if (!(arg & 2) || (arg & 4)) { gOverlayOn = 1; overlayShow(1); }
+            }
+            else
+            {
+                // $12 clears the TM bit and $2D restores BG2's tiles: either way the overlay goes
+                // off the screen. With the casing alone on it, nothing is left to see.
+                if (gOverlayAlone)
+                {
+                    setBackgroundPaletteBlack();
+                    VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);
+                    gOverlayAlone = FALSE;
+                }
+                gOverlayOn = 0;
+                overlayShow(0);
+            }
 #endif
             break;
 #endif
@@ -6158,6 +6262,14 @@ static s16 portFindResume(const ResumeKey *key)
     return -1;
 }
 
+// What a page's resume word says about the screen (compile_port.py writes it packed: the fixed ROM
+// area is full, so the three bits share one word).
+#define RESUME_BLACK 1          // the page's text is on a black screen
+#define RESUME_OVERLAY 2        // BG2 is on ($0377.1, services $11/$12)
+#define RESUME_OVERLAY_LATER 4  // and the pictures that load come up with it ($091A.2, $2C/$2D)
+#define RESUME_RED 8            // the page is on the red screen (PORT_RED)
+#define RESUME_ALONE 16         // and on the screen the television leaves: BG1 off, BG2 on
+
 static void portRestoreScene(u16 page)
 {
     const PortResume *resume = &PORT_RESUMES[page];
@@ -6169,6 +6281,14 @@ static void portRestoreScene(u16 page)
     gWantInit = FALSE;
     gBgPreloaded = FALSE;
     pendingBg = curBg = resume->bg;
+    bool black = (resume->screen & RESUME_BLACK) != 0;
+#if PORT_OVERLAYS
+    // The source's save keeps the TM shadow and $091A, so a page under an overlay comes back with
+    // it; the picture loaded below shows it ($0377.1 and $091A.2, PORT_OVERLAY).
+    gOverlayOn = (resume->screen & RESUME_OVERLAY) != 0;
+    gOverlayLater = (resume->screen & RESUME_OVERLAY_LATER) != 0;
+    gOverlayAlone = FALSE;
+#endif
 #ifdef NVL_OP_PORT_SIL_COLOR
     gSilColor = resume->sil_color;
 #endif
@@ -6183,24 +6303,37 @@ static void portRestoreScene(u16 page)
     gMorphNext = (u8)resume->morph;
 #endif
 #ifdef NVL_OP_PORT_RED
-    if (resume->red) { portRedRestore(); gPortLuma = FALSE; }
+    if (resume->screen & RESUME_RED) { portRedRestore(); gPortLuma = FALSE; }
     else
 #endif
     {
-        if (resume->black)
+        if (black)
         {
             // The page's text is on black (a fade-out, a blank or a closing effect before it): the
             // picture waits under black for the next picture command, as when playing through.
             loadBackgroundTilesHidden(resume->bg);
             gFadeActive = FALSE;
             if (!gBgDisplayPaused) setTextReservedColors();
+#if PORT_OVERLAYS && defined(NVL_OP_PORT_TV_OFF)
+            // The television left its casing on screen on this page: the picture stays off and the
+            // overlay's cells alone are drawn, as at the end of portTvOff.
+            if ((resume->screen & RESUME_ALONE) && gOverlayOn && gOverlayPair != 0xFFFF)
+            {
+                u8 bank = gBankPage;
+                bankSelect(back_bank[resume->bg]);
+                overlayMapAlone(TRUE);
+                bankSelect(bank);
+                gOverlayAlone = TRUE;
+                setBackgroundPaletteInstant(resume->bg);
+            }
+#endif
         }
         else setBackgroundInstant(resume->bg);
         bgLoaded = TRUE;
-        gScreenBlack = resume->black != 0;
+        gScreenBlack = black;
         for (u16 i = 0; i < resume->sil_count; i++)
             burnSilhouette(resume->sil[i] | (i ? SIL_ADD_FLAG : 0));
-        if (resume->palette_mode && !resume->black) portApplyLuma(); else gPortLuma = resume->palette_mode != 0;
+        if (resume->palette_mode && !black) portApplyLuma(); else gPortLuma = resume->palette_mode != 0;
     }
     if (resume->text_y != 0xFFFF) NVL_setNextTextY(resume->text_y);
     if (resume->snow) snowStart(resume->snow);
