@@ -25,6 +25,10 @@ ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/md/engine'
 TILE_INDEX_MASK = 0x07FF
 BACKGROUND_CELLS = 32 * 28
+# Frames the source takes from a background command to its first palette step where the picture
+# has no measurement of its own in data/config/background-transition-timing.json: the median of
+# the pictures that do. The build reports every picture that falls back to it.
+DEFAULT_LOAD_FRAMES = 14
 
 
 def silhouette_backgrounds(route):
@@ -604,6 +608,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
         raise ValueError(f"Background art directory does not exist: {background_art}")
     route = json.loads(route_path.read_text())
     transition_timing = json.loads((ROOT / 'data/config/background-transition-timing.json').read_text())
+    unmeasured_load = []           # pictures with no measured load latency (reported below)
     tuning = json.loads((ROOT / 'data/config/background-tuning.json').read_text())
     needs_silhouette = silhouette_backgrounds(route)
     figures = figures_on(route, decode)
@@ -782,13 +787,21 @@ def build(route_path, decode, output, background_art=None, extra=()):
         own_tiles = settings['silhouette_colors'] or variants or raw_id in lens_pictures
         vram_tiles = BACKGROUND_CELLS if own_tiles else tile_count
         if source_kind == 'profile':
-            entries.append(dict(name=raw_id, source_load_frames=14, source_fade_max=31, source_fade_luma_max=31,
+            entries.append(dict(name=raw_id, source_load_frames=DEFAULT_LOAD_FRAMES, source_fade_max=31, source_fade_luma_max=31,
                                 source_kind=source_kind, source_file=source.name, md_id=len(entries), source_sha256=source_sha,
                                 tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
         else:
             # Under a lens the fade levels are still the picture's: the source subtracts after them.
-            entries.append(dict(source_load_frames=transition_timing['backgrounds'].get(str(raw_id), 14), source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, sfc_id=raw_id, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
+            load_frames = transition_timing['backgrounds'].get(str(raw_id))
+            if load_frames is None:
+                # No measurement of this picture on the source yet: the default stands in, and the
+                # build says so (AGENTS.md: a table must not pass over what it does not hold).
+                unmeasured_load.append(raw_id)
+                load_frames = DEFAULT_LOAD_FRAMES
+            entries.append(dict(source_load_frames=load_frames, source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, sfc_id=raw_id, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
         print(f'BG {label}: {len(tiles)} bytes', flush=True)
+    if unmeasured_load:
+        print(f'BG load latency: no measurement for {sorted(unmeasured_load)} ({DEFAULT_LOAD_FRAMES} frames each). Measure them with a run of their way (ops compare_lockstep.py --probe scripts/mesen/fade_timing_trace.lua, then measure_fade_timing.py --backgrounds) and put them in data/config/background-transition-timing.json.', flush=True)
     if blink and blink_data is None: raise ValueError(f'The blinking picture {blink[0]} was not converted')
     if len(blob)//32 > 65535: raise ValueError('Tile offsets exceed u16; change resource ABI first')
     check_one_conversion(entries)
@@ -838,6 +851,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
         tuning=tuning, route=route['route'], tiles_bytes=len(blob), resources=entries, lenses=lens_list, palettes=pals,
         burn_table_count=tables,
         burn_tables=[{f'{c}/{s}': rows for (c, s), rows in b.items()} if b else None for b in burns],
+        unmeasured_load_frames=sorted(unmeasured_load),
         command_load_frames=transition_timing.get('commands', {}),
         from_input_frames=transition_timing.get('from_input', {}),
         effect_fade_frames=transition_timing.get('effect_fade_frames', {}),

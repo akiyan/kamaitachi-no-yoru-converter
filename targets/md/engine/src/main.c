@@ -658,6 +658,23 @@ volatile u16 port_bgfade_events, port_bgfade_arg, port_bgfade_frames;
 static bool gSourceFade = FALSE;
 static u32 gSourceBgIssuedAt, gSourceFadeReadyAt;
 static u16 gSourceNextLoadFrames = 0xFFFF;   // one command's load latency (PORT_BG_LATENCY)
+// The source keeps the picture it is replacing on screen while it unpacks the next one and blanks
+// only to write it: on the laser animation of $09:96CC B the screen went black six frames before
+// each first palette step, the same for a picture of 46 tiles and one of 195 (ops
+// compare_lockstep.py --probe scripts/mesen/fade_timing_trace.lua, 2026-12-04). The Mega Drive
+// writes its own tiles faster, so it waits with the picture that is on screen and starts its
+// transfer at that same moment. Without this, a run of background commands with nothing between
+// them (an animation) showed only its last picture: every load blanked the screen at once.
+#define PORT_SOURCE_BLANK_FRAMES 6
+static u16 gFadeLoadWaiting = 0xFFFF;        // the picture whose transfer waits for that moment
+static void loadBackgroundTilesHidden(u16 i);
+static void bgFadeLoadNow(void)
+{
+    if (gFadeLoadWaiting == 0xFFFF) return;
+    u16 i = gFadeLoadWaiting;
+    gFadeLoadWaiting = 0xFFFF;
+    loadBackgroundTilesHidden(i);
+}
 static u16 gSourceNextInputDelay = 0xFFFF;   // the next fade's first step from the last input (PORT_INPUT_DELAY)
 static u16 gSourceFadeDelta, gSourceFadeMaximum;
 
@@ -813,6 +830,7 @@ static u16 portGray(u16 color)
 //   ちらつきが出ていた＝CRAM 書き込みの VBlank 違反）。static バッファは flush 時まで生存させる。
 static void bgFadeApply(void)
 {
+    bgFadeLoadNow();                      // 待たせていた転送は、最初のステップより前に済ませる
     static u16 pal0[16];
     static u16 pal123[48];
     u16 i = gFadeBg, step = gFadeStep, fr = gFadeFrames ? gFadeFrames : 1;
@@ -914,7 +932,14 @@ static void shadowAbort(void)
 static void bgFadeTick(void)
 {
     if (!gFadeActive) return;
-    if (gSourceFade && vtimer < gSourceFadeReadyAt) return;
+    if (gSourceFade && vtimer < gSourceFadeReadyAt)
+    {
+        // Blank and write the picture where the source does, PORT_SOURCE_BLANK_FRAMES before its
+        // first step; until then the picture it replaces stays on screen, as on the source.
+        if (gFadeLoadWaiting != 0xFFFF && (s32)(gSourceFadeReadyAt - vtimer) <= PORT_SOURCE_BLANK_FRAMES)
+            bgFadeLoadNow();
+        return;
+    }
     bgFadeApply();
     if (gFadeStep >= gFadeFrames)
     {
@@ -1079,6 +1104,7 @@ static void __attribute__((optimize("O2"))) lensLoad(u16 i, const u32 *src, bool
 
 static void loadBackgroundTilesHidden(u16 i)
 {
+    gFadeLoadWaiting = 0xFFFF;                // この転送が、待たせていたものに取って代わる
     burnSync();                               // a queued burn must not land on the next picture
 #ifdef PORT_IRIS
     irisStop();                               // a new picture ends an iris
@@ -1183,13 +1209,35 @@ static void loadBackgroundTilesHidden(u16 i)
 }
 
 // フェードイン開始（黒からタイルを隠して読み込み、溶明をステップ駆動で開始）。
-static void bgFadeStartIn(u16 i, u16 frames)
+// wait: 黒にするのも転送も、原典が暗転する所（PORT_SOURCE_BLANK_FRAMES 前）まで待つ。
+static void bgFadeArmIn(u16 i, u16 frames, bool wait)
 {
     shadowAbort();
     gSourceFade = FALSE;
-    loadBackgroundTilesHidden(i);     // 黒のまま転送。ここから FADEIN で溶明する
+    if (wait) gFadeLoadWaiting = i;
+    else loadBackgroundTilesHidden(i);     // 黒のまま転送。ここから FADEIN で溶明する
     gFadeBg = i; gFadeStep = 0; gFadeFrames = frames; gFadeDir = 1; gFadeActive = TRUE;
     gFadeBrightness = FALSE;
+}
+static void bgFadeStartIn(u16 i, u16 frames) { bgFadeArmIn(i, frames, FALSE); }
+
+// A picture that keeps the shared patterns is written quickly enough to wait for the source's
+// blank. One that needs its own pattern in every cell (people burned into it, a lens, the curtain,
+// the blink), or that writes a few rows a frame under the staff roll, takes longer than the blank,
+// so it is written as soon as the command arrives, as before.
+static bool bgLoadIsShort(u16 i)
+{
+    if (back_nsil[i] || CRD_isActive()) return FALSE;
+#if PORT_CURTAIN_BG != 0xFFFF
+    if (i == PORT_CURTAIN_BG) return FALSE;
+#endif
+#if PORT_BLINK_BG != 0xFFFF
+    if (i == PORT_BLINK_BG) return FALSE;
+#endif
+#if BACK_LENSES
+    if (gLensNext) return FALSE;
+#endif
+    return TRUE;
 }
 // フェードアウト開始（現在背景を黒へ）。
 static void bgFadeStartOut(u16 i, u16 frames)
@@ -5158,6 +5206,7 @@ static void execAsyncOp(u16 op, u16 arg)
             // 例: 本文:FADEOUT SLOW の直後に BG が来る場面（DINING 前）で、フェード途中の
             // preburn/FADEIN により切り替えが見えてしまうのを防ぐ。
             if (gFadeActive) bgFadeRun();
+            gFadeLoadWaiting = 0xFFFF;         // 次の命令が来たら、待たせていた転送は捨てる
             gSourceBgIssuedAt = vtimer;
 #if BACK_LENSES
             gLensNext = 0;
@@ -5183,7 +5232,7 @@ static void execAsyncOp(u16 op, u16 arg)
             }
             else
             {
-                bgFadeStartIn(pendingBg, fadeFrames(arg & 0x7FFF));
+                bgFadeArmIn(pendingBg, fadeFrames(arg & 0x7FFF), bgLoadIsShort(pendingBg));
                 curBg = pendingBg; bgLoaded = TRUE; gActiveN = 0;   // 背景再表示で焼き込みは消える
             }
             gBgPreloaded = FALSE;
@@ -6071,7 +6120,7 @@ static void portCulprit(u16 arg)
     silBlindFinish();
 #endif
     VDP_clearPlane(BG_B, TRUE);
-    bgLoaded = FALSE; gBgPreloaded = FALSE; gActiveN = 0;
+    bgLoaded = FALSE; gBgPreloaded = FALSE; gActiveN = 0; gFadeLoadWaiting = 0xFFFF;
     if (gTextBright < 15)
     {
         // After the brightness fade ($22): the entry takes its ink from CRAM and hides it at once.
