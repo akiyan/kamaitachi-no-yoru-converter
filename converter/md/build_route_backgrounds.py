@@ -801,7 +801,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
             entries.append(dict(source_load_frames=load_frames, source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, sfc_id=raw_id, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
         print(f'BG {label}: {len(tiles)} bytes', flush=True)
     if unmeasured_load:
-        print(f'BG load latency: no measurement for {sorted(unmeasured_load)} ({DEFAULT_LOAD_FRAMES} frames each). Measure them with a run of their way (ops compare_lockstep.py --probe scripts/mesen/fade_timing_trace.lua, then measure_fade_timing.py --backgrounds) and put them in data/config/background-transition-timing.json.', flush=True)
+        print(f'BG load latency: no measurement for {sorted(unmeasured_load)} ({DEFAULT_LOAD_FRAMES} frames each). Measure them with a run of their way (ops record_sfc.py --no-video --probe scripts/mesen/fade_timing_trace.lua --sram a bookmark of the page before the choice --choose FIELD=OPTION, then measure_fade_timing.py --backgrounds) and put them in data/config/background-transition-timing.json.', flush=True)
     if blink and blink_data is None: raise ValueError(f'The blinking picture {blink[0]} was not converted')
     if len(blob)//32 > 65535: raise ValueError('Tile offsets exceed u16; change resource ABI first')
     check_one_conversion(entries)
