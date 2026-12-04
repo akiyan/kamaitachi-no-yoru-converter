@@ -67,3 +67,34 @@ class PCMLevels(unittest.TestCase):
                 if not limited:
                     self.assertEqual(result['level']['applied_gain_db'],9)
                     self.assertLess(abs(data).max(),10)
+
+class Mix(unittest.TestCase):
+    """mono_mix is the signal the port plays, which the ops measuring tool shares."""
+    def test_anti_phase_is_added_back_and_ordinary_stereo_is_averaged(self):
+        from build_route_sfx import mono_mix
+        tone=np.round(6000*np.sin(np.arange(3200)*.1))
+        anti=np.column_stack((tone,-tone))
+        self.assertAlmostEqual(float(np.abs(mono_mix(anti)).max()),float(np.abs(tone).max()))
+        same=np.column_stack((tone,tone))
+        self.assertTrue(np.allclose(mono_mix(same),tone))
+
+class Selectors(unittest.TestCase):
+    """What a $1047 control does is read from the driver the ROM uploads, not from a table."""
+    def rom(self,program):
+        upload=bytearray(0x3A3F)
+        aram=bytearray(0x1000)
+        aram[0x931-0x800:0x933-0x800]=(0x9C0).to_bytes(2,'little')     # control 0's program
+        aram[0x9C0-0x800:0x9C0-0x800+len(program)]=program
+        upload+=len(aram).to_bytes(2,'little')+(0x800).to_bytes(2,'little')+aram
+        upload+=bytes(4)                      # a zero size ends the upload (size and destination)
+        self.assertNotEqual(len(upload)%0x8000,512)    # not taken for a headered ROM
+        return bytes(upload)
+
+    def test_a_selector_program_gives_its_number(self):
+        from build_route_sfx import control_selector
+        self.assertEqual(control_selector(self.rom(bytes([0x05,0x09,0xFF])),0),9)
+
+    def test_any_other_program_is_not_a_selector(self):
+        from build_route_sfx import control_selector
+        self.assertIsNone(control_selector(self.rom(bytes([0x00,0x40,0xFF])),0))      # a level
+        self.assertIsNone(control_selector(self.rom(bytes([0x05,0x09,0x04,0x10,0xFF])),0))   # more follows

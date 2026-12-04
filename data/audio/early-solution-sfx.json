@@ -289,7 +289,22 @@
         "max_cycles": 1,
         "crossfade_frames": 2866,
         "preserve_intro": true
-      }
+      },
+      "controls": {
+        "7": {
+          "loop": true,
+          "render_delay_cycles": 4096000,
+          "loop_window": {
+            "start_frame": 96120,
+            "end_frame": 224280,
+            "max_cycles": 1,
+            "crossfade_frames": 16020,
+            "preserve_intro": false,
+            "equal_power": true
+          }
+        }
+      },
+      "control_evidence": "Selector 7 ($0C:F52A, ending 13's way) silences the second of the sequence's two channels: decode_seq reads 521 key-ons on it without the selector and none with it, while the first channel keeps its 1,042. What is left is 9 dB quieter and thinner (-34.3 dBFS against -25.1), so the port plays it as its own loop rather than keeping the full sound. The ROM driver ran 4 s of the sound, took selector 7 and rendered 30 s of what followed: the level holds at -34.3 dBFS within 1.5 dB of its median all through and the waveform repeats at no lag (no cycle over 0.9: the best lag is 7.9893 s at 0.110), so 4.0 s of the steady part from 3.0 s is looped with an equal-power crossfade of 0.5 s. Its two channels correlate -0.993, so an ordinary mono mix cancels it to -59.9 dBFS: mono_mix_decision inverts the right channel and keeps it at -34.3 dBFS, which is the mix this cycle was measured in."
     },
     {
       "logical_id": 75,
@@ -1130,6 +1145,77 @@
       "sequence_id": 185,
       "loop": false,
       "half": false
+    },
+    {
+      "logical_id": 97,
+      "sequence_id": 91,
+      "loop": false,
+      "half": true
+    },
+    {
+      "logical_id": 115,
+      "sequence_id": 104,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 121,
+      "sequence_id": 110,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 122,
+      "sequence_id": 111,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 137,
+      "sequence_id": 120,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "The ROM driver rendered 48 s: the level settles at -35.9 dBFS and the waveform repeats every 4.9937 s (correlation 0.996; a shorter lag only reaches 0.980, so the cycle is the whole 4.9937 s). Its two channels correlate -1.000, so an ordinary mono mix cancels it to -68.4 dBFS: mono_mix_decision inverts the right channel and keeps it at -35.9 dBFS, which is the mix this cycle was measured in. Ending 13 plays it at $0D:83BC ($1043 [30, 137]) and stops it at $0D:8438.",
+      "loop_window": {
+        "start_frame": 0,
+        "end_frame": 220224,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      }
+    },
+    {
+      "logical_id": 150,
+      "sequence_id": 127,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 151,
+      "sequence_id": 128,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 152,
+      "sequence_id": 129,
+      "loop": false,
+      "half": false
+    },
+    {
+      "logical_id": 198,
+      "sequence_id": 168,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "The ROM driver rendered 48 s: the level holds at -28.1 dBFS within 1.5 dB of its median all through and the waveform repeats at no lag (no cycle over 0.9: the best lag is 8.1149 s at 0.457), so 4.0 s of the steady part from 1.0 s is looped with an equal-power crossfade of 0.5 s. Its two channels correlate 1.000. Ending 13's way plays it at $0C:E730 ($1043 [42, 198]) and stops it at $0C:E842.",
+      "loop_window": {
+        "start_frame": 44100,
+        "end_frame": 220500,
+        "max_cycles": 1,
+        "crossfade_frames": 22050,
+        "preserve_intro": false,
+        "equal_power": true
+      }
     }
   ],
   "timeline": "Loop windows and trims refer to the ROM-rendered WAVs: 44.1 kHz with 35 ms of leading silence for sounds, the 32 040 Hz DSP rate from the control command for selector transitions."
