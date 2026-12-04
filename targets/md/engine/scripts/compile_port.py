@@ -449,15 +449,19 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                         '--output-dir', str(header.parent / 'port_title'), '--symbol-prefix', 'port_'], check=True)
         lines.append('#define PORT_TITLE 1')
         title_music = 1 if title_art is not None else json.loads((title_source / 'title.json').read_text())['music']
+    snow_tables = {}
     resource = header.parent.parent / 'res/resources.res'
     if resource.is_file():
         from gen_port_snow import HEAVY_FRAME_BYTES, HEAVY_FRAMES, LIGHT_FRAMES, build as build_snow
         build_snow(resource.parent)
         snow_bins = ('BIN snow_tiles ', 'BIN snow_mid_tiles ', 'BIN port_snow_light ', 'BIN port_snow_heavy ')
         contents = [line for line in resource.read_text().splitlines() if not line.startswith(snow_bins)]
-        contents.extend(f'BIN port_snow_{mode} "port_snow_{mode}.bin" 32 32 0 NONE FALSE'
-                        for mode in ('light', 'heavy'))
         resource.write_text('\n'.join(contents) + '\n')
+        # The frames go to the mapper window, not the fixed area ($000000-$2FFFFF, which the music
+        # and the ambiences need because the Z80 reads them at any time): only the CPU reads them,
+        # inside one call that puts the window back (main.c portSnowLoadFrame). See docs/rom-layout.md.
+        snow_tables = {f'SNOW_{mode.upper()}': (resource.parent / f'port_snow_{mode}.bin').read_bytes()
+                       for mode in ('light', 'heavy')}
         lines += [f'#define PORT_SNOW_LIGHT_FRAMES {LIGHT_FRAMES}',
                   f'#define PORT_SNOW_HEAVY_FRAMES {HEAVY_FRAMES}',
                   f'#define PORT_SNOW_HEAVY_FRAME_BYTES {HEAVY_FRAME_BYTES}']
@@ -659,7 +663,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     if backgrounds is None or silhouettes is None:
         raise ValueError('Mapper pages need the background and silhouette assets')
     from rom_banks import build as build_banks
-    banked = {}
+    banked = dict(snow_tables)
     profile_text = profile_header(font, profile, chapters, chapter_numbers(pages, len(chapters)), banked)
     if OPS['PORT_BLADES'] in program[::2]:
         # Picture effects $1E/$14 (scripts/blades.py): the covered pixels per frame, read by the CPU.
@@ -800,7 +804,9 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
               "#define NVL_SFX_COUNT 0", "static const NvlSfx NVL_SFX[] = {{0,0,0}};",
               # screen: bit0 the page is on a black screen, bit1 BG2 is on ($0377.1), bit2 the
               # flag that puts BG2 on the pictures that load ($091A.2), bit3 the red screen,
-              # bit4 the screen the television leaves (the picture off, the overlay on). The
+              # bit4 the screen the television leaves (the picture off, the overlay on),
+              # bit5 that BG2 belongs to the picture on screen alone (the next load drops it,
+              # $0916 taken at $00:AB17), bit6 that $1037 has armed it for the picture to come. The
               # fixed ROM area is full (3103 pages), so they share one word (main.c RESUME_BLACK,
               # RESUME_OVERLAY, RESUME_OVERLAY_LATER, RESUME_RED).
               "typedef struct { ResumeKey key; unsigned short pc, bg, bgm, snow, sil_count, sil[8], ambience, ambience_layer, text_y, palette_mode, bgm_level, sil_color, lens, morph, wave, noise, screen; } PortResume;",
@@ -810,7 +816,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         sils = scene['silhouettes']
         if len(sils) > 8: raise ValueError('Too many active silhouettes')
         lines.append("{{" + ','.join(f"0x{v:08x}UL" for v in page["key"]) +
-                     f"}}, {pc}, {scene['bg']}, {scene['bgm']}, {scene['snow']}, {len(sils)}, {{{','.join(map(str,sils)) or '0'}}}, {scene.get('ambience', 65535)}, {scene.get('ambience_layer', 65535)}, {scene.get('text_y', 65535)}, {scene.get('palette_mode', 0)}, {scene.get('bgm_level', 128)}, {scene.get('sil_color', 65535)}, {scene.get('lens', 0)}, {scene.get('morph', 0)}, {scene.get('wave', 0)}, {scene.get('noise', 0)}, {scene.get('black', 0) | scene.get('overlay', 0) * 2 | scene.get('overlay_later', 0) * 4 | scene.get('red', 0) * 8 | scene.get('alone', 0) * 16}" + "},")
+                     f"}}, {pc}, {scene['bg']}, {scene['bgm']}, {scene['snow']}, {len(sils)}, {{{','.join(map(str,sils)) or '0'}}}, {scene.get('ambience', 65535)}, {scene.get('ambience_layer', 65535)}, {scene.get('text_y', 65535)}, {scene.get('palette_mode', 0)}, {scene.get('bgm_level', 128)}, {scene.get('sil_color', 65535)}, {scene.get('lens', 0)}, {scene.get('morph', 0)}, {scene.get('wave', 0)}, {scene.get('noise', 0)}, {scene.get('black', 0) | scene.get('overlay', 0) * 2 | scene.get('overlay_later', 0) * 4 | scene.get('red', 0) * 8 | scene.get('alone', 0) * 16 | scene.get('overlay_once', 0) * 32 | scene.get('overlay_next', 0) * 64}" + "},")
     lines += ["};", "#endif"]
     header.write_text('\n'.join(lines) + '\n')
     (header.parent / 'profile_data.h').write_text(profile_text)
