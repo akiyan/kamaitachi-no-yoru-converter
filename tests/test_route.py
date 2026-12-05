@@ -201,3 +201,45 @@ class RouteTests(unittest.TestCase):
         p = copy.deepcopy(profile); p['branches'][0]['persistent'] = [8]
         with self.assertRaises(ValueError): resolve(ir, p, later_plays=True)
 
+    def test_a_later_plays_way_walks_back_into_the_route(self):
+        # The way a loop flag opens need not end at an ending: it may rejoin the route (2026-12-05).
+        cur = lambda n: dict(bank=1, address=n, bit_buffer=1)
+        ir = dict(format='kamaitachi-sfc-scenario-ir', version=0, source=dict(rom_sha1='fixture'), edges=[], nodes=[
+            dict(id='a', events=[event('text', 1, text='x', glyph_codes=[1]),
+                event('conditional_jump', 2, token=0x1011, condition_value=7, true_target=dict(target_node_id='main')),
+                event('choice', 3, header_values=[9], options=[dict(option_index=0, target=dict(target_node_id='main')),
+                                                              dict(option_index=1, target=dict(target_node_id='side'))])]),
+            dict(id='main', events=[event('control', 6, token=0x1025, arguments=[]),
+                                    event('jump', 7, target=dict(target_node_id='tail'))]),
+            dict(id='side', events=[event('control', 9, token=0x1018, arguments=[]),
+                                    event('jump', 10, target=dict(target_node_id='tail'))]),
+            dict(id='tail', events=[event('control', 11, token=0x1025, arguments=[])]),
+            dict(id='launch', events=[]),
+        ], roots=[dict(role='launcher_path_0', node_id='launch'), dict(role='new_game_story', node_id='a')])
+        profile = dict(format='kamaitachi-fixed-route', version=1, id='test', source_sha1='fixture', root='a',
+            names={}, initial_persistent_flags=[], initial_working_flags=[], choices=[],
+            endpoint=dict(node='tail', cursor=cur(11), token=0x1025), expected_nodes=['a', 'main', 'tail'],
+            branches=[dict(condition=dict(node='a', cursor=cur(2)), persistent=[7],
+                           choices=[dict(node='a', cursor=cur(3), option=1, target='side')],
+                           merge='tail', expected_nodes=['a', 'side'],
+                           branches=[dict(choice=dict(node='a', cursor=cur(3)), option=0, target='main', merge='main',
+                                          expected_nodes=[])])])
+        way, back = resolve(ir, profile, later_plays=True)['branches']
+        self.assertEqual(way['condition'], dict(flag=7, persistent=[7]))
+        self.assertIsNone(way['endpoint'])
+        self.assertEqual(way['merge'], dict(node='tail', index=4))          # the route's own entry into it
+        self.assertEqual([e['event']['source_ready_cursor']['address'] for e in way['events']], [3, 9, 10])
+        self.assertEqual((back['parent'], back['merge']), (0, dict(node='main', index=2)))
+        # The route after the merge must run the same, so the way may not reach it with other working flags.
+        p = copy.deepcopy(profile)
+        p['branches'][0]['expected_nodes'] = ['a', 'side']
+        ir2 = copy.deepcopy(ir)
+        ir2['nodes'][2]['events'].insert(0, event('control', 8, token=0x1022, arguments=[dict(value=3)]))
+        with self.assertRaises(ValueError): resolve(ir2, p, later_plays=True)
+        # And it needs one of the two ends, not both and not neither.
+        for mutation in ('both', 'neither'):
+            q = copy.deepcopy(profile)
+            if mutation == 'both': q['branches'][0]['endpoint'] = dict(node='side', cursor=cur(9), token=0x1018)
+            else: del q['branches'][0]['merge']
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError): resolve(ir2, q, later_plays=True)
+

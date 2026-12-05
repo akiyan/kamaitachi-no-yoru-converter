@@ -278,10 +278,11 @@ def _branches(nodes, fallthrough, specs, parent, parent_events, parent_at_choice
                   later or 'condition' in spec)
 
 
-def _condition_branch(nodes, fallthrough, branch, parent_events, at_choice):
+def _condition_branch(nodes, fallthrough, branch, parent_events, at_choice, after, events, route_flags):
     """The other side of a condition on a persistent flag, with the flags of a later play ('persistent':
     the flags such a play has more than its parent). It leaves the parent at the condition; the name
-    'choice' in the result is that place. It ends at its own ending."""
+    'choice' in the result is that place. It ends at its own ending, or, with a 'merge', walks back
+    into the route like any other branch (a way a later play opens that returns to the story)."""
     key = (branch['condition']['node'], cursor_key(branch['condition']['cursor']))
     state = at_choice.get(key)
     if state is None or 'taken' not in state:
@@ -293,21 +294,35 @@ def _condition_branch(nodes, fallthrough, branch, parent_events, at_choice):
     if taken == state['taken']:
         raise ValueError(f'The flags of the branch do not change the condition: {key}')
     endpoint = branch.get('endpoint')
-    if endpoint is None or branch.get('merge') is not None:
-        raise ValueError(f'A branch from a condition needs an endpoint: {key}')
+    if (endpoint is None) == (branch.get('merge') is None):
+        raise ValueError(f'A branch from a condition needs either a merge or an endpoint: {key}')
+    merge = None
+    if endpoint is None:
+        start_at = state['index'] if after is None else after
+        merge = next((i for i in range(start_at + 1, len(events))
+                      if events[i]['node'] == branch['merge'] and events[i]['event_index'] == 0), None)
+        if merge is None:
+            raise ValueError(f'Branch merge node is not on the route after the condition: {branch["merge"]}')
     working, fields = set(state['working']), dict(state['fields'])
     policies = _policies(branch.get('choices', []))
     start = (event['true_target']['target_node_id'], 0) if taken else (item['node'], item['event_index'] + 1)
     branch_path, branch_events, decisions, branch_at_choice, used, _ = _walk(
-        nodes, fallthrough, start[0], persistent, working, fields, policies, None, endpoint, start[1])
+        nodes, fallthrough, start[0], persistent, working, fields, policies, branch.get('merge'), endpoint,
+        start[1])
     if used != set(policies):
         raise ValueError('Unused branch choice policies')
     if branch_path != branch['expected_nodes']:
         raise ValueError('Resolved branch path differs from reviewed path')
+    # A way of a later play carries its own persistent flags past the merge (the route's conditions on
+    # them stay those of the first play, docs/branches.md), so only the working flags must be the
+    # route's there, as they decide what the rest of the route does.
+    if merge is not None and working != set(route_flags[merge][1]):
+        raise ValueError(f'Branch reaches its merge with other working flags than the route: {branch["merge"]}')
     return dict(choice=dict(node=key[0], cursor=list(key[1]), index=state['index']), option=None,
                 condition=dict(flag=event['condition_value'], persistent=sorted(branch['persistent'])),
                 target=start[0], nodes=branch_path, decisions=decisions, events=branch_events,
-                merge=None, endpoint=endpoint), branch_at_choice
+                merge=None if merge is None else dict(node=branch['merge'], index=merge),
+                endpoint=endpoint), branch_at_choice
 
 
 def _branch(nodes, fallthrough, branch, parent_events, at_choice, after, events, route_flags, later=False):
@@ -320,7 +335,8 @@ def _branch(nodes, fallthrough, branch, parent_events, at_choice, after, events,
     outermost choice (None for a choice on the route); the merge is the route's first entry into the
     merge node after it."""
     if 'condition' in branch:
-        return _condition_branch(nodes, fallthrough, branch, parent_events, at_choice)
+        return _condition_branch(nodes, fallthrough, branch, parent_events, at_choice, after, events,
+                                 route_flags)
     key = (branch['choice']['node'], cursor_key(branch['choice']['cursor']))
     state = at_choice.get(key)
     if state is None or 'taken' in state:
