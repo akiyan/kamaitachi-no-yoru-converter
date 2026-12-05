@@ -3147,6 +3147,46 @@
       "fm_voices": {
         "46": "organ_bright"
       }
+    },
+    "319": {
+      "title": "結末18の道の曲 19（ROMの曲データから変換）",
+      "logical": 19,
+      "seconds": 182.2187,
+      "timing": "exact",
+      "skip": 0.219,
+      "loop_from": 47.386,
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4
+        ],
+        "F4": [
+          7
+        ],
+        "F5": [
+          5
+        ],
+        "S4": [
+          6
+        ]
+      },
+      "noise_samples": [
+        17
+      ],
+      "fm_voices": {
+        "1": "bass_body",
+        "10": "strings_bright",
+        "19": "bell4_md",
+        "20": "pad_pulse"
+      },
+      "md_notes": "Mega Drive (2026-12-05): voices 0 and 1 hand one bell line to each other (sample 19, 486 and 484 notes about 0.59 s apart), so FM 1 holds both - holding them shortens 484 of the 970 notes and loses none of their sounding time - and voices 2 and 3 do the same with the strings (sample 10, 157 notes between them) on FM 2. Voices 4 and 7 are one bass doubled: they key the same notes 14 ms apart (sample 1 at 52 Hz, 166 notes each, the second 2 dB quieter), which thickens the attack, so they keep a channel each on FM 3 and FM 4. FM 5 takes the pad (sample 20, 228 notes held 0.11 s). Sample 17 has no pitch at all (tonality 0.00; 471 notes held to the key-off, a low texture under the whole song), so it sounds on the PSG's noise with the source's own envelope (`noise_samples`), the rule for every port. The instruments are the ones the other songs chose for these samples, which keeps a sample sounding the same across the album: bell4_md for 19 (ten songs), strings_bright for 10, pad_pulse for 20, and bass_body for 1 - of the three basses the library has for it, the closest to the source's own note (3.5 dB against bass_deep's 5.4 and bass_md's 7.3; all three are 18-30 dB short at 320 Hz, which is the 250 Hz band the song is loud in elsewhere). The checks: pitch 1.00 at +0 semitones, loudness over time 0.86, every band within 3.8 dB, all 1,687 melodic notes keyed. The noise lifts the mix 2.2 dB where the source's texture lifts it 2.6; the 1 dB the check asks for is under the PSG's 2 dB step, and +4 dB only reaches 2.4, so the line keeps its plain envelope."
     }
   },
   "rom_bgm": {
@@ -3177,7 +3217,8 @@
     "15": 315,
     "28": 328,
     "18": 318,
-    "60": 360
+    "60": 360,
+    "19": 319
   },
   "rom_songs_notes": "Every song of the route, converted from the ROM's own sequences (converter/common/rom_song.py traces the driver; each console's MML writer turns a trace into music: converter/common/rom_mml.py for the Mega Drive, converter/gg/gg_mml.py, converter/msx/msx_mml.py). `logical` is the sound the story plays, `seconds` its turn and `loop_from` where it repeats; `parts` and the shared `rom_samples` say what each ROM sample is; `md_parts`, `gg_parts` and `msx_parts` put the driver's voices on each console's channels, with that console's voices, levels and drums beside them. An entry with `trace`, `selection`, `section` or `screen` is a version of a song for one place in the story. A sound the game plays whose entry has no parts for a console stops that console's build.",
   "rom_samples": {
