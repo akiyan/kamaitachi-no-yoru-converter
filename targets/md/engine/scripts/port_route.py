@@ -163,6 +163,14 @@ WHITEOUT_SLOW = 0x15
 # under it. converter/md/swirl.py reads the motion, the wobble and the dots themselves from the ROM
 # (PORT_SWIRL 1; the $103A 0 later on the way stops one still running).
 SWIRL = 0x3B
+# $30 ($03:D2D3): the guest room's curtains flap and the snow blows in through the window until
+# $103A 0. The handler swaps the tiles of the curtains' cells from its table ($03:D575) and moves
+# 88 grains with the ROM's motion lists ($03:D5C4, $03:D84A), drawing the right curtain over them
+# again ($03:D49C). The MD swaps the cells' own VRAM tiles and shows 60 of the grains as sprites
+# (main.c curtainTick; PORT_CURTAIN 1 / 0). The picture whose cells flap is PORT_CURTAIN_BG
+# (build_route_backgrounds.curtain_backgrounds), and loading it is not what runs the effect: the way
+# behind the fifth later-play gate shows that room in the earthquake with its curtains still.
+CURTAIN = 0x30
 END_GLYPH = 75             # picture effect $4B: 「終」 (end_glyph_tables.py)
 # Picture effects $50 ($03:85FD) and $51 ($03:8602) are the same routine with a different buffer
 # length: the text layer's WRAM buffer is masked two pixels of every 8x8 tile at a time (32 steps,
@@ -256,8 +264,7 @@ LEFT_OUT = {
     0x1015: 'puts the last argument into the palette override\'s blue again ($00:B405): no change on the ways so far',
     0x1017: 'keeps the state for the restart from a chapter (state service $29); there is no such restart here',
     0x1018: 'the page break a way ends at',
-    0x103A: {0: 'ends an effect; the effects here end by themselves',
-             48: 'the curtain flaps with its picture (PORT_CURTAIN_BG)'},
+    0x103A: {0: 'ends an effect; the effects here end by themselves'},
     0x103B: {7: 'waits for the pending effect; the effects here are done when their command returns',
              # Every name check is read by name_check and carried in PORT_CULPRIT's argument, so the
              # table is built from NAME_CHECKS and cannot fall behind it (ending 4 asks with $20
@@ -402,7 +409,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # the picture change with them (PORT_SIL_COLOR); the picture has one conversion.
     next_tint, sil_tints = None, {}
     pages, deferred, program, pcs = [], [], [], []
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, shake=0, flashes=0, swirl=0, blink=0, static=0, black=0, red=0, overlay=0, overlay_later=0,
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, shake=0, flashes=0, swirl=0, curtain=0, blink=0, static=0, black=0, red=0, overlay=0, overlay_later=0,
                  overlay_next=0, overlay_once=0, alone=0)
 
     # The hidden $1024 blocks hold the chapter titles that the source shows on
@@ -849,6 +856,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             scene['bg'] = mapping[raw_bg]
             scene['alone'] = 0                       # the picture that loads takes the screen
             scene['static'] = 0                      # ... and its map, so the static is over
+            if scene['curtain']:
+                # The curtains flap by rewriting the cells' own VRAM tiles, which the picture that
+                # loads takes back, so the MD's loader ends the effect (main.c curtainStop). The
+                # source would go on writing the cells of the new picture; the ways so far end the
+                # effect with $103A 0 first, and a way that did not would have to be looked at.
+                raise ValueError('A picture loads while the curtains flap ($103A $30 with no $103A 0)')
             # Every load takes BG2 down ($01:CF54); what puts it back is the overlay $1037 armed
             # for this one picture ($0916, taken and cleared at $00:AB17) or $2C's standing flag
             # ($091A.2, read by the fade in at $01:D18F).
@@ -1064,6 +1077,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x103A and effect == FLASHES:
             # The screen flashes white at random intervals until $103A 0; the text stays readable.
             flush(); emit('PORT_FLASHES', 1); scene['flashes'] = 1
+        elif token == 0x103A and effect == CURTAIN:
+            # The curtains flap and the snow blows in through the window until $103A 0.
+            flush(); emit('PORT_CURTAIN', 1); scene['curtain'] = 1
         elif token == 0x103A and effect == SWIRL:
             # The picture is drawn into the middle of the screen until the last dot arrives; the
             # text goes on under it. The dots borrow the tiles the snow's pool keeps (main.c), so a
@@ -1080,7 +1096,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # the source's finished task finds nothing left to stop here either.
             flush(); emit('PORT_WHITEOUT', 1)
         elif token == 0x103A and effect == 0 and (scene['snow'] or scene['wave'] or scene['shake']
-                                                  or scene['flashes'] or scene['swirl']):
+                                                  or scene['flashes'] or scene['swirl']
+                                                  or scene['curtain']):
             # $103A 0 ($03:BC51) finishes or cancels every effect slot, so it ends all that run: the
             # way behind the fifth later-play gate has one $103A 0 end both the shake and the flashes.
             flush()
@@ -1096,6 +1113,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if scene['swirl']:
                 scene['swirl'] = 0
                 emit('PORT_SWIRL', 0)
+            if scene['curtain']:
+                scene['curtain'] = 0
+                emit('PORT_CURTAIN', 0)
             if scene['snow']:
                 scene['snow'] = 0
                 snow_mode = 0

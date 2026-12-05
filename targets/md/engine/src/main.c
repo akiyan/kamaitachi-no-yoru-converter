@@ -163,6 +163,11 @@ static void portBgmSectionTick(void);
 // delay + 1 frames and then shows a cel: 0/1 left, 3/4 right, 2/5 blank.
 // The background is loaded with one VRAM tile per cell, so cell c is tile
 // TILE_USER_INDEX + c and the swap needs no extra VRAM.
+// The command runs it, as it does the other picture effects (PORT_CURTAIN 1 until $103A 0,
+// and the picture's scene carries it: RESUME_CURTAIN). PORT_CURTAIN_BG is only the picture
+// whose cells the tables below hold: loading it does not start the effect, because other ways
+// show that room with its curtains still and no snow coming in (the user's reading of the
+// recording of 2026-12-05, where the earthquake's page showed both).
 static bool gCurtainActive;
 static u16 gCurtainFrames, gCurtainEntry;
 static u16 gCurtainRight = 1;   // the right side's state: 0 blank, 1 first cel, 2 second
@@ -1298,9 +1303,6 @@ static void loadBackgroundTilesHidden(u16 i)
 #endif
 #ifdef PORT_IRIS
     irisArm();                        // $0D: and until the iris opens it
-#endif
-#if PORT_CURTAIN_BG != 0xFFFF
-    if (i == PORT_CURTAIN_BG) curtainStart();
 #endif
 #if PORT_OVERLAYS
     // Service $11 turns BG2 on before the picture that goes under it loads, so the overlay comes
@@ -3729,7 +3731,15 @@ static void whiteoutStep(u16 level, u16 ink, u16 step)
         u16 top = (i >> 4) ? 16 : 13, slot = i & 15, color = gWhiteKept[i];
         if (slot < top)
         {
-            u16 target = slot + inks < top ? (u16)(level << 1 | level << 5 | level << 9) : ink;
+            // The reserved inks wash to the people's colour, and index 0 with them: the picture's
+            // own pixels never take it (genback puts the picture's colours at 1..n, so no tile
+            // byte of a picture holds a 0), and the burn writes it for the people's blackest
+            // pixels, which the screen behind the picture shows through. Washing it with the
+            // picture left holes of white in the people (the user's reading of the recording of
+            // 2026-12-05). The screen around the picture takes it too, which the source has
+            // nothing of: its picture fills the screen.
+            u16 mine = inks && (i == 0 || slot + inks >= top);
+            u16 target = mine ? ink : (u16)(level << 1 | level << 5 | level << 9);
             color = 0;
             for (u16 shift = 1; shift <= 9; shift += 4)
             {
@@ -6185,6 +6195,9 @@ static void execAsyncOp(u16 op, u16 arg)
 #ifdef PORT_SWIRL_SHIFT
         case NVL_OP_PORT_SWIRL: if (arg) swirlStart(); else swirlStop(); break;
 #endif
+#if PORT_CURTAIN_BG != 0xFFFF
+        case NVL_OP_PORT_CURTAIN: if (arg) curtainStart(); else curtainStop(); break;
+#endif
 #if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
         case NVL_OP_PORT_END_GLYPH: endGlyphRun(); break;
 #endif
@@ -6884,6 +6897,7 @@ static s16 portFindResume(const ResumeKey *key)
 #define RESUME_OVERLAY_NEXT 64  // $1037 has armed it for the picture still to come
 #define RESUME_SHAKE 128        // the earthquake is shaking the picture ($3F until $103A 0)
 #define RESUME_FLASHES 256      // the screen is flashing white at random ($40 until $103A 0)
+#define RESUME_CURTAIN 512      // the curtains flap and the snow blows in ($30 until $103A 0)
 
 static void portRestoreScene(u16 page)
 {
@@ -6966,6 +6980,9 @@ static void portRestoreScene(u16 page)
 #endif
 #ifdef PORT_FLASH_MASK
     if (resume->screen & RESUME_FLASHES) flashesStart(); else flashesStop();
+#endif
+#if PORT_CURTAIN_BG != 0xFFFF
+    if (resume->screen & RESUME_CURTAIN) curtainStart(); else curtainStop();
 #endif
     curBgmId = 0xFFFF;
 #ifdef PORT_BGM_CASES
