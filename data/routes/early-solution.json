@@ -2989,6 +2989,64 @@
           "expected_nodes": []
         }
       ]
+    },
+    {
+      "condition": {
+        "node": "n_06_9488_0103",
+        "cursor": {
+          "bank": 6,
+          "address": 38024,
+          "bit_buffer": 259
+        }
+      },
+      "persistent": [
+        1,
+        51
+      ],
+      "choices": [
+        {
+          "node": "n_06_9492_000d",
+          "cursor": {
+            "bank": 6,
+            "address": 38034,
+            "bit_buffer": 13
+          },
+          "option": 1,
+          "target": "n_0c_ef02_0314"
+        },
+        {
+          "node": "n_0c_ef02_0314",
+          "cursor": {
+            "bank": 12,
+            "address": 61452,
+            "bit_buffer": 44653
+          },
+          "option": 0,
+          "target": "n_0c_f016_0001"
+        }
+      ],
+      "merge": "n_06_98ca_09be",
+      "expected_nodes": [
+        "n_06_9492_000d",
+        "n_0c_ef02_0314",
+        "n_0c_f016_0001"
+      ],
+      "branches": [
+        {
+          "choice": {
+            "node": "n_06_9492_000d",
+            "cursor": {
+              "bank": 6,
+              "address": 38034,
+              "bit_buffer": 13
+            }
+          },
+          "option": 0,
+          "target": "n_06_949e_01b4",
+          "merge": "n_06_949e_01b4",
+          "expected_nodes": []
+        }
+      ]
     }
   ],
   "endpoint": {
