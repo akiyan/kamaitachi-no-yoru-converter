@@ -42,6 +42,16 @@
 
 static bool gSnowActive = FALSE;
 static bool gSnowPlaneValid = FALSE;   // 雪の表示(BG_A敷設/スプライト)が現在有効か。GOTO 等での再適用を冪等化
+// Whether the snow's own colours are up. They come up with the transition that shows the picture
+// under them, and from then on they are the snow's own: the source's animation writes them every
+// frame, so a fade-out that does not end the snow leaves the grains falling over the black screen
+// it makes, and the picture after it does not bring them up again (measured on the source with
+// scripts/mesen/sfc_palette_probe.lua in ops: entries 9-15 of the source's first palette row came
+// up over 23 frames with the picture at $0B:EF4C and then held their values through the fade-out
+// at $0B:EF84, the black screen after it and the picture at $0B:EFBC, 650 frames in all, until the
+// fade-out at $0B:EFEE ended the snow; the same ramp with the picture at $06:C082 of the fixed
+// route's blizzard, 73 frames after its own $103A 9).
+static bool gSnowPalUp = FALSE;
 // Shadow mode in the dark part of source fades (see sourceShadowColor).
 static bool gShadowWant, gShadowOn, gShadowForbid, gSnowHigh;
 static u16 gFadeMaxComp, gFadeAppliedStep;
@@ -443,7 +453,11 @@ static bool portSnowIsHeavy(void) { return (portSnowMode & 0xFF) == 9; }
 
 static void setSnowReservedColors(void)
 {
-    if (!gSnowActive || gScreenBlack) return;
+    if (!gSnowActive) return;
+    // Before the snow's colours are up, a black screen has no grains on it: they come up with the
+    // picture's transition (gSnowPalUp). Once up, they stay, black screen or not.
+    if (gScreenBlack && !gSnowPalUp) return;
+    gSnowPalUp = TRUE;
     if (portSnowIsHeavy())
         PAL_setColors(1, portSnowHeavyColors, sizeof(portSnowHeavyColors) / sizeof(portSnowHeavyColors[0]), DMA_QUEUE);
     else
@@ -657,7 +671,13 @@ static void setBackgroundPaletteInstant(u16 i)
 static void setBackgroundPaletteBlack(void)
 {
     shadowSet(FALSE);
-    if (queueHiddenBackgroundPalette(NULL)) return;
+    if (queueHiddenBackgroundPalette(NULL))
+    {
+#ifdef PORT_SOURCE_GLYPHS
+        setSnowReservedColors();                 // the grains are the snow's own, not the picture's
+#endif
+        return;
+    }
     // SGDK の palette_black は 16 色。48 色まとめて読むと PAL2/PAL3 が配列外＝ゴミ色になり、
     // タイル読み込み中（表示 ON のまま）に背景へゴミが出る。各パレット 16 色ずつ黒で埋める。
     PAL_setColors(1, palette_black, 12, DMA);    // PAL0 index1..12（0/13/14/15 は予約色）
@@ -665,6 +685,9 @@ static void setBackgroundPaletteBlack(void)
     PAL_setColors(32, palette_black, 16, DMA);   // PAL2
     PAL_setColors(48, palette_black, 16, DMA);   // PAL3
     setTextReservedColors();
+#ifdef PORT_SOURCE_GLYPHS
+    setSnowReservedColors();                     // the grains are the snow's own, not the picture's
+#endif
 }
 
 // 背景フェードはステップ駆動。非同期（":" 連結）時はテキストのタイプライタと並行して
@@ -907,7 +930,10 @@ static void bgFadeApply(void)
     if (gSnowActive)
     {
 #ifdef PORT_SOURCE_GLYPHS
-        u16 visible = gFadeFrames ? (gFadeDir > 0 ? step : fr - step) : (gFadeDir > 0 ? fr : 0);
+        // Up with the transition that shows the picture under them, and their own from then on:
+        // the fade-out after that leaves the grains falling over the black screen (gSnowPalUp).
+        u16 visible = gSnowPalUp ? fr
+            : gFadeFrames ? (gFadeDir > 0 ? step : fr - step) : (gFadeDir > 0 ? fr : 0);
         bool heavy = portSnowIsHeavy();
         for (u16 k = 0; k < sizeof(portSnowColors) / sizeof(portSnowColors[0]); k++) {
             u16 index = heavy ? (1 << (k + 1)) - 1 : k + 1;
@@ -970,7 +996,11 @@ static void bgFadeTick(void)
     bgFadeApply();
     if (gFadeStep >= gFadeFrames)
     {
-        gFadeActive = FALSE; gScreenBlack = (gFadeDir < 0); return;
+        gFadeActive = FALSE; gScreenBlack = (gFadeDir < 0);
+#ifdef PORT_SOURCE_GLYPHS
+        if (gSnowActive && gFadeDir > 0) gSnowPalUp = TRUE;   // the grains came up with the picture
+#endif
+        return;
     }
     gFadeStep++;
 }
@@ -1775,7 +1805,7 @@ static void snowStart(u16 mode)
 static void snowStop(void)
 {
     if (!gSnowActive) return;
-    gSnowActive = gSnowPlaneValid = FALSE;
+    gSnowActive = gSnowPlaneValid = gSnowPalUp = FALSE;
     portSnowMode = 0;
     NVL_setFastForwardFrameBudget(4);
     hideSnowSprites();
