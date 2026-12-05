@@ -492,10 +492,17 @@ def snow_hide_masks(np, effect, rom, data):
 
 
 def curtain_sources(decode, rom, picture_path, output):
-    """Room picture with the $30 overlay: the base image and one image per cel state.
+    """The room of picture effect $30 and the overlay it draws over it.
 
-    Returns (base path, [(state image path, cells)] in side-major, state order
-    [blank, first cel, second cel], {side: cells}, script)."""
+    The picture itself stays the room with no overlay, because that is what the source shows
+    wherever the effect does not run - the earthquake of the fifth later-play way is in this same
+    room, with the curtains still and no snow on the sill. The overlay comes in as states of the
+    cells it covers: each side's cels for the cells that move, and one state for the cells it
+    covers without moving them (the rail and the snow the source draws with fixed sprites).
+
+    Returns (picture path, [(state image path, cells)] in side-major, state order
+    [blank, first cel, second cel] and last the still cells, {side: cells}, still cells,
+    script)."""
     if str(decode / 'tools') not in sys.path: sys.path.insert(0, str(decode / 'tools'))
     import numpy as np
     import picture_effect_30 as effect
@@ -512,6 +519,23 @@ def curtain_sources(decode, rom, picture_path, output):
     states = {'left': [(None, 3), (0, 3), (1, 3)], 'right': [(0, None), (0, 3), (0, 4)]}
     variants = [(save(f'{side}-{index}', *cels), sides[side])
                 for side in ('left', 'right') for index, cels in enumerate(states[side])]
+    # The cells the overlay covers at all, less the ones a side moves: they hold the same pixels
+    # in every cel, so one state carries them (checked here, since the runtime draws them once).
+    moving = {cell for cells in sides.values() for cell in cells}
+    covered = np.zeros((BACK_CELLS // 32, 32), bool)
+    shots = [np.asarray(Image.open(path).convert('RGB')) for path, _ in variants] + \
+            [np.asarray(Image.open(base).convert('RGB'))]
+    for shot in shots:
+        covered |= (shot != picture).any(2).reshape(covered.shape[0], 8, 32, 8).any((1, 3))
+    still = sorted({int(r * 32 + c) for r, c in np.argwhere(covered)} - moving)
+    for shot in shots:
+        for cell in still:
+            row, column = divmod(cell, 32)
+            if not (shot[row * 8:row * 8 + 8, column * 8:column * 8+ 8]
+                    == shots[-1][row * 8:row * 8 + 8, column * 8:column * 8 + 8]).all():
+                raise ValueError(f'Cell {cell} of picture effect $30 changes with the cels, '
+                                 'but it is not one of the cells a side moves')
+    variants.append((base, still))
     info = effect.snow(rom)
     tiles = sorted({entry & 0xFF for entry in info['tiles']})
     gray = info['palettes'][4]
@@ -528,7 +552,7 @@ def curtain_sources(decode, rom, picture_path, output):
                             for k in range(SNOW_CLASSES) for t in tiles],
                      tiles_per_class=len(tiles), classes=classes, colors=colors,
                      hide_x=hide_x, hide_y=hide_y, hide_width=hide_width, hide=hide)
-    return base, variants, sides, (data['script'], particles)
+    return picture_path, variants, sides, still, (data['script'], particles)
 
 
 def cell_runs(cells):
@@ -576,9 +600,10 @@ def overlay_tables(overlays):
     return header, body
 
 
-def effect_files(md_id, sides, variant_tiles, effect_data, overlays=()):
-    """effect_img.h/.c for the runtime: the curtain's per-side runs of cells and their tiles,
-    and the two states of the cells each overlay pair covers."""
+def effect_files(md_id, sides, still, variant_tiles, effect_data, overlays=()):
+    """effect_img.h/.c for the runtime: the curtain's per-side runs of cells and their tiles, the
+    cells its overlay covers without moving them, and the two states of the cells each overlay
+    pair covers."""
     header = ['#ifndef _EFFECT_IMG_H_', '#define _EFFECT_IMG_H_', '#include <genesis.h>',
               f'#define PORT_CURTAIN_BG {md_id if md_id is not None else 0xFFFF}']
     overlay_header, overlay_body = overlay_tables(overlays)
@@ -589,11 +614,19 @@ def effect_files(md_id, sides, variant_tiles, effect_data, overlays=()):
     runs = {side: cell_runs(cells) for side, cells in sides.items()}
     max_cells = max(len(c) for c in sides.values())
     max_runs = max(len(r) for r in runs.values())
+    still_runs = cell_runs(still)
+    # Every cell the overlay covers, to put the room's own patterns back when the effect ends.
+    cover_runs = cell_runs({cell for cells in sides.values() for cell in cells} | set(still))
     header += [f'#define CURTAIN_MAX_CELLS {max_cells}', f'#define CURTAIN_MAX_RUNS {max_runs}',
                f'#define CURTAIN_SCRIPT_LEN {len(script)}',
                'extern const u16 curtain_run_count[2], curtain_run_first[2][CURTAIN_MAX_RUNS], curtain_run_len[2][CURTAIN_MAX_RUNS];',
                'extern const u32 curtain_tiles[2][3][CURTAIN_MAX_CELLS * 8];',
                'extern const u8 curtain_script[CURTAIN_SCRIPT_LEN][2];',
+               f'#define CURTAIN_STILL_CELLS {len(still)}', f'#define CURTAIN_STILL_RUNS {len(still_runs)}',
+               f'#define CURTAIN_COVER_RUNS {len(cover_runs)}',
+               'extern const u16 curtain_still_first[CURTAIN_STILL_RUNS], curtain_still_len[CURTAIN_STILL_RUNS];',
+               'extern const u32 curtain_still_tiles[CURTAIN_STILL_CELLS * 8];',
+               'extern const u16 curtain_cover_first[CURTAIN_COVER_RUNS], curtain_cover_len[CURTAIN_COVER_RUNS];',
                f'#define SNOW_PARTICLE_TILES {len(particles["tiles"])}',
                f'#define SNOW_TILES_PER_CLASS {particles["tiles_per_class"]}',
                f'#define SNOW_HIDE_X {particles["hide_x"]}', f'#define SNOW_HIDE_Y {particles["hide_y"]}',
@@ -623,7 +656,14 @@ def effect_files(md_id, sides, variant_tiles, effect_data, overlays=()):
             'const u16 curtain_run_first[2][CURTAIN_MAX_RUNS] = {' + ','.join(padded((r[0] for r in runs[s]), max_runs) for s in order) + '};',
             'const u16 curtain_run_len[2][CURTAIN_MAX_RUNS] = {' + ','.join(padded((r[1] for r in runs[s]), max_runs) for s in order) + '};',
             'const u32 curtain_tiles[2][3][CURTAIN_MAX_CELLS * 8] = {' + ','.join(tiles) + '};',
-            'const u8 curtain_script[CURTAIN_SCRIPT_LEN][2] = {' + ','.join(numbers(pair) for pair in script) + '};']
+            'const u8 curtain_script[CURTAIN_SCRIPT_LEN][2] = {' + ','.join(numbers(pair) for pair in script) + '};',
+            f'const u16 curtain_still_first[CURTAIN_STILL_RUNS] = {numbers(r[0] for r in still_runs)};',
+            f'const u16 curtain_still_len[CURTAIN_STILL_RUNS] = {numbers(r[1] for r in still_runs)};',
+            'const u32 curtain_still_tiles[CURTAIN_STILL_CELLS * 8] = ' + numbers(
+                int.from_bytes(variant_tiles[6][cell][i:i + 4], 'big')
+                for cell in still for i in range(0, 32, 4)) + ';',
+            f'const u16 curtain_cover_first[CURTAIN_COVER_RUNS] = {numbers(r[0] for r in cover_runs)};',
+            f'const u16 curtain_cover_len[CURTAIN_COVER_RUNS] = {numbers(r[1] for r in cover_runs)};']
     motion, starts = [], []
     for words in particles['motion']:
         starts.append(len(motion)); motion += words + [0x8000]
@@ -730,9 +770,10 @@ def build(route_path, decode, output, background_art=None, extra=()):
         if raw_id in lens_pictures: lens_sources[raw_id] = source
         overlay_cells = None
         if raw_id in curtains:
-            # Picture effect $30: quantize the curtain overlay with the room and
-            # every cel state of the moving cells with the same palettes.
-            source, variants, sides, effect_data = curtain_sources(decode, rom, source, output / f'effect-{raw_id:03d}')
+            # Picture effect $30: the room is converted with no overlay (the way of the fifth
+            # later-play gate shows it so), and the overlay's cels with the same palettes.
+            source, variants, sides, still, effect_data = curtain_sources(decode, rom, source,
+                                                                           output / f'effect-{raw_id:03d}')
         elif raw_id in overlays:
             # OVERLAY ($1037): quantize the picture with the overlay on it with the same palettes,
             # so the runtime can swap the cells where the two differ (PORT_BLINK, PORT_OVERLAY).
@@ -779,7 +820,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
             if variant_tiles: record['variant_tiles'] = [{str(k): v.hex() for k, v in item.items()} for item in variant_tiles]
             cache.write_text(json.dumps(record))
         if raw_id in curtains:
-            curtain_md_id, curtain_data = len(entries), (sides, variant_tiles, effect_data)
+            curtain_md_id, curtain_data = len(entries), (sides, still, variant_tiles, effect_data)
             # The curtain snow takes PAL0 1-12, which this picture must leave unused.
             colors = effect_data[1]['colors']
             if any(cell >> 13 & 3 == 0 for cell in tilemap) or any(palette[0][1:13]):
@@ -900,7 +941,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
                   '{' + ','.join('{' + ','.join(numbers(row) for row in (b[k] if b and k in b else [[0] * 16] * 4)) + '}'
                                  for k in burn_keys(b)) + '}' for b in burns) + '};']
     (output / 'back_img.c').write_text('\n'.join(lines + lens_body)+'\n')
-    effect_h, effect_c = effect_files(curtain_md_id, *(curtain_data or ({}, None, None)), overlays=overlay_data)
+    effect_h, effect_c = effect_files(curtain_md_id, *(curtain_data or ({}, (), None, None)), overlays=overlay_data)
     (output / 'effect_img.h').write_text(effect_h)
     (output / 'effect_img.c').write_text(effect_c)
     (output / 'manifest.json').write_text(json.dumps(dict(format='kamaitachi-md-backgrounds', version=4,
