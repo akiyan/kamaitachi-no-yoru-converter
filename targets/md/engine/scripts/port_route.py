@@ -9,6 +9,9 @@ import blades  # noqa: E402
 import iris_tables  # noqa: E402
 
 
+# The md_parts names of a song's PCM lines (converter/common/rom_mml.py PCM_PARTS): the YM2612's
+# sixth channel is the DAC and "F7" the XGM2 driver's second PCM line.
+PCM_PARTS = ('F6', 'F7')
 # Starting wind phases measured during the two outdoor blizzard scenes.
 SNOW_WIND_PHASES = {(6, 0xC080): 6, (6, 0xC6DA): 36}
 # Control bytes for the source name tokens $101B-$101F; novel.c expands them. $101D-$101F are the
@@ -128,6 +131,38 @@ SIL_GOLD, GOLD_TINT = 18, 0x7C00
 # $3A ($03:B6AC): red bands sweep out from the middle of the screen, fill it and go out black
 # (PORT_RED_WIPE in main.c). The screen is black under it on the ways so far.
 RED_WIPE = 58
+# $3F ($03:8A0A): the earthquake. The handler puts the next pair of the ROM's table into BG1's and
+# BG2's scroll every frame - the picture and the people, not BG3's text - and goes back to the first
+# pair after the one whose first word is $8000, so the table repeats until $103A 0. A window masks
+# the strip the scroll uncovers (converter/md/shake.py; PORT_SHAKE 1 / 0).
+SHAKE = 0x3F
+# $40 ($03:8F9B): the screen flashes white at random intervals until $103A 0. The handler waits
+# (rand & $3F) + 8 frames ($03:BAB1 is the source's random), writes white ($7FFF) over the backdrop
+# and over 120 colours from colour 8 ($03:BCB2 fills $F0 bytes from $0110) for a single frame, puts
+# them back ($03:C04C) and waits again. The colours above its 120 it leaves alone, as the whiteouts
+# do - the text's among them - which is why the text stays readable through the flashes
+# (PORT_FLASHES 1 / 0: the MD whitens every colour but the text's inks, as the whiteout does).
+FLASHES = 0x40
+# $15 ($03:C108): the same whiteout as $16 taken slowly and held. Both run the source's two ramps
+# ($03:C7DC towards the target and $03:C883 back, an accumulator that takes a step a frame until it
+# carries or borrows), but $15 steps $0800 out, waits 180 frames at the full white ($03:BEBC) and
+# steps $0400 back, where $16 steps $4000 and $6000 - 32, 180 and 64 frames against 4 and 2. That is
+# too long to hold the page: the way shows two pages of text over it and ends it with $103A 0, so the
+# MD runs it frame by frame (PORT_WHITEOUT 1) instead of in the command, and
+# $16 keeps the command it is done inside (PORT_WHITEOUT 0). It ends by itself after its ramps and
+# hold, as the source's task does, so the $103A 0 further along the way has nothing of it left to
+# stop and the page's scene does not carry it. converter/md/whiteout.py reads the three numbers of
+# each from the ROM.
+WHITEOUT_SLOW = 0x15
+# $3B ($03:D8C3): the picture is drawn into the middle of the screen. The handler scatters 128 dots
+# over it, each one the colour of the picture's own pixel under it, and every frame moves each dot a
+# sixteenth of its distance towards a point that wobbles around the middle of the screen, and as far
+# again at a right angle, so the dots spiral in rather than fall straight. A dot that arrives is
+# scattered again near an edge of the screen for the first 120 frames and retired after that, so the
+# effect ends by itself once the last one has arrived (about three seconds) and the text goes on
+# under it. converter/md/swirl.py reads the motion, the wobble and the dots themselves from the ROM
+# (PORT_SWIRL 1; the $103A 0 later on the way stops one still running).
+SWIRL = 0x3B
 END_GLYPH = 75             # picture effect $4B: 「終」 (end_glyph_tables.py)
 # Picture effects $50 ($03:85FD) and $51 ($03:8602) are the same routine with a different buffer
 # length: the text layer's WRAM buffer is masked two pixels of every 8x8 tile at a time (32 steps,
@@ -307,6 +342,21 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         if not 0 <= frames < 0x8000: raise ValueError('Invalid fade timing')
         emit('PORT_INPUT_DELAY', frames)
     music = {int(k): v for k,v in (audio or {}).get('bgm', {}).items()}
+    rom_songs = (audio or {}).get('rom_songs', {})
+
+    def pcm_only_samples(song):
+        """The ROM samples a song would lose while a layered ambience holds the music's PCM channel.
+
+        A layer plays on the music's own PCM channel (slot 2) at the highest priority, so the song's
+        PCM lines ("F6", the DAC, and "F7", the driver's second PCM line) go unheard while it runs.
+        A sample another part of the song plays as well is still heard there (the two hi-hats of 305
+        are on the PSG's noise beside the DAC, "drums_on"), so only a sample that nothing else plays
+        is really lost, and the build stops for that one.
+        """
+        parts = (rom_songs.get(str(song)) or {}).get('md_parts') or {}
+        elsewhere = {s for name, samples in parts.items() if name not in PCM_PARTS for s in samples}
+        return sorted({s for name, samples in parts.items() if name in PCM_PARTS for s in samples}
+                      - elsewhere)
     # $1046 on a sound: the frames from its start to each marker (music table "bgm_markers"), and how many
     # markers the way has read since the sound started. The source's marker is sequence event $E1, which
     # raises the sound slot's counter at $03EF+slot; $1046 reads that counter and clears it, so a sound
@@ -352,7 +402,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # the picture change with them (PORT_SIL_COLOR); the picture has one conversion.
     next_tint, sil_tints = None, {}
     pages, deferred, program, pcs = [], [], [], []
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, blink=0, static=0, black=0, red=0, overlay=0, overlay_later=0,
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, shake=0, flashes=0, swirl=0, blink=0, static=0, black=0, red=0, overlay=0, overlay_later=0,
                  overlay_next=0, overlay_once=0, alone=0)
 
     # The hidden $1024 blocks hold the chapter titles that the source shows on
@@ -1008,11 +1058,44 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x103A and effect == WAVE:
             # The picture waves sideways ($03:913D) until $103A 0; the text goes on.
             flush(); emit('PORT_WAVE', 1); scene['wave'] = 1
-        elif token == 0x103A and effect == 0 and (scene['snow'] or scene['wave']):
+        elif token == 0x103A and effect == SHAKE:
+            # The earthquake shakes the picture until $103A 0; the text stands still.
+            flush(); emit('PORT_SHAKE', 1); scene['shake'] = 1
+        elif token == 0x103A and effect == FLASHES:
+            # The screen flashes white at random intervals until $103A 0; the text stays readable.
+            flush(); emit('PORT_FLASHES', 1); scene['flashes'] = 1
+        elif token == 0x103A and effect == SWIRL:
+            # The picture is drawn into the middle of the screen until the last dot arrives; the
+            # text goes on under it. The dots borrow the tiles the snow's pool keeps (main.c), so a
+            # swirl that ran with snow on the screen would take the grains' tiles: the way so far
+            # has none, and a build that found one would have to give the dots tiles of their own.
+            if scene['snow']:
+                raise ValueError('A swirl ($103A $3B) runs while the snow falls: '
+                                 'they share the VRAM tiles of the snow\'s pool')
+            flush(); emit('PORT_SWIRL', 1); scene['swirl'] = 1
+        elif token == 0x103A and effect == WHITEOUT_SLOW:
+            # The slow whiteout runs frame by frame beside the story, so the pages over it are read
+            # on the white. It ends by itself after its ramps and hold (275 frames), which is why it
+            # is not kept in the page's scene: only this page starts it, and the $103A 0 that cancels
+            # the source's finished task finds nothing left to stop here either.
+            flush(); emit('PORT_WHITEOUT', 1)
+        elif token == 0x103A and effect == 0 and (scene['snow'] or scene['wave'] or scene['shake']
+                                                  or scene['flashes'] or scene['swirl']):
+            # $103A 0 ($03:BC51) finishes or cancels every effect slot, so it ends all that run: the
+            # way behind the fifth later-play gate has one $103A 0 end both the shake and the flashes.
             flush()
             if scene['wave']:
                 scene['wave'] = 0
                 emit('PORT_WAVE', 0)
+            if scene['shake']:
+                scene['shake'] = 0
+                emit('PORT_SHAKE', 0)
+            if scene['flashes']:
+                scene['flashes'] = 0
+                emit('PORT_FLASHES', 0)
+            if scene['swirl']:
+                scene['swirl'] = 0
+                emit('PORT_SWIRL', 0)
             if scene['snow']:
                 scene['snow'] = 0
                 snow_mode = 0
@@ -1085,12 +1168,19 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush()
             raw_id = event['arguments'][-1]['value']
             if token in (0x1041, 0x1043, 0x1048):
-                if scene['ambience_layer'] != 0xFFFF:
-                    raise ValueError('Layered ambience requires the music PCM slot to be free')
                 # $1048 at a song's section control starts the song from that section (its theme).
                 song = sections[raw_id][1]['theme']['song'] if token == 0x1048 and section_start(event) else \
                     selections[(event['arguments'][0]['value'], raw_id)] if token == 0x1048 else \
                     sections[raw_id][1]['intro']['song'] if raw_id in sections else music[raw_id]
+                if scene['ambience_layer'] != 0xFFFF:
+                    # The other way round (a layer over a song) plays both: the layer holds the
+                    # music's PCM channel and the song keeps its FM and PSG lines. A song that
+                    # starts while the layer plays is untried: XGM2_play reloads the driver's
+                    # streams, so the layer would have to be started again (portRestartLayer, as
+                    # after a stop), and no way of the story does it.
+                    raise ValueError(f'A song starts while a layered ambience plays, which is not '
+                                     f'implemented: sound {raw_id} (song {song}) while layer '
+                                     f'{scene["ambience_layer"]} plays')
                 scene['bgm'] = song; scene['bgm_level'] = 128; active_sound = raw_id
                 fading_song = None
                 emit('BGM', scene['bgm'])
@@ -1156,7 +1246,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 current_effects[raw_id]=effect['md_id']
                 if effect.get('ambience_layer') or layer_here:
                     if scene['bgm'] != 0xFFFF:
-                        raise ValueError('Layered ambience requires the music PCM slot to be free')
+                        lost = pcm_only_samples(scene['bgm'])
+                        if lost:
+                            raise ValueError(f'A layered ambience silences a song\'s only PCM line: '
+                                             f'sound {raw_id} at {cursor or "an unknown cursor"} while '
+                                             f'song {scene["bgm"]} plays, so sample(s) '
+                                             f'{", ".join(str(s) for s in lost)} would go unheard')
                     scene['ambience_layer'] = effect['md_id']
                 elif effect['loop']:
                     scene['ambience'] = effect['md_id']; active_ambience = raw_id
