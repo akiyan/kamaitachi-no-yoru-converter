@@ -19,6 +19,10 @@ import blood_fall  # noqa: E402
 import iris  # noqa: E402
 import snow_flakes  # noqa: E402
 import television  # noqa: E402
+import shake  # noqa: E402
+import whiteout  # noqa: E402
+import flashes  # noqa: E402
+import swirl  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import background_lens  # noqa: E402
 
@@ -914,7 +918,15 @@ def build(route_path, decode, output, background_art=None, extra=()):
         iris=iris.extract(rom) if any(iris.used(events) for events in route_paths(route)) else None,
         snow_flakes=snow_flakes.extract(rom) if any(snow_flakes.used(events) for events in route_paths(route)) else None,
         television=(dict(television.extract(rom), static_backgrounds=sorted(statics))
-                    if any(television.used(events) for events in route_paths(route)) else None)),
+                    if any(television.used(events) for events in route_paths(route)) else None),
+        shake=shake.extract(rom, {effect for events in route_paths(route)
+                                  for effect in shake.used(events)}) or None,
+        whiteout=whiteout.extract(rom, {effect for events in route_paths(route)
+                                        for effect in whiteout.used(events)}) or None,
+        flashes=flashes.extract(rom, {effect for events in route_paths(route)
+                                      for effect in flashes.used(events)}) or None,
+        swirl=swirl.extract(rom, {effect for events in route_paths(route)
+                                  for effect in swirl.used(events)}) or None),
         indent=2)+'\n')
 
 

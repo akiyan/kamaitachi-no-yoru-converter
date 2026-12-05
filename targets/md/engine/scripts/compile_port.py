@@ -17,7 +17,7 @@ NODES = ("n_05_fe6c_0054", "n_05_ff2c_03f4")
 OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
            WAIT=7, TEXT=8, RESTART=9, SILHOUETTE=10, UNSILHOUETTE=11, LABEL=12,
            CLEAR=13, ONTYPED=14, SNOWSTART=15, SNOWSTOP=16, SFX=17, GOTO=18,
-           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48, PORT_MORPH=49, PORT_SHUTTER=50, PORT_WAVE=51, PORT_NOISE=52, PORT_NOISE_SIL=53, PORT_COLLAPSE=54, PORT_COLLAPSE_SIL=55, PORT_END_GLYPH=56, PORT_IRIS=57, PORT_IRIS_BG=58, PORT_IRIS_SIL=59, PORT_BGM_WAIT=60, PORT_COUNT_ENDING=61, PORT_BGM_SECTION=62, PORT_IF_FLAG=63, PORT_SET_FLAG=64, PORT_CLEAR_FLAG=65, PORT_SLIT=66, PORT_TEXT_DISSOLVE=67, PORT_WHITEOUT=68, PORT_RED_WIPE=69, PORT_BGM_FADE_WAIT=70, PORT_CHAPTER=71, PORT_SQUEEZE=72, PORT_BLINK=73, PORT_OVERLAY=74, PORT_TV_OFF=75, PORT_STATIC=76)
+           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48, PORT_MORPH=49, PORT_SHUTTER=50, PORT_WAVE=51, PORT_NOISE=52, PORT_NOISE_SIL=53, PORT_COLLAPSE=54, PORT_COLLAPSE_SIL=55, PORT_END_GLYPH=56, PORT_IRIS=57, PORT_IRIS_BG=58, PORT_IRIS_SIL=59, PORT_BGM_WAIT=60, PORT_COUNT_ENDING=61, PORT_BGM_SECTION=62, PORT_IF_FLAG=63, PORT_SET_FLAG=64, PORT_CLEAR_FLAG=65, PORT_SLIT=66, PORT_TEXT_DISSOLVE=67, PORT_WHITEOUT=68, PORT_RED_WIPE=69, PORT_BGM_FADE_WAIT=70, PORT_CHAPTER=71, PORT_SQUEEZE=72, PORT_BLINK=73, PORT_OVERLAY=74, PORT_TV_OFF=75, PORT_STATIC=76, PORT_SHAKE=77, PORT_FLASHES=78, PORT_SWIRL=79)
 PUNCT = dict(zip(range(0x1058, 0x1062), "。」』、！？！？「『"))
 NAME_MAX = 6  # source name entry box
 MIN_PCM_SEGMENT_GAP = 4 * 256  # keep enough silence to quantize starts to video frames
@@ -777,6 +777,85 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                   f"#define PORT_STATIC_COLORS {len(colors)}",
                   'static const u16 port_static_colors[PORT_STATIC_COLORS] = {'
                   + ','.join(map(str, colors)) + '};']
+    if OPS['PORT_SHAKE'] in program[::2]:
+        # Picture effect $3F (converter/md/shake.py): the earthquake's own table of pairs. The source
+        # puts each pair into BG1's and BG2's scroll a frame apart; the MD scrolls plane B, and its
+        # horizontal scroll runs the other way round (the wave negates the source's the same way).
+        quake = json.loads(Path(backgrounds).read_text())['shake'][str(0x3F)]
+        if not quake['repeats']:
+            raise ValueError('Picture effect $3F does not repeat: the runtime walks its table in a loop')
+        lines.append(f"#define PORT_SHAKE_STEPS {len(quake['steps'])}")
+        lines += ['static const signed char port_shake_across[PORT_SHAKE_STEPS] = {'
+                  + ','.join(str(-step[0]) for step in quake['steps']) + '};',
+                  'static const signed char port_shake_down[PORT_SHAKE_STEPS] = {'
+                  + ','.join(str(step[1]) for step in quake['steps']) + '};']
+    if OPS['PORT_FLASHES'] in program[::2]:
+        # Picture effect $40 (converter/md/flashes.py): the wait between the flashes (the source's
+        # random masked and offset) and the colour they write, as the level nearest on the MD.
+        import noise_tables
+        flash = json.loads(Path(backgrounds).read_text())['flashes'][str(0x40)]
+        greys = {flash['colour'] >> (5 * c) & 31 for c in range(3)}
+        if len(greys) != 1:
+            raise ValueError(f"Picture effect $40 flashes ${flash['colour']:04X}, not a grey: "
+                             'the runtime takes every channel to the one level')
+        grey = greys.pop()
+        # The five-bit grey as well as the MD level: the people show the picture's colour less the one
+        # they subtract, and the runtime works that out in the source's own five bits (portSilOnWhite).
+        lines += [f"#define PORT_FLASH_MASK {flash['mask']}", f"#define PORT_FLASH_ADD {flash['add']}",
+                  f"#define PORT_FLASH_LEVEL {noise_tables.md_level(grey)}",
+                  f"#define PORT_FLASH_WHITE5 {grey}"]
+    if OPS['PORT_WHITEOUT'] in program[::2]:
+        # Picture effects $15 and $16 (converter/md/whiteout.py): each whiteout's own numbers. The
+        # source's accumulator takes `out` of $10000 towards the target colour every frame and `back`
+        # away from it, and every step the ROM holds is a whole number of 64ths of the way there, so
+        # the runtime counts in 64ths and takes the frames from the step as the source does.
+        import noise_tables
+        white = json.loads(Path(backgrounds).read_text())['whiteout']
+        for effect, name in ((0x15, 'SLOW'), (0x16, 'FAST')):
+            if str(effect) not in white:
+                continue
+            numbers = white[str(effect)]
+            greys = {numbers['color'] >> (5 * c) & 31 for c in range(3)}
+            if len(greys) != 1:
+                raise ValueError(f"Picture effect ${effect:02X} washes to ${numbers['color']:04X}, "
+                                 'not a grey: the runtime takes every channel to the one level')
+            steps = {key: numbers[key] * 64 / 0x10000 for key in ('out', 'back')}
+            if any(step != int(step) for step in steps.values()):
+                raise ValueError(f'Picture effect ${effect:02X} steps {numbers["out"]}/{numbers["back"]} '
+                                 'of $10000, which is not a whole number of 64ths')
+            grey = greys.pop()
+            lines += [f"#define PORT_WHITEOUT_{name}_LEVEL {noise_tables.md_level(grey)}",
+                      f"#define PORT_WHITEOUT_{name}_WHITE5 {grey}",
+                      f"#define PORT_WHITEOUT_{name}_OUT {int(steps['out'])}",
+                      f"#define PORT_WHITEOUT_{name}_BACK {int(steps['back'])}",
+                      f"#define PORT_WHITEOUT_{name}_HOLD {numbers['hold']}"]
+    if OPS['PORT_SWIRL'] in program[::2]:
+        # Picture effect $3B (converter/md/swirl.py): how the dots move, the wobble of the point
+        # they are drawn to, and the blob itself as one MD tile per colour of a palette - the source
+        # names its tile by the pixel's own colour, so each dot is that colour and that colour only.
+        COLOURS = 16                      # a palette's colours, the same number on both machines
+        dots = json.loads(Path(backgrounds).read_text())['swirl'][str(0x3B)]
+        wobble = len(dots['centres'])
+        if wobble & (wobble - 1):
+            raise ValueError(f'The swirl wobbles over {wobble} points: the runtime masks the frame')
+        lines += [f"#define PORT_SWIRL_PARTICLES {dots['particles']}",
+                  f"#define PORT_SWIRL_SEED_FRAMES {dots['seed_frames']}",
+                  f"#define PORT_SWIRL_SHIFT {dots['shift']}",
+                  f"#define PORT_SWIRL_SPENT {dots['spent']}",
+                  f"#define PORT_SWIRL_CEILING {dots['ceiling']}",
+                  f"#define PORT_SWIRL_TOP {dots['top']}", f"#define PORT_SWIRL_BOTTOM {dots['bottom']}",
+                  f"#define PORT_SWIRL_LEFT {dots['left']}", f"#define PORT_SWIRL_RIGHT {dots['right']}",
+                  f"#define PORT_SWIRL_WOBBLE {wobble}",
+                  f"#define PORT_SWIRL_COLOURS {COLOURS}",
+                  'static const unsigned char port_swirl_centre[PORT_SWIRL_WOBBLE][2] = {'
+                  + ','.join('{%d,%d}' % tuple(point) for point in dots['centres']) + '};']
+        tiles = []
+        for colour in range(COLOURS):
+            rows = [sum(colour << (4 * (7 - x)) for x in range(8) if row >> (7 - x) & 1)
+                    for row in dots['dot']]
+            tiles.append('{' + ','.join(f'0x{row:08X}UL' for row in rows) + '}')
+        lines.append('static const unsigned long port_swirl_tiles[PORT_SWIRL_COLOURS][8] = {'
+                     + ','.join(tiles) + '};')
     if OPS['PORT_WAVE'] in program[::2]:
         # Picture effect $2A: the source's 128-step sine ($5F:BE92 equals the rounded sine).
         import math
@@ -809,14 +888,39 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
               # $0916 taken at $00:AB17), bit6 that $1037 has armed it for the picture to come. The
               # fixed ROM area is full (3103 pages), so they share one word (main.c RESUME_BLACK,
               # RESUME_OVERLAY, RESUME_OVERLAY_LATER, RESUME_RED).
-              "typedef struct { ResumeKey key; unsigned short pc, bg, bgm, snow, sil_count, sil[8], ambience, ambience_layer, text_y, palette_mode, bgm_level, sil_color, lens, morph, wave, noise, screen; } PortResume;",
-              "static const PortResume PORT_RESUMES[] = {"]
+              "typedef struct { unsigned short bg, bgm, snow, sil_count, sil[8], ambience, ambience_layer, text_y, palette_mode, bgm_level, sil_color, lens, morph, wave, noise, screen; } PortResumeScene;",
+              # A page holds its own start (the key the save writes) and the scene to come back to.
+              # Pages come back to the same scene over and over - a picture stands while the story
+              # reads page after page - so the scenes are kept once and a page names one of them.
+              # The key is written as words, not the save's ResumeKey, because the ROM would
+              # otherwise hold four longs for every page (main.c portResumeKey): the way of the
+              # fifth repeat gate took the fixed area 129,670 bytes over its 3 MiB with a scene and
+              # a long key for each of 3817 pages.
+              "typedef struct { unsigned short context_high, context_low, bank, address, bit_buffer, pc, scene; } PortResume;",
+              "static const PortResumeScene PORT_RESUME_SCENES[] = {"]
+    scene_at, scene_texts, resume_rows = {}, [], []
     for page, pc in resumes:
         scene = page["scene"]
         sils = scene['silhouettes']
         if len(sils) > 8: raise ValueError('Too many active silhouettes')
-        lines.append("{{" + ','.join(f"0x{v:08x}UL" for v in page["key"]) +
-                     f"}}, {pc}, {scene['bg']}, {scene['bgm']}, {scene['snow']}, {len(sils)}, {{{','.join(map(str,sils)) or '0'}}}, {scene.get('ambience', 65535)}, {scene.get('ambience_layer', 65535)}, {scene.get('text_y', 65535)}, {scene.get('palette_mode', 0)}, {scene.get('bgm_level', 128)}, {scene.get('sil_color', 65535)}, {scene.get('lens', 0)}, {scene.get('morph', 0)}, {scene.get('wave', 0)}, {scene.get('noise', 0)}, {scene.get('black', 0) | scene.get('overlay', 0) * 2 | scene.get('overlay_later', 0) * 4 | scene.get('red', 0) * 8 | scene.get('alone', 0) * 16 | scene.get('overlay_once', 0) * 32 | scene.get('overlay_next', 0) * 64}" + "},")
+        text = (f"{{{scene['bg']}, {scene['bgm']}, {scene['snow']}, {len(sils)}, "
+                f"{{{','.join(map(str,sils)) or '0'}}}, {scene.get('ambience', 65535)}, "
+                f"{scene.get('ambience_layer', 65535)}, {scene.get('text_y', 65535)}, "
+                f"{scene.get('palette_mode', 0)}, {scene.get('bgm_level', 128)}, "
+                f"{scene.get('sil_color', 65535)}, {scene.get('lens', 0)}, {scene.get('morph', 0)}, "
+                f"{scene.get('wave', 0)}, {scene.get('noise', 0)}, "
+                f"{scene.get('black', 0) | scene.get('overlay', 0) * 2 | scene.get('overlay_later', 0) * 4 | scene.get('red', 0) * 8 | scene.get('alone', 0) * 16 | scene.get('overlay_once', 0) * 32 | scene.get('overlay_next', 0) * 64 | scene.get('shake', 0) * 128 | scene.get('flashes', 0) * 256}}},")
+        if text not in scene_at:
+            scene_at[text] = len(scene_texts)
+            scene_texts.append(text)
+        context, bank, address, bit_buffer = page["key"]
+        words = (context >> 16, context & 0xFFFF, bank, address, bit_buffer, pc, scene_at[text])
+        if any(not 0 <= word <= 0xFFFF for word in words):
+            raise ValueError(f'A page does not fit the resume table: {page["key"]}, pc {pc}')
+        resume_rows.append("{" + ','.join(map(str, words)) + "},")
+    lines += scene_texts
+    lines += ["};", "static const PortResume PORT_RESUMES[] = {"]
+    lines += resume_rows
     lines += ["};", "#endif"]
     header.write_text('\n'.join(lines) + '\n')
     (header.parent / 'profile_data.h').write_text(profile_text)

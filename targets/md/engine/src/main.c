@@ -359,6 +359,25 @@ static bool gNoiseOn;
 static void staticTick(void);
 static void staticStop(void);
 #endif
+#ifdef PORT_SHAKE_STEPS
+static void shakeTick(void);
+static void shakeStart(void);
+static void shakeStop(void);
+#endif
+#ifdef PORT_FLASH_MASK
+static void flashesTick(void);
+static void flashesStart(void);
+static void flashesStop(void);
+#endif
+#ifdef PORT_WHITEOUT_SLOW_OUT
+static void whiteoutSlowTick(void);
+static void whiteoutSlowStart(void);
+#endif
+#ifdef PORT_SWIRL_SHIFT
+static void swirlTick(void);
+static void swirlStart(void);
+static void swirlStop(void);
+#endif
 static bool gBgOwnTiles;             // the loaded picture has a VRAM tile per cell (else shared patterns)
 static bool gBgDisplayPaused;        // a hidden background load turned the display off
 static u16 *gBgPendingPalette;       // lives in the DMA scratch buffer until the next flush
@@ -373,6 +392,15 @@ static void doVBlankFrame(void)
 #endif
 #ifdef NVL_OP_PORT_STATIC
     staticTick();
+#endif
+#ifdef PORT_FLASH_MASK
+    flashesTick();
+#endif
+#ifdef PORT_WHITEOUT_SLOW_OUT
+    whiteoutSlowTick();
+#endif
+#ifdef PORT_SWIRL_SHIFT
+    swirlTick();
 #endif
     TFB_service();
     if (gTextRestore && !TFB_isClearing())
@@ -412,6 +440,9 @@ static void doVBlankFrame(void)
 #endif
 #ifdef PORT_WAVES
     waveTick();
+#endif
+#ifdef PORT_SHAKE_STEPS
+    shakeTick();
 #endif
 #ifdef PORT_NOISES
     noiseTick();
@@ -2307,6 +2338,8 @@ static void resetRuntimeState(void)
 // 背景タイルを ROM(back_tiles) から読み、マスクが立つ画素を書き換えて VRAM の同じタイルへ転送する。
 // 新規タイルを確保しないので VRAM 増分はゼロ。書き換える色は、背景の色から人物の色を引いた色に
 // いちばん近い、同じパレット行の色（予約色と、0番の黒も含む。burnNibbles）。
+// BlastEM の DAC が 3bit 成分を出す 8 段（genback.py DAC と同じ）。色の引き算はこの段で測る。
+static const u8 kDac[8] = {0, 49, 87, 119, 146, 174, 206, 255};
 #if SIL_COUNT > 0
 // アクティブ集合を want[] へ差し替えて 1 パス合成焼き込み。
 //   走査集合 = 旧 gActive ∪ want（重複排除）。各セルをラスタ順に 1 回だけ転送する:
@@ -2324,7 +2357,6 @@ static void resetRuntimeState(void)
 // table for the screen's main colour maps a whole byte of the picture to its burned byte; a figure of
 // another colour (a stock that leaves green) uses a table of nibbles made on the stack.
 static u8 burnByte[BG_PAL_COUNT][256];
-static const u8 kDac[8] = {0, 49, 87, 119, 146, 174, 206, 255};
 static void burnNibbles(u8 *out, const u16 *row, u16 g, u16 color)
 {
     s16 sub[3];
@@ -3418,9 +3450,16 @@ static void readBackgroundPalette(u16 *colors)
     else PAL_getColors(0, colors, 64);
 }
 
+// One pair of palettes for the effects that recolour the whole screen from the picture's own
+// colours: the kept one and the one written to CRAM. portApplyLuma, portFlash and portTvOff each
+// run to their end before the story goes on - the frames they spend are their own - so they never
+// hold a palette at the same time, and a pair of 64 is all the RAM they need between them. (The
+// whiteouts keep their own, because the slow one runs beside the story.)
+static u16 gPalKept[64], gPalWork[64];
+
 static void portApplyLuma(void)
 {
-    static u16 palette[64];
+    u16 *palette = gPalWork;
     if (gShadowWant) { shadowAbort(); doVBlankFrame(); }   // read back the normal palette
     readBackgroundPalette(palette);
     for (u16 i = 0; i < 64; i++) palette[i] = portGray(palette[i]);
@@ -3559,7 +3598,7 @@ static void portLineEffect(void (*table)(s16 *, s16), s16 step, s16 last, u16 ho
 static void portStretch(void) { portLineEffect(portStretchTable, 2, -63, 1); }
 static void portFlash(void)
 {
-    static u16 original[64], palette[64];
+    u16 *original = gPalKept, *palette = gPalWork;
     if (gFadeActive) bgFadeRun();
     readBackgroundPalette(original);
     port_flash_active = 1; port_flash_count++;
@@ -3581,45 +3620,359 @@ static void portFlash(void)
     port_flash_active = 0;
 }
 
-// Picture effect $16 ($03:C14E): the picture washes out to near white and comes back. The source
-// fills the first 120 of its 256 colours with $739C (28,28,28 of 31: level 6 of the seven here) and
-// interpolates towards them at $4000 a frame, then back at $6000 ($03:C7DC/$03:C883) - so four
-// frames out and two back. The colours above its 120 it leaves alone, which is why the figures stay
-// on the white: here that is the inks of each palette (and PAL0 13-15, the text's).
-#define WHITEOUT_LEVEL 6
-// How far towards the target each frame stands, in eighths: the source's accumulator starts at 0 and
-// takes $4000 a frame until it overflows (2, 4, 6, 8), then starts full and takes $6000 away until it
-// borrows (5, 2). The last frame below puts the picture's own colours back.
-static const u8 whiteoutBlend[] = {2, 4, 6, 8, 5, 2};
+#ifdef PORT_SHAKE_STEPS
+// Picture effect $3F ($03:8A0A): the earthquake. The source walks its table of pairs one frame
+// apart - each pair into BG1's and BG2's scroll, the picture and the people, never BG3's text - and
+// starts the table again at its end, until $103A 0. The MD scrolls plane B by the same pair (the
+// people are burned into it) and leaves plane A, the text, alone; the compiler negates the across of
+// each pair, since the MD's horizontal scroll runs the other way round (as the wave's does).
+// The source masks the strip the scroll uncovers with a window. The MD has no window to spare (it
+// would take the text's plane), so the strip shows the other edge of the picture, as the wave's
+// does: the table moves 3 to 9 dots across and 10 down at most, and the rows below the picture are
+// blank, which is the black the source's window leaves.
+static bool gShakeOn;
+static u16 gShakeAt;
+#ifdef TFB_SPRITE
+static s16 gShakeHScroll[SNOW_HS_ROWS];
+#endif
+static void shakeScroll(s16 across, s16 down)
+{
+#ifdef TFB_SPRITE
+    for (u16 r = 0; r < SNOW_HS_ROWS; r++) gShakeHScroll[r] = across;
+    VDP_setHorizontalScrollTile(BG_B, 0, gShakeHScroll, SNOW_HS_ROWS, DMA_QUEUE);
+#else
+    VDP_setHorizontalScroll(BG_B, across);
+#endif
+    VDP_setVerticalScroll(BG_B, down);
+}
+static void shakeStart(void)
+{
+    if (gShakeOn) return;
+    gShakeOn = TRUE; gShakeAt = 0;
+}
+static void shakeStop(void)
+{
+    if (!gShakeOn) return;
+    gShakeOn = FALSE;
+    shakeScroll(0, 0);
+}
+static void shakeTick(void)
+{
+    if (!gShakeOn) return;
+    shakeScroll(port_shake_across[gShakeAt], port_shake_down[gShakeAt]);
+    if (++gShakeAt >= PORT_SHAKE_STEPS) gShakeAt = 0;
+}
+#endif
 
+// Picture effects $15 ($03:C108) and $16 ($03:C14E): the picture washes out to near white and comes
+// back. Both run the source's two ramps ($03:C7DC towards the target and $03:C883 back): an
+// accumulator takes a step of $10000 every frame until it carries or borrows, and the colours stand
+// that far towards the target the source fills 120 of its 256 colours with. The colours above its
+// 120 it leaves alone - the text's and the ones the people subtract - but what the people show is
+// the picture under them less what they subtract, so they go flat and pale with the picture rather
+// than stay (portSilOnWhite). converter/md/whiteout.py reads the target and both steps
+// from the ROM, and the compiler turns the steps into 64ths of the way there (every step the ROM
+// holds is a whole number of them), so these numbers are the source's own:
+//  - $16 steps $4000 out and $6000 back and holds nothing: four frames out and two back, and the
+//    command holds the page for them, as the source's does.
+//  - $15 steps $0800 out, holds 180 frames at the full white and steps $0400 back: 32, 180 and 63
+//    frames. That is too long to hold a page, and the source runs it as a task beside the story, so
+//    the pages over it are read on the white (whiteoutSlowTick, PORT_WHITEOUT 1).
+static u16 gWhiteKept[64], gWhitePalette[64];
+
+// What the people show where the picture is filled with the source's five-bit `white`. The source's
+// colour maths shows the picture's colour less the one they subtract, so over a picture of a single
+// colour they are a single colour too - its own figure goes flat on the white. The MD's reserved
+// inks carry that difference already (build_route_backgrounds.people_inks makes them from the
+// picture's colours under the people less the same colour), so this is where they end.
+// A figure given a colour of its own ($103C-$103E) subtracts that one instead. Where a picture also
+// keeps an ink for another figure's colour (blood and the like), that ink takes the people's target,
+// which is the nearest the three entries can say.
+static u16 portSilOnWhite(u16 white)
+{
+#if SIL_COUNT > 0
+    u16 subtract = SIL_COLOR_BASE, out = 0;
+#ifdef NVL_OP_PORT_SIL_COLOR
+    if (gSilColor != SIL_COLOR_DEFAULT) subtract = gSilColor;
+#endif
+    for (u16 c = 0; c < 3; c++)
+    {
+        s16 left = (s16)white - (s16)((subtract >> (5 * c)) & 31);
+        s16 want = left <= 0 ? 0 : (s16)(left * 255 / 31);
+        u16 best = 0;
+        s16 error = 256;
+        for (u16 d = 0; d < 8; d++)
+        {
+            s16 e = (s16)kDac[d] - want;
+            if (e < 0) e = -e;
+            if (e < error) { error = e; best = d; }
+        }
+        out |= best << (1 + 4 * c);
+    }
+    return out;
+#else
+    (void)white;
+    return 0;
+#endif
+}
+
+// One frame of a whiteout: `step` 64ths of the way from the picture's colours to `level`, and from
+// the people's inks to `ink` (portSilOnWhite). PAL0's 13-15 are the text's and stay, as the source
+// leaves the colours above its 120 alone. How many of a line's last colours are the people's is the
+// picture's own (back_nsil): a picture without people keeps the picture's colours there, and those
+// wash like the rest.
+static void whiteoutStep(u16 level, u16 ink, u16 step)
+{
+    u16 inks = bgLoaded ? back_nsil[curBg] : 0;
+    for (u16 i = 0; i < 64; i++)
+    {
+        u16 top = (i >> 4) ? 16 : 13, slot = i & 15, color = gWhiteKept[i];
+        if (slot < top)
+        {
+            u16 target = slot + inks < top ? (u16)(level << 1 | level << 5 | level << 9) : ink;
+            color = 0;
+            for (u16 shift = 1; shift <= 9; shift += 4)
+            {
+                s16 c = (gWhiteKept[i] >> shift) & 7, to = (s16)((target >> shift) & 7);
+                color |= (u16)(c + (to - c) * (s16)step / 64) << shift;
+            }
+        }
+        gWhitePalette[i] = color;
+    }
+    PAL_setColors(0, gWhitePalette, 64, DMA_QUEUE);
+}
+
+#ifdef PORT_WHITEOUT_FAST_OUT
 static void portWhiteout(void)
 {
-    static u16 original[64], palette[64];
     if (gFadeActive) bgFadeRun();
-    readBackgroundPalette(original);
-    for (u16 frame = 0; frame < sizeof(whiteoutBlend); frame++)
+    readBackgroundPalette(gWhiteKept);
+    u16 ink = portSilOnWhite(PORT_WHITEOUT_FAST_WHITE5);
+    for (u16 step = PORT_WHITEOUT_FAST_OUT; ; step += PORT_WHITEOUT_FAST_OUT)
     {
-        u16 step = whiteoutBlend[frame];
-        for (u16 i = 0; i < 64; i++)
-        {
-            u16 color = original[i];
-            if ((i & 15) < ((i >> 4) ? 16 - INK_COUNT : 13 - INK_COUNT))
-            {
-                color = 0;
-                for (u16 shift = 1; shift <= 9; shift += 4)
-                {
-                    s16 c = (original[i] >> shift) & 7;
-                    color |= (u16)(c + (WHITEOUT_LEVEL - c) * (s16)step / 8) << shift;
-                }
-            }
-            palette[i] = color;
-        }
-        PAL_setColors(0, palette, 64, DMA_QUEUE);
+        if (step > 64) step = 64;
+        whiteoutStep(PORT_WHITEOUT_FAST_LEVEL, ink, step);
+        doVBlankFrame();
+        if (step >= 64) break;
+    }
+    for (u16 frame = 0; frame < PORT_WHITEOUT_FAST_HOLD; frame++) doVBlankFrame();
+    for (s16 step = 64 - PORT_WHITEOUT_FAST_BACK; step > 0; step -= PORT_WHITEOUT_FAST_BACK)
+    {
+        whiteoutStep(PORT_WHITEOUT_FAST_LEVEL, ink, (u16)step);
         doVBlankFrame();
     }
-    PAL_setColors(0, original, 64, DMA_QUEUE);
+    PAL_setColors(0, gWhiteKept, 64, DMA_QUEUE);
     doVBlankFrame();
 }
+#endif
+
+#ifdef PORT_WHITEOUT_SLOW_OUT
+// The slow whiteout, a frame at a time beside the story. The source's task ends by itself after its
+// ramps and hold, and the $103A 0 later on the way cancels a task already finished, so nothing here
+// is kept in the page's bookmark: the page that starts it starts it again on a resume.
+static u16 gWhiteSlowPhase;              // 0 none, 1 out, 2 held at the white, 3 back
+static u16 gWhiteSlowStep, gWhiteSlowHeld, gWhiteSlowInk;
+static void whiteoutSlowStart(void)
+{
+    if (gFadeActive) bgFadeRun();
+    readBackgroundPalette(gWhiteKept);
+    gWhiteSlowInk = portSilOnWhite(PORT_WHITEOUT_SLOW_WHITE5);
+    gWhiteSlowPhase = 1; gWhiteSlowStep = 0; gWhiteSlowHeld = 0;
+}
+static void whiteoutSlowStop(void)
+{
+    if (!gWhiteSlowPhase) return;
+    gWhiteSlowPhase = 0;
+    PAL_setColors(0, gWhiteKept, 64, DMA_QUEUE);
+}
+static void whiteoutSlowTick(void)
+{
+    if (!gWhiteSlowPhase) return;
+    if (gWhiteSlowPhase == 1)
+    {
+        gWhiteSlowStep += PORT_WHITEOUT_SLOW_OUT;
+        if (gWhiteSlowStep >= 64) { gWhiteSlowStep = 64; gWhiteSlowPhase = 2; }
+    }
+    else if (gWhiteSlowPhase == 2)
+    {
+        if (++gWhiteSlowHeld >= PORT_WHITEOUT_SLOW_HOLD) gWhiteSlowPhase = 3;
+    }
+    else if (gWhiteSlowStep <= PORT_WHITEOUT_SLOW_BACK) { whiteoutSlowStop(); return; }
+    else gWhiteSlowStep -= PORT_WHITEOUT_SLOW_BACK;
+    whiteoutStep(PORT_WHITEOUT_SLOW_LEVEL, gWhiteSlowInk, gWhiteSlowStep);
+}
+#endif
+
+#ifdef PORT_FLASH_MASK
+// Picture effect $40 ($03:8F9B): the screen flashes white at random intervals until $103A 0. The
+// source waits (random & $3F) + 8 frames, writes its white over the backdrop and 120 of its colours
+// for a single frame, puts them back and waits again - the colours above those 120 it leaves alone,
+// the text's among them, so the text stays readable through the flashes. converter/md/flashes.py
+// reads the mask, the offset and the colour from the handler.
+// The MD takes the picture's colours to that white and the people's inks to that white less what
+// they subtract, as the whiteouts do, and reads the palette again for every flash instead of once
+// at the start: the source's own snapshot
+// would put back the colours of the page the effect began on, and here the people change under it.
+static bool gFlashesOn;
+static u16 gFlashesWait;
+static void flashesWait(void)
+{
+    gFlashesWait = (random() & PORT_FLASH_MASK) + PORT_FLASH_ADD;
+}
+static void flashesStart(void)
+{
+    if (gFlashesOn) return;
+    gFlashesOn = TRUE; flashesWait();
+}
+static void flashesStop(void)
+{
+    if (!gFlashesOn) return;
+    gFlashesOn = FALSE;
+    // The source's cancel puts the colours back ($03:8FEB runs $03:C04C), which matters only where
+    // the cancel lands on the one frame the white is up.
+    if (!gFlashesWait) PAL_setColors(0, gWhiteKept, 64, DMA_QUEUE);
+}
+static void flashesTick(void)
+{
+    if (!gFlashesOn) return;
+    if (gFlashesWait)
+    {
+        if (--gFlashesWait == 0)
+        {
+            if (gFadeActive) bgFadeRun();
+            readBackgroundPalette(gWhiteKept);
+            whiteoutStep(PORT_FLASH_LEVEL, portSilOnWhite(PORT_FLASH_WHITE5), 64);   // the one frame of white
+        }
+        return;
+    }
+    PAL_setColors(0, gWhiteKept, 64, DMA_QUEUE);       // and the picture's colours back
+    flashesWait();
+}
+#endif
+
+#ifdef PORT_SWIRL_SHIFT
+#ifndef PORT_SOURCE_GLYPHS
+#error "The dots borrow the tiles of the snow's pool, which the source layout lays out"
+#endif
+// Picture effect $3B ($03:D8C3): the picture is drawn into the middle of the screen. The source
+// scatters PORT_SWIRL_PARTICLES dots over it, each the colour of the picture's own pixel under it,
+// and every frame moves each dot a sixteenth of its distance towards a point that wobbles around
+// the middle (port_swirl_centre, a turn every two frames), and as far again at a right angle, so
+// the dots spiral in rather than fall straight. A dot that arrives is scattered again near an edge
+// of the screen for the first PORT_SWIRL_SEED_FRAMES frames and retired after that, so the effect
+// ends by itself once the last one has arrived - about three seconds - while the text goes on under
+// it. converter/md/swirl.py reads every number here, and the dots themselves, from the ROM.
+// The SFC moves PORT_SWIRL_PARTICLES dots; the MD shows SWIRL_DOTS of them as sprites (64 sprites,
+// 16 per line in H32), as the snow does with its own. They keep the source's arithmetic, carry and
+// all, so a dot takes the path the source's takes.
+// A dot is the picture's own pixel, enlarged: the MD reads the pixel from the plane the picture is
+// on - the cell for its palette, the tile for its colour - and draws the blob in that colour of
+// that palette, as the source draws its from the picture it keeps in RAM. Reading the plane and not
+// the ROM also takes in the people burned into the picture, which is where the source reads them.
+// The sixteen blobs, one per colour of a palette, borrow the first tiles of the snow's pool, as the
+// blades and the iris do; port_route.py stops a build where a swirl would run with snow on screen.
+#define SWIRL_DOTS 64
+#define SWIRL_TILE PORT_SNOW_WINDOW_TILE
+_Static_assert(PORT_SWIRL_COLOURS <= PORT_SNOW_WINDOW_TILES, "The dots do not fit in the snow's pool");
+static bool gSwirlOn;
+static u16 gSwirlFrames, gSwirlDone;
+static u8 gSwirlX[SWIRL_DOTS], gSwirlY[SWIRL_DOTS];
+
+// A dot's spot: anywhere on the screen, or - once the dots that arrive are being put back - at an
+// edge of it (the source's own bands: the rows above PORT_SWIRL_TOP and below PORT_SWIRL_BOTTOM,
+// and the columns outside PORT_SWIRL_LEFT and PORT_SWIRL_RIGHT).
+static void swirlDrop(u16 i, bool edge)
+{
+    u16 spot, x, y;
+    do
+    {
+        spot = random();
+        x = spot & 0xFF; y = spot >> 8;
+    }
+    while (y >= PORT_SWIRL_CEILING
+           || (edge && y >= PORT_SWIRL_TOP && y < PORT_SWIRL_BOTTOM
+               && x >= PORT_SWIRL_LEFT && x < PORT_SWIRL_RIGHT));
+    gSwirlX[i] = (u8)x; gSwirlY[i] = (u8)y;
+}
+
+// The sprite that draws a dot at (x, y): the blob of the colour the picture has there, in the
+// palette of the cell it stands on, over everything as the source's dots are (priority).
+static u16 swirlPixel(u16 x, u16 y)
+{
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT;
+    *ctrl = VDP_READ_VRAM_ADDR((u32)bgb_addr + ((((u32)y >> 3) << planeWidthSft) + (x >> 3)) * 2);
+    u16 word = *(vu16 *)VDP_DATA_PORT;
+    u16 row = y & 7, column = x & 7;
+    if (word & TILE_ATTR_VFLIP_MASK) row = 7 - row;
+    if (word & TILE_ATTR_HFLIP_MASK) column = 7 - column;
+    *ctrl = VDP_READ_VRAM_ADDR((u32)(word & 0x07FF) * 32 + row * 4);
+    u32 pixels = *(vu32 *)VDP_DATA_PORT;
+    u16 colour = (pixels >> ((7 - column) * 4)) & 15;
+    return TILE_ATTR_FULL((word >> TILE_ATTR_PALETTE_SFT) & 3, TRUE, FALSE, FALSE, SWIRL_TILE + colour);
+}
+
+static void swirlDraw(void)
+{
+    VDP_setAutoInc(2);                                    // the reads take the words in order
+    for (u16 i = 0; i < SWIRL_DOTS; i++)
+    {
+        u16 x = gSwirlX[i], y = gSwirlY[i];
+        bool shown = y < PORT_SWIRL_CEILING;              // a dot that has arrived is off the screen
+        VDP_setSpriteFull(i, x, shown ? y + 1 : 240, SPRITE_SIZE(1, 1),   // SFC sprites sit a line lower
+                          shown ? swirlPixel(x, y) : 0, i + 1 < SWIRL_DOTS ? i + 1 : 0);
+    }
+    VDP_updateSprites(SWIRL_DOTS, DMA_QUEUE);
+}
+
+static void swirlStop(void)
+{
+    if (!gSwirlOn) return;
+    gSwirlOn = FALSE;
+    VDP_setSpriteFull(0, 0, 240, SPRITE_SIZE(1, 1), 0, 0);
+    VDP_updateSprites(1, DMA_QUEUE);
+}
+
+static void swirlStart(void)
+{
+    if (gSwirlOn) return;
+    gSwirlOn = TRUE; gSwirlFrames = 0; gSwirlDone = 0;
+    VDP_loadTileData(port_swirl_tiles[0], SWIRL_TILE, PORT_SWIRL_COLOURS, DMA_QUEUE);
+    for (u16 i = 0; i < SWIRL_DOTS; i++) swirlDrop(i, FALSE);
+}
+
+static void swirlTick(void)
+{
+    if (!gSwirlOn) return;
+    const u8 *point = port_swirl_centre[(vtimer >> 1) & (PORT_SWIRL_WOBBLE - 1)];
+    u8 cx = point[0], cy = point[1];
+    for (u16 i = 0; i < SWIRL_DOTS; i++)
+    {
+        u8 x = gSwirlX[i], y = gSwirlY[i];
+        if (y == PORT_SWIRL_SPENT) continue;
+        // The step is the top four bits of the distance, which the source reads as a signed number
+        // (so a dot that is less than sixteen dots past the point in both directions has arrived).
+        u16 across = (u8)(x - cx) >> PORT_SWIRL_SHIFT, down = (u8)(y - cy) >> PORT_SWIRL_SHIFT;
+        if (!across && !down)
+        {
+            if (gSwirlFrames < PORT_SWIRL_SEED_FRAMES) { swirlDrop(i, TRUE); continue; }
+            gSwirlX[i] = 0xFF; gSwirlY[i] = PORT_SWIRL_SPENT; gSwirlDone++;
+            continue;
+        }
+        s16 stepX = (across & 8) ? (s16)across - 16 : (s16)across;
+        s16 stepY = (down & 8) ? (s16)down - 16 : (s16)down;
+        // The source's own moves: towards the point by its own step, and by the other step turned a
+        // quarter, carry and all (the turn is why the dots spiral).
+        u16 taken = (u16)x + (u8)~(u8)stepY + 1;                   // x - stepY
+        u16 moved = (taken & 0xFF) + (u8)~(u8)stepX + 1;           // and that - stepX
+        gSwirlX[i] = (u8)moved;
+        u16 turned = (u8)stepX + (u16)y + (moved >> 8);            // y + stepX, with that carry
+        gSwirlY[i] = (u8)((turned & 0xFF) + (u8)~(u8)stepY + 1);   // and - stepY
+    }
+    swirlDraw();
+    gSwirlFrames++;
+    if (gSwirlDone >= SWIRL_DOTS) swirlStop();
+}
+#endif
 
 // Picture effect $3A ($03:B6AC) - measured on the source (MesenCE on ending 8's page at $09:FE68,
 // scripts/mesen/red_wipe_probe.lua): the handler fills a window table per scanline ($03:B7E4, sent by
@@ -4804,7 +5157,7 @@ static void slitArm(void)
 static void portTvOff(void)
 {
     static const u16 blackScreen[64] = {[15]=RGB24_TO_VDPCOLOR(0xFFFFFF)};
-    static u16 original[64], palette[64];
+    u16 *original = gPalKept, *palette = gPalWork;
 #ifdef PORT_BLADES
     bladesStop();                             // the blades stage their tiles in portStretchOffsets
 #endif
@@ -5712,7 +6065,16 @@ static void execAsyncOp(u16 op, u16 arg)
 #ifdef NVL_PORT_SAVE
         case NVL_OP_PORT_CURY: NVL_setNextTextY(arg); break;
         case NVL_OP_PORT_FLASH: portFlash(); break;
-        case NVL_OP_PORT_WHITEOUT: portWhiteout(); break;
+        case NVL_OP_PORT_WHITEOUT:
+#ifdef PORT_WHITEOUT_SLOW_OUT
+            // $15: the slow whiteout runs beside the story, so the pages over it are read on the
+            // white. $16 holds the page in the command, as the source's does.
+            if (arg) { whiteoutSlowStart(); break; }
+#endif
+#ifdef PORT_WHITEOUT_FAST_OUT
+            portWhiteout();
+#endif
+            break;
         case NVL_OP_PORT_RED_WIPE: portRedWipe(); break;
         case NVL_OP_PORT_STRETCH: portStretch(); break;
 #ifdef NVL_OP_PORT_SHUTTER
@@ -5813,6 +6175,15 @@ static void execAsyncOp(u16 op, u16 arg)
 #endif
 #ifdef PORT_WAVES
         case NVL_OP_PORT_WAVE: if (arg) waveStart(); else waveStop(); break;
+#endif
+#ifdef PORT_SHAKE_STEPS
+        case NVL_OP_PORT_SHAKE: if (arg) shakeStart(); else shakeStop(); break;
+#endif
+#ifdef PORT_FLASH_MASK
+        case NVL_OP_PORT_FLASHES: if (arg) flashesStart(); else flashesStop(); break;
+#endif
+#ifdef PORT_SWIRL_SHIFT
+        case NVL_OP_PORT_SWIRL: if (arg) swirlStart(); else swirlStop(); break;
 #endif
 #if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
         case NVL_OP_PORT_END_GLYPH: endGlyphRun(); break;
@@ -6478,12 +6849,26 @@ static void portSetFlag(u16 n, bool on)
     if (on) flags[n >> 3] |= 1 << (n & 7); else flags[n >> 3] &= ~(1 << (n & 7));
 }
 
+// A page's start, as the save writes it. The table holds it as words (compile_port.py): the save's
+// own encoding is four longs, which the fixed ROM area has no room for once a way has thousands of
+// pages.
+static void portResumeKey(u16 page, ResumeKey *key)
+{
+    const PortResume *resume = &PORT_RESUMES[page];
+    key->context = ((u32)resume->context_high << 16) | resume->context_low;
+    key->bank = resume->bank;
+    key->address = resume->address;
+    key->bit_buffer = resume->bit_buffer;
+}
+
 static s16 portFindResume(const ResumeKey *key)
 {
+    u16 high = (u16)(key->context >> 16), low = (u16)key->context;
     for (u16 i = 0; i < NVL_PAGE_COUNT; i++) {
-        const ResumeKey *candidate = &PORT_RESUMES[i].key;
-        if (candidate->context == key->context && candidate->bank == key->bank &&
-            candidate->address == key->address && candidate->bit_buffer == key->bit_buffer) return i;
+        const PortResume *candidate = &PORT_RESUMES[i];
+        if (candidate->context_high == high && candidate->context_low == low &&
+            candidate->bank == key->bank && candidate->address == key->address &&
+            candidate->bit_buffer == key->bit_buffer) return i;
     }
     return -1;
 }
@@ -6497,10 +6882,12 @@ static s16 portFindResume(const ResumeKey *key)
 #define RESUME_ALONE 16         // and on the screen the television leaves: BG1 off, BG2 on
 #define RESUME_OVERLAY_ONCE 32  // BG2 belongs to this picture alone: the next load drops it ($0916)
 #define RESUME_OVERLAY_NEXT 64  // $1037 has armed it for the picture still to come
+#define RESUME_SHAKE 128        // the earthquake is shaking the picture ($3F until $103A 0)
+#define RESUME_FLASHES 256      // the screen is flashing white at random ($40 until $103A 0)
 
 static void portRestoreScene(u16 page)
 {
-    const PortResume *resume = &PORT_RESUMES[page];
+    const PortResumeScene *resume = &PORT_RESUME_SCENES[PORT_RESUMES[page].scene];
     snowStop();
     XGM2_stop();
     gFadeActive = FALSE;
@@ -6573,6 +6960,12 @@ static void portRestoreScene(u16 page)
 #ifdef PORT_NOISES
     gNoiseOn = FALSE;
     if (resume->noise) noiseStart(resume->noise, TRUE);
+#endif
+#ifdef PORT_SHAKE_STEPS
+    if (resume->screen & RESUME_SHAKE) shakeStart(); else shakeStop();
+#endif
+#ifdef PORT_FLASH_MASK
+    if (resume->screen & RESUME_FLASHES) flashesStart(); else flashesStop();
 #endif
     curBgmId = 0xFFFF;
 #ifdef PORT_BGM_CASES
@@ -6701,11 +7094,12 @@ static u16 portBoot(void)
 
 static void portSavePage(u16 page)
 {
-    const ResumeKey *key = &PORT_RESUMES[page].key;
+    ResumeKey key;
+    portResumeKey(page, &key);
     SaveRecord record;
     port_resume_page = page;
-    port_debug_resume_key = *key;
-    record.key = *key;
+    port_debug_resume_key = key;
+    record.key = key;
     record.flags = port_flags;
     record.sequence = 0;
     PRF_names(record.names);
