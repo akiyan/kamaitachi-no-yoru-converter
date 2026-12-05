@@ -4,7 +4,10 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / 'decoder/tools'), str(ROOT / 'converter/md')]
+sys.path[:0] = [str(ROOT / 'decoder/tools'), str(ROOT / 'converter/md'),
+                str(ROOT / 'targets/md/engine/scripts')]
+import compile_port  # noqa: E402
+from port_route import extract  # noqa: E402
 import picture_effect_30 as effect  # noqa: E402
 import picture_effect_0b as vignette  # noqa: E402
 import background_lens  # noqa: E402
@@ -70,6 +73,37 @@ class CurtainAsset(unittest.TestCase):
         self.assertIn('#define PORT_CURTAIN_BG 65535', none_header)
         self.assertNotIn('curtain_tiles', none_body)
         self.assertIn('#define PORT_OVERLAYS 0', none_header)
+
+
+class CurtainCommand(unittest.TestCase):
+    """The command runs the effect, not the load of the room's picture: the same picture is shown
+    on other ways with its curtains still."""
+    @staticmethod
+    def compile(*commands):
+        events = []
+        def cursor():
+            return dict(bank=1, address=0x8000 + 2 * len(events), bit_buffer=1)
+        for token, *args in commands:
+            if token is None:
+                events.append(dict(node='t', event=dict(op='text', text='x', glyph_codes=[1],
+                                                        source_ready_cursor=cursor())))
+                continue
+            events.append(dict(node='t', event=dict(op='control', token=token,
+                                                    arguments=[dict(value=v) for v in args],
+                                                    source_ready_cursor=cursor())))
+        return extract(dict(names={}, events=events), dict(resources=[dict(sfc_id=5, md_id=0)]),
+                       compile_port.OPS, compile_port.PUNCT, compile_port.key)
+
+    def test_start_and_stop(self):
+        pages, _, program, *_ = self.compile((0x1027, 127, 5), (None,), (0x103A, 48), (None,),
+                                             (0x103A, 0), (None,))
+        curtain = compile_port.OPS['PORT_CURTAIN']
+        self.assertEqual([arg for op, arg in zip(program[::2], program[1::2]) if op == curtain], [1, 0])
+        self.assertEqual([page['scene']['curtain'] for page in pages], [0, 1, 0])
+
+    def test_a_picture_that_loads_while_it_runs_stops_the_build(self):
+        with self.assertRaises(ValueError):
+            self.compile((0x1027, 127, 5), (None,), (0x103A, 48), (None,), (0x1027, 127, 5), (None,))
 
 
 class OverlayAsset(unittest.TestCase):

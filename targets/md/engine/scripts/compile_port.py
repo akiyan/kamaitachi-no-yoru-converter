@@ -17,7 +17,7 @@ NODES = ("n_05_fe6c_0054", "n_05_ff2c_03f4")
 OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
            WAIT=7, TEXT=8, RESTART=9, SILHOUETTE=10, UNSILHOUETTE=11, LABEL=12,
            CLEAR=13, ONTYPED=14, SNOWSTART=15, SNOWSTOP=16, SFX=17, GOTO=18,
-           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48, PORT_MORPH=49, PORT_SHUTTER=50, PORT_WAVE=51, PORT_NOISE=52, PORT_NOISE_SIL=53, PORT_COLLAPSE=54, PORT_COLLAPSE_SIL=55, PORT_END_GLYPH=56, PORT_IRIS=57, PORT_IRIS_BG=58, PORT_IRIS_SIL=59, PORT_BGM_WAIT=60, PORT_COUNT_ENDING=61, PORT_BGM_SECTION=62, PORT_IF_FLAG=63, PORT_SET_FLAG=64, PORT_CLEAR_FLAG=65, PORT_SLIT=66, PORT_TEXT_DISSOLVE=67, PORT_WHITEOUT=68, PORT_RED_WIPE=69, PORT_BGM_FADE_WAIT=70, PORT_CHAPTER=71, PORT_SQUEEZE=72, PORT_BLINK=73, PORT_OVERLAY=74, PORT_TV_OFF=75, PORT_STATIC=76, PORT_SHAKE=77, PORT_FLASHES=78, PORT_SWIRL=79)
+           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48, PORT_MORPH=49, PORT_SHUTTER=50, PORT_WAVE=51, PORT_NOISE=52, PORT_NOISE_SIL=53, PORT_COLLAPSE=54, PORT_COLLAPSE_SIL=55, PORT_END_GLYPH=56, PORT_IRIS=57, PORT_IRIS_BG=58, PORT_IRIS_SIL=59, PORT_BGM_WAIT=60, PORT_COUNT_ENDING=61, PORT_BGM_SECTION=62, PORT_IF_FLAG=63, PORT_SET_FLAG=64, PORT_CLEAR_FLAG=65, PORT_SLIT=66, PORT_TEXT_DISSOLVE=67, PORT_WHITEOUT=68, PORT_RED_WIPE=69, PORT_BGM_FADE_WAIT=70, PORT_CHAPTER=71, PORT_SQUEEZE=72, PORT_BLINK=73, PORT_OVERLAY=74, PORT_TV_OFF=75, PORT_STATIC=76, PORT_SHAKE=77, PORT_FLASHES=78, PORT_SWIRL=79, PORT_CURTAIN=80)
 PUNCT = dict(zip(range(0x1058, 0x1062), "。」』、！？！？「『"))
 NAME_MAX = 6  # source name entry box
 MIN_PCM_SEGMENT_GAP = 4 * 256  # keep enough silence to quantize starts to video frames
@@ -885,7 +885,8 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
               # flag that puts BG2 on the pictures that load ($091A.2), bit3 the red screen,
               # bit4 the screen the television leaves (the picture off, the overlay on),
               # bit5 that BG2 belongs to the picture on screen alone (the next load drops it,
-              # $0916 taken at $00:AB17), bit6 that $1037 has armed it for the picture to come. The
+              # $0916 taken at $00:AB17), bit6 that $1037 has armed it for the picture to come,
+              # bit7 the earthquake, bit8 the flashes, bit9 the flapping curtains and their snow. The
               # fixed ROM area is full (3103 pages), so they share one word (main.c RESUME_BLACK,
               # RESUME_OVERLAY, RESUME_OVERLAY_LATER, RESUME_RED).
               "typedef struct { unsigned short bg, bgm, snow, sil_count, sil[8], ambience, ambience_layer, text_y, palette_mode, bgm_level, sil_color, lens, morph, wave, noise, screen; } PortResumeScene;",
@@ -909,7 +910,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                 f"{scene.get('palette_mode', 0)}, {scene.get('bgm_level', 128)}, "
                 f"{scene.get('sil_color', 65535)}, {scene.get('lens', 0)}, {scene.get('morph', 0)}, "
                 f"{scene.get('wave', 0)}, {scene.get('noise', 0)}, "
-                f"{scene.get('black', 0) | scene.get('overlay', 0) * 2 | scene.get('overlay_later', 0) * 4 | scene.get('red', 0) * 8 | scene.get('alone', 0) * 16 | scene.get('overlay_once', 0) * 32 | scene.get('overlay_next', 0) * 64 | scene.get('shake', 0) * 128 | scene.get('flashes', 0) * 256}}},")
+                f"{scene.get('black', 0) | scene.get('overlay', 0) * 2 | scene.get('overlay_later', 0) * 4 | scene.get('red', 0) * 8 | scene.get('alone', 0) * 16 | scene.get('overlay_once', 0) * 32 | scene.get('overlay_next', 0) * 64 | scene.get('shake', 0) * 128 | scene.get('flashes', 0) * 256 | scene.get('curtain', 0) * 512}}},")
         if text not in scene_at:
             scene_at[text] = len(scene_texts)
             scene_texts.append(text)
