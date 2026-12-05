@@ -56,7 +56,8 @@ class CurtainAsset(unittest.TestCase):
                          tiles=[[[15 if x == y == 1 else 0 for x in range(8)] for y in range(8)]] * 2,
                          tiles_per_class=1, classes=[[r % 2] * 64 for r in range(56)], colors=[2, 4],
                          hide_x=144, hide_y=99, hide_width=1, hide=[[[0]], [[128]], [[1]]])
-        header, body = effect_files(3, sides, tiles, ([(2, 0), (4, 1)], particles))
+        tiles.append({9: bytes(range(32)), 10: bytes(range(32))})   # the cells the overlay never moves
+        header, body = effect_files(3, sides, [9, 10], tiles, ([(2, 0), (4, 1)], particles))
         self.assertIn('#define SNOW_TILES_PER_CLASS 1', header)
         self.assertIn('#define SNOW_HIDE_X 144', header)
         self.assertIn('snow_hide[3][SNOW_HIDE_HEIGHT][SNOW_HIDE_WIDTH] = {{{0}},{{128}},{{1}}}', body)
@@ -66,10 +67,16 @@ class CurtainAsset(unittest.TestCase):
         self.assertIn('curtain_run_first[2][CURTAIN_MAX_RUNS] = {{5,40},{7,0}}', body)
         self.assertIn('curtain_run_len[2][CURTAIN_MAX_RUNS] = {{2,1},{1,0}}', body)
         self.assertIn('curtain_script[CURTAIN_SCRIPT_LEN][2] = {{2,0},{4,1}}', body)
+        self.assertIn('#define CURTAIN_STILL_CELLS 2', header)
+        self.assertIn('curtain_still_first[CURTAIN_STILL_RUNS] = {9}', body)
+        self.assertIn('curtain_still_len[CURTAIN_STILL_RUNS] = {2}', body)
+        self.assertIn('#define CURTAIN_COVER_RUNS 3', header)       # 5-7, 9-10 and 40
+        self.assertIn('curtain_cover_first[CURTAIN_COVER_RUNS] = {5,9,40}', body)
+        self.assertIn('curtain_cover_len[CURTAIN_COVER_RUNS] = {3,2,1}', body)
         self.assertIn('snow_motion[] = {511,32768,256,32768,', body)
         self.assertIn('snow_motion_start[8] = {0,2,4,6,8,10,12,14}', body)
         self.assertIn('snow_tiles[SNOW_PARTICLE_TILES][8] = {{0,251658240,', body)
-        none_header, none_body = effect_files(None, {}, None, None)
+        none_header, none_body = effect_files(None, {}, (), None, None)
         self.assertIn('#define PORT_CURTAIN_BG 65535', none_header)
         self.assertNotIn('curtain_tiles', none_body)
         self.assertIn('#define PORT_OVERLAYS 0', none_header)
@@ -127,7 +134,7 @@ class OverlayAsset(unittest.TestCase):
     def test_runs_and_tiles(self):
         cells = [3, 4, 9]
         states = [{cell: bytes(32) for cell in cells}, {cell: bytes([255] * 32) for cell in cells}]
-        header, body = effect_files(None, {}, None, None, overlays=[(5, cells, states),
+        header, body = effect_files(None, {}, (), None, None, overlays=[(5, cells, states),
                                                                     (6, [1], [{1: bytes(32)}, {1: bytes(32)}])])
         self.assertIn('#define PORT_OVERLAYS 2', header)
         self.assertIn('#define OVERLAY_CELLS 4', header)

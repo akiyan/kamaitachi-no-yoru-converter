@@ -171,6 +171,44 @@ static void portBgmSectionTick(void);
 static bool gCurtainActive;
 static u16 gCurtainFrames, gCurtainEntry;
 static u16 gCurtainRight = 1;   // the right side's state: 0 blank, 1 first cel, 2 second
+static void bankSelect(u8 bank);
+static u8 gBankPage;                 // the page the window holds (defined with the banking)
+// The overlay also covers cells it never moves: the rail, and the snow the source draws on the
+// sill and the bed with fixed sprites ($03:D470). They hold the same pixels in every cel, so one
+// state carries them, and the effect draws them once when it starts.
+static void curtainStill(void)
+{
+    for (u16 r = 0, at = 0; r < CURTAIN_STILL_RUNS; at += curtain_still_len[r], r++)
+        VDP_loadTileData(&curtain_still_tiles[at * 8], TILE_USER_INDEX + curtain_still_first[r],
+                         curtain_still_len[r], DMA_QUEUE);
+}
+// ... and the room's own patterns go back over every cell the overlay covers when it ends. The
+// picture is converted without the overlay (build_route_backgrounds.curtain_sources), so they are
+// the picture's own, read through its map like the load does.
+static void curtainPicture(void)
+{
+    const u32 *src = (const u32 *)back_tile_data[PORT_CURTAIN_BG];
+    const u16 *map = back_map[PORT_CURTAIN_BG];
+    u8 page = gBankPage;                          // a frame of another load may hold its page
+    bankSelect(back_bank[PORT_CURTAIN_BG]);
+    for (u16 r = 0; r < CURTAIN_COVER_RUNS; r++)
+    {
+        u16 first = curtain_cover_first[r], left = curtain_cover_len[r];
+        while (left)
+        {
+            u32 tiles[8 * 8];
+            u16 count = left > 8 ? 8 : left;
+            for (u16 c = 0; c < count; c++)
+            {
+                const u32 *pattern = src + (map[first + c] & 0x07FF) * 8;
+                for (u16 row = 0; row < 8; row++) tiles[c * 8 + row] = pattern[row];
+            }
+            VDP_loadTileData(tiles, TILE_USER_INDEX + first, count, CPU);
+            first += count; left -= count;
+        }
+    }
+    bankSelect(page);
+}
 static void curtainShow(u16 side, u16 state)
 {
     if (side) gCurtainRight = state;
@@ -251,16 +289,26 @@ static void snowParticlesDraw(void)
 static void curtainStart(void)
 {
     gCurtainFrames = 0; gCurtainEntry = 0; gCurtainActive = TRUE; gCurtainRight = 1;
+    curtainStill();                   // the overlay goes up: its still cells, then a cel each side
+    curtainShow(0, 1); curtainShow(1, 1);
     VDP_loadTileData(snow_tiles[0], SNOW_PARTICLE_TILE, SNOW_PARTICLE_TILES, DMA_QUEUE);
     // Like $03:D5C4: random free spots, and a list end so the first move picks a list.
     for (u16 i = 0; i < SNOW_PARTICLES; i++) { snowSpawn(i); gSnowStep[i] = snow_motion_start[1] - 1; }
 }
-static void curtainStop(void)
+// The particles go, and the cells stay as they are: for the picture that is loading, which writes
+// every cell itself (and whose bank is already selected).
+static void curtainHide(void)
 {
     if (!gCurtainActive) return;
     gCurtainActive = FALSE;
     VDP_setSpriteFull(0, 0, 240, SPRITE_SIZE(1, 1), 0, 0);
     VDP_updateSprites(1, DMA_QUEUE);
+}
+static void curtainStop(void)
+{
+    if (!gCurtainActive) return;
+    curtainHide();
+    curtainPicture();                 // ... and the room comes back from under the overlay
 }
 static void curtainTick(void)
 {
@@ -1233,7 +1281,7 @@ static void loadBackgroundTilesHidden(u16 i)
 #ifdef BACK_PACKED_TILES
     bool ownTiles = back_nsil[i] != 0;
 #if PORT_CURTAIN_BG != 0xFFFF
-    curtainStop();
+    curtainHide();
     if (i == PORT_CURTAIN_BG) ownTiles = TRUE;
 #endif
 #if PORT_OVERLAYS
