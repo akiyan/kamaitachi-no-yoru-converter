@@ -1216,6 +1216,18 @@
         "preserve_intro": false,
         "equal_power": true
       }
+    },
+    {
+      "logical_id": 92,
+      "sequence_id": 87,
+      "loop": false,
+      "duration_evidence": "The ROM driver's output ends after 0.334 s of a 16 s render: a one-shot."
+    },
+    {
+      "logical_id": 93,
+      "sequence_id": 88,
+      "loop": false,
+      "duration_evidence": "The ROM driver's output ends after 0.280 s of a 16 s render: a one-shot."
     }
   ],
   "timeline": "Loop windows and trims refer to the ROM-rendered WAVs: 44.1 kHz with 35 ms of leading silence for sounds, the 32 040 Hz DSP rate from the control command for selector transitions."
