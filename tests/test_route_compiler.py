@@ -747,6 +747,46 @@ class RouteCompiler(unittest.TestCase):
         self.assertLess(gate[0], pcs[2])
         self.assertNotEqual(pcs[0], gate[0])
 
+    def test_a_later_plays_gate_inside_a_branch_is_compiled(self):
+        # The fourth gate ($08:A724) stands in the room's way, not on the fixed route: the way of a
+        # later play behind it is wired up while the branch that carries the condition is compiled.
+        events, room, way = [], [], []
+        def add(where, op, address, **kwargs):
+            cursor = dict(bank=6, address=address, bit_buffer=1)
+            where.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+
+        add(events, 'text', 0x8400, text='a', glyph_codes=[1])
+        add(events, 'choice', 0x8480, selected_option=0, options=[
+            dict(option_index=0, preview=[dict(op='text', glyph_codes=[2])]),
+            dict(option_index=1, preview=[dict(op='text', glyph_codes=[3])])])
+        add(events, 'text', 0x84C8, text='b', glyph_codes=[4])
+        add(room, 'control', 0xA70C, token=0x1025)
+        add(room, 'text', 0xA70E, text='c', glyph_codes=[5])
+        add(room, 'conditional_jump', 0xA724, token=0x1011, condition_value=51,
+            true_target=dict(target_node_id='fixture'))
+        add(room, 'control', 0xA7A6, token=0x1025)
+        add(room, 'text', 0xA7A8, text='d', glyph_codes=[6])
+        add(way, 'control', 0xEE44, token=0x1025)
+        add(way, 'text', 0xEE46, text='e', glyph_codes=[7])
+        route = dict(names={}, events=events, branches=[
+            dict(choice=dict(node='fixture', cursor=[6, 0x8480, 1], index=1), option=1,
+                 target='room', nodes=['room'], decisions=[], events=room,
+                 merge=None, endpoint=dict(node='room'), parent=None),
+            dict(choice=dict(node='fixture', cursor=[6, 0xA724, 1], index=2), option=None,
+                 condition=dict(flag=51, persistent=[1, 51]), target='way', nodes=['way'],
+                 decisions=[], events=way, merge=None, endpoint=dict(node='way'), parent=0)])
+        pages, _deferred, program, pcs, *_ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+            compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        gate = [i for i in range(0, len(program), 2) if program[i] == compile_port.OPS['PORT_IF_FLAG']]
+        self.assertEqual(len(gate), 1)
+        self.assertEqual(program[gate[0] + 1], 51)
+        # The way's page is compiled, and the page the gate is in ('c') resumes at the gate.
+        self.assertEqual([p['text'][:1] for p in pages], ['a', '', 'b', 'c', 'd', 'e'])
+        self.assertEqual(pcs[3], gate[0])
+        # The GOTO after the gate goes to the way's code, which comes after the room's.
+        self.assertEqual(program[gate[0] + 2], compile_port.OPS['GOTO'])
+        self.assertGreater(program[gate[0] + 3], gate[0])
+
     def test_multiple_people_survive_add_remove_and_animation(self):
         events=[]
         def cmd(t,*args):

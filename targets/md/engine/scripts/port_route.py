@@ -507,6 +507,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     events = route['events']
     # The events being compiled: the route, or a branch followed by the route from its merge.
     seq = events
+    # Whose events those are: None for the route, else the branch's place in route['branches']. A
+    # condition with a way of a later play belongs to the events it stands in, so the way is wired
+    # up while they are compiled - the route's, or those of the branch that carries the condition
+    # (2026-12-05, the gate at $08:A724 inside the room's way).
+    compiling = None
     # Choices with branches: (node, cursor) -> {option: index of the GOTO's argument to patch}.
     branch_jumps = {(b['choice']['node'], tuple(b['choice']['cursor'])): {} for b in route.get('branches', [])}
     # The state right after each choice with branches, where its branches start.
@@ -663,8 +668,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             cursor = event['source_ready_cursor']
             here = (item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer']))
             later = [b for b in route.get('branches', []) if b.get('condition')
-                     and (b['choice']['node'], tuple(b['choice']['cursor'])) == here]
-            if later and index == later[0]['choice']['index'] and seq is events:
+                     and (b['choice']['node'], tuple(b['choice']['cursor'])) == here
+                     and b.get('parent') == compiling]
+            if later and index == later[0]['choice']['index']:
                 jumps = branch_jumps[here]
                 if jumps: raise ValueError('A condition with a later way is compiled twice')
                 gate_resume = len(program)
@@ -1325,9 +1331,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # route from the merge, until the events ahead and the state are those of code already compiled
     # (the route, or another branch that rejoins the same way); then it jumps there. A branch with
     # an ending of its own has only its events ahead and ends with them.
-    for branch in branches:
+    for at, branch in enumerate(branches):
         here = (branch['choice']['node'], tuple(branch['choice']['cursor']))
         if here not in branch_states: raise ValueError(f'Branch choice {here} is not compiled')
+        compiling = at
         restore(branch_states[here])
         name_slots.clear(); name_slots.update(branch_slots[here])
         context = branch_context(route, branch)
@@ -1351,7 +1358,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if branch['merge']: raise ValueError(f"Branch to {branch['target']} never reaches the route's state")
             flush()
             emit('END')
-        seq = events
+        seq, compiling = events, None
     ids = [tuple(p['key']) for p in pages]
     if len(ids) != len(set(ids)): raise ValueError('Duplicate route resume key')
     if len(program) >= 65536: raise ValueError('Program exceeds u16 word PC')
