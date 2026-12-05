@@ -716,6 +716,37 @@ class RouteCompiler(unittest.TestCase):
             [[8],'。'], ['\x10'], [[9]], [[10],'。\x11']])
         self.assertTrue(pages[6]['continuation'])
 
+    def test_a_page_with_a_later_plays_gate_resumes_at_the_gate(self):
+        # The source saves a page at its clear, before the gate, so a bookmark of a later play has to
+        # read the gate again: the page's resume position is the PORT_IF_FLAG, not its text.
+        events, branch = [], []
+        def add(where, op, address, **kwargs):
+            cursor = dict(bank=6, address=address, bit_buffer=1)
+            where.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+
+        add(events, 'text', 0x9000, text='a', glyph_codes=[1])
+        add(events, 'control', 0x9002, token=0x1025)
+        add(events, 'conditional_jump', 0x9488, token=0x1010, condition_value=51,
+            true_target=dict(target_node_id='way'))
+        add(events, 'text', 0x949E, text='b', glyph_codes=[2])
+        add(events, 'control', 0x94A0, token=0x1025)
+        add(events, 'text', 0x9522, text='c', glyph_codes=[3])
+        add(branch, 'text', 0xEF08, text='d', glyph_codes=[4])
+        route = dict(names={}, events=events, branches=[dict(
+            choice=dict(node='fixture', cursor=[6, 0x9488, 1], index=2), option=None,
+            condition=dict(flag=51, persistent=[1, 51]), target='way', nodes=['way'], decisions=[],
+            events=branch, merge=dict(node='fixture', index=4), endpoint=None, parent=None)])
+        pages, _deferred, program, pcs, *_ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+            compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        gate = [i for i in range(0, len(program), 2) if program[i] == compile_port.OPS['PORT_IF_FLAG']]
+        self.assertEqual(len(gate), 1)
+        self.assertEqual(program[gate[0] + 1], 51)
+        # The page the gate is in ('b') resumes at it; the pages around it resume at their own text.
+        self.assertEqual([p['text'][0] for p in pages], ['a', 'b', 'c', 'd'])
+        self.assertEqual(pcs[1], gate[0])
+        self.assertLess(gate[0], pcs[2])
+        self.assertNotEqual(pcs[0], gate[0])
+
     def test_multiple_people_survive_add_remove_and_animation(self):
         events=[]
         def cmd(t,*args):

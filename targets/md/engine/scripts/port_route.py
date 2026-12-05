@@ -336,6 +336,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # The program position of an asynchronous fade-out ($102A) that the next text runs under: a resume
     # there shows the picture and runs the fade again, as the source still shows it fading.
     fade_resume = None
+    # The program position of a later play's gate (PORT_IF_FLAG) the page's text comes after: the
+    # source saves the page at its clear, before the gate, so a resume there has to read the gate
+    # again and take the way where the bookmark's flag is set (2026-12-05, the way at $06:9488).
+    gate_resume = None
     overlay_fade_max = 0
     picture_effect = None
     palette_full = False
@@ -387,7 +391,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return page_key, None
 
     def flush():
-        nonlocal text, runs, sources, fresh, fade_resume
+        nonlocal text, runs, sources, fresh, fade_resume, gate_resume
         if sources and runs:
             if runs:
                 screen_runs.extend(deepcopy(runs))
@@ -398,13 +402,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 if shown is not None:
                     emit('TEXT' if fresh else 'TEXTCONT', shown)
                 else:
-                    pcs.append(len(program) if fade_resume is None else fade_resume)
+                    before = [at for at in (fade_resume, gate_resume) if at is not None]
+                    pcs.append(min(before) if before else len(program))
                     page_keys[page_key] = len(pages)
                     pages.append(dict(key=list(page_key), text=text, runs=runs,
                                       source=sources, scene=deepcopy(scene), continuation=not fresh))
                     emit('TEXT' if fresh else 'TEXTCONT', len(pages)-1)
                 fresh = False
-                fade_resume = None
+                fade_resume = gate_resume = None
                 scene["text_y"] = 0xFFFF
         text, runs, sources = '', [], []
 
@@ -574,7 +579,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return raw_id in sections and sections[raw_id][1]['control'] == control
 
     def compile_event(index, item):
-        nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, pending_sil, black, fade_resume, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
+        nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, pending_sil, black, fade_resume, gate_resume, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -662,6 +667,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if later and index == later[0]['choice']['index'] and seq is events:
                 jumps = branch_jumps[here]
                 if jumps: raise ValueError('A condition with a later way is compiled twice')
+                gate_resume = len(program)
                 emit('PORT_IF_FLAG', later[0]['condition']['flag'])
                 emit('GOTO', 0)
                 jumps[None] = len(program) - 1
@@ -706,6 +712,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             unwaited = skip_clear_wait = False
             name_slots.clear()
             flush(); hidden = title = False; fresh = True; screen_runs.clear()
+            gate_resume = None          # the next page is saved after the gate, as the source does
             emit('CLEAR')
             glyph_frames = 1  # the source restores its normal speed after the page clear ($00:ACE1)
             return
@@ -1270,9 +1277,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         nonlocal blades_open, iris_open, slit_open, morph, current_effects, vignette, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
-            skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume, people_reset
+            skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume, gate_resume, people_reset
         state = deepcopy(state)
-        fade_resume = None
+        fade_resume = gate_resume = None
         (blades_open, iris_open, slit_open, morph, current_effects, vignette, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
