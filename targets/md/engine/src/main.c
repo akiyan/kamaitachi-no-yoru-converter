@@ -1120,7 +1120,8 @@ static void loadYield(bool yield, u16 row)
 // 窓を読むのは背景の読み込み、シルエットの焼き込み、名前入力の漢字表の写しだけで、どれも CPU で読む
 // （窓からの DMA はない）。標準マッパーでは SRAM を閉じるとカートリッジがこの窓を戻す。
 // Extended-SSF では SRAM に別の窓を使うので、この窓は隠れない。
-static u8 gBankPage = BANK_NONE;     // ページは PCM の後ろなので、最初の選択で必ず書く
+static u8 gBankPage = BANK_NONE;     // 起動のたびに忘れるので、最初の選択で必ず書く
+static void bankForgetPage(void) { gBankPage = BANK_NONE; }   // 起動のたびに呼ぶ（pcmForgetPages と同じ理由）
 volatile u16 port_bank_miss;          // 窓にないマスクを焼こうとした回数（検証用。0 のはず）
 static void bankSelect(u8 bank)
 {
@@ -3003,15 +3004,29 @@ volatile u16 port_pcm_quiesce;        // 替える前に環境音を止めて待
 volatile u16 port_pcm_late;           // 待っても止まらず替えた回数（検証用。0 のはず）
 
 typedef struct { u32 reg; u16 channels; u8 page; u8 quiesce; } PortPcmWindow;
+#define PORT_PCM_PAGE_NONE ((u8)PORT_PCM_NO_PAGE)   // どの窓も持てない番号＝「まだ分からない」
 static PortPcmWindow portPcmWindows[] = {
 #ifdef PORT_AMB_BANK_FIRST
-    {PORT_AMB_BANK_REGISTER, 0, PORT_AMB_BANK_FIRST, TRUE},
+    {PORT_AMB_BANK_REGISTER, 0, PORT_PCM_PAGE_NONE, TRUE},
 #endif
 #ifdef PORT_PCM_BANK_FIRST
-    {PORT_PCM_BANK_REGISTER, 0, PORT_PCM_BANK_RESET, FALSE},
+    {PORT_PCM_BANK_REGISTER, 0, PORT_PCM_PAGE_NONE, FALSE},
 #endif
 };
 #define PORT_PCM_WINDOW_COUNT (sizeof(portPcmWindows) / sizeof(*portPcmWindows))
+
+// 起動のたびに呼ぶ（main）。覚えているページを捨てて、最初の音で必ずレジスタを書かせる。
+// ソフトリセットでは、SGDK の `_reset_entry` が RAM も初期値付きの変数も戻さず、カートリッジの
+// レジスタもそのままなので、覚えている番号と実物が食い違いうる（拡張版は起動時に恒等の割り当てを
+// 書くので必ず食い違う）。これで、カートリッジがリセットでレジスタを戻すかどうかに関わらず正しくなる。
+static void pcmForgetPages(void)
+{
+    for (u16 i = 0; i < PORT_PCM_WINDOW_COUNT; i++)
+    {
+        portPcmWindows[i].page = PORT_PCM_PAGE_NONE;
+        portPcmWindows[i].channels = 0;   // Z80 はリセットで止まるので、読んでいるものはない
+    }
+}
 
 // ページ番号はROMの中の位置そのもの（pcm_banks.first_bank_of）なので、どの窓のページかが分かる。
 static PortPcmWindow *pcmWindowOf(u16 page)
@@ -7338,6 +7353,11 @@ int main(bool hardReset)
     // Select the identity mapping even when returning from a console soft reset.
     volatile u16 *const ctrl = (vu16 *)0xA130F0;
     for (u16 i = 0; i < 8; i++) ctrl[i] = i ? i : 0x8000;   // 窓は8枚
+#endif
+    // 窓のページは覚えているだけなので、起動のたびに忘れる（上の恒等の割り当てを書いた後）。
+    bankForgetPage();
+#ifdef PORT_PCM_WINDOWS
+    pcmForgetPages();
 #endif
 
     JOY_init();

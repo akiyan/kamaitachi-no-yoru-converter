@@ -22,7 +22,6 @@ BANKS = r'''
 #define PORT_AMB_BANK_REGISTER 0xA130FB
 #define PORT_PCM_BANK_FIRST 7
 #define PORT_PCM_BANK_PAGES 2
-#define PORT_PCM_BANK_RESET 6
 #define PORT_PCM_BANK_REGISTER 0xA130FD
 typedef volatile u16 vu16;
 // The channels the Z80 still reads a sample for; the test says when it lets go.
@@ -46,27 +45,27 @@ MAIN = r'''
 
 int main(void) {
  vtimer = 100;
- // The ambience window already holds page 5 at reset, so the first ambience writes nothing.
+ // No window holds a page it knows of at boot (pcmForgetPages), so the first ambience writes.
  portPlaySfxNow(1, false);
- assert(portSfxPlaying[1] == 1 && pageWrites[0] == 0 && port_pcm_switch == 0);
+ assert(portSfxPlaying[1] == 1 && pageWrites[0] == 1 && pageWritten[0] == 5 && port_pcm_switch == 1);
  soundingMask = 1 << AMB;
 
  // Another sound of the same page: no switch, no wait, whatever is sounding.
  portPlaySfxNow(2, false);
- assert(portSfxPlaying[1] == 2 && pageWrites[0] == 0 && port_pcm_quiesce == 0);
+ assert(portSfxPlaying[1] == 2 && pageWrites[0] == 1 && port_pcm_quiesce == 0);
 
  // One from the other page while the Z80 still reads this one: the slot is stopped and the play
  // comes back a frame later, leaving the window alone until the Z80 has let the page go.
  unsigned stops = pcmStops;
  portPlaySfxNow(3, false);
  assert(portSfxPlaying[1] == 2 && portSfxPending == 3);
- assert(port_pcm_quiesce == 1 && pcmStops == stops + 1 && pageWrites[0] == 0);
+ assert(port_pcm_quiesce == 1 && pcmStops == stops + 1 && pageWrites[0] == 1);
  vtimer++; portServiceSfx();
  assert(portSfxPlaying[1] == 2 && port_pcm_quiesce == 2);     // still sounding: wait again
  soundingMask = 0;
  vtimer++; portServiceSfx();
- assert(portSfxPlaying[1] == 3 && pageWrites[0] == 1 && pageWritten[0] == 6);
- assert(port_pcm_switch == 1 && port_pcm_cut == 0 && port_pcm_late == 0);
+ assert(portSfxPlaying[1] == 3 && pageWrites[0] == 2 && pageWritten[0] == 6);
+ assert(port_pcm_switch == 2 && port_pcm_cut == 0 && port_pcm_late == 0);
 
  // It does not wait for ever: after four frames it gives up, plays, and counts the page it cut.
  soundingMask = 1 << AMB;
@@ -86,8 +85,8 @@ int main(void) {
  assert(portSfxPlaying[1] == 3 && pageWrites[0] == writes + 1 && pageWritten[0] == 6);
  assert(port_pcm_cut == cut && port_pcm_quiesce == quiesced + 5);
 
- // The one-shots' window never waits: it is switched as the next sound starts. Its reset page is
- // the one the cartridge maps there, which is not where its own pages begin, so the first play writes.
+ // The one-shots' window never waits: it is switched as the next sound starts. It holds no page
+ // it knows of either, so its first play writes as well.
  soundingMask = 0;
  quiesced = port_pcm_quiesce;
  portPlaySfxNow(0, false);
@@ -104,10 +103,37 @@ int main(void) {
 }
 '''
 
+# A console soft reset keeps the table and the cartridge's registers as they are, so the page a
+# window remembers can stop being the page it holds (the Extended-SSF build writes the identity
+# mapping over the registers at every boot). main() forgets them; this is that.
+FORGET = r"""
+#define AMB portSfxChannel[1]
+
+int main(void) {
+ vtimer = 100;
+ portPlaySfxNow(1, false);                    // page 5
+ assert(pageWrites[0] == 1 && pageWritten[0] == 5);
+ portPlaySfxNow(3, false);                    // page 6
+ assert(pageWrites[0] == 2 && pageWritten[0] == 6);
+ portPlaySfxNow(7, false);                    // page 6 again: the window holds it, nothing to write
+ assert(portSfxPlaying[1] == 7 && pageWrites[0] == 2);
+
+ soundingMask = 1 << AMB;                     // a stale bit too: the reset stops the Z80
+ pcmForgetPages();
+ portPlaySfxNow(3, false);                    // the same page as before the reset: writes again
+ assert(portSfxPlaying[1] == 3 && pageWrites[0] == 3 && pageWritten[0] == 6);
+ assert(port_pcm_quiesce == 0 && port_pcm_cut == 0);   // and it neither waits nor cuts
+ return 0;
+}
+"""
+
 
 class PcmWindows(unittest.TestCase):
     def test_the_ambience_window_waits_for_the_z80_and_the_one_shots_do_not(self):
         build_and_run(HARNESS + WINDOWS, effects_code(), MAIN)
+
+    def test_a_boot_forgets_the_page_each_window_holds(self):
+        build_and_run(HARNESS + WINDOWS, effects_code(), FORGET)
 
     def test_the_rom_s_own_register_write_compiles(self):
         # Without COUNT_WRITES the code takes main.c's own PORT_PCM_WRITE, the one the ROM has.
