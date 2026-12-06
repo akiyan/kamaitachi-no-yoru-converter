@@ -592,9 +592,6 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         if pcm_pages:
             lines += [f'#define PORT_PCM_BANK_FIRST {pcm_first}',
                       f'#define PORT_PCM_BANK_REGISTER 0x{pcm_banks.REGISTER:06X}',
-                      # the page the cartridge maps into this window at reset, which is its own
-                      # offset: the pages of a later window begin further on (pcm_banks.pack)
-                      f'#define PORT_PCM_BANK_RESET {pcm_banks.FIRST_BANK}',
                       f'#define PORT_PCM_BANK_PAGES {len(pcm_pages)}']
         lines.append(f'#define PORT_PCM_NO_PAGE 0x{pcm_banks.NO_PAGE:04X}')
         schedules = [sfx_segments(effect) for effect in effects]
