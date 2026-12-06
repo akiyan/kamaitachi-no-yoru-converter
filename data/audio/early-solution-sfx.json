@@ -24,6 +24,20 @@
       "loop_evidence": "Provisional: the ROM driver sustains it; the first 3.5 s repeat."
     },
     {
+      "logical_id": 14,
+      "sequence_id": 14,
+      "loop": true,
+      "half": true,
+      "loop_evidence": "The ROM driver rendered 48 s: the level settles at -24.9 dBFS and the waveform repeats every 7.9900 s (correlation 0.995; a shorter lag only reaches 0.982, so the cycle is the whole 7.9900 s). Its two channels correlate 0.687. Measured by kamaitachi-ops scripts/sfx_loop_window.py.",
+      "loop_window": {
+        "start_frame": 0,
+        "end_frame": 352359,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      }
+    },
+    {
       "logical_id": 16,
       "sequence_id": 16,
       "loop": true,
