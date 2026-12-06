@@ -16,7 +16,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_sfx_markers import HARNESS, build_and_run, effects_code  # noqa: E402
 
-WINDOWS = r'''
+BANKS = r'''
 #define PORT_AMB_BANK_FIRST 5
 #define PORT_AMB_BANK_PAGES 2
 #define PORT_AMB_BANK_REGISTER 0xA130FB
@@ -24,15 +24,21 @@ WINDOWS = r'''
 #define PORT_PCM_BANK_PAGES 2
 #define PORT_PCM_BANK_RESET 6
 #define PORT_PCM_BANK_REGISTER 0xA130FD
-// The page registers are not memory here: the writes are counted instead (main.c PORT_PCM_WRITE).
-static unsigned pageWrites[2]; static u8 pageWritten[2];
-#define PORT_PCM_WINDOW(reg) ((reg) == PORT_AMB_BANK_REGISTER ? 0 : 1)
-#define PORT_PCM_WRITE(reg, page) (pageWrites[PORT_PCM_WINDOW(reg)]++, \
-                                   pageWritten[PORT_PCM_WINDOW(reg)] = (u8)(page))
+typedef volatile u16 vu16;
 // The channels the Z80 still reads a sample for; the test says when it lets go.
 static u16 soundingMask;
 bool XGM2_isPlayingPCM(u16 mask) { return (soundingMask & mask) != 0; }
 '''
+
+# The page registers are not memory here, so the test counts the writes instead of making them.
+COUNT_WRITES = r'''
+static unsigned pageWrites[2]; static u8 pageWritten[2];
+#define PORT_PCM_WINDOW(reg) ((reg) == PORT_AMB_BANK_REGISTER ? 0 : 1)
+#define PORT_PCM_WRITE(reg, page) (pageWrites[PORT_PCM_WINDOW(reg)]++, \
+                                   pageWritten[PORT_PCM_WINDOW(reg)] = (u8)(page))
+'''
+
+WINDOWS = BANKS + COUNT_WRITES
 
 MAIN = r'''
 #define AMB portSfxChannel[1]
@@ -102,6 +108,11 @@ int main(void) {
 class PcmWindows(unittest.TestCase):
     def test_the_ambience_window_waits_for_the_z80_and_the_one_shots_do_not(self):
         build_and_run(HARNESS + WINDOWS, effects_code(), MAIN)
+
+    def test_the_rom_s_own_register_write_compiles(self):
+        # Without COUNT_WRITES the code takes main.c's own PORT_PCM_WRITE, the one the ROM has.
+        # Nothing runs it here (the registers are not memory), but it is compiled.
+        build_and_run(HARNESS + BANKS, effects_code(), 'int main(void) { return 0; }\n')
 
 
 if __name__ == '__main__':
