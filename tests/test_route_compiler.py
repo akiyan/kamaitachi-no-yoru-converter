@@ -671,7 +671,9 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual(pages[2]['runs'][-2:],[[3],'\n'])
 
     def test_wait_before_a_page_clear_becomes_the_page_wait(self):
-        # The source clear waits instead of the punctuation, with the page cursor.
+        # The source clear waits instead of the punctuation, with the page cursor, when the clear is
+        # the punctuation's very next token. A command between them (the $1028 below) leaves the
+        # punctuation its own wait, and the clear still waits after it ($00:A1BA, $AC7F).
         events=[]
         def add(op, **kw):
             events.append(dict(node='fixture',event=dict(op=op,source_ready_cursor=dict(bank=1,address=0x9100+len(events),bit_buffer=1),**kw)))
@@ -712,9 +714,25 @@ class RouteCompiler(unittest.TestCase):
         add('choice',token=0x1054,options=[dict(option_index=0,preview=[dict(op='text',text='k',glyph_codes=[11])])],selected_option=0)
         pages, _, _, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
         self.assertEqual([p['runs'] for p in pages if p['runs']],[
-            [[1],'。\n',[2],'。','\x10'], [[3],'「',[4],'。','\x10'], [[5],'」\n'], [[6],'\x10'], [[7],'。','\x10'],
+            [[1],'。\n',[2],'。','\x10'], [[3],'「',[4],'。','\x10'], [[5],'」\n'], ['\x10'], [[6],'\x10'], [[7],'。','\x10'],
             [[8],'。'], ['\x10'], [[9]], [[10],'。\x11']])
-        self.assertTrue(pages[6]['continuation'])
+        # Both clears that wait on their own page go on with the screen the page before them left.
+        self.assertEqual([i for i, page in enumerate(pages) if page['continuation']], [3, 7])
+
+    def test_a_speed_reset_between_a_wait_and_the_clear_stays_out_of_the_buffer(self):
+        # $1002 takes itself back out of the source's page buffer ($00:99FD), so the clear is still
+        # the punctuation's next token: the clear waits, with the page cursor, and the punctuation
+        # does not ($0D:9BAE in the route).
+        events=[]
+        def add(op, **kw):
+            events.append(dict(node='fixture',event=dict(op=op,source_ready_cursor=dict(bank=1,address=0x9200+len(events),bit_buffer=1),**kw)))
+        add('text',text='a',glyph_codes=[1])
+        add('control',token=0x1058,arguments=[])
+        add('control',token=0x1002,arguments=[])
+        add('control',token=0x1025)
+        add('text',text='b',glyph_codes=[2])
+        pages, _, _, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        self.assertEqual([p['runs'] for p in pages if p['runs']], [[[1],'。','\x10'], [[2]]])
 
     def test_a_page_with_a_later_plays_gate_resumes_at_the_gate(self):
         # The source saves a page at its clear, before the gate, so a bookmark of a later play has to
@@ -780,9 +798,10 @@ class RouteCompiler(unittest.TestCase):
         gate = [i for i in range(0, len(program), 2) if program[i] == compile_port.OPS['PORT_IF_FLAG']]
         self.assertEqual(len(gate), 1)
         self.assertEqual(program[gate[0] + 1], 51)
-        # The way's page is compiled, and the page the gate is in ('c') resumes at the gate.
-        self.assertEqual([p['text'][:1] for p in pages], ['a', '', 'b', 'c', 'd', 'e'])
-        self.assertEqual(pcs[3], gate[0])
+        # The way's page is compiled, and the page the gate is in ('c') resumes at the gate. The
+        # branch's own clear waits for input on the text the choice left ($00:AC7F).
+        self.assertEqual([p['text'][:1] for p in pages], ['a', '', 'b', '\x10', 'c', 'd', 'e'])
+        self.assertEqual(pcs[4], gate[0])
         # The GOTO after the gate goes to the way's code, which comes after the room's.
         self.assertEqual(program[gate[0] + 2], compile_port.OPS['GOTO'])
         self.assertGreater(program[gate[0] + 3], gate[0])

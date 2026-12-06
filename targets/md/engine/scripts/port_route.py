@@ -422,9 +422,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     screen_runs = []
     hidden, fresh, quote, suppress = False, True, 0, False
     skip_line_feed = False
-    # Text shown since the last input wait; $103B/7 sets $15F2.0, which skips
-    # the next clear's wait.
-    unwaited, skip_clear_wait = False, False
+    # $103B/7 sets $15F2.0, which skips the next clear's wait.
+    skip_clear_wait = False
 
     def emit(op, arg=0):
         program.extend([ops[op], arg])
@@ -580,9 +579,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     branch_slots = {}
 
     def following(index):
-        # The source reads past jumps before its punctuation looks ahead.
+        # What the look-ahead reads is the source's own page buffer ($0500): it reads past jumps,
+        # and $1002 takes itself back out of the buffer ($00:99FD), so neither is in it.
         for item in seq[index + 1:]:
-            if item['event']['op'] not in ('jump', 'conditional_jump'): return item['event']
+            event = item['event']
+            if event['op'] in ('jump', 'conditional_jump') or event.get('token') == 0x1002: continue
+            return event
         return {}
 
     def next_token(index):
@@ -620,13 +622,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         raise ValueError('The name entry is not followed by its branch')
 
     def wait_chars(index, wait):
-        # Before $1025 the clear waits instead. Before $100E the source breaks
-        # the line and then waits ($00:A29F, $A1C7).
-        nonlocal skip_line_feed, unwaited
-        if next_token(index) == 0x1025:
-            unwaited = True
-            return ''
-        unwaited = False
+        # The punctuation leaves its wait to the clear only when the clear is the very next token
+        # ($00:A1AB/$A286 take $1025 and $1026 straight to the clear). Any other command between
+        # them is reached through the punctuation's own wait ($00:A1BA/$A295), and the clear waits
+        # again. Before $100E the source breaks the line and then waits ($00:A29F, $A1C7).
+        nonlocal skip_line_feed
+        if next_token(index) in (0x1025, 0x1026): return ''
         if wait == '\x0b' and next_token(index) == 0x100E:
             skip_line_feed = True
             return '\n'
@@ -641,7 +642,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return raw_id in sections and sections[raw_id][1]['control'] == control
 
     def compile_event(index, item):
-        nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, pending_sil, black, fade_resume, gate_resume, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
+        nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, pending_sil, black, fade_resume, gate_resume, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -658,7 +659,6 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             options = event.get('options', [])
             # The name-entry dispatch has no textual alternatives ($103B/33).
             # Its empty previews must not be replaced by invented menu labels.
-            unwaited = False
             if text_choice(event):
                 choice_runs = []
                 for option in options:
@@ -740,7 +740,6 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         if op == 'jump': return
         if op == 'text':
             if not hidden:
-                unwaited = True
                 text += event['text']
                 runs.append(event['glyph_codes'])
                 sources.append(dict(cursor=event['source_ready_cursor'], glyph_codes=event['glyph_codes']))
@@ -769,10 +768,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             emit('PORT_CHAPTER', scene['chapter'])
             return
         if token == 0x1025:
-            if unwaited and not hidden and not skip_clear_wait:
+            if not hidden and not skip_clear_wait:
                 text += PAGE_WAIT; runs.append(PAGE_WAIT)
                 sources.append(dict(cursor=event['source_ready_cursor'], control=token))
-            unwaited = skip_clear_wait = False
+            skip_clear_wait = False
             name_slots.clear()
             flush(); hidden = title = False; fresh = True; screen_runs.clear()
             gate_resume = None          # the next page is saved after the gate, as the source does
@@ -811,13 +810,13 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if token in CHECK_NAMES and not name_slots.get(CHECK_NAMES[token]):
                 raise ValueError(f'${token:04X} shows the name of list {CHECK_NAMES[token]}\'s check '
                                  'on another page than the check')
-            chars = NAME_MARKERS[token]; unwaited = True
+            chars = NAME_MARKERS[token]
         elif token in punctuation:
             if token == 0x1059: quote &= ~1
             if token == 0x105A: quote &= ~2
             if token == 0x1060: quote |= 1
             if token == 0x1061: quote |= 2
-            chars = punctuation[token]; unwaited = True
+            chars = punctuation[token]
             wait = ''
             if not suppress:
                 if token == 0x1058: wait = '\n' if not quote else '\x0b'
@@ -1379,7 +1378,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     STATE = ('blades_open', 'iris_open', 'slit_open', 'morph', 'current_effects', 'vignette', 'fade_runs', 'active_ambience', 'active_sound', 'fading_song',
              'song_marker_reads', 'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
              'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
-             'suppress', 'skip_line_feed', 'unwaited', 'skip_clear_wait', 'skip_echo', 'glyph_frames', 'title',
+             'suppress', 'skip_line_feed', 'skip_clear_wait', 'skip_echo', 'glyph_frames', 'title',
              'next_tint', 'sil_tints', 'noise_people', 'people_reset')
 
     def snapshot():
@@ -1389,7 +1388,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                              overlay_fade_max=overlay_fade_max, picture_effect=picture_effect, palette_full=palette_full,
                              silhouette_slots=silhouette_slots, scene=scene, text=text, runs=runs, sources=sources,
                              screen_runs=screen_runs, hidden=hidden, fresh=fresh, quote=quote, suppress=suppress,
-                             skip_line_feed=skip_line_feed, unwaited=unwaited, skip_clear_wait=skip_clear_wait,
+                             skip_line_feed=skip_line_feed, skip_clear_wait=skip_clear_wait,
                              skip_echo=skip_echo, glyph_frames=glyph_frames, title=title,
                              next_tint=next_tint, sil_tints=sil_tints, noise_people=noise_people,
                              people_reset=people_reset))
@@ -1397,13 +1396,13 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     def restore(state):
         nonlocal blades_open, iris_open, slit_open, morph, current_effects, vignette, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
-            sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait, \
+            sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, \
             skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume, gate_resume, people_reset
         state = deepcopy(state)
         fade_resume = gate_resume = None
         (blades_open, iris_open, slit_open, morph, current_effects, vignette, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
-         sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, unwaited, skip_clear_wait,
+         sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait,
          skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, people_reset) = (state[name] for name in STATE)
 
     def same(a, b):
