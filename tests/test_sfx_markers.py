@@ -5,21 +5,30 @@ from pathlib import Path
 import unittest
 ROOT=Path(__file__).resolve().parents[1]
 
-class SoundMarkers(unittest.TestCase):
-    def test_repeated_markers_slow_reader_and_restart(self):
-        source=(ROOT/'targets/md/engine/src/main.c').read_text()
-        begin=source.index('volatile u16 port_sfx_started')
-        # The effects' code ends at the #endif of their own block, after any nested ones.
-        code,depth=[],0
-        for line in source[begin:].splitlines(True):
-            if line.startswith('#endif'):
-                if not depth:break
-                depth-=1
-            elif line.startswith('#if'):
-                depth+=1
-            code.append(line)
-        code=''.join(code)
-        harness=r'''
+def effects_code():
+    """The sound effects' part of main.c, to compile against a harness (tests/test_pcm_windows.py too)."""
+    source=(ROOT/'targets/md/engine/src/main.c').read_text()
+    begin=source.index('volatile u16 port_sfx_started')
+    # The effects' code ends at the #endif of their own block, after any nested ones.
+    code,depth=[],0
+    for line in source[begin:].splitlines(True):
+        if line.startswith('#endif'):
+            if not depth:break
+            depth-=1
+        elif line.startswith('#if'):
+            depth+=1
+        code.append(line)
+    return ''.join(code)
+
+
+def build_and_run(harness, code, main):
+    with tempfile.TemporaryDirectory() as d:
+        p=Path(d);(p/'test.c').write_text(harness+code+main)
+        subprocess.run(['cc','-std=c99','-O2',str(p/'test.c'),'-o',str(p/'test')],check=True)
+        subprocess.run([str(p/'test')],check=True)
+
+
+HARNESS=r'''
 #include <stdint.h>
 #include <stdbool.h>
 #include <assert.h>
@@ -51,20 +60,22 @@ static const u8 pcm[3072];
 typedef struct { unsigned long start,offset,size; } PortSfxSegment;
 static const PortSfxSegment sparseSegments[]={ {256,0,512}, {3072,512,512}, {5120,1024,512} };
 typedef struct { const u8 *data; unsigned long size,loop_offset; u16 half,loop,ambience,transition,marker_min_frames,marker_count,switch_delay,switch_period,switch_count,switch_first; const u16 *markers,*switch_points; u16 release_parent,release_count,release_bytes; const unsigned long *release_phases; unsigned long timeline_size; u16 segment_count; const PortSfxSegment *segments; u16 page; } PortSfx;
-static const PortSfx PORT_SFX[]={   // .page defaults to 0; PORT_PCM_BANK_FIRST is undefined here
-  {.data=pcm,.size=256,.marker_count=8,.markers=markers},
-  {.data=pcm,.size=256,.half=1,.loop=1,.ambience=1},
-  {.data=pcm,.size=256,.half=1,.ambience=1,.transition=1},
+// .page is ignored unless the windows are defined (tests/test_pcm_windows.py defines them): pages 5
+// and 6 are the ambiences' window, 7 and 8 the one-shots', PORT_PCM_NO_PAGE the fixed area.
+static const PortSfx PORT_SFX[]={
+  {.data=pcm,.size=256,.marker_count=8,.markers=markers,.page=7},
+  {.data=pcm,.size=256,.half=1,.loop=1,.ambience=1,.page=5},
+  {.data=pcm,.size=256,.half=1,.ambience=1,.transition=1,.page=5},
   {.data=pcm,.size=3072,.loop_offset=512,.half=1,.loop=1,.ambience=1,.transition=1,
-    .switch_period=768,.switch_count=2,.switch_points=points},
-  {.data=pcm,.size=1024,.half=1,.transition=1,
+    .switch_period=768,.switch_count=2,.switch_points=points,.page=6},
+  {.data=pcm,.size=1024,.half=1,.transition=1,.page=5,
     .release_parent=1,.release_count=2,.release_bytes=512,.release_phases=releasePhases},
-  {.data=pcm,.size=256,.half=1,.ambience=1,.transition=1,.marker_min_frames=61,
+  {.data=pcm,.size=256,.half=1,.ambience=1,.transition=1,.marker_min_frames=61,.page=PORT_PCM_NO_PAGE,
     .switch_period=120,.switch_count=1,.switch_first=85,.switch_points=firstSwitchPoint},
-  {.data=pcm,.size=256,.half=1},
-  {.data=pcm,.size=1536,.loop_offset=2048,.half=1,.loop=1,.ambience=1,
+  {.data=pcm,.size=256,.half=1,.page=8},
+  {.data=pcm,.size=1536,.loop_offset=2048,.half=1,.loop=1,.ambience=1,.page=6,
     .timeline_size=8192,.segment_count=3,.segments=sparseSegments,.marker_count=2,.markers=sparseMarkers},
-  {.data=pcm,.size=1024,.half=1,.transition=1,
+  {.data=pcm,.size=1024,.half=1,.transition=1,.page=6,
     .release_parent=7,.release_count=2,.release_bytes=512,.release_phases=sparseReleasePhases},
 };
 static u16 curBgmId=0xFFFF, port_bgm_fade_active;
@@ -98,7 +109,8 @@ void Z80_releaseBus(void) {}
 void SYS_disableInts(void) {}
 void SYS_enableInts(void) {}
 '''
-        main=r'''
+
+MAIN=r'''
 static u32 sampleFrame(u32 samples, u32 step)
 {
  return (samples*224 + step/2)/step;
@@ -251,9 +263,11 @@ int main(void) {
  return 0;
 }
 '''
-        with tempfile.TemporaryDirectory() as d:
-            p=Path(d);(p/'test.c').write_text(harness+code+main)
-            subprocess.run(['cc','-std=c99','-O2',str(p/'test.c'),'-o',str(p/'test')],check=True)
-            subprocess.run([str(p/'test')],check=True)
+
+
+class SoundMarkers(unittest.TestCase):
+    def test_repeated_markers_slow_reader_and_restart(self):
+        build_and_run(HARNESS, effects_code(), MAIN)
+
 
 if __name__=='__main__':unittest.main()

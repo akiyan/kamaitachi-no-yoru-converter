@@ -2964,6 +2964,8 @@ static const PortSfx *portSfxReload[3];
 static u16 portSfxPending = 0xFFFF;
 static u16 portSfxPendingDelay;
 static u32 portSfxPendingAt;
+static bool portSfxPendingResume;
+static u16 portSfxDeferred;           // 窓を替えるために鳴らし直しを待った回数（続けて数える）
 static volatile bool portSfxLayerRestart;
 
 // XGM2 plays about 110.7 half-rate samples per NTSC frame in BlastEM. Scale
@@ -2976,36 +2978,95 @@ typedef struct {
 } PortSfxTimeline;
 static PortSfxTimeline portSfxTimeline[3];
 
-// 効果音の一発ものの PCM は、切り替え窓（$300000〜$37FFFF、$A130FD）のページに置く
-// （scripts/pcm_banks.py）。鳴っている間 Z80 がそのページを読み続けるので、窓を替えるのは
-// 次の一発ものを鳴らす瞬間だけにする。替える先は同じスロット（0）の次の音で、窓に置くのは
-// 一発ものだけだから、替えても失う音はない（場面の環境音は固定部分にある）。
-// 替えた瞬間に前の音がまだ鳴っていると、Z80 が新しい命令を読むまで古い番地で新しいページを
-// 読む。ページはルートの再生順に詰めてあるので起きないはずで、起きた回数を数える。
-#ifdef PORT_PCM_BANK_FIRST
-static u8 gPcmPage = PORT_PCM_BANK_FIRST;
-static u16 gPcmChannels;              // 窓のページから鳴らしたチャンネル
+// 効果音の PCM は、スロットごとに別の切り替え窓のページに置く（scripts/pcm_banks.py）：
+// 一発ものは $300000〜$37FFFF（$A130FD）、場面の環境音は $280000〜$2FFFFF（$A130FB）。
+// 鳴っている間 Z80 がそのページを読み続けるので、窓を替えるのは次の音を鳴らす瞬間だけにする。
+// 替えた瞬間に前の音がまだ鳴っていると、Z80 が新しい命令を読むまで古い番地で新しいページを読む。
+// Writing a window's page register. A test takes it over to watch the writes (tests/test_pcm_windows.py).
+#ifndef PORT_PCM_WRITE
+#ifdef PORT_EVERDRIVE_SSF
+#define PORT_PCM_WRITE(reg, page) (*(vu16 *)((reg) - 1) = (page))   // CTRL6/CTRL5 take a word write
+#else
+#define PORT_PCM_WRITE(reg, page) (*(vu8 *)(reg) = (u8)(page))
+#endif
+#endif
+
+// 一発ものの窓は、続けて鳴る音を同じページに詰めてあるので替えても鳴っている音がない。
+// 環境音は入れ替わるまで鳴り続けるので、別のページの環境音を鳴らすときは、そのスロットを止めて
+// 1フレーム待ち（portServiceSfx が鳴らし直す）、Z80 がページを手放してから替える。
+// 同じ音の変化（$1047 の切り替えとフェードの尾）は同じページに入るので、待ちは入らない。
+#if defined(PORT_PCM_BANK_FIRST) || defined(PORT_AMB_BANK_FIRST)
+#define PORT_PCM_WINDOWS
 volatile u16 port_pcm_switch;         // 窓を替えた回数
 volatile u16 port_pcm_cut;            // 鳴っている最中に替えた回数（検証用。0 のはず）
+volatile u16 port_pcm_quiesce;        // 替える前に環境音を止めて待った回数
+volatile u16 port_pcm_late;           // 待っても止まらず替えた回数（検証用。0 のはず）
+
+typedef struct { u32 reg; u16 channels; u8 page; u8 quiesce; } PortPcmWindow;
+static PortPcmWindow portPcmWindows[] = {
+#ifdef PORT_AMB_BANK_FIRST
+    {PORT_AMB_BANK_REGISTER, 0, PORT_AMB_BANK_FIRST, TRUE},
 #endif
+#ifdef PORT_PCM_BANK_FIRST
+    {PORT_PCM_BANK_REGISTER, 0, PORT_PCM_BANK_RESET, FALSE},
+#endif
+};
+#define PORT_PCM_WINDOW_COUNT (sizeof(portPcmWindows) / sizeof(*portPcmWindows))
+
+// ページ番号はROMの中の位置そのもの（pcm_banks.first_bank_of）なので、どの窓のページかが分かる。
+static PortPcmWindow *pcmWindowOf(u16 page)
+{
+#ifdef PORT_AMB_BANK_FIRST
+    if (page < PORT_AMB_BANK_FIRST + PORT_AMB_BANK_PAGES) return &portPcmWindows[0];
+#endif
+    return &portPcmWindows[PORT_PCM_WINDOW_COUNT - 1];
+}
+#endif
+
+// 窓を替えずに鳴らせるか。替えるのに前の音を止める必要があれば、止めて FALSE を返す
+// （呼び出し側が次のフレームに鳴らし直す）。
+static bool pcmReady(u16 page)
+{
+#ifdef PORT_PCM_WINDOWS
+    if (page == PORT_PCM_NO_PAGE) return TRUE;
+    PortPcmWindow *window = pcmWindowOf(page);
+    if (!window->quiesce || (u8)page == window->page) return TRUE;
+    u16 sounding = window->channels;      // このページを読んでいるチャンネル（替える前に止める）
+    if (!sounding || !XGM2_isPlayingPCM(sounding)) return TRUE;
+    for (u16 ch = 0; ch < 4; ch++)
+        if (sounding & (1 << ch)) XGM2_stopPCM((SoundPCMChannel)ch);
+    port_pcm_quiesce++;
+    return FALSE;
+#else
+    (void)page;
+    return TRUE;
+#endif
+}
 
 static void pcmSelect(u16 page, SoundPCMChannel channel)
 {
-#ifdef PORT_PCM_BANK_FIRST
+#ifdef PORT_PCM_WINDOWS
     u16 mask = 1 << channel;
-    if (page == PORT_PCM_NO_PAGE) { gPcmChannels &= ~mask; return; }
-    if ((u8)page != gPcmPage)
+    if (page == PORT_PCM_NO_PAGE)
     {
-        if (gPcmChannels && XGM2_isPlayingPCM(gPcmChannels)) port_pcm_cut++;
-#ifdef PORT_EVERDRIVE_SSF
-        *(vu16 *)(PORT_PCM_BANK_REGISTER - 1) = page;   // CTRL6 requires a word write.
-#else
-        *(vu8 *)PORT_PCM_BANK_REGISTER = (u8)page;
-#endif
-        gPcmPage = (u8)page;
+        for (u16 i = 0; i < PORT_PCM_WINDOW_COUNT; i++) portPcmWindows[i].channels &= ~mask;
+        return;
+    }
+    PortPcmWindow *window = pcmWindowOf(page);
+    for (u16 i = 0; i < PORT_PCM_WINDOW_COUNT; i++)
+        if (&portPcmWindows[i] != window) portPcmWindows[i].channels &= ~mask;
+    if ((u8)page != window->page)
+    {
+        if (window->channels && XGM2_isPlayingPCM(window->channels))
+        {
+            port_pcm_cut++;
+            if (window->quiesce) port_pcm_late++;
+        }
+        PORT_PCM_WRITE(window->reg, page);
+        window->page = (u8)page;
         port_pcm_switch++;
     }
-    gPcmChannels |= mask;
+    window->channels |= mask;
 #else
     (void)page;
     (void)channel;
@@ -3145,6 +3206,19 @@ static bool portPlayJingle(u16 id, u16 slot)
 }
 #endif
 
+// 窓のページを替えるのに前の環境音を止めたら、Z80 がページを手放す次のフレームに鳴らし直す。
+// 待ちが続くときは諦めて鳴らす（pcmSelect が port_pcm_late に数える）。
+static bool portSfxDeferPlay(u16 id, bool resume)
+{
+    if (portSfxDeferred >= 4) return FALSE;
+    portSfxDeferred++;
+    portSfxPending = id;
+    portSfxPendingAt = vtimer;
+    portSfxPendingDelay = 1;
+    portSfxPendingResume = resume;
+    return TRUE;
+}
+
 static void portPlaySfxNow(u16 id, bool resume)
 {
     bool layer = (id & 0x8000) != 0;
@@ -3167,6 +3241,10 @@ static void portPlaySfxNow(u16 id, bool resume)
 #ifdef PORT_JINGLE_CASES
     if (!segmented && !resume && !effect->release_count) jingle = portPlayJingle(id, slot);
 #endif
+    if (!jingle && !pcmReady(effect->page)
+            && portSfxDeferPlay(id | (layer ? 0x8000 : 0), resume))
+        return;
+    portSfxDeferred = 0;
     if (segmented || jingle || portSfxPlayPCM(effect, offset, length, channel, effect->loop))
     {
 #ifdef PORT_JINGLE_CASES
@@ -3246,6 +3324,7 @@ static void portPlaySfx(u16 id)
         portSfxPending = id;
         portSfxPendingAt = vtimer;
         portSfxPendingDelay = delay;
+        portSfxPendingResume = FALSE;
         port_sfx_switch_delay = delay;
         port_sfx_switch_queued++;
     } else portPlaySfxNow(id, FALSE);
@@ -3256,8 +3335,10 @@ static void portServiceSfx(void)
     if (portSfxPending != 0xFFFF &&
             vtimer - portSfxPendingAt >= portSfxPendingDelay) {
         u16 id = portSfxPending;
+        bool resume = portSfxPendingResume;
         portSfxPending = 0xFFFF;
-        portPlaySfxNow(id, FALSE);
+        portSfxPendingResume = FALSE;
+        portPlaySfxNow(id, resume);
     }
     if (Z80_isBusTaken()) return;
     bool restart = portSfxLayerRestart;

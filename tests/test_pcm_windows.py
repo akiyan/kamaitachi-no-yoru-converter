@@ -1,0 +1,108 @@
+"""The runtime's two PCM mapper windows, with a fake Z80 that holds a page while it sounds.
+
+The same sound-effect code as tests/test_sfx_markers.py, compiled with the windows defined
+(docs/rom-layout.md): pages 5-6 are the scene ambiences' window, 7-8 the one-shots'. A one-shot's
+window is switched as the next sound starts, because the pages hold the sounds that can follow one
+another (scripts/pcm_banks.py); an ambience sounds on until another replaces it, so its window is
+switched only after the slot has been stopped and the Z80 has let the page go.
+
+The whole-run check has never seen the wait happen (`port_pcm_quiesce` 0 over the early-solution
+route: an ambience is stopped before the next one starts), so this is what says the wait works.
+"""
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_sfx_markers import HARNESS, build_and_run, effects_code  # noqa: E402
+
+WINDOWS = r'''
+#define PORT_AMB_BANK_FIRST 5
+#define PORT_AMB_BANK_PAGES 2
+#define PORT_AMB_BANK_REGISTER 0xA130FB
+#define PORT_PCM_BANK_FIRST 7
+#define PORT_PCM_BANK_PAGES 2
+#define PORT_PCM_BANK_RESET 6
+#define PORT_PCM_BANK_REGISTER 0xA130FD
+// The page registers are not memory here: the writes are counted instead (main.c PORT_PCM_WRITE).
+static unsigned pageWrites[2]; static u8 pageWritten[2];
+#define PORT_PCM_WINDOW(reg) ((reg) == PORT_AMB_BANK_REGISTER ? 0 : 1)
+#define PORT_PCM_WRITE(reg, page) (pageWrites[PORT_PCM_WINDOW(reg)]++, \
+                                   pageWritten[PORT_PCM_WINDOW(reg)] = (u8)(page))
+// The channels the Z80 still reads a sample for; the test says when it lets go.
+static u16 soundingMask;
+bool XGM2_isPlayingPCM(u16 mask) { return (soundingMask & mask) != 0; }
+'''
+
+MAIN = r'''
+#define AMB portSfxChannel[1]
+#define ONE portSfxChannel[0]
+
+int main(void) {
+ vtimer = 100;
+ // The ambience window already holds page 5 at reset, so the first ambience writes nothing.
+ portPlaySfxNow(1, false);
+ assert(portSfxPlaying[1] == 1 && pageWrites[0] == 0 && port_pcm_switch == 0);
+ soundingMask = 1 << AMB;
+
+ // Another sound of the same page: no switch, no wait, whatever is sounding.
+ portPlaySfxNow(2, false);
+ assert(portSfxPlaying[1] == 2 && pageWrites[0] == 0 && port_pcm_quiesce == 0);
+
+ // One from the other page while the Z80 still reads this one: the slot is stopped and the play
+ // comes back a frame later, leaving the window alone until the Z80 has let the page go.
+ unsigned stops = pcmStops;
+ portPlaySfxNow(3, false);
+ assert(portSfxPlaying[1] == 2 && portSfxPending == 3);
+ assert(port_pcm_quiesce == 1 && pcmStops == stops + 1 && pageWrites[0] == 0);
+ vtimer++; portServiceSfx();
+ assert(portSfxPlaying[1] == 2 && port_pcm_quiesce == 2);     // still sounding: wait again
+ soundingMask = 0;
+ vtimer++; portServiceSfx();
+ assert(portSfxPlaying[1] == 3 && pageWrites[0] == 1 && pageWritten[0] == 6);
+ assert(port_pcm_switch == 1 && port_pcm_cut == 0 && port_pcm_late == 0);
+
+ // It does not wait for ever: after four frames it gives up, plays, and counts the page it cut.
+ soundingMask = 1 << AMB;
+ unsigned quiesced = port_pcm_quiesce;
+ portPlaySfxNow(1, false);
+ for (unsigned i = 0; i < 4; i++) { assert(portSfxPlaying[1] == 3); vtimer++; portServiceSfx(); }
+ assert(portSfxPlaying[1] == 1 && port_pcm_quiesce == quiesced + 5);
+ assert(pageWritten[0] == 5 && port_pcm_cut == 1 && port_pcm_late == 1);
+
+ // A sound of the fixed area holds no page: it takes its channel out of the windows, so the next
+ // switch does not think that channel still reads one of their pages.
+ soundingMask = 1 << AMB;
+ unsigned writes = pageWrites[0], cut = port_pcm_cut;
+ portPlaySfxNow(5, false);
+ assert(portSfxPlaying[1] == 5 && pageWrites[0] == writes && port_pcm_quiesce == quiesced + 5);
+ portPlaySfxNow(3, false);                    // page 6 again, with nothing of that window sounding
+ assert(portSfxPlaying[1] == 3 && pageWrites[0] == writes + 1 && pageWritten[0] == 6);
+ assert(port_pcm_cut == cut && port_pcm_quiesce == quiesced + 5);
+
+ // The one-shots' window never waits: it is switched as the next sound starts. Its reset page is
+ // the one the cartridge maps there, which is not where its own pages begin, so the first play writes.
+ soundingMask = 0;
+ quiesced = port_pcm_quiesce;
+ portPlaySfxNow(0, false);
+ assert(portSfxPlaying[0] == 0 && pageWrites[1] == 1 && pageWritten[1] == 7);
+ soundingMask = 1 << ONE;
+ curBgmId = 1;                                // so that the next one plays its PCM, not a jingle
+ cut = port_pcm_cut;
+ portPlaySfxNow(6, false);
+ assert(portSfxPlaying[0] == 6 && pageWrites[1] == 2 && pageWritten[1] == 8);
+ assert(port_pcm_quiesce == quiesced);        // no wait, whoever is sounding
+ assert(port_pcm_cut == cut + 1);             // but it says the sound was cut (pcm_banks.close_plays)
+ assert(pageWrites[0] == writes + 1);         // and the other window was left alone
+ return 0;
+}
+'''
+
+
+class PcmWindows(unittest.TestCase):
+    def test_the_ambience_window_waits_for_the_z80_and_the_one_shots_do_not(self):
+        build_and_run(HARNESS + WINDOWS, effects_code(), MAIN)
+
+
+if __name__ == '__main__':
+    unittest.main()

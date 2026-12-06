@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Pack the one-shot PCM of the sound effects into Sega mapper pages.
+"""Pack the PCM of the sound effects into Sega mapper pages.
 
-The cartridge keeps $000000-$2FFFFF fixed. Two 512 KB windows switch: $300000
-holds the pages made here ($A130FD), $380000 the background pages
-(rom_banks.py, $A130FF).
+The cartridge keeps $000000-$27FFFF fixed. Three 512 KB windows switch: $280000
+holds the scene ambiences ($A130FB), $300000 the one-shots ($A130FD) and
+$380000 the background pages (rom_banks.py, $A130FF).
 
 The Z80 reads a sample straight from the ROM for as long as it sounds, so a
 page may only be switched when nothing in the window is sounding. The runtime
 plays a sound on one of three slots (main.c portPlaySfxNow): slot 0 the one-shots,
 slot 1 the scene's ambience and slot 2 a layered ambience. An ambience sounds
-through a whole scene while the one-shots fire, so the ambiences stay in the
-fixed area; of the sounds placed here only one can sound at a time, and the
-window can always be set as one starts.
+through a whole scene while the one-shots fire, which is why the ambiences have
+a window of their own: of the sounds in each window only one slot can sound at
+a time. In the one-shot window the next sound's page is set as it starts (the
+sounds that can follow one another are kept in one page, close_plays below); in
+the ambience window the runtime stops the slot and waits for the Z80 to let go
+of the page before it switches (main.c pcmSelect), since an ambience that is
+being replaced never ends by itself. A sound a way plays as a layer (slot 2,
+which is the music's PCM channel) can sound beside the scene's ambience, so
+those stay in the fixed area.
 
 Starting a one-shot while the slot's last one still sounds cuts it, as it
 would anyway on the same channel, and until the Z80 reads the new sample it
@@ -24,14 +30,25 @@ the window still sounded (main.c port_pcm_cut, checked by the whole-run check).
 See docs/rom-layout.md.
 """
 
-WINDOW = 0x300000
 PAGE_BYTES = 0x80000
-FIRST_BANK = WINDOW // PAGE_BYTES   # the page the cartridge maps into the window at reset
-REGISTER = 0xA130FD                 # the page register of this window
+WINDOW = 0x300000                   # the one-shots' window
+REGISTER = 0xA130FD                 # the page register of that window
+AMBIENCE_WINDOW = 0x280000          # the scene ambiences' window
+AMBIENCE_REGISTER = 0xA130FB        # the page register of that window
+FIXED_BYTES = AMBIENCE_WINDOW       # what stays fixed, below the first window
 MAX_BANK = 63                       # the page registers have six bits
 NO_PAGE = 0xFFFF                    # a sample in the fixed area
 # XGM2 starts a sample on a 256-byte boundary and the converter's samples are whole blocks.
 ALIGN = 256
+
+
+def first_bank_of(window):
+    """The page the cartridge maps into a window at reset, which is also the page's file offset."""
+    return window // PAGE_BYTES
+
+
+FIRST_BANK = first_bank_of(WINDOW)
+AMBIENCE_FIRST_BANK = first_bank_of(AMBIENCE_WINDOW)
 
 
 def aligned(size):
@@ -143,14 +160,21 @@ def units(names, together):
     return out
 
 
-def pack(samples, order, first_bank=FIRST_BANK, together=()):
+def pack(samples, order, window=WINDOW, first_bank=None, together=()):
     """Lay the samples out in pages, next fit in ``order``, and return (pages, places).
 
-    samples: {name: bytes} to put in the window. order: the names the route plays first
+    samples: {name: bytes} to put in ``window``. order: the names the route plays first
     at the front; the rest follow in name order. places: {name: (page, window address)}.
     Next fit, not first fit: a page is closed for good when a sample does not fit, so the
     sounds the route plays one after another stay in one page.
+
+    ``first_bank`` is where this window's pages begin in the ROM file, which is the page
+    number the runtime writes to the window's register. It defaults to the window's own
+    offset, which is where the first window's pages start; the pages of a later window
+    follow the earlier windows' (compile_port.py).
     """
+    if first_bank is None:
+        first_bank = first_bank_of(window)
     names = [name for name in order if name in samples]
     names += sorted(name for name in samples if name not in names)
     pages, places = [], {}
@@ -177,7 +201,7 @@ def pack(samples, order, first_bank=FIRST_BANK, together=()):
             bank = first_bank + len(pages) - 1
             if bank > MAX_BANK:
                 raise ValueError('Mapper pages exceed the six-bit page registers')
-            places[name] = (bank, WINDOW + len(page))
+            places[name] = (bank, window + len(page))
             page.extend(data)
     return pages, places
 
@@ -187,19 +211,21 @@ def page_bytes(pages):
     return b''.join(bytes(page) + b'\xff' * (PAGE_BYTES - len(page)) for page in pages)
 
 
-def report(pages, places, order, first_bank=FIRST_BANK, together=()):
+def report(pages, places, order, window=WINDOW, register=REGISTER, first_bank=None, together=()):
     """The record of the packing, with the places where the route crosses a page.
 
     group_crossings are the pairs that have to sound in one page but did not fit in one (a group
     larger than a page): the runtime would switch the window while the first one sounds.
     """
+    if first_bank is None:
+        first_bank = first_bank_of(window)
     crossings = []
     for before, after in zip(order, order[1:]):
         if before in places and after in places and places[before][0] != places[after][0]:
             crossings.append([before, after])
     groups = [[before, after] for before, after in together
               if before in places and after in places and places[before][0] != places[after][0]]
-    return dict(window=WINDOW, page_bytes=PAGE_BYTES, register=REGISTER,
+    return dict(window=window, page_bytes=PAGE_BYTES, register=register,
                 pages=[dict(bank=first_bank + i, bytes=len(page)) for i, page in enumerate(pages)],
                 sounds=len(places), bytes=sum(len(page) for page in pages),
                 play_order_crossings=crossings, group_crossings=groups)

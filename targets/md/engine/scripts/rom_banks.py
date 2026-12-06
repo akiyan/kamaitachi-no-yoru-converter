@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Pack the backgrounds and their silhouette masks into Sega mapper pages.
 
-The cartridge keeps $000000-$2FFFFF fixed. This 512 KB window,
-$380000-$3FFFFF, is switched through $A130FF; the $300000 one holds the
+The cartridge keeps $000000-$27FFFF fixed. This 512 KB window,
+$380000-$3FFFFF, is switched through $A130FF; the $280000 and $300000 ones hold the
 one-shots of the sound effects (pcm_banks.py). Music and the ambiences stay in
 the fixed area because the Z80 reads them at any time. A background, its map and every
 mask drawn on it share one page, with the picture's flashback lenses, so drawing never

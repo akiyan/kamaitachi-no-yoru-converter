@@ -457,8 +457,8 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         snow_bins = ('BIN snow_tiles ', 'BIN snow_mid_tiles ', 'BIN port_snow_light ', 'BIN port_snow_heavy ')
         contents = [line for line in resource.read_text().splitlines() if not line.startswith(snow_bins)]
         resource.write_text('\n'.join(contents) + '\n')
-        # The frames go to the mapper window, not the fixed area ($000000-$2FFFFF, which the music
-        # and the ambiences need because the Z80 reads them at any time): only the CPU reads them,
+        # The frames go to the mapper window, not the fixed area ($000000-$27FFFF, which the music
+        # needs because the Z80 reads it at any time): only the CPU reads them,
         # inside one call that puts the window back (main.c portSnowLoadFrame). See docs/rom-layout.md.
         snow_tables = {f'SNOW_{mode.upper()}': (resource.parent / f'port_snow_{mode}.bin').read_bytes()
                        for mode in ('light', 'heavy')}
@@ -511,7 +511,8 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         resource.write_text('\n'.join(contents)+'\n')
     effects = (audio_config or {}).get('sfx', [])
     import pcm_banks
-    pcm_banks_first, pcm_pages, pcm_places = pcm_banks.FIRST_BANK, [], {}
+    pcm_banks_first = pcm_banks.AMBIENCE_FIRST_BANK
+    pcm_pages, amb_pages, pcm_places = [], [], {}   # pcm_places: both windows, by file
     if effects:
         import shutil
         pcm_out = header.parent.parent / 'res/port_pcm'
@@ -529,37 +530,71 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             shutil.copy2(source, pcm_out / filename)
             if filename not in resources: resources[filename] = f'port_pcm_resource_{len(resources)}'
             samples[filename] = data
-        # The one-shots go to the pages of the $300000 window; the ambiences, which sound through a
-        # scene while the one-shots fire, stay in the fixed area (scripts/pcm_banks.py).
+        # Each window takes the sounds of one slot: the one-shots go to the $300000 window and the
+        # scene ambiences to the $280000 one, whose page the runtime switches only after it has
+        # stopped the slot (main.c pcmSelect), since an ambience sounds on until it is replaced.
+        # A sound played as a layer shares the music's PCM channel and can sound beside the scene's
+        # ambience, so it stays in the fixed area (scripts/pcm_banks.py).
         played, layered = pcm_banks.plays(route_program, OPS) if route_mode else ([], set())
-        banked, barred = set(), set()
+        banked, ambient, barred = set(), set(), set()
         for i, effect in enumerate(effects):
             if effect.get('md_id', i) != i:
                 raise ValueError('SFX ids must index the sound table')
-            (banked if sfx_slot(effect) == 0 and i not in layered else barred).add(effect['file'])
+            slot = sfx_slot(effect)
+            group = barred if i in layered or slot == 2 else banked if slot == 0 else ambient
+            group.add(effect['file'])
         banked -= barred
-        order = []
-        for i in played:
-            if effects[i]['file'] in banked and effects[i]['file'] not in order:
-                order.append(effects[i]['file'])
-        # The sounds a way plays one after the other with nothing waiting in between have to share a
-        # page, or the window would be switched while the first one still sounds (pcm_banks).
+        ambient -= barred | banked
+
+        def play_order(files):
+            order = []
+            for i in played:
+                if effects[i]['file'] in files and effects[i]['file'] not in order:
+                    order.append(effects[i]['file'])
+            return order
+
+        # The one-shots a way plays one after the other with nothing waiting in between have to share
+        # a page, or the window would be switched while the first one still sounds (pcm_banks).
+        order, amb_order = play_order(banked), play_order(ambient)
         ids = {i for i, effect in enumerate(effects) if effect['file'] in banked}
         together = [(effects[a]['file'], effects[b]['file'])
                     for a, b in sorted(pcm_banks.close_plays(route_program, OPS, ids))]
-        pcm_pages, pcm_places = pcm_banks.pack({name: samples[name] for name in banked}, order,
-                                               together=together)
+        # The variants of one ambience (its selectors, its fade tail) have to share a page too: the
+        # runtime goes from one to the next without a gap, so it cannot stop the slot in between.
+        variants = {}
+        for i, effect in enumerate(effects):
+            if effect['file'] in ambient:
+                variants.setdefault(effect['sequence_id'], []).append(effect['file'])
+        amb_together = [(group[0], other) for group in variants.values() for other in group[1:]]
+        amb_pages, amb_places = pcm_banks.pack({name: samples[name] for name in ambient}, amb_order,
+                                               window=pcm_banks.AMBIENCE_WINDOW,
+                                               together=amb_together)
+        pcm_first = pcm_banks.AMBIENCE_FIRST_BANK + len(amb_pages)
+        pcm_pages, one_places = pcm_banks.pack({name: samples[name] for name in banked}, order,
+                                               first_bank=pcm_first, together=together)
+        pcm_places = {**amb_places, **one_places}
         (header.parent.parent / 'res/sfx.res').write_text(''.join(
             f'BIN {symbol} "port_pcm/{name}" 256 256 0 NONE FALSE\n'
             for name, symbol in resources.items() if name not in pcm_places))
         out = header.parent.parent / 'out'
         out.mkdir(parents=True, exist_ok=True)
+        (out / 'amb_banks.bin').write_bytes(pcm_banks.page_bytes(amb_pages))
         (out / 'pcm_banks.bin').write_bytes(pcm_banks.page_bytes(pcm_pages))
-        (out / 'pcm_banks.json').write_text(
-            json.dumps(pcm_banks.report(pcm_pages, pcm_places, order, together=together), indent=2) + '\n')
+        (out / 'amb_banks.json').write_text(json.dumps(pcm_banks.report(
+            amb_pages, amb_places, amb_order, window=pcm_banks.AMBIENCE_WINDOW,
+            register=pcm_banks.AMBIENCE_REGISTER, together=amb_together), indent=2) + '\n')
+        (out / 'pcm_banks.json').write_text(json.dumps(pcm_banks.report(
+            pcm_pages, one_places, order, first_bank=pcm_first, together=together), indent=2) + '\n')
+        if amb_pages:
+            lines += [f'#define PORT_AMB_BANK_FIRST {pcm_banks.AMBIENCE_FIRST_BANK}',
+                      f'#define PORT_AMB_BANK_REGISTER 0x{pcm_banks.AMBIENCE_REGISTER:06X}',
+                      f'#define PORT_AMB_BANK_PAGES {len(amb_pages)}']
         if pcm_pages:
-            lines += [f'#define PORT_PCM_BANK_FIRST {pcm_banks.FIRST_BANK}',
+            lines += [f'#define PORT_PCM_BANK_FIRST {pcm_first}',
                       f'#define PORT_PCM_BANK_REGISTER 0x{pcm_banks.REGISTER:06X}',
+                      # the page the cartridge maps into this window at reset, which is its own
+                      # offset: the pages of a later window begin further on (pcm_banks.pack)
+                      f'#define PORT_PCM_BANK_RESET {pcm_banks.FIRST_BANK}',
                       f'#define PORT_PCM_BANK_PAGES {len(pcm_pages)}']
         lines.append(f'#define PORT_PCM_NO_PAGE 0x{pcm_banks.NO_PAGE:04X}')
         schedules = [sfx_segments(effect) for effect in effects]
@@ -864,7 +899,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     build_banks(backgrounds, silhouettes, program, OPS,
                 [(page['scene']['bg'], page['scene']['silhouettes']) for page, _ in resumes],
                 header.parent, header.parent.parent / 'out', banked,
-                first_bank=pcm_banks_first + len(pcm_pages))
+                first_bank=pcm_banks_first + len(amb_pages) + len(pcm_pages))
     if logo is not None and (title_art is not None or title_source is not None):
         # Power-on logo before the title (converter/md/build_logo.py).
         import shutil
