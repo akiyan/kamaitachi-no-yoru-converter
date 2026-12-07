@@ -2,7 +2,9 @@ import sys
 import unittest
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'converter/common')]
-from way_survey import option_ways, ways
+import extract_route
+from add_branches import add
+from way_survey import endpoint_of, option_ways, ways
 
 
 def event(op, index, **kwargs):
@@ -11,6 +13,78 @@ def event(op, index, **kwargs):
 
 def control(index, token, *args):
     return event('control', index, token=token, arguments=[dict(value=value) for value in args])
+
+
+def nested_fixture(side_background=None):
+    """A route with one branch, and inside it a choice whose other option is not taken.
+
+    The option walks a node of the parent branch on its way back, so the first node the profile
+    carries is not where the fixed route goes on - the merge `extract_route` wants."""
+    ir = dict(format='kamaitachi-sfc-scenario-ir', version=0, source=dict(rom_sha1='fixture'), edges=[],
+              nodes=[
+        dict(id='start', events=[
+            event('choice', 1, header_values=[9], options=[dict(option_index=0, target=dict(target_node_id='away')),
+                                                           dict(option_index=1, target=dict(target_node_id='on'))])]),
+        dict(id='away', events=[control(2, 0x1027, 122, 46), event('choice', 3, header_values=[10], options=[
+            dict(option_index=0, target=dict(target_node_id='back')),
+            dict(option_index=1, target=dict(target_node_id='side'))])]),
+        dict(id='back', events=[event('jump', 4, target=dict(target_node_id='later'))]),
+        dict(id='side', events=[*([control(5, 0x1027, 122, side_background)] if side_background else []),
+                                event('jump', 6, target=dict(target_node_id='back'))]),
+        dict(id='on', events=[event('jump', 7, target=dict(target_node_id='later'))]),
+        dict(id='later', events=[control(8, 0x1025)]),
+        dict(id='launch', events=[control(9, 0x1027, 122, 125)]),
+    ], roots=[dict(role='launcher_path_0', node_id='launch'), dict(role='new_game_story', node_id='start')])
+    profile = dict(format='kamaitachi-fixed-route', version=1, id='test', source_sha1='fixture', root='start',
+        names={}, initial_persistent_flags=[], initial_working_flags=[],
+        choices=[dict(node='start', cursor=dict(bank=1, address=1, bit_buffer=1), option=1, target='on')],
+        branches=[dict(choice=dict(node='start', cursor=dict(bank=1, address=1, bit_buffer=1)), option=0,
+                       target='away', merge='later',
+                       choices=[dict(node='away', cursor=dict(bank=1, address=3, bit_buffer=1), option=0,
+                                     target='back')],
+                       expected_nodes=['away', 'back'])],
+        endpoint=dict(node='later', cursor=dict(bank=1, address=8, bit_buffer=1), token=0x1025),
+        expected_nodes=['start', 'on', 'later'])
+    return ir, profile
+
+
+def doomed_fixture():
+    """A route with one branch that ends at an ending, and a choice inside it with another option.
+
+    Nothing inside such a branch comes back to the route, so the other option is a branch with an
+    endpoint of its own - and it stops at a choice first, so the way to that ending is searched."""
+    ir = dict(format='kamaitachi-sfc-scenario-ir', version=0, source=dict(rom_sha1='fixture'), edges=[],
+              nodes=[
+        dict(id='start', events=[
+            event('choice', 1, header_values=[9], options=[dict(option_index=0, target=dict(target_node_id='away')),
+                                                           dict(option_index=1, target=dict(target_node_id='on'))])]),
+        dict(id='away', events=[event('choice', 2, header_values=[10], options=[
+            dict(option_index=0, target=dict(target_node_id='doom')),
+            dict(option_index=1, target=dict(target_node_id='other'))])]),
+        dict(id='other', events=[control(6, 0x1027, 122, 46), event('choice', 7, header_values=[11], options=[
+            dict(option_index=0, target=dict(target_node_id='doom')),
+            dict(option_index=1, target=dict(target_node_id='doom'))])]),
+        # An ending: its own text through the $1015 that ends an option's preview (so the choices
+        # that lead here are ones the Mega Drive can draw), the flag that numbers the ending, the
+        # service, and the $1018 a branch stops at.
+        dict(id='doom', events=[event('text', 12, text='x', glyph_codes=[1]), control(13, 0x1015),
+                                control(3, 0x1020, 7), control(4, 0x103B, 36), control(9, 0x1018)]),
+        # The route shows the same picture, so nothing the other option walks is new to the build.
+        dict(id='on', events=[control(11, 0x1027, 122, 46), control(8, 0x1025)]),
+        dict(id='launch', events=[control(10, 0x1027, 122, 125)]),
+    ], roots=[dict(role='launcher_path_0', node_id='launch'), dict(role='new_game_story', node_id='start')])
+    profile = dict(format='kamaitachi-fixed-route', version=1, id='test', source_sha1='fixture', root='start',
+        names={}, initial_persistent_flags=[], initial_working_flags=[],
+        choices=[dict(node='start', cursor=dict(bank=1, address=1, bit_buffer=1), option=1, target='on')],
+        branches=[dict(choice=dict(node='start', cursor=dict(bank=1, address=1, bit_buffer=1)), option=0,
+                       target='away',
+                       endpoint=dict(node='doom', cursor=dict(bank=1, address=9, bit_buffer=1), token=0x1018),
+                       choices=[dict(node='away', cursor=dict(bank=1, address=2, bit_buffer=1), option=0,
+                                     target='doom')],
+                       expected_nodes=['away', 'doom'])],
+        endpoint=dict(node='on', cursor=dict(bank=1, address=8, bit_buffer=1), token=0x1025),
+        expected_nodes=['start', 'on'])
+    return ir, profile
 
 
 class WaySurveyTests(unittest.TestCase):
@@ -151,6 +225,45 @@ class WaySurveyTests(unittest.TestCase):
         self.assertEqual((row['merge'], row['inner']), (None, []))
 
 
+    def test_an_option_inside_a_branch_merges_where_the_route_goes_on(self):
+        """A branch nested in another walks its parent's nodes again, so the first node it reaches
+        that the profile carries is no merge: `extract_route` takes one on the fixed route only."""
+        ir, profile = nested_fixture()
+        row = option_ways(ir, profile, back=True)[0]
+        self.assertEqual((row['choice'], row['option'], row['target']), ('away', 1, 'side'))
+        # 'back' is a node of the parent branch; the route goes on at 'later'.
+        self.assertEqual(row['trail'], ['side', 'back', 'later'])
+        self.assertEqual((row['merge'], row['endpoint']), ('later', None))
+        self.assertEqual(row['path'], ['side', 'back'])
+
+    def test_an_option_inside_a_branch_that_never_comes_back_gets_an_endpoint(self):
+        """The ways of the stabbing route end at an ending, so an option inside one ends at one too."""
+        ir, profile = doomed_fixture()
+        row = option_ways(ir, profile, back=True)[0]
+        self.assertEqual((row['choice'], row['option'], row['merge']), ('away', 1, None))
+        self.assertEqual(row['endpoint'], dict(node='doom', cursor=[1, 9, 1], token=0x1018))
+        self.assertEqual([[at, option] for at, _cursor, option in row['inner']], [['other', 0]])
+        self.assertEqual(row['path'], ['other', 'doom'])
+
+    def test_a_choice_whose_options_have_no_text_is_reported(self):
+        """The Mega Drive draws a choice from its options' previews; without them it has no code."""
+        ir, profile = doomed_fixture()
+        doom = next(node for node in ir['nodes'] if node['id'] == 'doom')
+        doom['events'] = doom['events'][2:]         # no $1015, so the options have no text
+        row = option_ways(ir, profile, back=True)[0]
+        self.assertEqual(row['blank_choices'], [['other', [1, 7, 1]]])
+        added, left = add(ir, option_ways(ir, profile, back=True), profile)
+        self.assertEqual((added, sorted({why for _row, why in left})),
+                         ([], ['needs code for the choice $01:0007, whose options have no text']))
+
+    def test_the_endpoint_is_the_last_event_of_the_ending_node(self):
+        ir, _profile = doomed_fixture()
+        node = next(n for n in ir['nodes'] if n['id'] == 'doom')
+        self.assertEqual(endpoint_of(node), dict(node='doom', cursor=[1, 9, 1], token=0x1018))
+        node['events'] = node['events'][:-1]
+        with self.assertRaises(ValueError):
+            endpoint_of(node)
+
     def test_the_cheapest_way_wins_over_the_one_found_first(self):
         """Two ways meet at one choice: the measure is the way that adds nothing, not the first seen."""
         ir = dict(format='kamaitachi-sfc-scenario-ir', version=0, source=dict(rom_sha1='fixture'), edges=[],
@@ -175,6 +288,52 @@ class WaySurveyTests(unittest.TestCase):
             expected_nodes=['start', 'direct', 'mid', 'bad'])
         row = ways(ir, profile)[0]
         self.assertEqual((row['ending'], row['own_nodes'], row['own_events']), (7, 0, 0))
+
+
+class AddBranchesTests(unittest.TestCase):
+    """The surveyed options written into the route profile as branches."""
+
+    def test_a_spec_goes_inside_the_branch_that_walks_its_choice(self):
+        ir, profile = nested_fixture()
+        added, left = add(ir, option_ways(ir, profile, back=True), profile)
+        self.assertEqual(([(row['choice'], row['option']) for row in added], left), ([('away', 1)], []))
+        # The choice is not on the fixed route, so the spec is nested in the branch that walks it.
+        self.assertEqual(len(profile['branches']), 1)
+        spec = profile['branches'][0]['branches'][0]
+        self.assertEqual((spec['choice']['node'], spec['option'], spec['target'], spec['merge']),
+                         ('away', 1, 'side', 'later'))
+        self.assertEqual(spec['expected_nodes'], ['side', 'back'])
+        self.assertNotIn('choices', spec)
+        route = extract_route.resolve(ir, profile)
+        self.assertEqual([branch['parent'] for branch in route['branches']], [None, 0])
+
+    def test_an_option_with_inner_choices_keeps_their_targets(self):
+        ir, profile = doomed_fixture()
+        added, _left = add(ir, option_ways(ir, profile, back=True), profile)
+        self.assertEqual([(row['choice'], row['option']) for row in added], [('away', 1)])
+        spec = profile['branches'][0]['branches'][0]
+        self.assertEqual(spec['choices'], [dict(node='other', cursor=dict(bank=1, address=7, bit_buffer=1),
+                                                option=0, target='doom')])
+        self.assertEqual(spec['endpoint'], dict(node='doom', cursor=dict(bank=1, address=9, bit_buffer=1),
+                                                token=0x1018))
+        extract_route.resolve(ir, profile)
+
+    def test_an_option_the_profile_does_not_reach_yet_is_left(self):
+        """It sits at a choice only another option opens, so it waits for a later round."""
+        ir, profile = nested_fixture()
+        rows = option_ways(ir, profile, back=True)
+        profile['branches'] = []
+        added, left = add(ir, rows, profile)
+        self.assertEqual((added, [why for _row, why in left]),
+                         ([], ['no way of the profile reaches the choice yet']))
+
+    def test_an_option_that_brings_a_new_picture_waits_unless_it_is_asked_for(self):
+        ir, profile = nested_fixture(side_background=48)
+        added, left = add(ir, option_ways(ir, profile, back=True), profile)
+        self.assertEqual((added, [why for _row, why in left]), ([], ['brings new backgrounds: [48]']))
+        ir, profile = nested_fixture(side_background=48)
+        added, _left = add(ir, option_ways(ir, profile, back=True), profile, new_assets=True)
+        self.assertEqual(len(added), 1)
 
 
 if __name__ == '__main__':
