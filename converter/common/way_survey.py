@@ -121,13 +121,19 @@ def taken_options(profile):
     return out
 
 
-def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None, persistent=frozenset()):
+def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None, persistent=frozenset(),
+             states=None):
     """Per ending, the way that adds the fewest nodes the profile has not: (its nodes, line, node).
 
     Uniform-cost search. A way is walked (`scenario_survey.step`) as soon as it is put on the heap,
     so its key already counts every node outside `have_nodes` it has passed, and the first time an
     ending comes off the heap its way is the cheapest one. A way's cost only grows, since the nodes
-    it has walked only grow."""
+    it has walked only grow.
+
+    `states`: the state the profile's own ways have at each choice they pass (`extract_route.resolve`).
+    At such a choice the search walks on from that state, not from whichever of its own equally cheap
+    ways arrived first - a branch added there is resolved from the profile's state, so that is the
+    only one that says what the way really does."""
     def advance(node_id, first, working, walked, line):
         """Walk from here to the next choice or ending, and say what it cost."""
         flags = set(working)
@@ -145,11 +151,17 @@ def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None, persiste
             continue
         if what[0] != 'choice':
             continue
+        cursor = cursor_key(what[3]['source_ready_cursor'])
+        # Where the way here is one the profile already carries, the state at the choice is the
+        # profile's (2026-12-07: the search reached $0E:F24A with no working flag and so walked past
+        # the $1012 on flag 2 at $07:C380, reporting a path one node short of the branch's).
+        state = states.get((what[1], cursor)) if states is not None and not walked - have_nodes else None
+        if state is not None:
+            flags = frozenset(state['working'])
         key = (what[1], what[2], flags)
         if key in settled:
             continue
         settled.add(key)
-        cursor = cursor_key(what[3]['source_ready_cursor'])
         for option in what[3]['options']:
             tie += 1
             cost, item, trail = advance(option['target']['target_node_id'], 0, flags, walked,
@@ -161,14 +173,16 @@ def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None, persiste
 
 
 def carried(ir, profile, later_plays=False):
-    """What the profile's ways already carry: their nodes in order, their commands and their assets.
+    """What the profile's ways already carry: their nodes in order, their commands, assets and states.
 
     later_plays: count the profile's ways behind a loop flag too, as a `--later-plays` build has them."""
-    route = extract_route.resolve(ir, profile, later_plays)
+    states = {}
+    route = extract_route.resolve(ir, profile, later_plays, states)
     have_nodes = set(route['nodes']) | {n for b in route['branches'] for n in b['nodes']}
     have_events = [item['event'] for item in extract_route.all_events(route)]
     have_keys = {key_of(e) for e in have_events if commanded(e)}
-    return have_nodes, have_keys, {token for token, _ in have_keys}, assets(have_events), route['nodes']
+    return (have_nodes, have_keys, {token for token, _ in have_keys}, assets(have_events),
+            route['nodes'], states)
 
 
 def blank_choices(nodes, fallthrough, own):
@@ -218,10 +232,10 @@ def ways(ir, profile, persistent=()):
     nodes = {n['id']: n for n in ir['nodes']}
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
     carries = frozenset(profile['initial_persistent_flags']) | frozenset(persistent)
-    have_nodes, have_keys, have_tokens, have, _route = carried(ir, profile, bool(persistent))
+    have_nodes, have_keys, have_tokens, have, _route, states = carried(ir, profile, bool(persistent))
     rows = []
     for number, (walked, line, node) in sorted(cheapest(nodes, fallthrough, profile, have_nodes,
-                                                        persistent=carries).items(),
+                                                        persistent=carries, states=states).items(),
                                                key=lambda item: (item[0] is None, item[0])):
         rows.append(dict(ending=number, node=node,
                          choices=len(line), line=[[at, list(cursor), option] for at, cursor, option in line],
@@ -373,7 +387,7 @@ def option_ways(ir, profile, back=False, persistent=()):
     nodes = {n['id']: n for n in ir['nodes']}
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
     carries = frozenset(profile['initial_persistent_flags']) | frozenset(persistent)
-    have_nodes, have_keys, have_tokens, have, route = carried(ir, profile, bool(persistent))
+    have_nodes, have_keys, have_tokens, have, route, states = carried(ir, profile, bool(persistent))
     route_nodes = set(route)
     route_options = {(c['node'], cursor_key(c['cursor'])): c['option'] for c in profile['choices']}
     taken, best = taken_options(profile), {}
@@ -384,7 +398,7 @@ def option_ways(ir, profile, back=False, persistent=()):
             return
         best[key] = (cost, cursor, item, trail)
 
-    cheapest(nodes, fallthrough, profile, have_nodes, keep, carries)
+    cheapest(nodes, fallthrough, profile, have_nodes, keep, carries, states)
     # Where a branch at a choice may end: `extract_route` takes a merge only at a node the route
     # walks after the outermost choice of the way, so every option is measured against the route
     # after the choice the way leaves the route at - the choice itself when it is on the route, and
