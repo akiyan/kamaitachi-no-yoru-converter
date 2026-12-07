@@ -696,7 +696,9 @@
       "logical_id": 130,
       "sequence_id": 117,
       "loop": false,
-      "half": true
+      "half": true,
+      "marker_min_frames": 240,
+      "timing_evidence": "The way $08:E090 B waits for it ($1046 130). MesenCE through compare_lockstep (bookmark of page 613, --choose 34=1 49=1, scripts/mesen/sfc_audio_commands.lua): play frame 4537, $1046 enter 4576, marker return 4777 - 240 frames from the play. The driver's output dies away before the sequence reaches the marker, so the render is only 17,152 bytes at half rate (6,650 Hz) = 2.58 s = 155 frames; without this the port left the wait 85 frames early (its next text wait came at frame 4684 against the source's 4777, and 4767 with it)."
     },
     {
       "logical_id": 131,
