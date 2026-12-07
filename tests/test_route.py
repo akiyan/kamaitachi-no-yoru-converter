@@ -201,6 +201,38 @@ class RouteTests(unittest.TestCase):
         p = copy.deepcopy(profile); p['branches'][0]['persistent'] = [8]
         with self.assertRaises(ValueError): resolve(ir, p, later_plays=True)
 
+    def test_a_later_plays_way_inside_a_branch_is_left_out_of_a_first_play(self):
+        # A 'condition' nested in a branch is a way of a later play like any other: without
+        # later_plays it is left out, or a first play's route would carry a way it never opens
+        # (2026-12-07: only the outermost were filtered, and the ports that take every branch
+        # stopped on one that starts at a condition instead of a choice of its parent).
+        cur = lambda n: dict(bank=1, address=n, bit_buffer=1)
+        ir = dict(format='kamaitachi-sfc-scenario-ir', version=0, source=dict(rom_sha1='fixture'), edges=[], nodes=[
+            dict(id='a', events=[event('text', 1, text='x', glyph_codes=[1]),
+                event('choice', 3, header_values=[9], options=[dict(option_index=0, target=dict(target_node_id='main')),
+                                                               dict(option_index=1, target=dict(target_node_id='side'))])]),
+            dict(id='side', events=[event('text', 10, text='y', glyph_codes=[2]),
+                event('conditional_jump', 11, token=0x1010, condition_value=7, true_target=dict(target_node_id='extra')),
+                event('text', 12, text='z', glyph_codes=[3]), event('jump', 13, target=dict(target_node_id='main'))]),
+            dict(id='extra', events=[event('text', 20, text='w', glyph_codes=[4]),
+                                     event('jump', 21, target=dict(target_node_id='main'))]),
+            dict(id='main', events=[event('control', 6, token=0x1025, arguments=[])]),
+            dict(id='launch', events=[]),
+        ], roots=[dict(role='launcher_path_0', node_id='launch'), dict(role='new_game_story', node_id='a')])
+        profile = dict(format='kamaitachi-fixed-route', version=1, id='test', source_sha1='fixture', root='a',
+            names={}, initial_persistent_flags=[], initial_working_flags=[],
+            choices=[dict(node='a', cursor=cur(3), option=0, target='main')],
+            endpoint=dict(node='main', cursor=cur(6), token=0x1025), expected_nodes=['a', 'main'],
+            branches=[dict(choice=dict(node='a', cursor=cur(3)), option=1, target='side', merge='main',
+                           expected_nodes=['side'],
+                           branches=[dict(condition=dict(node='side', cursor=cur(11)), persistent=[7],
+                                          merge='main', expected_nodes=['extra'])])])
+        first = resolve(ir, profile)['branches']
+        self.assertEqual([(b['option'], b['nodes']) for b in first], [(1, ['side'])])
+        both = resolve(ir, profile, later_plays=True)['branches']
+        self.assertEqual([b['nodes'] for b in both], [['side'], ['extra']])
+        self.assertEqual((both[1]['parent'], both[1]['condition']), (0, dict(flag=7, persistent=[7])))
+
     def test_a_later_plays_way_walks_back_into_the_route(self):
         # The way a loop flag opens need not end at an ending: it may rejoin the route (2026-12-05).
         cur = lambda n: dict(bank=1, address=n, bit_buffer=1)
