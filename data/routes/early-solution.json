@@ -6680,6 +6680,38 @@
         "n_07_a270_001d",
         "n_09_e7c2_1b34"
       ]
+    },
+    {
+      "choice": {
+        "node": "n_09_982c_04c7",
+        "cursor": {
+          "bank": 9,
+          "address": 38968,
+          "bit_buffer": 29592
+        }
+      },
+      "option": 0,
+      "target": "n_09_9848_150f",
+      "merge": "n_09_982c_04c7",
+      "expected_nodes": [
+        "n_09_9848_150f"
+      ]
+    },
+    {
+      "choice": {
+        "node": "n_09_982c_04c7",
+        "cursor": {
+          "bank": 9,
+          "address": 38968,
+          "bit_buffer": 29592
+        }
+      },
+      "option": 1,
+      "target": "n_09_9ad0_150f",
+      "merge": "n_09_982c_04c7",
+      "expected_nodes": [
+        "n_09_9ad0_150f"
+      ]
     }
   ],
   "endpoint": {

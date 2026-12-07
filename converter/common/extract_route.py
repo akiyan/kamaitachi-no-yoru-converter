@@ -211,6 +211,30 @@ def _walk(nodes, fallthrough, node_id, persistent, working, fields, choices, sto
     raise ValueError('Route step limit exceeded')
 
 
+def _merge_index(events, node, start, what):
+    """The route index a branch rejoins at: the route's entry into `node`, at its first event.
+
+    The route's first entry after `start` where there is one. A way may also go back to a scene the
+    route has already passed, and ask again: `$09:9838`'s A and B play one more scene and jump to the
+    choice's own node ($09:9848 and $09:9AD0 end with `$100F` to it), so the player is asked the same
+    three options again. A node the route only enters before the branch point is that entry, and the
+    rest of the route from there is what the branch goes on with - the scene, the choice and, once
+    the player takes the route's option, the story.
+
+    Several entries before the branch point would leave the continuation undecided, so that stops
+    rather than picking one (AGENTS.md, 2026-11-26)."""
+    at = [i for i, item in enumerate(events) if item['node'] == node and item['event_index'] == 0]
+    ahead = [i for i in at if i > start]
+    if ahead:
+        return ahead[0]
+    if len(at) == 1:
+        return at[0]
+    if at:
+        raise ValueError(f'Branch merge node is on the route {len(at)} times, all before the {what}, '
+                         f'so which way it goes on from there is not decided: {node}')
+    raise ValueError(f'Branch merge node is not on the route: {node}')
+
+
 def _policies(choices):
     result = {(c['node'], cursor_key(c['cursor'])): c for c in choices}
     if len(result) != len(choices):
@@ -322,11 +346,8 @@ def _condition_branch(nodes, fallthrough, branch, parent_events, at_choice, afte
         raise ValueError(f'A branch from a condition needs either a merge or an endpoint: {key}')
     merge = None
     if endpoint is None:
-        start_at = state['index'] if after is None else after
-        merge = next((i for i in range(start_at + 1, len(events))
-                      if events[i]['node'] == branch['merge'] and events[i]['event_index'] == 0), None)
-        if merge is None:
-            raise ValueError(f'Branch merge node is not on the route after the condition: {branch["merge"]}')
+        merge = _merge_index(events, branch['merge'], state['index'] if after is None else after,
+                             'condition')
     working, fields = set(state['working']), dict(state['fields'])
     policies = _policies(branch.get('choices', []))
     start = (event['true_target']['target_node_id'], 0) if taken else (item['node'], item['event_index'] + 1)
@@ -356,8 +377,9 @@ def _branch(nodes, fallthrough, branch, parent_events, at_choice, after, events,
     The branch starts with the flags at the choice. With a 'merge' it must reach that node with the
     same flags as the route, so that the rest of the route runs the same; with an 'endpoint' (as the
     profile's) it ends there and its flags are its own. `after`: the route index of the
-    outermost choice (None for a choice on the route); the merge is the route's first entry into the
-    merge node after it."""
+    outermost choice (None for a choice on the route); the merge is the route's entry into the merge
+    node after it, or, for a way that goes back to an earlier scene, that node's only entry
+    (_merge_index)."""
     if 'condition' in branch:
         return _condition_branch(nodes, fallthrough, branch, parent_events, at_choice, after, events,
                                  route_flags)
@@ -376,11 +398,7 @@ def _branch(nodes, fallthrough, branch, parent_events, at_choice, after, events,
         raise ValueError(f'A branch needs either a merge or an endpoint: {key}')
     merge = None
     if endpoint is None:
-        start = state['index'] if after is None else after
-        merge = next((i for i in range(start + 1, len(events))
-                      if events[i]['node'] == branch['merge'] and events[i]['event_index'] == 0), None)
-        if merge is None:
-            raise ValueError(f'Branch merge node is not on the route after the choice: {branch["merge"]}')
+        merge = _merge_index(events, branch['merge'], state['index'] if after is None else after, 'choice')
     persistent, working, fields = set(state['persistent']), set(state['working']), dict(state['fields'])
     fields[choice['header_values'][0]] = branch['option'] + 1
     policies = _policies(branch.get('choices', []))

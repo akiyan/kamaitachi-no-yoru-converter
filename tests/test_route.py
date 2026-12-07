@@ -146,6 +146,38 @@ class RouteTests(unittest.TestCase):
         paths = [[e['event']['source_ready_cursor']['address'] for e in path] for path in route_paths(result)]
         self.assertEqual(paths[2], [1, 2, 4, 5, 10, 13, 14, 6])
 
+    def test_branch_that_goes_back_and_asks_the_choice_again(self):
+        # $09:9838's A and B play one more scene and jump to the choice's own node, so the player is
+        # asked the same options again. The merge is then the route's entry into that node, which
+        # comes before the choice, and the branch goes on with the route from there.
+        self.branch_fixture([event('text', 10, text='s', glyph_codes=[1]),
+                             event('jump', 11, target=dict(target_node_id='choice'))])
+        self.profile['branches'][0]['merge'] = 'choice'
+        result = resolve(self.ir, self.profile)
+        branch, = result['branches']
+        self.assertEqual(branch['choice']['index'], 3)
+        self.assertEqual(branch['merge'], dict(node='choice', index=2))
+        from extract_route import route_paths
+        paths = [[e['event']['source_ready_cursor']['address'] for e in path] for path in route_paths(result)]
+        self.assertEqual(paths[1], [1, 2, 4, 5, 10, 11, 4, 5, 6])
+
+    def test_a_merge_node_the_route_enters_twice_before_the_choice_is_refused(self):
+        # Which of the two continuations such a way takes is not decided, so the build stops instead
+        # of picking one (AGENTS.md, 2026-11-26).
+        self.ir['nodes'][0]['events'][1:] = [event('jump', 2, target=dict(target_node_id='again'))]
+        self.ir['nodes'] += [
+            dict(id='again', events=[event('conditional_jump', 20, token=0x1012, condition_value=4,
+                                           true_target=dict(target_node_id='mid')),
+                                     event('jump', 21, target=dict(target_node_id='choice'))]),
+            dict(id='mid', events=[event('control', 22, token=0x1023, arguments=[dict(value=4)]),
+                                   event('jump', 23, target=dict(target_node_id='again'))])]
+        self.profile['expected_nodes'] = ['start', 'again', 'mid', 'again', 'choice', 'end']
+        self.branch_fixture([event('jump', 11, target=dict(target_node_id='again'))])
+        self.profile['expected_nodes'] = ['start', 'again', 'mid', 'again', 'choice', 'end']
+        self.profile['branches'][0]['merge'] = 'again'
+        with self.assertRaisesRegex(ValueError, 'not decided'):
+            resolve(self.ir, self.profile)
+
     def test_branch_to_its_own_ending(self):
         # An ending branch may leave the route's flags: nothing of the route runs after it.
         self.branch_fixture([event('control', 10, token=0x1022, arguments=[dict(value=2)]),
