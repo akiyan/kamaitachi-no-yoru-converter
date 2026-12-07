@@ -214,8 +214,12 @@ def blind_arg(load_slots=None):
     return start << 8 | BLIND_PHASE_FRAMES
 
 
-def branch_context(route, branch):
-    """The resume context of a branch, from the source choices and options that lead to it only."""
+def branch_context(route, branch, copy=0):
+    """The resume context of a branch, from the source choices and options that lead to it only.
+
+    `copy`: which copy of the branch's code this is. A choice that several ways walk in states of
+    their own has the branch compiled once per state (2026-12-07), and the pages of those copies are
+    different pages at the same source cursor, so each copy needs a context of its own."""
     way = []
     while True:
         # 'p<flag>': the other side of a condition on a persistent flag (extract_route.way_step)
@@ -224,7 +228,8 @@ def branch_context(route, branch):
         if branch.get('parent') is None:
             break
         branch = route['branches'][branch['parent']]
-    return 0x80000000 | int.from_bytes(hashlib.sha256('/'.join(reversed(way)).encode()).digest()[:4], 'big')
+    text = '/'.join(reversed(way)) + (f'#{copy}' if copy else '')
+    return 0x80000000 | int.from_bytes(hashlib.sha256(text.encode()).digest()[:4], 'big')
 
 
 def boot_program(boot, backgrounds, ops):
@@ -568,9 +573,18 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # up while they are compiled - the route's, or those of the branch that carries the condition
     # (2026-12-05, the gate at $08:A724 inside the room's way).
     compiling = None
-    # Choices with branches: (node, cursor) -> {option: index of the GOTO's argument to patch}.
-    branch_jumps = {(b['choice']['node'], tuple(b['choice']['cursor'])): {} for b in route.get('branches', [])}
-    # The state right after each choice with branches, where its branches start.
+    # Choices with branches: (node, cursor) -> a copy per state a way reaches the choice in, each
+    # {state, names, slots}. A branch's code goes on from the state at its choice, so a way that
+    # walks the choice in another state needs its own copy of it; ways that reach it in the same
+    # state share one and only add their own GOTO arguments to patch (`slots`). Before 2026-12-07
+    # the build stopped at the second way through such a choice, which is what a choice inside a
+    # way that ends at an ending meets: every other way into the same ending walks it again.
+    branch_copies = {(b['choice']['node'], tuple(b['choice']['cursor'])): []
+                     for b in route.get('branches', []) if not b.get('condition')}
+    # Conditions with a way of a later play: (node, cursor) -> {None: the GOTO's argument index}.
+    branch_jumps = {(b['choice']['node'], tuple(b['choice']['cursor'])): {}
+                    for b in route.get('branches', []) if b.get('condition')}
+    # The state right after each condition with a way, where that way starts.
     branch_states = {}
     # Which lists' name checks have run on this way since the last page clear. The names stay in RAM
     # for the rest of the play, but a resume starts at a page, so a page that shows one has to be the
@@ -655,6 +669,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             skip_echo = True
             return
         if op == 'choice':
+            choice_page = None          # the page that shows the options, where there is one
             flush()
             options = event.get('options', [])
             # The name-entry dispatch has no textual alternatives ($103B/33).
@@ -692,6 +707,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 if shown is not None:
                     # A branch running on in other code shows the choice that is already there.
                     emit('PORT_CHOICE', shown)
+                    choice_page = shown
                 else:
                     pcs.append(len(program))
                     page_keys[page_key] = len(pages)
@@ -700,6 +716,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                                       continuation=False, choice_options=choice_runs, choice_intro_runs=deepcopy(screen_runs),
                                       choice_selected=event['selected_option']))
                     emit('PORT_CHOICE', len(pages)-1)
+                    choice_page = len(pages) - 1
             elif options:
                 deferred.append(dict(node=item['node'], token=event['token'], name='NAME_ENTRY_DISPATCH', cursor=event['source_ready_cursor']))
             fresh = True; screen_runs.clear(); emit('CLEAR')
@@ -707,16 +724,24 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # The options with a branch jump to its code after the route (patched below).
             cursor = event['source_ready_cursor']
             here = (item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer']))
-            jumps = branch_jumps.get(here)
-            if jumps is not None:
-                if jumps: raise ValueError(f'A choice with branches is compiled twice: {here}')
-                for option in sorted(b['option'] for b in route['branches'] if (b['choice']['node'], tuple(b['choice']['cursor'])) == here):
+            copies = branch_copies.get(here)
+            if copies is not None:
+                options = sorted(b['option'] for b in route['branches']
+                                 if not b.get('condition')
+                                 and (b['choice']['node'], tuple(b['choice']['cursor'])) == here)
+                state = snapshot()
+                at_copy = next((n for n, copy in enumerate(copies) if same(state, copy['state'])), None)
+                slots = {}
+                for option in options:
                     emit('PORT_ON_CHOICE', option)
                     emit('GOTO', 0)
-                    jumps[option] = len(program) - 1
-                if text_choice(event): pages[-1]['choice_movable'] = sorted(set(jumps) | {event['selected_option']})
-                branch_states[here] = snapshot()
-                branch_slots[here] = dict(name_slots)
+                    slots[option] = len(program) - 1
+                if at_copy is None:
+                    copies.append(dict(state=state, names=dict(name_slots), slots=[slots]))
+                    if text_choice(event) and choice_page is not None:
+                        pages[choice_page]['choice_movable'] = sorted(set(options) | {event['selected_option']})
+                else:
+                    copies[at_copy]['slots'].append(slots)
             return
         if op == 'conditional_jump':
             # A condition with a way of a later play: with the persistent flag set (the bookmark's,
@@ -1445,34 +1470,67 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # route from the merge, until the events ahead and the state are those of code already compiled
     # (the route, or another branch that rejoins the same way); then it jumps there. A branch with
     # an ending of its own has only its events ahead and ends with them.
-    for at, branch in enumerate(branches):
-        here = (branch['choice']['node'], tuple(branch['choice']['cursor']))
-        if here not in branch_states: raise ValueError(f'Branch choice {here} is not compiled')
-        compiling = at
-        restore(branch_states[here])
-        name_slots.clear(); name_slots.update(branch_slots[here])
-        context = branch_context(route, branch)
-        program[branch_jumps[here][branch['option']]] = len(program)
-        if branch['merge']:
-            merge = branch['merge']['index']
-            seq = branch['events'] + events[merge:]
-            ahead = futures(branch['events'], route_future[merge])[:-1] + route_future[merge:]
-        else:
-            seq = list(branch['events'])
-            ahead = futures(seq, 0)
-        for index, item in enumerate(seq):
-            state = snapshot()
-            target = next((pc for other, pc in entries.get(ahead[index], []) if same(state, other)), None)
-            if target is not None:
-                emit('GOTO', target)
-                break
-            entries.setdefault(ahead[index], []).append((state, len(program)))
-            compile_event(index, item)
-        else:
-            if branch['merge']: raise ValueError(f"Branch to {branch['target']} never reaches the route's state")
-            flush()
-            emit('END')
-        seq, compiling = events, None
+    # A branch is compiled once per copy of its choice - per state a way reaches that choice in
+    # (branch_copies) - because its code goes on from that state. Compiling one may make a copy of
+    # another choice, so this goes round until no copy is left to compile, and the GOTOs of every
+    # way into a copy are patched afterwards, since a way may walk the choice after it was compiled.
+    starts, compiled, made = {}, set(), set()
+    while True:
+        work = [(here, n) for here, copies in branch_copies.items() for n in range(len(copies))
+                if (here, n) not in compiled]
+        work += [(here, None) for here in branch_jumps if (here, None) not in compiled]
+        if not work:
+            break
+        for here, copy in work:
+            compiled.add((here, copy))
+            for at, branch in enumerate(branches):
+                if (branch['choice']['node'], tuple(branch['choice']['cursor'])) != here:
+                    continue
+                if (branch.get('condition') is not None) != (copy is None):
+                    continue
+                if copy is None:
+                    if here not in branch_states: raise ValueError(f'Branch choice {here} is not compiled')
+                    state, names = branch_states[here], branch_slots[here]
+                else:
+                    state, names = branch_copies[here][copy]['state'], branch_copies[here][copy]['names']
+                made.add(at)
+                compiling = at
+                restore(state)
+                name_slots.clear(); name_slots.update(names)
+                context = branch_context(route, branch, copy or 0)
+                starts[(here, copy, None if branch.get('condition') else branch['option'])] = len(program)
+                if branch['merge']:
+                    merge = branch['merge']['index']
+                    seq = branch['events'] + events[merge:]
+                    ahead = futures(branch['events'], route_future[merge])[:-1] + route_future[merge:]
+                else:
+                    seq = list(branch['events'])
+                    ahead = futures(seq, 0)
+                for index, item in enumerate(seq):
+                    state = snapshot()
+                    target = next((pc for other, pc in entries.get(ahead[index], []) if same(state, other)), None)
+                    if target is not None:
+                        emit('GOTO', target)
+                        break
+                    entries.setdefault(ahead[index], []).append((state, len(program)))
+                    compile_event(index, item)
+                else:
+                    if branch['merge']: raise ValueError(f"Branch to {branch['target']} never reaches the route's state")
+                    flush()
+                    emit('END')
+                seq, compiling = events, None
+    if made != set(range(len(branches))):
+        raise ValueError('Branches whose choice the build never walks: ' + ', '.join(
+            f"{branches[at]['choice']['node']} {branches[at].get('option')}"
+            for at in sorted(set(range(len(branches))) - made)))
+    for here, copies in branch_copies.items():
+        for n, entry in enumerate(copies):
+            for group in entry['slots']:
+                for option, slot in group.items():
+                    program[slot] = starts[(here, n, option)]
+    for here, group in branch_jumps.items():
+        for option, slot in group.items():
+            program[slot] = starts[(here, None, option)]
     ids = [tuple(p['key']) for p in pages]
     if len(ids) != len(set(ids)): raise ValueError('Duplicate route resume key')
     if len(program) >= 65536: raise ValueError('Program exceeds u16 word PC')

@@ -1031,6 +1031,66 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual(branch_bgs, [2, 1])
         self.assertEqual(pcs[3], 2 * pairs.index(('TEXT', 3)))
 
+    def test_a_choice_two_ways_walk_is_compiled_once_per_state(self):
+        """A branch's code goes on from the state at its choice, so each state gets its own copy.
+
+        Two ways leave the route and reach the same inner choice with pictures of their own. Its
+        other option is a branch, which both ways have to offer: one copy of its code per state
+        (2026-12-07; before, the build stopped at the second way through such a choice, which is
+        what the choices inside the stabbing route's ways meet).
+        """
+        def item(op, address, **kw):
+            return dict(node='fixture', event=dict(op=op, source_ready_cursor=dict(bank=1, address=address,
+                                                                                   bit_buffer=1), **kw))
+        def control(address, token, *args):
+            return item('control', address, token=token, arguments=[dict(value=x) for x in args])
+        preview = [dict(op='text', text='o', glyph_codes=[9])]
+        def choice(address, options):
+            return item('choice', address, token=0x1054, selected_option=0,
+                        options=[dict(option_index=i, preview=preview) for i in range(options)])
+        events = [choice(0x9000, 3), control(0x9100, 0x1028, 122), control(0x9102, 0x1027, 122, 1),
+                  item('text', 0x9104, text='m', glyph_codes=[1]), control(0x9106, 0x1025),
+                  item('text', 0x9108, text='y', glyph_codes=[2]), control(0x910A, 0x1025)]
+        def way(base, picture):
+            """A way that shows a picture of its own and then walks the inner choice, which is the
+            same source events for both ways - what differs when they reach it is the picture."""
+            return [control(base, 0x1028, 122), control(base + 2, 0x1027, 122, picture),
+                    choice(0xA100, 2), item('text', 0xA102, text='b', glyph_codes=[3]),
+                    control(0xA104, 0x1025), control(0xA106, 0x1028, 122), control(0xA108, 0x1027, 122, 1)]
+        inner = [item('text', 0xC000, text='z', glyph_codes=[4]), control(0xC002, 0x1025),
+                 control(0xC004, 0x1028, 122), control(0xC006, 0x1027, 122, 1)]
+        merge = dict(node='fixture', index=5)
+        route = dict(names={}, events=events, branches=[
+            dict(choice=dict(node='fixture', cursor=[1, 0x9000, 1], index=0), option=1,
+                 events=way(0xA000, 2), merge=merge, parent=None),
+            dict(choice=dict(node='fixture', cursor=[1, 0x9000, 1], index=0), option=2,
+                 events=way(0xB000, 3), merge=merge, parent=None),
+            dict(choice=dict(node='fixture', cursor=[1, 0xA100, 1], index=2), option=1,
+                 events=inner, merge=merge, parent=0)])
+        backgrounds = dict(resources=[dict(sfc_id=i, md_id=i) for i in range(4)])
+        pages, _, program, *_ = extract(route, backgrounds, compile_port.OPS, compile_port.PUNCT,
+                                        compile_port.key)
+        ops = {v: k for k, v in compile_port.OPS.items()}
+        pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
+        # The inner choice is on two pages, one per picture, and both let the cursor move.
+        inner_pages = [n for n, page in enumerate(pages) if page['key'][1:] == [1, 0xA100, 1]]
+        self.assertEqual(len(inner_pages), 2)
+        self.assertEqual([pages[n]['scene']['bg'] for n in inner_pages], [2, 3])
+        self.assertEqual([pages[n]['choice_movable'] for n in inner_pages], [[0, 1], [0, 1]])
+        # Each of the two offers the option right after its page, and they jump to code of their own.
+        targets = []
+        for page in inner_pages:
+            at = pairs.index(('PORT_CHOICE', page))
+            self.assertEqual(pairs[at + 1:at + 3], [('CLEAR', 0), ('PORT_ON_CHOICE', 1)])
+            self.assertEqual(pairs[at + 3][0], 'GOTO')
+            targets.append(pairs[at + 3][1])
+        self.assertEqual(len(set(targets)), 2)
+        # Each copy's code begins by showing the branch's text, on a page of its own: the picture
+        # it is read on is the one the way came with.
+        self.assertEqual([pairs[target // 2][0] for target in targets], ['TEXT', 'TEXT'])
+        own = [page for page in pages if page['text'].startswith('z')]
+        self.assertEqual([page['scene']['bg'] for page in own], [2, 3])
+
     def test_a_way_that_ended_the_lens_merges_with_one_that_did_not(self):
         """$103A 0 after a lens is only the end of that lens for its own event ($0B/$37 on, $00 off).
 
