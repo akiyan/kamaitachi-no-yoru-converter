@@ -254,8 +254,8 @@ def resolve(ir, profile, later_plays=False):
         if event['op'] == 'control' and event['token'] in (0x1022, 0x1023):
             (w_.add if event['token'] == 0x1022 else w_.discard)(event['arguments'][0]['value'])
     branches = []
-    specs = [b for b in profile.get('branches', []) if later_plays or 'condition' not in b]
-    _branches(nodes, fallthrough, specs, None, events, at_choice, None, events, route_flags, branches)
+    _branches(nodes, fallthrough, profile.get('branches', []), None, events, at_choice, None, events,
+              route_flags, branches, later_plays=later_plays)
     return dict(format='kamaitachi-resolved-route', version=1, route=profile['id'],
                 source_sha1=profile['source_sha1'], names=profile['names'], nodes=path,
                 decisions=decisions, events=events, branches=branches, endpoint=profile['endpoint'],
@@ -264,18 +264,25 @@ def resolve(ir, profile, later_plays=False):
 
 
 def _branches(nodes, fallthrough, specs, parent, parent_events, parent_at_choice, after, events, route_flags, out,
-              later=False):
+              later=False, later_plays=True):
     """Resolve branch specs from choices in parent_events (the route, or the branch `parent` in out).
     Nested specs ('branches' of a branch) are other options of choices inside it. later: the parent is
-    of a later play (inside a branch with a 'condition')."""
+    of a later play (inside a branch with a 'condition').
+
+    later_plays: without it, a spec with a 'condition' is left out wherever it sits, with the branches
+    inside it. A nested one used to be kept (only the outermost were filtered), so a first play's route
+    carried a way only a later play opens - which the ports that take every branch cannot place, since
+    it starts at a condition and not at a choice of its parent (2026-12-07)."""
     for spec in specs:
+        if not later_plays and 'condition' in spec:
+            continue
         branch, at_choice = _branch(nodes, fallthrough, spec, parent_events, parent_at_choice, after, events,
                                     route_flags, later)
         branch['parent'] = parent
         out.append(branch)
         _branches(nodes, fallthrough, spec.get('branches', []), len(out) - 1, branch['events'], at_choice,
                   branch['choice']['index'] if after is None else after, events, route_flags, out,
-                  later or 'condition' in spec)
+                  later or 'condition' in spec, later_plays)
 
 
 def _condition_branch(nodes, fallthrough, branch, parent_events, at_choice, after, events, route_flags):

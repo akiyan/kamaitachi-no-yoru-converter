@@ -68,6 +68,9 @@
   `$08:A724`）。出力では `parent` が親の分岐の番号になり、MDのコンパイラは**その親を変換しているとき**に
   `PORT_IF_FLAG` と `GOTO` を置く（`port_route.py` の `compiling`）。
 - `extract_route.resolve(later_plays=True)` だけが解く。`convert.py --later-plays`（MD版だけ）で渡し、MSX版・GG版の `route.json` には入らない。
+  **入れ子の `condition` も同じ**です（2026-12-07にそう直しました。それまで外していたのは一番外側だけで、分岐の中の
+  `condition`（4つ目・7つ目・8つ目の道）が1周目の `route.json` に残り、分岐をすべて入れるMSX版の変換が
+  「分岐が親の選択肢から始まっていない」で止まっていました）。
   暗号編の曲は仮の対応なので（[branches.md](branches.md)）、既定の変換には入れていない。
 - 出力の `branches` では `option` がなく、`condition`（フラグと周回のフラグ）を持つ。再開キーのcontextの道筋には `p<フラグ>` と書く。
 - MDのランタイムでは、条件jumpの位置に `PORT_IF_FLAG n` と `GOTO` を置く。しおりのpersistentフラグnが立っていれば道へ飛ぶ
