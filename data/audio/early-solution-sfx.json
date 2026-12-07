@@ -543,6 +543,12 @@
       "half": true
     },
     {
+      "logical_id": 102,
+      "sequence_id": 94,
+      "loop": false,
+      "duration_evidence": "The ROM driver's output ends after 1.197 s of a 16 s render: a one-shot."
+    },
+    {
       "logical_id": 103,
       "sequence_id": 95,
       "loop": false,
