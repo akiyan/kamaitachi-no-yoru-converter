@@ -599,10 +599,16 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
 
     def following(index):
         # What the look-ahead reads is the source's own page buffer ($0500): it reads past jumps,
-        # and $1002 takes itself back out of the buffer ($00:99FD), so neither is in it.
+        # and $1002 takes itself back out of the buffer ($00:99FD), so neither is in it. The chain
+        # markers are not in it either: at $09:9ADE (the way $09:9838=B) a '」' is followed by
+        # $1015 and then the page clear, and the source waits there once, with the page icon - the
+        # clear's wait, the punctuation having handed its own over as it does when the clear comes
+        # straight after it. Three places of the ways have a marker between the two (none of the
+        # fixed route's 990 waits), and no other look-ahead here reads past one.
         for item in seq[index + 1:]:
             event = item['event']
             if event['op'] in ('jump', 'conditional_jump') or event.get('token') == 0x1002: continue
+            if event['op'] == 'control' and event.get('token') in CHAIN_MARKERS: continue
             return event
         return {}
 

@@ -717,6 +717,27 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual([page['runs'][0] for page in pages], ['\x12\x03', '\x12\x01'])
         self.assertEqual(pages[1]['key'], list(compile_port.key(events[4]['event']['source_ready_cursor'])))
 
+    def test_a_chain_marker_does_not_take_the_clear_out_of_the_punctuation_s_reach(self):
+        """The '。' hands its wait to the page clear over a $1015, as it does with the clear next."""
+        def pages(between):
+            events = []
+            for op, kwargs in [('text', dict(text='x', glyph_codes=[1])), ('control', dict(token=0x1058)),
+                               *[('control', dict(token=token, arguments=[dict(value=0)])) for token in between],
+                               ('control', dict(token=0x1025)), ('text', dict(text='y', glyph_codes=[2]))]:
+                cursor = dict(bank=10, address=0xB19A + len(events), bit_buffer=1)
+                events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+            built, _, _, _, *_ = extract(dict(names={}, events=events),
+                dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT, compile_port.key)
+            return built[0]['runs']
+
+        # Measured at $09:9ADE (the way $09:9838=B): one wait there, and the page icon on it.
+        self.assertEqual(pages(()), [[1], '。', '\x10'])
+        self.assertEqual(pages((0x1015,)), [[1], '。', '\x10'])
+        self.assertEqual(pages((0x1016, 0x1015)), [[1], '。', '\x10'])
+        # Any other command between them is reached through the punctuation's own wait, and the
+        # clear waits again after it.
+        self.assertEqual(pages((0x1044,)), [[1], '。\n', '\x10'])
+
     def test_fades_wait_for_the_measured_time_from_input_per_run(self):
         events = []
         def add(token, address, *values):
