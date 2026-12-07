@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Add the options a survey found to the route profile as branches.
+
+`way_survey.py --options --back` says, per option the profile does not take, where a branch that
+takes it rejoins the fixed route (or which ending it stops at), which inner choices it has to take
+on the way and the nodes it walks - `path`, which is a branch's `expected_nodes`. That is everything
+a branch spec holds, so this writes them instead of hand-editing `data/routes/early-solution.json`
+once per option (2026-12-07: 66 options of the first play were left, and all but two of them sit at
+a choice inside another branch).
+
+A spec goes where the choice it starts at is: at the top of the profile for a choice on the fixed
+route, and inside the branch that walks it otherwise - the first one, since where several branches
+walk the same choice their code is one and the same (`port_route` jumps into the code already there
+once both ways hold the same state). An option whose choice no way of the profile reaches yet is
+left for a later round, after the branch that opens it is in.
+
+Nothing here is reviewed by hand, so everything that can check a spec does: `extract_route` resolves
+the profile again after every spec and refuses a path, merge, endpoint or flag state that differs
+from the walk, so a spec it does not accept is dropped and reported; the Mega Drive's compiler stops
+on a command it has no code for (`port_route.LEFT_OUT`); and the branches are played against the
+source afterwards (`docs/branches.md`).
+
+usage: add_branches.py SCENARIO_IR SURVEY_JSON PROFILE [--only NODE[:OPTION]] [--limit N]
+                       [--new-commands] [--new-assets] [--dry-run]
+"""
+import argparse
+import json
+from pathlib import Path
+
+import extract_route
+from extract_route import cursor_key
+
+CURSOR_FIELDS = ('bank', 'address', 'bit_buffer')
+ASSETS = ('backgrounds', 'silhouettes', 'sounds', 'effects')
+
+
+def cursor(values):
+    """A cursor as the profile holds one, from the survey's list."""
+    return dict(zip(CURSOR_FIELDS, values))
+
+
+def specs_in_order(profile, later_plays=False):
+    """The profile's branch specs in the order `extract_route` resolves them into `route['branches']`."""
+    out = []
+
+    def walk(specs):
+        for spec in specs:
+            if not later_plays and 'condition' in spec:
+                continue
+            out.append(spec)
+            walk(spec.get('branches', []))
+
+    walk(profile.get('branches', []))
+    return out
+
+
+def choice_event(nodes, node, at):
+    """The choice event of `node` at cursor `at`."""
+    for event in nodes[node]['events']:
+        if event['op'] == 'choice' and cursor_key(event['source_ready_cursor']) == tuple(at):
+            return event
+    raise ValueError(f'No choice at {node} {at}')
+
+
+def option_target(nodes, node, at, option):
+    """What an option of that choice leads to, which a choice policy of the profile names."""
+    event = choice_event(nodes, node, at)
+    matches = [o for o in event['options'] if o['option_index'] == option]
+    if len(matches) != 1:
+        raise ValueError(f'No option {option} at {node}')
+    return matches[0]['target']['target_node_id']
+
+
+def spec_of(nodes, row):
+    """The branch spec for a surveyed option."""
+    spec = dict(choice=dict(node=row['choice'], cursor=cursor(row['cursor'])), option=row['option'],
+                target=row['target'])
+    if row.get('merge'):
+        spec['merge'] = row['merge']
+    elif row.get('endpoint'):
+        spec['endpoint'] = dict(node=row['endpoint']['node'], cursor=cursor(row['endpoint']['cursor']),
+                                token=row['endpoint']['token'])
+    else:
+        raise ValueError('The option has neither a merge nor an endpoint')
+    if row['inner']:
+        spec['choices'] = [dict(node=node, cursor=cursor(at), option=option,
+                                target=option_target(nodes, node, at, option))
+                           for node, at, option in row['inner']]
+    spec['expected_nodes'] = list(row['path'])
+    return spec
+
+
+def host_of(profile, route, specs, row):
+    """The list a spec goes in: the profile's own branches, or those of the branch that walks the choice.
+
+    None where no way of the profile reaches the choice yet."""
+    if row['choice'] in route['nodes']:
+        return profile.setdefault('branches', [])
+    for at, branch in enumerate(route['branches']):
+        if row['choice'] in branch['nodes']:
+            return specs[at].setdefault('branches', [])
+    return None
+
+
+def wanted(row, new_commands, new_assets):
+    """Whether this surveyed option is one to add now."""
+    if not row.get('merge') and not row.get('endpoint'):
+        return 'no merge and no endpoint'
+    for item in row['commands']:
+        if item['verdict'].startswith('NEEDS') and not new_commands:
+            return f"needs code for ${item['token']:04X} {item['arguments']}"
+    if row.get('blank_choices') and not new_commands:
+        at, cursor = row['blank_choices'][0]
+        return f'needs code for the choice ${cursor[0]:02X}:{cursor[1]:04X}, whose options have no text'
+    if not new_assets:
+        for name in ASSETS:
+            if row[name]:
+                return f"brings new {name}: {row[name]}"
+    return None
+
+
+def add(ir, rows, profile, only=(), limit=None, new_commands=False, new_assets=False):
+    """Append the surveyed options to the profile, keeping only the specs that resolve.
+
+    Returns (added rows, [(row, why it was left out)]). The profile is changed in place."""
+    nodes = {n['id']: n for n in ir['nodes']}
+    route = extract_route.resolve(ir, profile)
+    specs = specs_in_order(profile)
+    added, left = [], []
+    for row in rows:
+        if only and row['choice'] not in only and f"{row['choice']}:{row['option']}" not in only:
+            continue
+        if limit is not None and len(added) >= limit:
+            break
+        why = wanted(row, new_commands, new_assets)
+        if why:
+            left.append((row, why))
+            continue
+        host = host_of(profile, route, specs, row)
+        if host is None:
+            left.append((row, 'no way of the profile reaches the choice yet'))
+            continue
+        try:
+            spec = spec_of(nodes, row)
+        except ValueError as error:
+            left.append((row, str(error)))
+            continue
+        host.append(spec)
+        try:
+            extract_route.resolve(ir, profile)
+        except ValueError as error:
+            host.pop()
+            left.append((row, f'{error}'))
+            continue
+        added.append(row)
+    return added, left
+
+
+def label(row):
+    return (f"${row['cursor'][0]:02X}:{row['cursor'][1]:04X} {row['choice']} "
+            f"option {'ABCDE'[row['option']]}")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('ir', type=Path)
+    p.add_argument('survey', type=Path, help='way_survey.py --options --back --json')
+    p.add_argument('profile', type=Path)
+    p.add_argument('--only', action='append', default=[], metavar='NODE[:OPTION]',
+                   help='only these options')
+    p.add_argument('--limit', type=int, help='stop after this many branches')
+    p.add_argument('--new-commands', action='store_true',
+                   help='also options whose way has a command the build has no code for')
+    p.add_argument('--new-assets', action='store_true',
+                   help='also options whose way brings a picture, silhouette or sound new to the build')
+    p.add_argument('--dry-run', action='store_true', help='report without writing the profile')
+    a = p.parse_args()
+    ir, rows = json.loads(a.ir.read_text()), json.loads(a.survey.read_text())
+    profile = json.loads(a.profile.read_text())
+    added, left = add(ir, rows, profile, a.only, a.limit, a.new_commands, a.new_assets)
+    for row in added:
+        where = f"merges at {row['merge']}" if row.get('merge') else f"ends at {row['endpoint']['node']}"
+        print(f"+ {label(row)}  {where}, {len(row['path'])} node(s)"
+              + (f", {len(row['inner'])} inner choice(s)" if row['inner'] else ''))
+    for row, why in left:
+        print(f"- {label(row)}  {why}")
+    print(f"{len(added)} branch(es) added, {len(left)} left")
+    if added and not a.dry_run:
+        a.profile.write_text(json.dumps(profile, ensure_ascii=False, indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    main()

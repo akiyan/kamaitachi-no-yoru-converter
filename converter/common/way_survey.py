@@ -46,6 +46,7 @@ EFFECT = 0x103A
 # behaviour and not just another picture or sound: the picture effects, the engine services and the
 # sound markers $1046 waits for.
 BY_ARGUMENT = (0x103A, 0x103B, 0x1046)
+END_WAIT = 0x1018               # the event every ending node ends with, where a branch stops
 OPTION_NAMES = 'ABCDE'
 
 
@@ -54,12 +55,22 @@ def key_of(event):
     return event['token'], tuple(a['value'] for a in event.get('arguments', []))
 
 
+def commanded(event):
+    """Whether the event is a command the build needs code for.
+
+    A choice is one too: its token says how the source draws the options, and the Mega Drive's
+    compiler has code per token (`port_route.text_choice`). The build stopped on `$1050`, the
+    question with no text of its own, which no way carried yet and this did not report (2026-12-07).
+    """
+    return event['op'] in ('control', 'choice') and bool(event.get('token'))
+
+
 def assets(events):
     """The pictures, silhouettes, sounds and picture effects the events name."""
     out = dict(backgrounds=set(), silhouettes=set(), sounds=set(), effects=set())
     for event in events:
         if event['op'] != 'control' or not event.get('token'):
-            continue
+            continue        # only a control names a picture, a silhouette or a sound
         token, args = event['token'], [a['value'] for a in event.get('arguments', [])]
         if token in BG_TRANSITION:
             out['backgrounds'].add(args[1])
@@ -156,18 +167,45 @@ def carried(ir, profile, later_plays=False):
     route = extract_route.resolve(ir, profile, later_plays)
     have_nodes = set(route['nodes']) | {n for b in route['branches'] for n in b['nodes']}
     have_events = [item['event'] for item in extract_route.all_events(route)]
-    have_keys = {key_of(e) for e in have_events if e['op'] == 'control' and e.get('token')}
+    have_keys = {key_of(e) for e in have_events if commanded(e)}
     return have_nodes, have_keys, {token for token, _ in have_keys}, assets(have_events), route['nodes']
 
 
-def adds(nodes, own, have_keys, have_tokens, have):
+def blank_choices(nodes, fallthrough, own):
+    """Choices on these nodes that the Mega Drive cannot draw: options with no text of their own.
+
+    It draws a choice from its options' previews - the text each target shows through its `$1015`
+    marker (`extract_route.choice_preview`) - and a choice whose options have none is the culprit's
+    name entry to its compiler (`port_route.text_choice`), which has code of its own. So a new one
+    asks the build for code even where its token is one the ways already carry: `$0E:F768`, whose
+    two options go straight to an ending, stopped the build (2026-12-07)."""
+    def preview(option):
+        try:
+            return extract_route.choice_preview(nodes, fallthrough, option['target']['target_node_id'],
+                                                frozenset(), frozenset())
+        except ValueError:
+            return []       # no $1015 at all: no text for this option either
+
+    out = []
+    for name in own:
+        for event in nodes[name]['events']:
+            if event['op'] != 'choice' or not event.get('options'):
+                continue
+            if all(preview(option) for option in event['options']):
+                continue
+            out.append([name, list(cursor_key(event['source_ready_cursor']))])
+    return out
+
+
+def adds(nodes, own, have_keys, have_tokens, have, fallthrough=None):
     """What walking these nodes asks of a build that carries the profile's ways."""
     events = [e for name in own for e in nodes[name]['events']]
-    new = Counter(key_of(e) for e in events if e['op'] == 'control' and e.get('token'))
+    new = Counter(key_of(e) for e in events if commanded(e))
     new = Counter({key: count for key, count in new.items() if key not in have_keys})
     mine = assets(events)
     return dict(
         own_nodes=len(own), own_events=len(events), nodes=own,
+        blank_choices=[] if fallthrough is None else blank_choices(nodes, fallthrough, own),
         commands=[dict(token=token, arguments=list(args), count=count,
                        token_is_new=token not in have_tokens, left_out=excuse(token, args),
                        verdict=verdict(token, args, token not in have_tokens))
@@ -187,25 +225,29 @@ def ways(ir, profile, persistent=()):
                                                key=lambda item: (item[0] is None, item[0])):
         rows.append(dict(ending=number, node=node,
                          choices=len(line), line=[[at, list(cursor), option] for at, cursor, option in line],
-                         **adds(nodes, sorted(walked - have_nodes), have_keys, have_tokens, have)))
+                         **adds(nodes, sorted(walked - have_nodes), have_keys, have_tokens, have,
+                                fallthrough)))
     return rows
 
 
-def where_back(trail, have_nodes, back_to):
-    """Where a walk gets back to the profile's ways: (the node a branch may end at, left the branch).
+def where_back(trail, route_nodes, back_to):
+    """Where a walk gets back to the fixed route: (the node a branch may end at, left the branch).
 
-    The first node of `back_to` the walk reaches is where a branch merges. A node of the profile the
-    walk reaches before that is not a merge the compiler would take (`extract_route` wants one the
-    route walks after the choice), and the walk has left what a branch may own, so there is no way
-    back along it."""
+    The first node of `back_to` the walk reaches is where a branch merges. A node of the fixed route
+    the walk reaches before that is not a merge the compiler would take (`extract_route` wants one
+    the route walks after the way's outermost choice), and the walk has left what a branch may own,
+    so there is no way back along it. Only the route's own nodes stop a walk: a branch nested in
+    another walks that one's nodes again on its way back, and the compiler jumps into the code
+    already there once both sides hold the same state (port_route, BRANCH_SYNC_EVENTS)."""
     merge = next((n for n in trail if n in back_to), None)
-    left = next((n for n in trail if n in have_nodes and n not in back_to), None)
+    left = next((n for n in trail if n in route_nodes and n not in back_to), None)
     if merge and left and trail.index(left) < trail.index(merge):
         return None, True
     return merge, merge is None and left is not None
 
 
-def way_back(nodes, fallthrough, have_nodes, back_to, what, flags, walked, path, persistent=frozenset()):
+def way_back(nodes, fallthrough, have_nodes, route_nodes, back_to, what, flags, walked, path,
+             persistent=frozenset()):
     """The cheapest way on from a choice an option stopped at, back to a node of `back_to`.
 
     An option that stops at another choice becomes a branch with `choices` of its own: the profile
@@ -235,7 +277,7 @@ def way_back(nodes, fallthrough, have_nodes, back_to, what, flags, walked, path,
             got, trail = step(nodes, fallthrough, option['target']['target_node_id'], 0, working, {},
                               persistent)
             took = line + ((what[1], cursor, option['option_index']),)
-            merge, left = where_back(trail, have_nodes, back_to)
+            merge, left = where_back(trail, route_nodes, back_to)
             if merge:
                 # The way is back where the branch may end: it owns what it walked before that node.
                 own, more = walked | set(trail[:trail.index(merge)]), path + tuple(trail[:trail.index(merge)])
@@ -246,6 +288,71 @@ def way_back(nodes, fallthrough, have_nodes, back_to, what, flags, walked, path,
                                        ('choice', got, frozenset(working), own, took, path + tuple(trail))))
             # A way that walks into the route somewhere a branch may not end is no way back: a branch
             # cannot walk the route's own nodes, so it is dropped instead of followed further.
+    return None
+
+
+def leaves_route_at(line, route_options):
+    """The route choice a way leaves the fixed route at, or None if it never does.
+
+    A branch's merge has to be a route node after the outermost choice of the way that reaches it
+    (`extract_route._branch`'s `after`), and that choice is the first decision of the way that takes
+    another option than the route does. For an option of a choice on the route that is the choice
+    itself; for one inside another branch it is the choice that branch starts at."""
+    for node, cursor, option in line:
+        if route_options.get((node, cursor), option) != option:
+            return node
+    return None
+
+
+def endpoint_of(node):
+    """Where a branch that ends at an ending stops: an `endpoint` as the route profile holds one.
+
+    A node with an ending (`$103B $24`) ends with a single `$1018` after it, and that last event is
+    where the profile's own endpoint and every endpoint of its ways sit (17 of 17, 2026-12-07).
+    `extract_route._walk` stops there, after the ending service it would otherwise refuse."""
+    event = node['events'][-1]
+    if event['op'] != 'control' or event.get('token') != END_WAIT:
+        raise ValueError(f"The ending node {node['id']} does not end with ${END_WAIT:04X}")
+    return dict(node=node['id'], cursor=list(cursor_key(event['source_ready_cursor'])), token=END_WAIT)
+
+
+def way_to_ending(nodes, fallthrough, have_nodes, route_nodes, what, flags, walked, path,
+                  persistent=frozenset()):
+    """The cheapest way on from a choice an option stopped at, to an ending of its own.
+
+    A branch inside one that never comes back to the fixed route - the ways of the stabbing route,
+    which end at an ending - cannot come back either, so it is a branch with an `endpoint` instead
+    of a merge (`way_back` returns None for it). The search is the same uniform cost in the nodes
+    the profile does not carry; a way that walks a node of the fixed route is dropped, as a branch
+    may not own the route's own nodes. It returns the inner choices the cheapest such way takes,
+    its endpoint and its nodes in walking order."""
+    queue, settled, tie = [(len(walked - have_nodes), 0, ('choice', what, flags, walked, (), path))], set(), 0
+    while queue:
+        _, _, item = heapq.heappop(queue)
+        if item[0] == 'ending':
+            _, node, line, own, path = item
+            return dict(endpoint=endpoint_of(nodes[node]), merge=None,
+                        choices=[[at, list(c), o] for at, c, o in line], nodes=own, path=path)
+        _, what, flags, walked, line, path = item
+        key = (what[1], what[2], flags)
+        if key in settled:
+            continue
+        settled.add(key)
+        cursor = cursor_key(what[3]['source_ready_cursor'])
+        for option in what[3]['options']:
+            tie += 1
+            working = set(flags)
+            got, trail = step(nodes, fallthrough, option['target']['target_node_id'], 0, working, {},
+                              persistent)
+            if any(node in route_nodes for node in trail):
+                continue
+            took = line + ((what[1], cursor, option['option_index']),)
+            own, more = walked | set(trail), path + tuple(trail)
+            if got[0] == 'ending':
+                heapq.heappush(queue, (len(own - have_nodes), tie, ('ending', got[2], took, own, more)))
+            elif got[0] == 'choice':
+                heapq.heappush(queue, (len(own - have_nodes), tie,
+                                       ('choice', got, frozenset(working), own, took, more)))
     return None
 
 
@@ -267,6 +374,8 @@ def option_ways(ir, profile, back=False, persistent=()):
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
     carries = frozenset(profile['initial_persistent_flags']) | frozenset(persistent)
     have_nodes, have_keys, have_tokens, have, route = carried(ir, profile, bool(persistent))
+    route_nodes = set(route)
+    route_options = {(c['node'], cursor_key(c['cursor'])): c['option'] for c in profile['choices']}
     taken, best = taken_options(profile), {}
 
     def keep(node, cursor, option, cost, item, trail):
@@ -277,29 +386,40 @@ def option_ways(ir, profile, back=False, persistent=()):
 
     cheapest(nodes, fallthrough, profile, have_nodes, keep, carries)
     # Where a branch at a choice may end: `extract_route` takes a merge only at a node the route
-    # walks after the choice, so an option of a choice on the fixed route is measured against those.
+    # walks after the outermost choice of the way, so every option is measured against the route
+    # after the choice the way leaves the route at - the choice itself when it is on the route, and
+    # the one the branch it sits in starts at when it is not (2026-12-07; before, an option inside a
+    # branch was measured against every node the profile carries, and the first one it walked into
+    # was reported as its merge, which `extract_route` refuses unless it is the route's).
     after = {node: set(route[index + 1:]) for index, node in enumerate(route)}
     rows = []
     for (node, option), (_, cursor, (what, flags, walked, line), trail) in sorted(
             best.items(), key=lambda item: (item[1][0], item[0])):
         merge, inner, path = next((n for n in trail if n in have_nodes), None), [], list(trail)
+        endpoint = None
         if back:
-            back_to = after.get(node, have_nodes)
-            merge, left = where_back(trail, have_nodes, back_to)
+            back_to = after.get(leaves_route_at(line, route_options) or node, have_nodes)
+            merge, left = where_back(trail, route_nodes, back_to)
             if merge:
                 path = list(trail[:trail.index(merge)])
             elif not left and what[0] == 'choice':
-                found = way_back(nodes, fallthrough, have_nodes, back_to, what, flags, walked,
-                                 tuple(trail), carries)
+                found = way_back(nodes, fallthrough, have_nodes, route_nodes, back_to, what, flags,
+                                 walked, tuple(trail), carries)
+                found = found or way_to_ending(nodes, fallthrough, have_nodes, route_nodes, what,
+                                               flags, walked, tuple(trail), carries)
                 if found:
                     merge, inner, walked, path = (found['merge'], found['choices'],
                                                   set(found['nodes']), list(found['path']))
+                    endpoint = found.get('endpoint')
+            if merge is None and endpoint is None and what[0] == 'ending':
+                endpoint = endpoint_of(nodes[what[2]])
         rows.append(dict(choice=node, cursor=list(cursor), option=option, ends=what[0],
                          ending=what[1] if what[0] == 'ending' else None,
                          target=trail[0] if trail else None,
-                         merge=merge, trail=trail, inner=inner, path=path,
+                         merge=merge, endpoint=endpoint, trail=trail, inner=inner, path=path,
                          choices=len(line), line=[[at, list(c), o] for at, c, o in line],
-                         **adds(nodes, sorted(walked - have_nodes), have_keys, have_tokens, have)))
+                         **adds(nodes, sorted(walked - have_nodes), have_keys, have_tokens, have,
+                                fallthrough)))
     return rows
 
 
@@ -329,6 +449,7 @@ def main():
             print(f"${row['cursor'][0]:02X}:{row['cursor'][1]:04X} {row['choice']}  "
                   f"option {OPTION_NAMES[row['option']]}  -> {ends}"
                   + (f", merges at {row['merge']}" if row['merge'] else '')
+                  + (f", ends at {row['endpoint']['node']}" if row.get('endpoint') else '')
                   + f"  adds {row['own_nodes']} node(s) and {row['own_events']} event(s)")
             for at, cursor, option in row['inner']:
                 print(f"    inner ${cursor[0]:02X}:{cursor[1]:04X} {at}  option {OPTION_NAMES[option]}")
@@ -342,6 +463,9 @@ def main():
         for name in ('backgrounds', 'silhouettes', 'sounds', 'effects'):
             if row[name]:
                 print(f"  new {name}: {', '.join(map(str, row[name]))}")
+        for at, cursor in row.get('blank_choices', []):
+            print(f"  a choice the build cannot draw (its options have no text): "
+                  f"${cursor[0]:02X}:{cursor[1]:04X} {at}")
         for item in row['commands']:
             print(f"  ${item['token']:04X} {item['arguments']} x{item['count']}  ({item['verdict']})")
         print()
