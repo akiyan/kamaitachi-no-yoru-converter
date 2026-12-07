@@ -408,7 +408,7 @@ static void blinkTick(void)
 static void noiseTick(void);
 static bool gNoiseOn;
 #endif
-#ifdef NVL_OP_PORT_STATIC
+#ifdef PORT_STATIC_TILES
 static void staticTick(void);
 static void staticStop(void);
 #endif
@@ -443,7 +443,7 @@ static void doVBlankFrame(void)
 #if PORT_OVERLAYS
     blinkTick();
 #endif
-#ifdef NVL_OP_PORT_STATIC
+#ifdef PORT_STATIC_TILES
     staticTick();
 #endif
 #ifdef PORT_FLASH_MASK
@@ -1291,7 +1291,7 @@ static void loadBackgroundTilesHidden(u16 i)
     gOverlayState = 0;
     gOverlayAlone = FALSE;            // this load writes the whole map and the palette again
 #endif
-#ifdef NVL_OP_PORT_STATIC
+#ifdef PORT_STATIC_TILES
     staticStop();                     // ... and the static's tiles with it
 #endif
 #if PORT_OVERLAYS
@@ -1826,12 +1826,14 @@ static void portSnowShowSprites(void)
             // them may hold (eight of 32 dots in H32), so nothing else can be drawn over it. The
             // cells the 「終」 glyph covers go off screen while it is up: they are behind it anyway,
             // and the line has room for it again.
+#ifdef PORT_END_GLYPHS
             if (gEndGlyph && (s16)(col * 32) <= PORT_END_GLYPH_X + 31 && (s16)(col * 32 + 31) >= PORT_END_GLYPH_X
                 && (s16)(row * 32) <= PORT_END_GLYPH_Y + 31 && (s16)(row * 32 + 31) >= PORT_END_GLYPH_Y)
             {
                 VDP_setSpriteFull(sprite, 0, 240, SPRITE_SIZE(1, 1), 0, (u8)link);
                 continue;
             }
+#endif
             // The choice cursor's cell goes with it, for the same reason: its eight pixels have no
             // room on those lines while every one of them is the snow's. It is 8 by 16 at the far
             // left, so this is one cell of the screen, or two where it sits across a row.
@@ -5318,7 +5320,7 @@ static void portTvOff(void)
 #ifdef PORT_WAVES
     waveStop();                               // and so does the wave
 #endif
-#ifdef NVL_OP_PORT_STATIC
+#ifdef PORT_STATIC_TILES
     staticStop();                             // the effect that runs takes the static's slot
 #endif
     if (gFadeActive) bgFadeRun();
@@ -5430,7 +5432,7 @@ static void portTvOff(void)
 }
 #endif
 
-#ifdef NVL_OP_PORT_STATIC
+#ifdef PORT_STATIC_TILES
 /* Picture effect $0F ($03:A135): the static between the television's channels
  * (converter/md/television.py). The source builds PORT_STATIC_TILES noise tiles in WRAM out of a
  * seed tile of one colour, fills BG1's map with them at random, turns BG1 on, and then every frame
@@ -6062,7 +6064,7 @@ static void endGlyphRun(void)
 }
 #endif
 
-#ifdef NVL_OP_PORT_TEXT_DISSOLVE
+#ifdef PORT_TEXT_DISSOLVE_STEPS
 // Picture effects $50 ($03:85FD) and $51 ($03:8602): the text goes away two pixels of every 8x8 tile
 // at a time, 32 steps six frames apart, in the order scripts/end_glyph_tables.py takes from the
 // 「終」 glyph's own sequence with the row one less (measured on the source at ending 12: 64
@@ -6240,7 +6242,7 @@ static void execAsyncOp(u16 op, u16 arg)
 #if defined(NVL_OP_PORT_TV_OFF) && defined(PORT_TV_STEPS)
         case NVL_OP_PORT_TV_OFF: portTvOff(); break;
 #endif
-#ifdef NVL_OP_PORT_STATIC
+#ifdef PORT_STATIC_TILES
         case NVL_OP_PORT_STATIC:
             // Picture effect $0F: the television's static comes up where the picture was, and runs
             // until $103A 0 cancels it (PORT_STATIC 0). The casing stays on the screen with it.
@@ -6275,7 +6277,7 @@ static void execAsyncOp(u16 op, u16 arg)
                 // $12 clears the TM bit and $2D restores BG2's tiles: either way the overlay goes
                 // off the screen. With the casing alone on it, nothing is left to see.
                 if (gOverlayAlone
-#ifdef NVL_OP_PORT_STATIC
+#ifdef PORT_STATIC_TILES
                     || gStaticOn
 #endif
                     )
@@ -6283,7 +6285,7 @@ static void execAsyncOp(u16 op, u16 arg)
                     setBackgroundPaletteBlack();
                     VDP_fillTileMapRect(BG_B, 0, 0, 0, 32, 32);
                     gOverlayAlone = FALSE;
-#ifdef NVL_OP_PORT_STATIC
+#ifdef PORT_STATIC_TILES
                     staticStop();
 #endif
                 }
@@ -6345,7 +6347,7 @@ static void execAsyncOp(u16 op, u16 arg)
 #if defined(PORT_END_GLYPHS) && defined(PORT_SOURCE_GLYPHS)
         case NVL_OP_PORT_END_GLYPH: endGlyphRun(); break;
 #endif
-#ifdef NVL_OP_PORT_TEXT_DISSOLVE
+#ifdef PORT_TEXT_DISSOLVE_STEPS
         case NVL_OP_PORT_TEXT_DISSOLVE: textDissolveRun(arg); break;
 #endif
 #if defined(PORT_COLLAPSES) && defined(PORT_SOURCE_GLYPHS)
