@@ -218,10 +218,16 @@ def _policies(choices):
     return result
 
 
-def resolve(ir, profile, later_plays=False):
+def resolve(ir, profile, later_plays=False, states=None):
     """later_plays: also resolve the branches with a 'condition' (the other side of a condition on a
     persistent flag, as in a play after some endings). Without it they and the branches inside them
-    are left out, and the result is the first play only."""
+    are left out, and the result is the first play only.
+
+    states: a dict to fill with the state (persistent, working, fields) at every choice the profile's
+    ways pass, keyed by (node, cursor). A branch added at one of them starts from that state, so
+    anything that measures a way before it is a branch (`way_survey`) has to walk it from there and
+    not from a way of its own. Where several ways pass the same choice the first keeps it, as
+    `add_branches.host_of` puts the spec in the first branch that walks it."""
     if ir.get('format') != 'kamaitachi-sfc-scenario-ir' or ir.get('version') != 0:
         raise ValueError('Unsupported scenario IR')
     if profile.get('format') != 'kamaitachi-fixed-route' or profile.get('version') != 1:
@@ -247,6 +253,7 @@ def resolve(ir, profile, later_plays=False):
         raise ValueError('Unused choice policies')
     if path != profile['expected_nodes']:
         raise ValueError('Resolved path differs from reviewed path')
+    _states(states, at_choice)
     route_flags, p_, w_ = [], set(profile['initial_persistent_flags']), set(profile['initial_working_flags'])
     for item in events:
         route_flags.append((frozenset(p_), frozenset(w_)))
@@ -255,7 +262,7 @@ def resolve(ir, profile, later_plays=False):
             (w_.add if event['token'] == 0x1022 else w_.discard)(event['arguments'][0]['value'])
     branches = []
     _branches(nodes, fallthrough, profile.get('branches', []), None, events, at_choice, None, events,
-              route_flags, branches, later_plays=later_plays)
+              route_flags, branches, later_plays=later_plays, states=states)
     return dict(format='kamaitachi-resolved-route', version=1, route=profile['id'],
                 source_sha1=profile['source_sha1'], names=profile['names'], nodes=path,
                 decisions=decisions, events=events, branches=branches, endpoint=profile['endpoint'],
@@ -263,8 +270,17 @@ def resolve(ir, profile, later_plays=False):
                 final_state=dict(persistent=sorted(persistent), working=sorted(working), route_fields=fields))
 
 
+def _states(states, at_choice):
+    """Keep the state at each choice of a walk (resolve's `states`), the first way that passes it."""
+    if states is None:
+        return
+    for key, state in at_choice.items():
+        if 'taken' not in state:                # a condition, not a choice
+            states.setdefault(key, state)
+
+
 def _branches(nodes, fallthrough, specs, parent, parent_events, parent_at_choice, after, events, route_flags, out,
-              later=False, later_plays=True):
+              later=False, later_plays=True, states=None):
     """Resolve branch specs from choices in parent_events (the route, or the branch `parent` in out).
     Nested specs ('branches' of a branch) are other options of choices inside it. later: the parent is
     of a later play (inside a branch with a 'condition').
@@ -280,9 +296,10 @@ def _branches(nodes, fallthrough, specs, parent, parent_events, parent_at_choice
                                     route_flags, later)
         branch['parent'] = parent
         out.append(branch)
+        _states(states, at_choice)
         _branches(nodes, fallthrough, spec.get('branches', []), len(out) - 1, branch['events'], at_choice,
                   branch['choice']['index'] if after is None else after, events, route_flags, out,
-                  later or 'condition' in spec, later_plays)
+                  later or 'condition' in spec, later_plays, states)
 
 
 def _condition_branch(nodes, fallthrough, branch, parent_events, at_choice, after, events, route_flags):
