@@ -23,6 +23,12 @@ CHECK_NAMES = {0x101D: 0, 0x101E: 1, 0x101F: 2}   # name token -> the list whose
 # before it is skipped ($00:A197/$A272); novel.c NVL_PAGEWAIT.
 PAGE_WAIT = "\x10"
 NAME_CHECKS = {0x20: 0, 0x21: 1, 0x22: 2}   # $103B services that check an entered name, list
+# A choice command holds its option count in the low two bits ($00:9AAB: (byte1 & 3) + 2).
+# $1050-$1053 and $1054-$1057 differ only in what the engine does with the page afterwards
+# ($3F at $00:9E01/$9F0C); whether the options are drawn is decided by the pending answer.
+CHOICE_COUNT = {token: (token & 3) + 2 for token in range(0x1050, 0x1058)}
+# What may stand between two choices one answer decides: the option's own text marker (choice_ahead).
+CHAIN_MARKERS = (0x1015, 0x1016)
 GLYPH_DELAY = "\x12"   # then the number of frames per glyph
 # The source yields $15EF times after a glyph ($00:A373). At zero it can draw within
 # the same frame; our renderer draws at most one glyph each frame. Effect 14 ($00:AED0)
@@ -293,7 +299,6 @@ LEFT_OUT = {
     0x104D: 'keeps sound data resident: no sound (docs/branches.md)',
     0x104E: 'keeps sound data resident: no sound (docs/branches.md)',
     0x104F: 'frees resident sound data: no sound (docs/branches.md)',
-    0x1053: 'the branch on the culprit\'s name (PORT_CULPRIT)',
 }
 
 
@@ -605,34 +610,126 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         event = following(index)
         return event.get('token') if event.get('op') == 'control' else None
 
+    def chained(event):
+        """Whether a name check's answer decides this choice, so the source draws nothing."""
+        cursor = event.get('source_ready_cursor') or {}
+        return (cursor.get('bank'), cursor.get('address'), cursor.get('bit_buffer')) in answer_steps
+
     def text_choice(event):
         options = event.get('options', [])
-        return event.get('op') == 'choice' and options and all(o.get('preview') for o in options)
+        return (event.get('op') == 'choice' and options and all(o.get('preview') for o in options)
+                and not chained(event))
+
+    def option_count(event):
+        """How many options the choice command holds ($00:9AAB: (byte1 & 3) + 2)."""
+        count = CHOICE_COUNT.get(event['token'])
+        if count is None:
+            raise ValueError(f"Unknown choice command ${event['token']:04X}")
+        if count != len(event['options']):
+            raise ValueError(f"Choice ${event['token']:04X} has {len(event['options'])} options, not {count}")
+        return count
+
+    def choice_ahead(items, start):
+        """The choice at or straight after items[start], as (index, item).
+
+        Between two choices of one chain the source has nothing but the option's own $1015 marker
+        ($0E:F698 -> $0E:F768, $0E:F24A -> $0E:F4E8): an answer that runs on lands on another choice
+        at once. Anything else means the story goes on there, so an answer larger than that option
+        is not one any way of the build takes - it would go on to decide a menu of the player's much
+        later. $0E:E6DA's fifth option is such a place: it sends the route back to the entry, whose
+        check writes $0B9A anew.
+        """
+        for i in range(start, len(items)):
+            event = items[i]['event']
+            if event.get('op') == 'choice':
+                return i, items[i]
+            if event.get('op') in ('jump', 'conditional_jump'):
+                continue
+            if event.get('op') == 'control' and event.get('token') in CHAIN_MARKERS:
+                continue
+            return None, None
+        return None, None
+
+    def after_option(where, option, items, at, selected):
+        """The events a way runs after taking `option` at the choice items[at]."""
+        if option == selected:
+            return items, at + 1
+        for branch in route.get('branches', []):
+            if ((branch['choice']['node'], tuple(branch['choice']['cursor'])) == where
+                    and branch.get('option') == option):
+                tail = events[branch['merge']['index']:] if branch['merge'] else []
+                return branch['events'] + tail, 0
+        return None, None
+
+    def answer_chain(service, items, start):
+        """The choices one check's answer decides, in order, with what each option means.
+
+        While $0B9A is not zero a choice takes no input: $00:A414 takes option
+        min($0B9A - 1, count - 1) and $00:A493 takes that option + 1 off $0B9A again, so an answer
+        too large for a choice falls through its last option into the next one, and the counts of
+        the choices before it are how much it has spent (`consumed`). A path that leaves at option k
+        of the choice that spent c is the check's result c + k. The last option carries every larger
+        result, but only as far as the chain goes on: the result that empties $0B9A stops there, and
+        the choice after it is drawn to the player instead, which is why the last option's results
+        are the deeper choice's where there is one.
+        """
+        steps, consumed = [], 0
+        while True:
+            at, item = choice_ahead(items, start)
+            if at is None:
+                break
+            event = item['event']
+            count = option_count(event)
+            cursor = event['source_ready_cursor']
+            where = (item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer']))
+            options = sorted({event['selected_option']} | {
+                branch['option'] for branch in route.get('branches', [])
+                if (branch['choice']['node'], tuple(branch['choice']['cursor'])) == where
+                and branch.get('option') is not None})
+            steps.append(dict(list=service, node=where[0], cursor=list(where[1]), count=count,
+                              consumed=consumed, options=options, results={}))
+            if count - 1 not in options:
+                break
+            items, start = after_option(where, count - 1, items, at, event['selected_option'])
+            if items is None:
+                break
+            consumed += count
+        if not steps:
+            raise ValueError('The name entry is not followed by its branch')
+        for i in range(len(steps) - 1, -1, -1):
+            step, last = steps[i], steps[i]['count'] - 1
+            deeper = sorted(r for results in steps[i + 1]['results'].values() for r in results) \
+                if i + 1 < len(steps) else []
+            for option in step['options']:
+                step['results'][option] = ([step['consumed'] + option] if option < last
+                                           else deeper or [step['consumed'] + last])
+        return steps
 
     def name_check(index):
         # Engine service $04 opens the culprit's name entry; a later service $20-$22 checks
-        # the name with list 0-2 ($04:9629) and the next choice takes its branch. The build takes
-        # the way's branch and every branch of the route rooted at that choice, so the entry accepts
-        # any name that leads to one of them (a bit each, up to the five $1053 has).
+        # the name with list 0-2 ($04:9629) and puts the result + 1 in $0B9A, which the choices
+        # after it take their options from (answer_chain). The build takes the way's path and every
+        # branch of the route rooted at one of those choices, so the entry accepts any name whose
+        # result leads to one of them (a bit each, up to the sixteen culprit_check can return).
         service = None
-        for item in seq[index + 1:]:
+        for at, item in enumerate(seq[index + 1:], index + 1):
             event = item['event']
             if event.get('token') == 0x103B and event['arguments'][0]['value'] in NAME_CHECKS:
                 service = NAME_CHECKS[event['arguments'][0]['value']]
             elif event.get('op') == 'choice':
-                if service is None or text_choice(event):
+                if service is None:
                     raise ValueError('The name entry is not followed by its check and branch')
-                cursor = event['source_ready_cursor']
-                where = (item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer']))
-                options = {event['selected_option']} | {
-                    b['option'] for b in route.get('branches', [])
-                    if (b['choice']['node'], tuple(b['choice']['cursor'])) == where and b.get('option') is not None}
-                if any(option > 7 for option in options):
-                    raise ValueError(f'Name check branch {max(options)} does not fit the accepted bits')
+                steps = answer_chain(service, seq, at)
+                results = sorted({r for results in steps[0]['results'].values() for r in results})
+                if any(result > 15 for result in results):
+                    raise ValueError(f'Name check result {max(results)} does not fit the accepted bits')
                 name_slots[service] = True
-                name_checks.append(dict(cursor=list(where[1]), node=where[0], list=service,
-                                        options=sorted(options)))
-                return service << 8 | sum(1 << option for option in options)
+                for step in steps:
+                    answer_steps[tuple(step['cursor'])] = step
+                    # A way of its own may reach the same check (ending 4 asks where the route asks):
+                    # the chain it walks is the same, so the manifest keeps one entry per choice.
+                    name_checks[tuple(step['cursor'])] = step
+                return service << 8 | sum(1 << result for result in results)
         raise ValueError('The name entry is not followed by its branch')
 
     def wait_chars(index, wait):
@@ -672,8 +769,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             choice_page = None          # the page that shows the options, where there is one
             flush()
             options = event.get('options', [])
-            # The name-entry dispatch has no textual alternatives ($103B/33).
-            # Its empty previews must not be replaced by invented menu labels.
+            # A choice a check's answer decides draws nothing at all ($00:A458/$A77A read $0B9A),
+            # whether or not its options have text of their own: two of $0E:E6DA's five do, so
+            # `text_choice` asks the chain first and only a choice no answer reaches is a menu.
+            cursor = event['source_ready_cursor']
+            decided = chained(event)
             if text_choice(event):
                 choice_runs = []
                 for option in options:
@@ -717,8 +817,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                                       choice_selected=event['selected_option']))
                     emit('PORT_CHOICE', len(pages)-1)
                     choice_page = len(pages) - 1
-            elif options:
-                deferred.append(dict(node=item['node'], token=event['token'], name='NAME_ENTRY_DISPATCH', cursor=event['source_ready_cursor']))
+            elif options and not decided:
+                # Neither a menu nor a choice an answer decides: a form the build does not know, so
+                # stop rather than walk past a branch point (AGENTS.md, 2026-11-26).
+                raise ValueError(f"Choice ${event['token']:04X} at {cursor.get('lorom', cursor)} has an "
+                                 "option with no text of its own and no name check's answer reaches it")
             fresh = True; screen_runs.clear(); emit('CLEAR')
             glyph_frames = 1  # the source restores its normal speed when a choice ends ($00:A4CB)
             # The options with a branch jump to its code after the route (patched below).
@@ -732,13 +835,20 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 state = snapshot()
                 at_copy = next((n for n, copy in enumerate(copies) if same(state, copy['state'])), None)
                 slots = {}
+                # A drawn choice leaves the option itself in gChosen; a chained one leaves the
+                # check's raw result, and the last option of a choice stands for every result the
+                # chain carries past it, so an option can need more than one test.
+                step = answer_steps.get((cursor['bank'], cursor['address'], cursor['bit_buffer']))
                 for option in options:
-                    emit('PORT_ON_CHOICE', option)
-                    emit('GOTO', 0)
-                    slots[option] = len(program) - 1
+                    slots[option] = []
+                    for value in (step['results'][option] if step else [option]):
+                        emit('PORT_ON_CHOICE', value)
+                        emit('GOTO', 0)
+                        slots[option].append(len(program) - 1)
                 if at_copy is None:
                     copies.append(dict(state=state, names=dict(name_slots), slots=[slots]))
-                    if text_choice(event) and choice_page is not None:
+                    # Only a drawn menu has a cursor to move; a chained choice has no page.
+                    if choice_page is not None:
                         pages[choice_page]['choice_movable'] = sorted(set(options) | {event['selected_option']})
                 else:
                     copies[at_copy]['slots'].append(slots)
@@ -1454,7 +1564,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return result
 
     branches = route.get('branches', [])
-    name_checks = []
+    name_checks = {}          # the chained choices of every name check, by cursor
+    answer_steps = {}         # the same, read by the choice compiler
     route_future = futures(events, 0) if branches else None
     # Code that a branch may jump into: (the events ahead, the state) -> program position. The route
     # is offered from each merge on; each compiled branch offers all of its positions.
@@ -1526,8 +1637,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     for here, copies in branch_copies.items():
         for n, entry in enumerate(copies):
             for group in entry['slots']:
-                for option, slot in group.items():
-                    program[slot] = starts[(here, n, option)]
+                for option, group_slots in group.items():
+                    for slot in group_slots:
+                        program[slot] = starts[(here, n, option)]
     for here, group in branch_jumps.items():
         for option, slot in group.items():
             program[slot] = starts[(here, None, option)]
@@ -1544,4 +1656,4 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         print(f'BG input delay: no measurement for {len(delay_misses)} of '
               f'{len(delay_misses) + delay_hits} fades: '
               + ' '.join(keys[:40]) + (' ...' if len(keys) > 40 else ''))
-    return pages, deferred, program, pcs, chapters, name_checks
+    return pages, deferred, program, pcs, chapters, list(name_checks.values())

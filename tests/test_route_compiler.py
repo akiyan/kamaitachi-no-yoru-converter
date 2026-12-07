@@ -550,8 +550,103 @@ class RouteCompiler(unittest.TestCase):
         pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
         # List 2, with a bit for the way's option 0 and one for the branch's option 1.
         self.assertIn(('PORT_CULPRIT', 2 << 8 | 0b11), pairs)
-        self.assertEqual(checks, [dict(cursor=[14, 0xF683, 1], node='fixture', list=2, options=[0, 1])])
+        self.assertEqual(checks, [dict(cursor=[14, 0xF683, 1], node='fixture', list=2, count=5,
+                                       consumed=0, options=[0, 1], results={0: [0], 1: [1]})])
         self.assertEqual([p['text'] for p in pages if p['text']], ['\x16x\x10', '\x16y\x10'])
+
+    def test_one_answer_runs_through_the_choices_after_the_check(self):
+        # $00:A414 takes option min($0B9A - 1, count - 1) and $00:A493 takes that option + 1 off
+        # again, so a result the first choice cannot hold falls through its last option into the
+        # next choice. The port keeps the raw result in gChosen, so the last option is taken for
+        # every result the chain carries past it.
+        events, outer, inner = [], [], []
+        def add(where, op, **kwargs):
+            cursor = dict(bank=14, address=0xF680 + 16 * len(where) + len(where), bit_buffer=1)
+            where.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+        add(events, 'control', token=0x103B, arguments=[dict(value=4)])
+        add(events, 'control', token=0x103B, arguments=[dict(value=0x22)])
+        add(events, 'control', token=0x1027, arguments=[dict(value=100), dict(value=1)])
+        add(events, 'choice', token=0x1053, selected_option=0,
+            options=[dict(option_index=i, preview=[]) for i in range(5)])
+        add(events, 'text', text='x', glyph_codes=[1])
+        add(events, 'control', token=0x1025)
+        # The fifth option of the first choice runs on into a choice of two.
+        add(outer, 'choice', token=0x1050, selected_option=0,
+            options=[dict(option_index=i, preview=[]) for i in range(2)])
+        add(outer, 'text', text='y', glyph_codes=[2])
+        add(outer, 'control', token=0x1025)
+        add(inner, 'text', text='z', glyph_codes=[3])
+        add(inner, 'control', token=0x1025)
+        first, second = [14, 0xF680 + 48 + 3, 1], [14, 0xF680, 1]
+        route = dict(names={}, events=events, branches=[
+            dict(choice=dict(node='fixture', cursor=first, index=3), option=4, events=outer,
+                 merge=None, parent=None),
+            dict(choice=dict(node='fixture', cursor=second, index=0), option=1, events=inner,
+                 merge=None, parent=0)])
+        _, _, program, _, _, checks = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+                                              compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        ops = {v: k for k, v in compile_port.OPS.items()}
+        pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
+        # The way takes the first option (result 0); the branches are results 5 and 6.
+        self.assertIn(('PORT_CULPRIT', 2 << 8 | 0b1100001), pairs)
+        self.assertEqual([arg for name, arg in pairs if name == 'PORT_ON_CHOICE'], [5, 6, 6])
+        self.assertEqual([(c['cursor'], c['count'], c['consumed'], c['results']) for c in checks],
+                         [(first, 5, 0, {0: [0], 4: [5, 6]}), (second, 2, 5, {0: [5], 1: [6]})])
+
+    def test_a_chained_choice_whose_options_have_text_draws_no_menu(self):
+        # Nothing is drawn while $0B9A is not zero ($00:A458/$A77A), whatever text the options carry
+        # of their own: two of $0E:E6DA's five options have some, and the build stopped on it.
+        events = []
+        def add(op, **kwargs):
+            cursor = dict(bank=14, address=0xE6CA + len(events), bit_buffer=1)
+            events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+        add('control', token=0x103B, arguments=[dict(value=4)])
+        add('control', token=0x103B, arguments=[dict(value=0x21)])
+        add('control', token=0x1027, arguments=[dict(value=100), dict(value=1)])
+        text = [dict(op='text', text='o', glyph_codes=[9])]
+        add('choice', token=0x1053, selected_option=1,
+            options=[dict(option_index=i, preview=text if i in (2, 3) else []) for i in range(5)])
+        pages, _, program, _, _, checks = extract(dict(names={}, events=events),
+            dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        ops = {v: k for k, v in compile_port.OPS.items()}
+        pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
+        self.assertIn(('PORT_CULPRIT', 1 << 8 | 1 << 1), pairs)
+        self.assertEqual([c['cursor'] for c in checks], [[14, 0xE6CD, 1]])
+        self.assertEqual([p for p in pages if 'choice_options' in p], [])
+
+    def test_a_chain_ends_at_the_next_name_check(self):
+        # The fifth option of $0E:E6DA sends the route back to the entry, and the check there writes
+        # $0B9A anew: the choice after it belongs to that answer, not to this one.
+        events, again = [], []
+        def add(where, op, **kwargs):
+            cursor = dict(bank=14, address=0xE6CA + 16 * len(where) + len(where), bit_buffer=1)
+            where.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+        add(events, 'control', token=0x103B, arguments=[dict(value=4)])
+        add(events, 'control', token=0x103B, arguments=[dict(value=0x21)])
+        add(events, 'control', token=0x1027, arguments=[dict(value=100), dict(value=1)])
+        add(events, 'choice', token=0x1053, selected_option=1,
+            options=[dict(option_index=i, preview=[]) for i in range(5)])
+        add(events, 'text', text='x', glyph_codes=[1])
+        add(events, 'control', token=0x1025)
+        add(again, 'control', token=0x103B, arguments=[dict(value=4)])
+        add(again, 'control', token=0x103B, arguments=[dict(value=0x21)])
+        add(again, 'choice', token=0x1053, selected_option=1,
+            options=[dict(option_index=i, preview=[]) for i in range(5)])
+        add(again, 'text', text='y', glyph_codes=[2])
+        add(again, 'control', token=0x1025)
+        first = [14, 0xE6CA + 48 + 3, 1]
+        route = dict(names={}, events=events, branches=[
+            dict(choice=dict(node='fixture', cursor=first, index=3), option=4, events=again,
+                 merge=None, parent=None)])
+        _, _, program, _, _, checks = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+                                              compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        ops = {v: k for k, v in compile_port.OPS.items()}
+        pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
+        # The last option is the way back to the entry, so it stands for result 4 and nothing deeper;
+        # the entry it goes back to is a check of its own, with a chain of its own.
+        self.assertIn(('PORT_CULPRIT', 1 << 8 | 0b10010), pairs)
+        self.assertEqual([(c['cursor'], c['consumed'], c['results']) for c in checks],
+                         [(first, 0, {1: [1], 4: [4]}), ([14, 0xE6CA + 16 * 2 + 2, 1], 0, {1: [1]})])
 
     def test_a_checked_name_on_a_later_page_than_its_check_stops_the_build(self):
         # The name is in RAM for the rest of the play but not in the bookmark, so a resume at a
