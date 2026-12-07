@@ -1,4 +1,5 @@
 import importlib.util
+import re
 from pathlib import Path
 import unittest
 
@@ -47,3 +48,50 @@ class PortCompiler(unittest.TestCase):
         first, _ = compiler.extract(self.source([self.text(0x9000, 2, "一")]))
         second, _ = compiler.extract(self.source([self.text(0x9000, 2, "二")]))
         self.assertEqual(first[0]["runs"], second[0]["runs"])
+
+
+class OptionalTables(unittest.TestCase):
+    """Every effect whose tables are optional is guarded in main.c on one of those tables.
+
+    `compile_port` writes an effect's tables only when its op is in the program
+    (`if OPS['PORT_X'] in program[::2]`), while it defines `NVL_OP_PORT_X` for every op whatever the
+    program holds. So `#ifdef NVL_OP_PORT_X` guards nothing, and code that reads such a table has to
+    be guarded on a macro of the table itself. The television's static was guarded on its op alone,
+    and the first play, which never turns a television on, stopped the build at
+    `'PORT_STATIC_TILES' undeclared` (2026-12-07).
+    """
+    MAIN = ROOT / 'targets/md/engine/src/main.c'
+    SOURCE = ROOT / 'targets/md/engine/scripts/compile_port.py'
+
+    @staticmethod
+    def plain(text):
+        """The source without its comments, which name macros they do not read, line by line."""
+        text = re.sub(r'/\*.*?\*/', lambda m: '\n' * m.group().count('\n'), text, flags=re.S)
+        return re.sub(r'//[^\n]*', '', text)
+
+    def families(self):
+        """The ops whose tables the header holds only when the op is in the program."""
+        return sorted(set(re.findall(r"if OPS\['([A-Z_0-9]+)'\] in program\[::2\]",
+                                     self.SOURCE.read_text())))
+
+    def test_optional_tables_are_guarded_on_themselves(self):
+        text = self.plain(self.MAIN.read_text())
+        own = set(re.findall(r'#\s*define\s+([A-Z0-9_]+)', text))
+        for op in self.families():
+            names = {name for name in re.findall(rf'\b{op}[A-Z0-9_]*\b', text)
+                     if name not in own and name != f'NVL_OP_{op}'}
+            if not names:
+                continue                      # the effect's code reads no table of its own
+            guards, bad = [], []
+            for number, line in enumerate(text.splitlines(), 1):
+                bare = line.strip()
+                if bare.startswith('#if'):
+                    guards.append(bare)
+                elif bare.startswith('#el') and guards:
+                    guards[-1] = bare         # the other side of the guard is not guarded by it
+                elif bare.startswith('#endif') and guards:
+                    guards.pop()
+                elif any(re.search(rf'\b{name}\b', line) for name in names):
+                    if not any(re.search(rf'\b{op}[A-Z0-9_]*\b', guard) for guard in guards):
+                        bad.append(f'{self.MAIN.name}:{number}: {bare}')
+            self.assertEqual([], bad, f'{op} reads its tables outside a guard of its own')
