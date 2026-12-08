@@ -1476,8 +1476,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x1046 and event['arguments'][0]['value'] in sound_effects:
             raw_id = event['arguments'][0]['value']
             effect_id = current_effects.get(raw_id, sound_effects[raw_id]['md_id'])
+            effect = effects_by_id[effect_id]
             # A finite selector release can own the marker even when the base loops.
-            if not effects_by_id[effect_id]['loop']:
+            # The wait also needs what the source's read waits for: the frames from the sound's start
+            # to the sequence's marker, or to its end where it raises none, measured on the ROM's own
+            # driver (converter/md/build_route_sfx.py). Without them the port would wait only for its
+            # PCM, which is shorter than the sequence, so leave the command to LEFT_OUT instead of
+            # emitting a wait that is too short to be the source's.
+            if not effect['loop'] and (effect['marker_frames'] or effect['marker_min_frames']):
                 flush()
                 emit('PORT_SFX_WAIT', effect_id)
             else:

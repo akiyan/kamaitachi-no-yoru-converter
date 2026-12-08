@@ -9,7 +9,7 @@ import sys
 import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
-from render_route_sfx import render_control, sound_descriptor  # noqa: E402
+from render_route_sfx import marker_timing, render_control, sound_descriptor  # noqa: E402
 from extract_route import route_paths  # noqa: E402
 import numpy as np
 from pcm_loop import ALIGNMENT, convert_loop, pack_silent_loop, quantize_pcm
@@ -318,6 +318,31 @@ def build(route_path,music_path,decode,output,menu=None):
     # (rom_song.tempo_of) instead of a hand-written table: a song on a new way needs no entry.
     music['tempo']={str(logical):rom_song.tempo_of(rom,int(logical),decode/'tools')
                     for logical in music['bgm']}
+    # What each $1046 on a sound effect waits for, taken from the ROM's own driver instead of a
+    # measurement made by hand on an emulator (render_route_sfx.marker_timing): the frames the
+    # sequence takes to reach its marker, or to end where it raises none. A sound on a new way needs
+    # no measurement. A sequence that answers neither way within the render leaves the entry without
+    # a wait, and the compiler stops there unless that read is one it leaves out on purpose
+    # (port_route.LEFT_OUT): the port must not be left waiting only for its PCM, which is shorter
+    # than the source's sequence.
+    reads = {}
+    for events in route_paths(route):
+        for item in events:
+            e = item['event']
+            if e.get('token') == 0x1046 and e.get('arguments'):
+                raw = e['arguments'][0]['value']
+                reads[raw] = reads.get(raw, 0) + 1
+    marker_timings = {}
+    for raw in sorted(set(reads) & ids):
+        settings = timing.get(raw, {})
+        if 'marker_frames' in settings or 'marker_min_frames' in settings:
+            marker_timings[raw] = dict(marker_source='table')   # measured on the source; see the table
+            continue
+        found = marker_timing(decode/'tools', rom, raw, reads[raw])
+        marker_timings[raw] = dict(marker_frames=[round(f) for f in found['markers']],
+                                   marker_min_frames=round(found['end'] or 0),
+                                   marker_source='rom_driver' if found['markers'] or found['end']
+                                   else f'unanswered in {found["limit"]:.0f} frames')
     converted={};entries=[]
     for raw in sorted(ids):
         if raw not in aliases:
@@ -343,7 +368,8 @@ def build(route_path,music_path,decode,output,menu=None):
             suffix = '-' + hashlib.sha256(variant.encode()).hexdigest()[:12] if loop else ''
             target=pcm/f'seq-{sid:03d}-control-{control:02d}-{int(half)}-{int(loop)}{suffix}.pcm'
             converted[key]=convert_pcm(source,target,half,duration,loop_window=loop_window)
-        entries.append(dict(logical_id=raw,sequence_id=sid,initial_control_id=control,md_id=len(entries),loop=loop,half=half,marker_min_frames=settings.get('marker_min_frames',0),marker_frames=settings.get('marker_frames',[]),ambience_layer=settings.get('ambience_layer',False),**converted[key]))
+        derived = marker_timings.get(raw, {})
+        entries.append(dict(logical_id=raw,sequence_id=sid,initial_control_id=control,md_id=len(entries),loop=loop,half=half,marker_min_frames=settings.get('marker_min_frames',derived.get('marker_min_frames',0)),marker_frames=settings.get('marker_frames',derived.get('marker_frames',[])),ambience_layer=settings.get('ambience_layer',False),**({'marker_source':derived['marker_source']} if derived else {}),**converted[key]))
     # The selectors the way sends to each sound ($1047 control, sound).
     selectors={}
     for events in route_paths(route):
