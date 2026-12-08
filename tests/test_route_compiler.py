@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'targets/md/engine/scripts'))
 import compile_port
+import port_route
 from port_route import extract, background_fade_arg, blind_arg, RED_DELAY
 
 
@@ -1321,6 +1322,24 @@ class RouteCompiler(unittest.TestCase):
         back = pairs[-1]
         self.assertEqual(back[0], 'GOTO')                       # the branch goes back into the route
         self.assertLess(back[1] // 2, pairs.index(('END', 0)))
+
+    def test_the_rom_holds_a_program_counter_as_an_instruction_number(self):
+        """A pc counts instructions - two words - so one word of argument reaches the whole program.
+
+        The compiler works in words; `by_instruction` is where they turn, on the way into the ROM,
+        and the runtime shifts them back (main.c: NVL_OP_GOTO, portBoot). A word that is no
+        instruction stops the build instead of becoming a jump into the middle of one.
+        """
+        program = [compile_port.OPS['TEXT'], 0, compile_port.OPS['GOTO'], 0,
+                   compile_port.OPS['TEXT'], 1, compile_port.OPS['END'], 0]
+        self.assertEqual(port_route.by_instruction(program, compile_port.OPS)[3], 0)
+        program[3] = 4
+        self.assertEqual(port_route.by_instruction(program, compile_port.OPS)[3], 2)
+        self.assertEqual(port_route.instruction_of(len(program), program), len(program) // 2)
+        for bad in (3, len(program) + 2):
+            program[3] = bad
+            with self.assertRaises(ValueError):
+                port_route.by_instruction(program, compile_port.OPS)
 
     def test_nested_branches_rejoin_the_code_of_an_earlier_branch(self):
         def item(node, op, address, **kw):

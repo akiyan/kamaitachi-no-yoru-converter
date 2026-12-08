@@ -324,6 +324,30 @@ LEFT_OUT = {
 }
 
 
+def instruction_of(pc, program):
+    """A word index as a program counter: the number of the instruction that starts at that word.
+
+    A program counter counts **instructions**, not words. Every instruction is an (op, arg) pair, so
+    every counter is even and halving one loses nothing - and a jump's argument is a single word, so
+    counting instructions is what lets it reach the whole program instead of its first 65,536 words
+    (docs/rom-layout.md). The compiler and everything that follows the program afterwards
+    (`rom_banks`, `pcm_banks`) work in words; this and `by_instruction` are where they turn, on the
+    way into the ROM. The runtime shifts one back (`main.c`: `NVL_OP_GOTO`, `portBoot`).
+    """
+    if pc % 2 or pc > len(program):
+        raise ValueError(f'The word {pc} is no instruction of a {len(program)}-word program')
+    return pc // 2
+
+
+def by_instruction(program, ops):
+    """The program with every jump's argument turned from a word index into an instruction number."""
+    out = list(program)
+    for at in range(0, len(out), 2):
+        if out[at] == ops['GOTO']:
+            out[at + 1] = instruction_of(out[at + 1], program)
+    return out
+
+
 def not_left_out(deferred):
     """The commands without code that LEFT_OUT does not list."""
     out = []
@@ -1704,7 +1728,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             program[slot] = starts[(here, None, option)]
     ids = [tuple(p['key']) for p in pages]
     if len(ids) != len(set(ids)): raise ValueError('Duplicate route resume key')
-    if len(program) >= 65536: raise ValueError('Program exceeds u16 word PC')
+    # The ROM holds a program counter as an instruction number (`by_instruction` below), so the
+    # program may be twice as long as a word of argument could address.
+    if len(program) >= 2 * 65536: raise ValueError('Program exceeds the u16 instruction PC')
     unknown = not_left_out(deferred) if strict else []
     if unknown:
         raise ValueError('Commands without code on the ways: ' + '; '.join(

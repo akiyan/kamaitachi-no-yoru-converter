@@ -13,6 +13,8 @@ import struct
 import subprocess
 import sys
 from port_font import SourceFont, render as render_glyph
+# A program counter in the ROM counts instructions, not words (port_route.instruction_of).
+from port_route import by_instruction, instruction_of
 
 NODES = ("n_05_fe6c_0054", "n_05_ff2c_03f4")
 OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
@@ -953,7 +955,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         # Power-on launcher before the title: the copyright picture (port_route.boot_program).
         lines += ['#define PORT_BOOT 1', f'#define PORT_BOOT_PROG_LEN {len(boot_ops)}',
                   'static const unsigned short PORT_BOOT_PROG[] = {' + ','.join(map(str, boot_ops)) + '};']
-    lines += ["static const unsigned short NVL_PROG[] = {" + ','.join(map(str, program)) + "};",
+    lines += ["static const unsigned short NVL_PROG[] = {" + ','.join(map(str, by_instruction(program, OPS))) + "};",
               "#define NVL_PROG_LEN (sizeof(NVL_PROG)/sizeof(NVL_PROG[0]))",
               f"#define NVL_PAGE_COUNT {len(pages)}", "#define NVL_LABEL_COUNT 1",
               'static const char *const NVL_LABEL_NAMES[] = {"SFC_IR"};',
@@ -998,7 +1000,8 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             scene_at[row] = len(scene_rows)
             scene_rows.append(row)
         context, bank, address, bit_buffer = page["key"]
-        words = (context >> 16, context & 0xFFFF, bank, address, bit_buffer, pc, scene_at[row], 0)
+        words = (context >> 16, context & 0xFFFF, bank, address, bit_buffer,
+                 instruction_of(pc, program), scene_at[row], 0)
         if any(not 0 <= word <= 0xFFFF for word in words):
             raise ValueError(f'A page does not fit the resume table: {page["key"]}, pc {pc}')
         resume_rows.append(struct.pack('>8H', *words))
