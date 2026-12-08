@@ -75,6 +75,17 @@
     "profile": 2
   },
   "bgm_markers": {
+    "4": [
+      556,
+      735,
+      915,
+      1274,
+      2713,
+      3387,
+      4150,
+      4825,
+      5214
+    ],
     "21": [
       9568
     ],
@@ -85,9 +96,61 @@
       14
     ]
   },
-  "bgm_markers_notes": "$1046 on a sound played as a song waits for the ROM sequence's marker ($E1) and the song goes on. By logical ID, the frames from the $1041 that starts the sound to each marker, measured on the source (MesenCE, 2026-11-25): 21 at the stabbing route's ending ($08:A512), $1041 21 at frame 331,425 and the next command after the wait ($1043 [30, 75], the wind) at 340,993. The Mega Drive waits until the song has played as long; the n-th $1046 after the song starts waits for the n-th marker. 49 at the cipher story's ending ($0E:9B2C, 2026-11-26): $1041 49 at frame 3,124 of a play from the bookmark before it; after the wait the screen's brightness goes down a step every 8 frames from 5,052 and is back at 5,172, where the staff roll starts. The Mega Drive waits 112 frames for that fade, so the marker is 1,928 (the roll then starts within 8 frames of the source's).  22 at ending 11 ($0A:9CB2, 2026-12-01): sound 22 is silent on the source and its sequence is there to be timed by - $1041 22 at frame 260,875 of a play from the bookmark and the marker back at 260,889, so 14 frames. The build plays nothing for 22 (port_route.LEFT_OUT), so the way waits those frames outright.",
+  "bgm_markers_notes": "$1046 on a sound played as a song waits for the ROM sequence's marker ($E1) and the song goes on. By logical ID, the frames from the $1041 that starts the sound to each marker, measured on the source (MesenCE, 2026-11-25): 21 at the stabbing route's ending ($08:A512), $1041 21 at frame 331,425 and the next command after the wait ($1043 [30, 75], the wind) at 340,993. The Mega Drive waits until the song has played as long; the n-th $1046 after the song starts waits for the n-th marker. 49 at the cipher story's ending ($0E:9B2C, 2026-11-26): $1041 49 at frame 3,124 of a play from the bookmark before it; after the wait the screen's brightness goes down a step every 8 frames from 5,052 and is back at 5,172, where the staff roll starts. The Mega Drive waits 112 frames for that fade, so the marker is 1,928 (the roll then starts within 8 frames of the source's).  22 at ending 11 ($0A:9CB2, 2026-12-01): sound 22 is silent on the source and its sequence is there to be timed by - $1041 22 at frame 260,875 of a play from the bookmark and the marker back at 260,889, so 14 frames. The build plays nothing for 22 (port_route.LEFT_OUT), so the way waits those frames outright. 4 on the way to ending 21 ($0D:CD7E, 2026-12-08): nine reads, measured on the ROM's own driver instead of on an emulator (rom_song.py markers 304 --reads 9, which plays the sequence and polls the driver's marker read once a frame as the scenario does). Eight are the sequence's own markers and the ninth is its end, where the driver answers that nothing plays it any more ($7F) - 5,280 frames in on the driver. The frames here are the port's, counted from the song's first note: the driver's own less the 65.9 frames of lead-in the entry's `skip` drops. The source also spends the upload before its sequence starts, which is why its run shows each wait about 90 frames later (MesenCE, the same play: 714 to 5,386 against 621 to 5,280 on the driver, which is that offset and the SNES's own frame rate); what the ear asks is that the text arrive on the same note, so the song's timeline is the one followed.",
   "screens_notes": "The name check and name entry screens play a song of their own: the rom_songs entry with that `screen` (318, the sequence of sound 18 with control 32, found by watching the APU ports).",
   "rom_songs": {
+    "304": {
+      "title": "結末21の道の曲（音4、ROMの曲データから変換）",
+      "logical": 4,
+      "seconds": 88.9,
+      "timing": "exact",
+      "skip": 1.099,
+      "ends": true,
+      "evidence": "rom_song.py trace 4 / loop 4 / markers 304 (2026-12-08): the sequence has no turn - it ends - and on the ROM's driver its first note comes 1.099 s in, its last at 85.9 s, and the driver reports the slot free at 5,280 frames (88.1 s), which is the ninth thing the way's $1046 waits for.",
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          2,
+          3
+        ],
+        "F3": [
+          4
+        ],
+        "F4": [
+          5
+        ],
+        "F5": [
+          6
+        ],
+        "F6": [
+          1
+        ],
+        "S4": [
+          1
+        ]
+      },
+      "drums_on": {
+        "3": "F6",
+        "4": "F6",
+        "6": "F6",
+        "5": "S4"
+      },
+      "gains": {
+        "1": 2,
+        "9": 3,
+        "10": 3,
+        "11": 4,
+        "3": -3,
+        "4": 3.6,
+        "6": 2.3
+      },
+      "md_left_out": {
+        "7": "the harmonica-like reed's second voice: the source plays voices 6 and 7 together 7 cents apart, which beats as a pair, and one FM channel cannot beat with itself. The five FM channels carry the bass, the line voices 2 and 3 share, the two string lines and voice 6; FM 6 is the DAC's drums."
+      },
+      "notes": "The way to ending 21's own song (sound 4), and the only sound of that way the ear takes for music: 809 key-ons of 83 (sample, pitch) pairs on eight of the driver's voices (rom_song.py effects). Voice 0 is the bass (sample 1) on FM 1. Voices 2 and 3 take one line in turn - the recorder-like 9, the plucked guitar 2 and the strings 10, sounding together once in 69 notes - so they share FM 2. Voices 4 and 5 are the strings (sample 10) a fourth apart, two lines, on FM 3 and FM 4. Voices 6 and 7 are the harmonica-like reed (sample 11) detuned 7 cents against each other, one line heard as a chorus, so FM 5 plays voice 6 and voice 7 is left out. Voice 1 is the kit: the kick (3), the toms (4) and the snare (6) on the DAC, the closed hi-hat (5) on the PSG's noise, as 330 plays the same kit."
+    },
     "330": {
       "title": "暗号編の曲（音30、ROMの曲データから変換）",
       "logical": 30,
@@ -3271,6 +3334,7 @@
     }
   },
   "rom_bgm": {
+    "4": 304,
     "30": 330,
     "12": 212,
     "42": 342,

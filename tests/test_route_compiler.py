@@ -403,7 +403,8 @@ class RouteCompiler(unittest.TestCase):
             events.append(dict(node='test',event=dict(op='control',token=token,arguments=[dict(value=a) for a in args],source_ready_cursor=cursor)))
             events.append(dict(node='test',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor={**cursor,'address':cursor['address']+1})))
         audio=dict(bgm={},sfx=[dict(logical_id=147,md_id=0,loop=True,controls={'1':1,'2':0,'8':2}),
-            dict(logical_id=1000,md_id=1,loop=True),dict(logical_id=1001,md_id=2,loop=False)])
+            dict(logical_id=1000,md_id=1,loop=True),
+            dict(logical_id=1001,md_id=2,loop=False,marker_min_frames=61,marker_frames=[])])
         pages, deferred, program, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
         self.assertEqual([p['scene']['ambience'] for p in pages],[0,0,1,65535,65535,65535])
         pairs=list(zip(program[::2],program[1::2]))
@@ -1174,13 +1175,19 @@ class RouteCompiler(unittest.TestCase):
         route=dict(names={},events=[event(0x1041,35),
             dict(node='fixture',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x9000,bit_buffer=1))),
             event(0x1046,35),event(0x1025)])
-        audio=dict(bgm={},sfx=[dict(logical_id=35,md_id=0,loop=False)])
+        audio=dict(bgm={},sfx=[dict(logical_id=35,md_id=0,loop=False,marker_min_frames=213,marker_frames=[])])
         _, deferred, program, _, *_ = extract(route,dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
         pairs=list(zip(program[::2],program[1::2]))
         self.assertLess(pairs.index((26,0)),pairs.index((31,0)))
         self.assertLess(pairs.index((31,0)),pairs.index((compile_port.OPS['CLEAR'],0)))
         self.assertEqual(deferred,[])
         audio['sfx'][0]['loop']=True
+        _, pending, program, _, *_ = extract(route,dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
+        self.assertEqual([e['token'] for e in pending],[0x1046])
+        self.assertNotIn(31,program[::2])
+        # Without what the source's read waits for - the frames to the marker, or to the sequence's
+        # end - the port would wait only for its PCM, which is shorter: defer the command instead.
+        audio['sfx'][0].update(loop=False,marker_min_frames=0,marker_frames=[])
         _, pending, program, _, *_ = extract(route,dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
         self.assertEqual([e['token'] for e in pending],[0x1046])
         self.assertNotIn(31,program[::2])
