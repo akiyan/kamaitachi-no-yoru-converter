@@ -407,6 +407,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # source saves the page at its clear, before the gate, so a resume there has to read the gate
     # again and take the way where the bookmark's flag is set (2026-12-05, the way at $06:9488).
     gate_resume = None
+    gate_cursor = None          # the gate the page being written is to be the resume of
     overlay_fade_max = 0
     picture_effect = None
     palette_full = False
@@ -419,6 +420,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # the picture change with them (PORT_SIL_COLOR); the picture has one conversion.
     next_tint, sil_tints = None, {}
     pages, deferred, program, pcs = [], [], [], []
+    # Where each later play's gate stands, for whoever has to start a run on the way it opens
+    # (kamaitachi-ops check_branches.py): cursor -> the page to resume at, which is the page the
+    # gate is inside (its own resume reads the gate again, `gate_resume` below) or, when no text
+    # follows it on that page, the last page before it. The same text can be walked in several
+    # states and the gate is compiled once, so this says which copy of the pages leads to the way.
+    gate_pages = {}
     scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, shake=0, flashes=0, swirl=0, curtain=0, blink=0, static=0, black=0, red=0, overlay=0, overlay_later=0,
                  overlay_next=0, overlay_once=0, alone=0)
 
@@ -457,7 +464,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return page_key, None
 
     def flush():
-        nonlocal text, runs, sources, fresh, fade_resume, gate_resume
+        nonlocal text, runs, sources, fresh, fade_resume, gate_resume, gate_cursor
         if sources and runs:
             if runs:
                 screen_runs.extend(deepcopy(runs))
@@ -474,6 +481,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                     pages.append(dict(key=list(page_key), text=text, runs=runs,
                                       source=sources, scene=deepcopy(scene), continuation=not fresh))
                     emit('TEXT' if fresh else 'TEXTCONT', len(pages)-1)
+                if gate_cursor is not None:
+                    # The page whose text comes after the gate resumes at it, so a run of the way
+                    # starts there. Where that text is a page compiled before, it keeps its own
+                    # resume and the run starts at the page before the gate (set at the gate).
+                    if shown is None: gate_pages[gate_cursor] = len(pages) - 1
+                    gate_cursor = None
                 fresh = False
                 fade_resume = gate_resume = None
                 scene["text_y"] = 0xFFFF
@@ -759,7 +772,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return raw_id in sections and sections[raw_id][1]['control'] == control
 
     def compile_event(index, item):
-        nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, pending_sil, black, fade_resume, gate_resume, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
+        nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, pending_sil, black, fade_resume, gate_resume, gate_cursor, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -872,6 +885,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 jumps = branch_jumps[here]
                 if jumps: raise ValueError('A condition with a later way is compiled twice')
                 gate_resume = len(program)
+                if pages: gate_pages[here[1]] = len(pages) - 1   # until a page of its own resumes at it
+                gate_cursor = here[1]
                 emit('PORT_IF_FLAG', later[0]['condition']['flag'])
                 emit('GOTO', 0)
                 jumps[None] = len(program) - 1
@@ -1538,9 +1553,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         nonlocal blades_open, iris_open, slit_open, morph, current_effects, vignette, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, \
-            skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume, gate_resume, people_reset
+            skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume, gate_resume, people_reset, gate_cursor
         state = deepcopy(state)
-        fade_resume = gate_resume = None
+        fade_resume = gate_resume = gate_cursor = None
         (blades_open, iris_open, slit_open, morph, current_effects, vignette, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait,
@@ -1672,4 +1687,5 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         print(f'BG input delay: no measurement for {len(delay_misses)} of '
               f'{len(delay_misses) + delay_hits} fades: '
               + ' '.join(keys[:40]) + (' ...' if len(keys) > 40 else ''))
-    return pages, deferred, program, pcs, chapters, list(name_checks.values())
+    return (pages, deferred, program, pcs, chapters, list(name_checks.values()),
+            [dict(cursor=list(cursor), page=page) for cursor, page in sorted(gate_pages.items())])
