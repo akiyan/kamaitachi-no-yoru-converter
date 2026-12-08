@@ -32,7 +32,7 @@ import sys
 
 import extract_route
 from extract_route import cursor_key
-from scenario_survey import step
+from scenario_survey import ENDING_SERVICE, step
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'targets/md/engine/scripts'))
 
@@ -321,13 +321,23 @@ def leaves_route_at(line, route_options):
 def endpoint_of(node):
     """Where a branch that ends at an ending stops: an `endpoint` as the route profile holds one.
 
-    A node with an ending (`$103B $24`) ends with a single `$1018` after it, and that last event is
-    where the profile's own endpoint and every endpoint of its ways sit (17 of 17, 2026-12-07).
-    `extract_route._walk` stops there, after the ending service it would otherwise refuse."""
-    event = node['events'][-1]
-    if event['op'] != 'control' or event.get('token') != END_WAIT:
-        raise ValueError(f"The ending node {node['id']} does not end with ${END_WAIT:04X}")
-    return dict(node=node['id'], cursor=list(cursor_key(event['source_ready_cursor'])), token=END_WAIT)
+    An ending runs its service (`$103B $24`) and then waits once: the first `$1018` after the service
+    is where `extract_route._walk` stops, and where the profile's own endpoint and every endpoint of
+    its ways sit (17 of 17, 2026-12-07). It is usually the node's last event, but a node is only as
+    long as the decoder's block: the ending of bank `$0B`'s way (`n_0b_c4ec_0005`, ending flag 14,
+    2026-12-08) carries six more events after that wait, which another jump reaches. So the wait is
+    looked for after the service instead of being assumed to be the end of the node."""
+    for index, event in enumerate(node['events']):
+        if (event['op'] == 'control' and event.get('token') == 0x103B
+                and event['arguments'] and event['arguments'][0]['value'] == ENDING_SERVICE):
+            break
+    else:
+        raise ValueError(f"The ending node {node['id']} has no ending service")
+    for event in node['events'][index + 1:]:
+        if event['op'] == 'control' and event.get('token') == END_WAIT:
+            return dict(node=node['id'], cursor=list(cursor_key(event['source_ready_cursor'])),
+                        token=END_WAIT)
+    raise ValueError(f"The ending node {node['id']} does not wait after its ending service")
 
 
 def way_to_ending(nodes, fallthrough, have_nodes, route_nodes, what, flags, walked, path,
@@ -412,7 +422,13 @@ def option_ways(ir, profile, back=False, persistent=()):
         merge, inner, path = next((n for n in trail if n in have_nodes), None), [], list(trail)
         endpoint = None
         if back:
-            back_to = after.get(leaves_route_at(line, route_options) or node, have_nodes)
+            # A way of a later play leaves the fixed route at its gate, which is not a choice and so
+            # not in the decision line (`leaves_route_at` finds none), and its own choice is not a
+            # route node either: the route's own nodes are then the candidates, since `extract_route`
+            # takes a merge only there. Before (2026-12-08) the fallback was everything the profile
+            # carries, so an option of the bookmark scene's flag-52 way was reported as merging at
+            # another way's node (`$0D:9998` B at `n_0c_ea20_000a`, which the resolver refuses).
+            back_to = after.get(leaves_route_at(line, route_options) or node, route_nodes)
             merge, left = where_back(trail, route_nodes, back_to)
             if merge:
                 path = list(trail[:trail.index(merge)])

@@ -90,14 +90,26 @@ def spec_of(nodes, row):
     return spec
 
 
+def makes_choice(events, node, at):
+    """Whether a way's own walk makes that choice: a branch may only start at one that it passes.
+
+    A node is not enough: the bookmark scene's node `n_0d_97ce_4f74` is on the way flag 51 opens, but
+    its choice `$0D:9998` is only reached with flag 52 as well, so the way that makes it is the
+    flag-52 branch inside that one (2026-12-08). Before this, the first way holding the node was
+    taken as the host and `extract_route` refused the spec ("Branch from a choice the route does not
+    make")."""
+    return any(item['node'] == node and item['event']['op'] == 'choice'
+               and cursor_key(item['event']['source_ready_cursor']) == tuple(at) for item in events)
+
+
 def host_of(profile, route, specs, row):
     """The list a spec goes in: the profile's own branches, or those of the branch that walks the choice.
 
     None where no way of the profile reaches the choice yet."""
-    if row['choice'] in route['nodes']:
+    if makes_choice(route['events'], row['choice'], row['cursor']):
         return profile.setdefault('branches', [])
     for at, branch in enumerate(route['branches']):
-        if row['choice'] in branch['nodes']:
+        if makes_choice(branch['events'], row['choice'], row['cursor']):
             return specs[at].setdefault('branches', [])
     return None
 

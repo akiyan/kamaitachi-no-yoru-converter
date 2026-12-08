@@ -6401,6 +6401,182 @@
             "n_0d_a312_1cb8",
             "n_0d_a38e_000f"
           ]
+        },
+        {
+          "condition": {
+            "node": "n_0d_97ce_4f74",
+            "cursor": {
+              "bank": 13,
+              "address": 39314,
+              "bit_buffer": 2712
+            }
+          },
+          "persistent": [
+            52
+          ],
+          "choices": [
+            {
+              "node": "n_0d_97ce_4f74",
+              "cursor": {
+                "bank": 13,
+                "address": 39320,
+                "bit_buffer": 397
+              },
+              "option": 0,
+              "target": "n_0d_99a4_02f4"
+            },
+            {
+              "node": "n_0d_9da6_08f4",
+              "cursor": {
+                "bank": 13,
+                "address": 40672,
+                "bit_buffer": 29
+              },
+              "option": 1,
+              "target": "n_0d_9f54_004f"
+            },
+            {
+              "node": "n_0d_9f54_004f",
+              "cursor": {
+                "bank": 13,
+                "address": 40926,
+                "bit_buffer": 3693
+              },
+              "option": 1,
+              "target": "n_0d_a0fe_050f"
+            },
+            {
+              "node": "n_0d_a0fe_050f",
+              "cursor": {
+                "bank": 13,
+                "address": 41398,
+                "bit_buffer": 5
+              },
+              "option": 0,
+              "target": "n_0d_a1c2_15b4"
+            }
+          ],
+          "endpoint": {
+            "node": "n_0d_a38e_000f",
+            "cursor": {
+              "bank": 13,
+              "address": 46308,
+              "bit_buffer": 1
+            },
+            "token": 4120
+          },
+          "expected_nodes": [
+            "n_0d_97ce_4f74",
+            "n_0d_99a4_02f4",
+            "n_0d_9bb2_1ead",
+            "n_0d_9ca0_000c",
+            "n_0d_9da6_08f4",
+            "n_0d_9f54_004f",
+            "n_0d_a0fe_050f",
+            "n_0d_a1c2_15b4",
+            "n_0d_a38e_000f"
+          ],
+          "branches": [
+            {
+              "choice": {
+                "node": "n_0d_97ce_4f74",
+                "cursor": {
+                  "bank": 13,
+                  "address": 39320,
+                  "bit_buffer": 397
+                }
+              },
+              "option": 1,
+              "target": "n_0d_b4e6_000c",
+              "endpoint": {
+                "node": "n_0c_f608_14e5",
+                "cursor": {
+                  "bank": 13,
+                  "address": 34058,
+                  "bit_buffer": 1506
+                },
+                "token": 4120
+              },
+              "choices": [
+                {
+                  "node": "n_0d_b4e6_000c",
+                  "cursor": {
+                    "bank": 13,
+                    "address": 47402,
+                    "bit_buffer": 15981
+                  },
+                  "option": 0,
+                  "target": "n_0d_b936_07b4"
+                },
+                {
+                  "node": "n_0d_8648_0057",
+                  "cursor": {
+                    "bank": 13,
+                    "address": 34496,
+                    "bit_buffer": 8
+                  },
+                  "option": 1,
+                  "target": "n_0d_87a6_0008"
+                },
+                {
+                  "node": "n_0d_87a6_0008",
+                  "cursor": {
+                    "bank": 13,
+                    "address": 34878,
+                    "bit_buffer": 2
+                  },
+                  "option": 1,
+                  "target": "n_0d_8a74_0001"
+                },
+                {
+                  "node": "n_0d_8a74_0001",
+                  "cursor": {
+                    "bank": 13,
+                    "address": 35704,
+                    "bit_buffer": 5
+                  },
+                  "option": 0,
+                  "target": "n_0d_8b84_0003"
+                },
+                {
+                  "node": "n_0d_9486_79be",
+                  "cursor": {
+                    "bank": 13,
+                    "address": 38228,
+                    "bit_buffer": 109
+                  },
+                  "option": 0,
+                  "target": "n_0d_958a_000d"
+                },
+                {
+                  "node": "n_0d_95d6_64e5",
+                  "cursor": {
+                    "bank": 13,
+                    "address": 38592,
+                    "bit_buffer": 29
+                  },
+                  "option": 0,
+                  "target": "n_0d_96cc_000d"
+                }
+              ],
+              "expected_nodes": [
+                "n_0d_b4e6_000c",
+                "n_0d_b936_07b4",
+                "n_0c_ea20_000a",
+                "n_0c_f52a_0003",
+                "n_0d_850c_30ce",
+                "n_0d_8648_0057",
+                "n_0d_87a6_0008",
+                "n_0d_8a74_0001",
+                "n_0d_8b84_0003",
+                "n_0d_9486_79be",
+                "n_0d_958a_000d",
+                "n_0d_95d6_64e5",
+                "n_0d_96cc_000d",
+                "n_0c_f608_14e5"
+              ]
+            }
+          ]
         }
       ]
     },
