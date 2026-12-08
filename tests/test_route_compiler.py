@@ -544,7 +544,7 @@ class RouteCompiler(unittest.TestCase):
         route = dict(names={}, events=events, branches=[dict(
             choice=dict(node='fixture', cursor=[14, 0xF683, 1], index=3), option=1, events=own,
             merge=None, parent=None)])
-        pages, _, program, _, _, checks = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+        pages, _, program, _, _, checks, _gates = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
                                                   compile_port.OPS, compile_port.PUNCT, compile_port.key)
         ops = {v: k for k, v in compile_port.OPS.items()}
         pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
@@ -583,7 +583,7 @@ class RouteCompiler(unittest.TestCase):
                  merge=None, parent=None),
             dict(choice=dict(node='fixture', cursor=second, index=0), option=1, events=inner,
                  merge=None, parent=0)])
-        _, _, program, _, _, checks = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+        _, _, program, _, _, checks, _gates = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
                                               compile_port.OPS, compile_port.PUNCT, compile_port.key)
         ops = {v: k for k, v in compile_port.OPS.items()}
         pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
@@ -606,7 +606,7 @@ class RouteCompiler(unittest.TestCase):
         text = [dict(op='text', text='o', glyph_codes=[9])]
         add('choice', token=0x1053, selected_option=1,
             options=[dict(option_index=i, preview=text if i in (2, 3) else []) for i in range(5)])
-        pages, _, program, _, _, checks = extract(dict(names={}, events=events),
+        pages, _, program, _, _, checks, _gates = extract(dict(names={}, events=events),
             dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT, compile_port.key)
         ops = {v: k for k, v in compile_port.OPS.items()}
         pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
@@ -638,7 +638,7 @@ class RouteCompiler(unittest.TestCase):
         route = dict(names={}, events=events, branches=[
             dict(choice=dict(node='fixture', cursor=first, index=3), option=4, events=again,
                  merge=None, parent=None)])
-        _, _, program, _, _, checks = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+        _, _, program, _, _, checks, _gates = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
                                               compile_port.OPS, compile_port.PUNCT, compile_port.key)
         ops = {v: k for k, v in compile_port.OPS.items()}
         pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
@@ -870,7 +870,8 @@ class RouteCompiler(unittest.TestCase):
             choice=dict(node='fixture', cursor=[6, 0x9488, 1], index=2), option=None,
             condition=dict(flag=51, persistent=[1, 51]), target='way', nodes=['way'], decisions=[],
             events=branch, merge=dict(node='fixture', index=4), endpoint=None, parent=None)])
-        pages, _deferred, program, pcs, *_ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+        pages, _deferred, program, pcs, _chapters, _names, gates = extract(
+            route, dict(resources=[dict(sfc_id=1, md_id=0)]),
             compile_port.OPS, compile_port.PUNCT, compile_port.key)
         gate = [i for i in range(0, len(program), 2) if program[i] == compile_port.OPS['PORT_IF_FLAG']]
         self.assertEqual(len(gate), 1)
@@ -880,6 +881,8 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual(pcs[1], gate[0])
         self.assertLess(gate[0], pcs[2])
         self.assertNotEqual(pcs[0], gate[0])
+        # And the build says that page, so that a run of the way can start there (check_branches.py).
+        self.assertEqual(gates, [dict(cursor=[6, 0x9488, 1], page=1)])
 
     def test_a_later_plays_gate_inside_a_branch_is_compiled(self):
         # The fourth gate ($08:A724) stands in the room's way, not on the fixed route: the way of a
@@ -909,7 +912,8 @@ class RouteCompiler(unittest.TestCase):
             dict(choice=dict(node='fixture', cursor=[6, 0xA724, 1], index=2), option=None,
                  condition=dict(flag=51, persistent=[1, 51]), target='way', nodes=['way'],
                  decisions=[], events=way, merge=None, endpoint=dict(node='way'), parent=0)])
-        pages, _deferred, program, pcs, *_ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+        pages, _deferred, program, pcs, _chapters, _names, gates = extract(
+            route, dict(resources=[dict(sfc_id=1, md_id=0)]),
             compile_port.OPS, compile_port.PUNCT, compile_port.key)
         gate = [i for i in range(0, len(program), 2) if program[i] == compile_port.OPS['PORT_IF_FLAG']]
         self.assertEqual(len(gate), 1)
@@ -918,6 +922,8 @@ class RouteCompiler(unittest.TestCase):
         # branch's own clear waits for input on the text the choice left ($00:AC7F).
         self.assertEqual([p['text'][:1] for p in pages], ['a', '', 'b', '\x10', 'c', 'd', 'e'])
         self.assertEqual(pcs[4], gate[0])
+        # A run of the way starts at that page, which is in the room's way and not on the route.
+        self.assertEqual(gates, [dict(cursor=[6, 0xA724, 1], page=4)])
         # The GOTO after the gate goes to the way's code, which comes after the room's.
         self.assertEqual(program[gate[0] + 2], compile_port.OPS['GOTO'])
         self.assertGreater(program[gate[0] + 3], gate[0])

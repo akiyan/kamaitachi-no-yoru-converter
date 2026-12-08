@@ -426,12 +426,12 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     if route_mode:
         if not backgrounds or prefix: raise ValueError("Resolved route needs backgrounds and no synthetic prefix")
         from port_route import extract as extract_route
-        pages, deferred, route_program, route_pcs, chapters, name_checks = extract_route(ir, json.loads(backgrounds.read_text()), OPS, PUNCT, key, json.loads(silhouettes.read_text()) if silhouettes else None, audio_config, strict=True)
+        pages, deferred, route_program, route_pcs, chapters, name_checks, gates = extract_route(ir, json.loads(backgrounds.read_text()), OPS, PUNCT, key, json.loads(silhouettes.read_text()) if silhouettes else None, audio_config, strict=True)
         from port_route import boot_program
         boot_ops = boot_program(ir['boot'], json.loads(backgrounds.read_text()), OPS) if 'boot' in ir else None
     else:
         pages, deferred = extract(ir)
-        chapters = name_checks = []
+        chapters = name_checks = gates = []
         boot_ops = None
     if prefix:
         pages.insert(0, dict(key=[0xFFFFFFFF, 0, 0, 0], text="再開位置の検証", source=[],
@@ -964,7 +964,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     used_path.write_text(''.join(f"{g}\n" for g in sorted(font.used)))
     (header.parent.parent / "out/port-source-map.json").write_text(json.dumps(
         dict(format="kamaitachi-md-route" if route_mode else "kamaitachi-md-resume-slice", version=2, pages=pages, deferred=deferred, font=font_report,
-             name_checks=name_checks,
+             name_checks=name_checks, gates=gates,
              metrics=dict(sfx_play_commands=sum(op == OPS['PORT_SFX_PLAY'] for op in program[::2]), flash_commands=sum(op == OPS['PORT_FLASH'] for op in program[::2])),
              audio_limitations=(audio_config or {}).get('sfx_limitations', []),
              limitations=(["Full route text/background stage; optional OAM silhouettes", "silhouette animation plays once; transition parameters and subtract color are approximate", "MIDI music mapping enabled; rate parameters approximated" if audio else "music temporarily fixed to track 3", "unsupported effects listed explicitly"] if route_mode else ["M1 ski slice only", "existing assets; source glyphs in renderer transport slots", "deferred effects listed explicitly"])),
