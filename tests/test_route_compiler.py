@@ -922,6 +922,76 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual(program[gate[0] + 2], compile_port.OPS['GOTO'])
         self.assertGreater(program[gate[0] + 3], gate[0])
 
+    def test_a_later_plays_gate_inside_a_branch_of_a_branch_is_compiled(self):
+        # The seventh gate ($09:804C) stands in a way that a choice inside another way opens, so the
+        # branch that carries the condition is not compiled in the first round: the gate waits for
+        # its state instead of stopping the build.
+        events, outer, inner, way = [], [], [], []
+        def add(where, op, address, **kwargs):
+            cursor = dict(bank=6, address=address, bit_buffer=1)
+            where.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+
+        def choice(where, address):
+            add(where, 'choice', address, selected_option=0, options=[
+                dict(option_index=0, preview=[dict(op='text', glyph_codes=[2])]),
+                dict(option_index=1, preview=[dict(op='text', glyph_codes=[3])])])
+
+        add(events, 'text', 0x8400, text='a', glyph_codes=[1])
+        choice(events, 0x8480)
+        add(events, 'text', 0x84C8, text='b', glyph_codes=[4])
+        add(outer, 'control', 0xA70C, token=0x1025)
+        add(outer, 'text', 0xA70E, text='c', glyph_codes=[5])
+        choice(outer, 0xA780)
+        add(outer, 'control', 0xA7A6, token=0x1025)
+        add(outer, 'text', 0xA7A8, text='d', glyph_codes=[6])
+        add(inner, 'control', 0x8020, token=0x1025)
+        add(inner, 'text', 0x8022, text='e', glyph_codes=[7])
+        add(inner, 'conditional_jump', 0x804C, token=0x1011, condition_value=44,
+            true_target=dict(target_node_id='fixture'))
+        add(inner, 'control', 0x8060, token=0x1025)
+        add(inner, 'text', 0x8062, text='f', glyph_codes=[8])
+        add(way, 'control', 0x8100, token=0x1025)
+        add(way, 'text', 0x8102, text='g', glyph_codes=[9])
+        route = dict(names={}, events=events, branches=[
+            dict(choice=dict(node='fixture', cursor=[6, 0x8480, 1], index=1), option=1,
+                 target='outer', nodes=['outer'], decisions=[], events=outer,
+                 merge=None, endpoint=dict(node='outer'), parent=None),
+            dict(choice=dict(node='fixture', cursor=[6, 0xA780, 1], index=2), option=1,
+                 target='inner', nodes=['inner'], decisions=[], events=inner,
+                 merge=None, endpoint=dict(node='inner'), parent=0),
+            dict(choice=dict(node='fixture', cursor=[6, 0x804C, 1], index=2), option=None,
+                 condition=dict(flag=44, persistent=[1, 44]), target='way', nodes=['way'],
+                 decisions=[], events=way, merge=None, endpoint=dict(node='way'), parent=1)])
+        pages, _deferred, program, pcs, *_ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+            compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        gate = [i for i in range(0, len(program), 2) if program[i] == compile_port.OPS['PORT_IF_FLAG']]
+        self.assertEqual(len(gate), 1)
+        self.assertEqual(program[gate[0] + 1], 44)
+        # The way behind the gate has its page, and the GOTO after the gate goes to its code.
+        self.assertEqual([p['text'][:1] for p in pages][-1], 'g')
+        self.assertEqual(program[gate[0] + 2], compile_port.OPS['GOTO'])
+        self.assertGreater(program[gate[0] + 3], gate[0])
+
+    def test_a_later_plays_gate_no_way_reaches_stops_the_build(self):
+        # A condition whose own code is never compiled is a way the build cannot place: it is not
+        # left waiting for ever.
+        events, orphan, way = [], [], []
+        def add(where, op, address, **kwargs):
+            cursor = dict(bank=6, address=address, bit_buffer=1)
+            where.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+
+        add(events, 'text', 0x8400, text='a', glyph_codes=[1])
+        add(orphan, 'conditional_jump', 0x804C, token=0x1011, condition_value=44,
+            true_target=dict(target_node_id='fixture'))
+        add(way, 'text', 0x8102, text='g', glyph_codes=[9])
+        route = dict(names={}, events=events, branches=[
+            dict(choice=dict(node='fixture', cursor=[6, 0x804C, 1], index=0), option=None,
+                 condition=dict(flag=44, persistent=[1, 44]), target='way', nodes=['way'],
+                 decisions=[], events=way, merge=None, endpoint=dict(node='way'), parent=None)])
+        with self.assertRaisesRegex(ValueError, 'not compiled'):
+            extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+                    compile_port.OPS, compile_port.PUNCT, compile_port.key)
+
     def test_multiple_people_survive_add_remove_and_animation(self):
         events=[]
         def cmd(t,*args):

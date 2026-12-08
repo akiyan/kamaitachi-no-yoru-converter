@@ -73,11 +73,16 @@
 - `condition` の道は**分岐の中にも書ける**（分岐の `branches` に入れ子で。2026-12-05、部屋の寄り道の中の
   `$08:A724`）。出力では `parent` が親の分岐の番号になり、MDのコンパイラは**その親を変換しているとき**に
   `PORT_IF_FLAG` と `GOTO` を置く（`port_route.py` の `compiling`）。
+  関門の先の道は、その関門が置かれたとき（＝親の分岐の順番が来たとき）に初めて変換できるので、
+  **置かれるまで待つ**（2026-12-08。それまでは最初の周で取ろうとして
+  `Branch choice ... is not compiled` で止まり、分岐の中の分岐にある7つ目の関門 `$09:804C` で
+  `--later-plays` のビルドが通らなかった）。仕事が尽きても置かれていない関門だけが、道を置けない理由になる。
 - `extract_route.resolve(later_plays=True)` だけが解く。`convert.py --later-plays`（MD版だけ）で渡し、MSX版・GG版の `route.json` には入らない。
   **入れ子の `condition` も同じ**です（2026-12-07にそう直しました。それまで外していたのは一番外側だけで、分岐の中の
   `condition`（4つ目・7つ目・8つ目の道）が1周目の `route.json` に残り、分岐をすべて入れるMSX版の変換が
   「分岐が親の選択肢から始まっていない」で止まっていました）。
-  暗号編の曲は仮の対応なので（[branches.md](branches.md)）、既定の変換には入れていない。
+  暗号編も既定の変換には入れていない（曲は2026-11-28にROMの曲データへ移って確定した。
+  既定にするのは残りの道と待ちのずれの後、[branches.md](branches.md)）。
 - 出力の `branches` では `option` がなく、`condition`（フラグと周回のフラグ）を持つ。再開キーのcontextの道筋には `p<フラグ>` と書く。
 - MDのランタイムでは、条件jumpの位置に `PORT_IF_FLAG n` と `GOTO` を置く。しおりのpersistentフラグnが立っていれば道へ飛ぶ
   （[save-format.md](save-format.md)）。そのページのそこまでの本文は、どちらの側でも続けて出す。
