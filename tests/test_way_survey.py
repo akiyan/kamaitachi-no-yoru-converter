@@ -256,11 +256,16 @@ class WaySurveyTests(unittest.TestCase):
         self.assertEqual((added, sorted({why for _row, why in left})),
                          ([], ['needs code for the choice $01:0007, whose options have no text']))
 
-    def test_the_endpoint_is_the_last_event_of_the_ending_node(self):
+    def test_the_endpoint_is_the_wait_after_the_ending_service(self):
+        """Usually the node's last event, but a node is only as long as the decoder's block: the
+        ending of bank `$0B`'s way carries six more events after the wait (2026-12-08)."""
         ir, _profile = doomed_fixture()
         node = next(n for n in ir['nodes'] if n['id'] == 'doom')
         self.assertEqual(endpoint_of(node), dict(node='doom', cursor=[1, 9, 1], token=0x1018))
-        node['events'] = node['events'][:-1]
+        node['events'] = [*node['events'], control(14, 0x1033, 86), event('jump', 15, target=dict(
+            target_node_id='launch'))]
+        self.assertEqual(endpoint_of(node), dict(node='doom', cursor=[1, 9, 1], token=0x1018))
+        node['events'] = [event for event in node['events'] if event.get('token') != 0x1018]
         with self.assertRaises(ValueError):
             endpoint_of(node)
 
@@ -338,3 +343,69 @@ class AddBranchesTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def gated_fixture():
+    """A route with a way a loop flag opens, and inside it a choice only a second flag reaches.
+
+    The bookmark scene of a later play (2026-12-08): flag 51 opens the way, and with flag 52 as well
+    the way falls through into a choice of its own, whose other option walks a node the ways already
+    carry before reaching the ending."""
+    def gate(index, flag, target):
+        return event('conditional_jump', index, token=0x1011, condition_value=flag,
+                     true_target=dict(target_node_id=target))
+    ir = dict(format='kamaitachi-sfc-scenario-ir', version=0, source=dict(rom_sha1='fixture'),
+              edges=[dict(**{'from': 'start', 'to': 'gate2', 'type': 'fallthrough'})],
+              nodes=[
+        # The route jumps over the whole scene; with flag 51 it walks on into it.
+        dict(id='start', events=[gate(1, 51, 'on')]),
+        dict(id='on', events=[control(2, 0x1025)]),
+        # With flag 52 the jump here does not happen either, and the choice is what is left.
+        dict(id='gate2', events=[gate(3, 52, 'other'), event('choice', 4, header_values=[10], options=[
+            dict(option_index=0, target=dict(target_node_id='other')),
+            dict(option_index=1, target=dict(target_node_id='side'))])]),
+        dict(id='other', events=[event('jump', 5, target=dict(target_node_id='doom'))]),
+        dict(id='side', events=[event('jump', 6, target=dict(target_node_id='other'))]),
+        dict(id='doom', events=[event('text', 7, text='x', glyph_codes=[1]), control(8, 0x1015),
+                                control(9, 0x1020, 7), control(10, 0x103B, 36), control(11, 0x1018)]),
+        dict(id='launch', events=[control(12, 0x1027, 122, 125)]),
+    ], roots=[dict(role='launcher_path_0', node_id='launch'), dict(role='new_game_story', node_id='start')])
+    ending = dict(node='doom', cursor=dict(bank=1, address=11, bit_buffer=1), token=0x1018)
+    profile = dict(format='kamaitachi-fixed-route', version=1, id='test', source_sha1='fixture', root='start',
+        names={}, initial_persistent_flags=[], initial_working_flags=[], choices=[],
+        branches=[dict(condition=dict(node='start', cursor=dict(bank=1, address=1, bit_buffer=1)),
+                       persistent=[51], endpoint=dict(ending), expected_nodes=['start', 'gate2', 'other', 'doom'],
+                       branches=[dict(condition=dict(node='gate2', cursor=dict(bank=1, address=3, bit_buffer=1)),
+                                      persistent=[52], endpoint=dict(ending),
+                                      choices=[dict(node='gate2', cursor=dict(bank=1, address=4, bit_buffer=1),
+                                                    option=0, target='other')],
+                                      expected_nodes=['gate2', 'other', 'doom'])])],
+        endpoint=dict(node='on', cursor=dict(bank=1, address=2, bit_buffer=1), token=0x1025),
+        expected_nodes=['start', 'on'])
+    return ir, profile
+
+
+class GatedWayTests(unittest.TestCase):
+    """An option inside a way a loop flag opens (the bookmark scene, 2026-12-08)."""
+
+    def test_the_option_ends_at_its_ending_and_not_at_another_way_s_node(self):
+        """`extract_route` takes a merge on the fixed route only, so nothing else may be reported.
+
+        The way walks `other`, which the ways of the profile carry: before 2026-12-08 that was
+        reported as the merge, and the resolver refused the spec."""
+        ir, profile = gated_fixture()
+        rows = option_ways(ir, profile, back=True, persistent=(51, 52))
+        self.assertEqual([(row['choice'], row['option']) for row in rows], [('gate2', 1)])
+        self.assertEqual(rows[0]['merge'], None)
+        self.assertEqual(rows[0]['endpoint'], dict(node='doom', cursor=[1, 11, 1], token=0x1018))
+        self.assertEqual(rows[0]['path'], ['side', 'other', 'doom'])
+
+    def test_the_spec_goes_in_the_way_that_makes_the_choice(self):
+        """Two ways hold `gate2`; only the one with flag 52 makes its choice."""
+        ir, profile = gated_fixture()
+        rows = option_ways(ir, profile, back=True, persistent=(51, 52))
+        added, left = add(ir, rows, profile, later_plays=True)
+        self.assertEqual(([(row['choice'], row['option']) for row in added], left), ([('gate2', 1)], []))
+        inner = profile['branches'][0]['branches'][0]
+        self.assertEqual([spec['option'] for spec in inner['branches']], [1])
+        self.assertEqual(inner['branches'][0]['expected_nodes'], ['side', 'other', 'doom'])
