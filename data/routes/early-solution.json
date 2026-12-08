@@ -9208,6 +9208,33 @@
                     "n_0d_c960_5d0f",
                     "n_0d_cd7e_36ad",
                     "n_0d_d570_d8a1"
+                  ],
+                  "branches": [
+                    {
+                      "choice": {
+                        "node": "n_0d_c960_5d0f",
+                        "cursor": {
+                          "bank": 13,
+                          "address": 52594,
+                          "bit_buffer": 11885
+                        }
+                      },
+                      "option": 1,
+                      "target": "n_0d_d0e4_005b",
+                      "endpoint": {
+                        "node": "n_0d_d570_d8a1",
+                        "cursor": {
+                          "bank": 13,
+                          "address": 60976,
+                          "bit_buffer": 226
+                        },
+                        "token": 4120
+                      },
+                      "expected_nodes": [
+                        "n_0d_d0e4_005b",
+                        "n_0d_d570_d8a1"
+                      ]
+                    }
                   ]
                 },
                 {
@@ -10462,6 +10489,58 @@
             "n_0c_a7b6_0035",
             "n_0c_b010_01e5",
             "n_0c_b09c_0002"
+          ],
+          "branches": [
+            {
+              "choice": {
+                "node": "n_0c_c2fc_2d74",
+                "cursor": {
+                  "bank": 12,
+                  "address": 49976,
+                  "bit_buffer": 1
+                }
+              },
+              "option": 1,
+              "target": "n_0c_c35a_5a74",
+              "endpoint": {
+                "node": "n_0c_b09c_0002",
+                "cursor": {
+                  "bank": 12,
+                  "address": 48860,
+                  "bit_buffer": 34
+                },
+                "token": 4120
+              },
+              "choices": [
+                {
+                  "node": "n_0c_c35a_5a74",
+                  "cursor": {
+                    "bank": 12,
+                    "address": 50436,
+                    "bit_buffer": 3693
+                  },
+                  "option": 0,
+                  "target": "n_0c_c510_073a"
+                },
+                {
+                  "node": "n_0c_a7b6_0035",
+                  "cursor": {
+                    "bank": 12,
+                    "address": 44920,
+                    "bit_buffer": 397
+                  },
+                  "option": 0,
+                  "target": "n_0c_b010_01e5"
+                }
+              ],
+              "expected_nodes": [
+                "n_0c_c35a_5a74",
+                "n_0c_c510_073a",
+                "n_0c_a7b6_0035",
+                "n_0c_b010_01e5",
+                "n_0c_b09c_0002"
+              ]
+            }
           ]
         },
         {
