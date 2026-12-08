@@ -11,6 +11,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/md/engine'
+sys.path[:0] = [str(ROOT / 'converter/common')]
+from rom_size import mbit  # noqa: E402
 # Sega mapper: $000000-$27FFFF stay fixed and three 512 KB windows switch: $280000 holds the PCM of
 # the scene ambiences and $300000 the one-shots (targets/md/engine/scripts/pcm_banks.py), $380000 the
 # background pages (targets/md/engine/scripts/rom_banks.py). See docs/rom-layout.md.
@@ -107,7 +109,7 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
     heap_free = heap_bytes(symbols) - int.from_bytes(rom.read_bytes()[symbols['port_heap_need']:][:4], 'big')
     if heap_free < 0:
         raise RuntimeError(f'The RAM variables leave the heap {-heap_free} bytes short of the DMA buffers')
-    return dict(rom=str(rom), bytes=rom.stat().st_size, sha256=hashlib.sha256(rom.read_bytes()).hexdigest(),
+    return dict(rom=str(rom), bytes=rom.stat().st_size, mbit=mbit(rom.stat().st_size), sha256=hashlib.sha256(rom.read_bytes()).hexdigest(),
                 fixed_bytes=len(linked), fixed_free_bytes=FIXED_BYTES - len(linked), bank_pages=len(pages) // PAGE_BYTES,
                 pcm_pages=len(pcm) // PAGE_BYTES, ambience_pages=len(ambience) // PAGE_BYTES,
                 heap_free_bytes=heap_free,

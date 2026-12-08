@@ -19,11 +19,14 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import gg_save
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/gg/engine'
+sys.path[:0] = [str(ROOT / 'converter/common')]
+from rom_size import mbit  # noqa: E402
 BANK = 0x4000
 HEADER = 0x7FF0
 CODE_LIMIT = 0x4000             # slot 1 maps the font banks
@@ -190,7 +193,7 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
     (output / 'rom.gg').write_bytes(rom)
     names = symbols(work / 'rom.noi')
     (output / 'symbols.txt').write_text(''.join(f'{a:08x} D {n}\n' for n, a in sorted(names.items(), key=lambda x: x[1])))
-    report = dict(format='kamaitachi-gg-build', version=1, rom='rom.gg', rom_bytes=len(rom), code_bytes=main_end,
+    report = dict(format='kamaitachi-gg-build', version=1, rom='rom.gg', rom_bytes=len(rom), rom_mbit=mbit(len(rom)), code_bytes=main_end,
                   banked_code_bytes=banked_end - BANK, profile_code_bytes=profile_end - PROFILE_LINK,
                   data_banks=bank - FIRST_DATA_BANK, defines=defines)
     (output / 'build.json').write_text(json.dumps(report, indent=2) + '\n')

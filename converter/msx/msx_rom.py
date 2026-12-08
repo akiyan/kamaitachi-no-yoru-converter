@@ -16,9 +16,12 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/msx/engine'
+sys.path[:0] = [str(ROOT / 'converter/common')]
+from rom_size import mbit  # noqa: E402
 BANK = 0x4000
 CODE_START = 0x4000
 CODE_LOC = 0x4018                   # after the header and its signature
@@ -254,7 +257,7 @@ def build(output, streams, defines=None):
     rom = assemble(code, banks)
     (output / ROM_NAME).write_bytes(rom)
     (output / 'symbols.txt').write_text(''.join(f'{a:08x} D {n}\n' for n, a in sorted(names.items(), key=lambda x: x[1])))
-    report = dict(format='kamaitachi-msx-build', version=1, rom=ROM_NAME, mapper=MAPPER, rom_bytes=len(rom),
+    report = dict(format='kamaitachi-msx-build', version=1, rom=ROM_NAME, mapper=MAPPER, rom_bytes=len(rom), rom_mbit=mbit(len(rom)),
                   code_bytes=code_bytes, ram_code_bytes=ram_bytes, code1_bytes=code1_bytes, data_banks=sum(len(b) for b in banks) // BANK, defines=values,
                   symbols={k: dict(address=names[k], bytes=n) for k, n in WATCHED.items() if k in names})
     (output / 'build.json').write_text(json.dumps(report, indent=2) + '\n')
