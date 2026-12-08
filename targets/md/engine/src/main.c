@@ -2994,25 +2994,27 @@ static PortSfxTimeline portSfxTimeline[3];
 #endif
 #endif
 
-// 一発ものの窓は、続けて鳴る音を同じページに詰めてあるので替えても鳴っている音がない。
-// 環境音は入れ替わるまで鳴り続けるので、別のページの環境音を鳴らすときは、そのスロットを止めて
+// Z80 は鳴っている間そのページをROMから直に読むので、窓のページは、その窓で何も鳴っていない
+// ときにしか替えられない。どちらの窓でも、別のページの音を鳴らすときはそのスロットを止めて
 // 1フレーム待ち（portServiceSfx が鳴らし直す）、Z80 がページを手放してから替える。
+// 詰め方は、続けて鳴る音を同じページにまとめて待ちを減らすが（pcm_banks.close_plays）、
+// つながり全部が1ページに収まらない所では替えが要る（一発ものは全曲ぶんで4ページあり、
+// 2026-12-08に弟切草のテレビの道で2回出た）。
 // 同じ音の変化（$1047 の切り替えとフェードの尾）は同じページに入るので、待ちは入らない。
 #if defined(PORT_PCM_BANK_FIRST) || defined(PORT_AMB_BANK_FIRST)
 #define PORT_PCM_WINDOWS
 volatile u16 port_pcm_switch;         // 窓を替えた回数
-volatile u16 port_pcm_cut;            // 鳴っている最中に替えた回数（検証用。0 のはず）
-volatile u16 port_pcm_quiesce;        // 替える前に環境音を止めて待った回数
-volatile u16 port_pcm_late;           // 待っても止まらず替えた回数（検証用。0 のはず）
+volatile u16 port_pcm_quiesce;        // 替える前に鳴っている音を止めて待った回数
+volatile u16 port_pcm_cut;            // 待っても止まらず替えた回数（検証用。0 のはず）
 
-typedef struct { u32 reg; u16 channels; u8 page; u8 quiesce; } PortPcmWindow;
+typedef struct { u32 reg; u16 channels; u8 page; } PortPcmWindow;
 #define PORT_PCM_PAGE_NONE ((u8)PORT_PCM_NO_PAGE)   // どの窓も持てない番号＝「まだ分からない」
 static PortPcmWindow portPcmWindows[] = {
 #ifdef PORT_AMB_BANK_FIRST
-    {PORT_AMB_BANK_REGISTER, 0, PORT_PCM_PAGE_NONE, TRUE},
+    {PORT_AMB_BANK_REGISTER, 0, PORT_PCM_PAGE_NONE},
 #endif
 #ifdef PORT_PCM_BANK_FIRST
-    {PORT_PCM_BANK_REGISTER, 0, PORT_PCM_PAGE_NONE, FALSE},
+    {PORT_PCM_BANK_REGISTER, 0, PORT_PCM_PAGE_NONE},
 #endif
 };
 #define PORT_PCM_WINDOW_COUNT (sizeof(portPcmWindows) / sizeof(*portPcmWindows))
@@ -3047,7 +3049,7 @@ static bool pcmReady(u16 page)
 #ifdef PORT_PCM_WINDOWS
     if (page == PORT_PCM_NO_PAGE) return TRUE;
     PortPcmWindow *window = pcmWindowOf(page);
-    if (!window->quiesce || (u8)page == window->page) return TRUE;
+    if ((u8)page == window->page) return TRUE;
     u16 sounding = window->channels;      // このページを読んでいるチャンネル（替える前に止める）
     if (!sounding || !XGM2_isPlayingPCM(sounding)) return TRUE;
     for (u16 ch = 0; ch < 4; ch++)
@@ -3075,10 +3077,7 @@ static void pcmSelect(u16 page, SoundPCMChannel channel)
     if ((u8)page != window->page)
     {
         if (window->channels && XGM2_isPlayingPCM(window->channels))
-        {
-            port_pcm_cut++;
-            if (window->quiesce) port_pcm_late++;
-        }
+            port_pcm_cut++;               // 待っても止まらなかった（portSfxDeferPlay が4回で諦める）
         PORT_PCM_WRITE(window->reg, page);
         window->page = (u8)page;
         port_pcm_switch++;

@@ -1,13 +1,13 @@
 """The runtime's two PCM mapper windows, with a fake Z80 that holds a page while it sounds.
 
 The same sound-effect code as tests/test_sfx_markers.py, compiled with the windows defined
-(docs/rom-layout.md): pages 5-6 are the scene ambiences' window, 7-8 the one-shots'. A one-shot's
-window is switched as the next sound starts, because the pages hold the sounds that can follow one
-another (scripts/pcm_banks.py); an ambience sounds on until another replaces it, so its window is
-switched only after the slot has been stopped and the Z80 has let the page go.
+(docs/rom-layout.md): pages 5-6 are the scene ambiences' window, 7-8 the one-shots'. Either window
+is switched only after the slot sounding in it has been stopped and the Z80 has let the page go:
+an ambience sounds on until another replaces it, and a one-shot can outlast the sound that follows
+it where the packing had to cut the chain of sounds that follow one another (scripts/pcm_banks.py).
 
-The whole-run check has never seen the wait happen (`port_pcm_quiesce` 0 over the early-solution
-route: an ambience is stopped before the next one starts), so this is what says the wait works.
+A whole run waits a few times at most (`port_pcm_quiesce` was 2 over the way of the television of
+Otogirisou on 2026-12-08, and 0 over the early-solution route), so this is what says the wait works.
 """
 from pathlib import Path
 import sys
@@ -65,7 +65,7 @@ int main(void) {
  soundingMask = 0;
  vtimer++; portServiceSfx();
  assert(portSfxPlaying[1] == 3 && pageWrites[0] == 2 && pageWritten[0] == 6);
- assert(port_pcm_switch == 2 && port_pcm_cut == 0 && port_pcm_late == 0);
+ assert(port_pcm_switch == 2 && port_pcm_cut == 0);
 
  // It does not wait for ever: after four frames it gives up, plays, and counts the page it cut.
  soundingMask = 1 << AMB;
@@ -73,7 +73,7 @@ int main(void) {
  portPlaySfxNow(1, false);
  for (unsigned i = 0; i < 4; i++) { assert(portSfxPlaying[1] == 3); vtimer++; portServiceSfx(); }
  assert(portSfxPlaying[1] == 1 && port_pcm_quiesce == quiesced + 5);
- assert(pageWritten[0] == 5 && port_pcm_cut == 1 && port_pcm_late == 1);
+ assert(pageWritten[0] == 5 && port_pcm_cut == 1);
 
  // A sound of the fixed area holds no page: it takes its channel out of the windows, so the next
  // switch does not think that channel still reads one of their pages.
@@ -85,8 +85,8 @@ int main(void) {
  assert(portSfxPlaying[1] == 3 && pageWrites[0] == writes + 1 && pageWritten[0] == 6);
  assert(port_pcm_cut == cut && port_pcm_quiesce == quiesced + 5);
 
- // The one-shots' window never waits: it is switched as the next sound starts. It holds no page
- // it knows of either, so its first play writes as well.
+ // The one-shots' window waits in the same way. It holds no page it knows of either, so its
+ // first play writes as well.
  soundingMask = 0;
  quiesced = port_pcm_quiesce;
  portPlaySfxNow(0, false);
@@ -94,10 +94,14 @@ int main(void) {
  soundingMask = 1 << ONE;
  curBgmId = 1;                                // so that the next one plays its PCM, not a jingle
  cut = port_pcm_cut;
- portPlaySfxNow(6, false);
+ stops = pcmStops;
+ portPlaySfxNow(6, false);                    // the other page, while the Z80 still reads this one
+ assert(portSfxPlaying[0] == 0 && portSfxPending == 6);
+ assert(port_pcm_quiesce == quiesced + 1 && pcmStops == stops + 1 && pageWrites[1] == 1);
+ soundingMask = 0;
+ vtimer++; portServiceSfx();
  assert(portSfxPlaying[0] == 6 && pageWrites[1] == 2 && pageWritten[1] == 8);
- assert(port_pcm_quiesce == quiesced);        // no wait, whoever is sounding
- assert(port_pcm_cut == cut + 1);             // but it says the sound was cut (pcm_banks.close_plays)
+ assert(port_pcm_cut == cut);                 // nothing was cut (pcm_banks.close_plays)
  assert(pageWrites[0] == writes + 1);         // and the other window was left alone
  return 0;
 }
@@ -129,7 +133,7 @@ int main(void) {
 
 
 class PcmWindows(unittest.TestCase):
-    def test_the_ambience_window_waits_for_the_z80_and_the_one_shots_do_not(self):
+    def test_both_windows_wait_for_the_z80_before_they_switch(self):
         build_and_run(HARNESS + WINDOWS, effects_code(), MAIN)
 
     def test_a_boot_forgets_the_page_each_window_holds(self):
