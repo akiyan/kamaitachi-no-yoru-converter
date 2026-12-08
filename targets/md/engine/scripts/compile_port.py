@@ -9,6 +9,7 @@ import argparse
 import json
 import re
 from pathlib import Path
+import struct
 import subprocess
 import sys
 from port_font import SourceFont, render as render_glyph
@@ -437,6 +438,33 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         pages.insert(0, dict(key=[0xFFFFFFFF, 0, 0, 0], text="再開位置の検証", source=[],
                              runs=["再開位置の検証"], scene=dict(bg=0, bgm=3, snow=0, silhouettes=[])))
     font = SourceFont(header.parent.parent, "透真理再開位置の検証" + "".join(PUNCT.values()))
+    # The story's text goes to its own mapper window ($200000, scripts/story_banks.py). It is the
+    # part that grows with the story — about 17 bytes of every event — and the fixed part is 2 MB.
+    # A page's own text and the text of the choice it carries make one block, so the runtime selects
+    # the window once for the page it shows and reads nothing of another page while it is up.
+    import story_banks
+    story_blocks = []
+    for page in pages:
+        block = [font.runs_bytes(page['runs'])]
+        if 'choice_options' in page:
+            block.append(font.runs_bytes(page['choice_intro_runs']))
+            block += [font.runs_bytes(runs) for runs in page['choice_options']]
+        story_blocks.append(block)
+    story_pages, story_places = story_banks.pack(story_blocks)
+    # The tables a page is read by go to the window as well (main.c portResume, portChoice,
+    # portResumeScene): they grow with the story the way the text does, and together they are what
+    # was filling the fixed part up. The room is reserved here, before the later windows' pages are
+    # counted, and filled in once the tables are built. The scenes are bounded by one per page,
+    # which is the most a page can name.
+    PORT_RESUME_BYTES, PORT_CHOICE_BYTES, PORT_SCENE_BYTES = 16, 16, 46
+    story_options = sum(len(page['choice_options']) for page in pages if 'choice_options' in page)
+    option_bank, option_addr, option_where = story_banks.place(story_pages, 4 * story_options)
+    resume_bank, resume_addr, resume_where = story_banks.place(
+        story_pages, PORT_RESUME_BYTES * len(pages))
+    choice_bank, choice_addr, choice_where = story_banks.place(
+        story_pages, PORT_CHOICE_BYTES * len(pages))
+    scene_bank, scene_addr, scene_where = story_banks.place(
+        story_pages, PORT_SCENE_BYTES * len(pages))
     lines = ["#ifndef _SCRIPT_H_", "#define _SCRIPT_H_", '#include "savegame.h"',
              "#define NVL_PORT_SAVE 1", f"#define NVL_SKIP_TITLE {int(title_art is None and title_source is None)}",
              "#define NVL_SKIP_INTRO 1",
@@ -511,7 +539,9 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         resource.write_text('\n'.join(contents)+'\n')
     effects = (audio_config or {}).get('sfx', [])
     import pcm_banks
-    pcm_banks_first = pcm_banks.AMBIENCE_FIRST_BANK
+    # The story's pages come first in the ROM, right after the fixed 2 MB, so every later window
+    # starts further in than its own address says (story_banks.py, converter/md/build_rom.py).
+    pcm_banks_first = story_banks.FIRST_BANK + len(story_pages)
     pcm_pages, amb_pages, pcm_places = [], [], {}   # pcm_places: both windows, by file
     if effects:
         import shutil
@@ -568,8 +598,8 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         amb_together = [(group[0], other) for group in variants.values() for other in group[1:]]
         amb_pages, amb_places = pcm_banks.pack({name: samples[name] for name in ambient}, amb_order,
                                                window=pcm_banks.AMBIENCE_WINDOW,
-                                               together=amb_together)
-        pcm_first = pcm_banks.AMBIENCE_FIRST_BANK + len(amb_pages)
+                                               first_bank=pcm_banks_first, together=amb_together)
+        pcm_first = pcm_banks_first + len(amb_pages)
         pcm_pages, one_places = pcm_banks.pack({name: samples[name] for name in banked}, order,
                                                first_bank=pcm_first, together=together)
         pcm_places = {**amb_places, **one_places}
@@ -582,7 +612,8 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         (out / 'pcm_banks.bin').write_bytes(pcm_banks.page_bytes(pcm_pages))
         (out / 'amb_banks.json').write_text(json.dumps(pcm_banks.report(
             amb_pages, amb_places, amb_order, window=pcm_banks.AMBIENCE_WINDOW,
-            register=pcm_banks.AMBIENCE_REGISTER, together=amb_together), indent=2) + '\n')
+            register=pcm_banks.AMBIENCE_REGISTER, first_bank=pcm_banks_first,
+            together=amb_together), indent=2) + '\n')
         (out / 'pcm_banks.json').write_text(json.dumps(pcm_banks.report(
             pcm_pages, one_places, order, first_bank=pcm_first, together=together), indent=2) + '\n')
         if amb_pages:
@@ -663,25 +694,41 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         lines += ['};']
     lines += [f"#define NVL_OP_{name} {value}" for name, value in OPS.items()]
     lines.append(f"#define PORT_CHAPTERS {len(chapters)}")
-    for i, page in enumerate(pages):
-        lines.append(f"static const char NVL_PAGE{i}[] = {font.encode_runs(page['runs'])};")
-    lines += ["static const char *const NVL_PAGES[] = {" + ','.join(f"NVL_PAGE{i}" for i in range(len(pages))) + "};"]
+    # Each page's text is in the window, not in the linked image: an address to read through it and
+    # the page to select first (main.c portPageText).
+    lines += ["#define PORT_STORY_WINDOW 0x%06XUL" % story_banks.WINDOW,
+              "#define PORT_STORY_REGISTER 0xA130F9",
+              "#define PORT_STORY_NONE 0xFF",
+              "static const char *const NVL_PAGES[] = {"
+              + ','.join('(const char *)0x%06XUL' % addresses[0] for _, addresses in story_places) + "};",
+              "static const unsigned char PORT_PAGE_BANK[] = {"
+              + ','.join(str(bank) for bank, _ in story_places) + "};"]
     if route_mode:
         entries = sorted(json.loads(backgrounds.read_text())['resources'], key=lambda e:e['md_id'])
         lines.append('static const unsigned short PORT_BG_LOAD_FRAMES[] = {' + ','.join(str(e.get('source_load_frames',14)) for e in entries) + '};')
     # movable: the options the cursor can take (bit per option): the route's and those with a branch.
-    lines.append('typedef struct { const char *const *options; const char *intro; unsigned short count, selected, movable; } PortChoice;')
+    # A page's choice: the question and the options are in the page's own block, so they are read on
+    # the window page the text is already on (story_banks.pack). The row of each page, and the
+    # addresses of its options, are in the window's tables; the runtime copies the row and the
+    # addresses into RAM and then puts the window back on the text (main.c portChoice).
+    lines.append('typedef struct { const char *const *options; const char *intro; unsigned short count, selected, movable, pad; } PortChoice;')
+    option_blob, choice_blob, most_options = bytearray(), bytearray(), 0
     for i, page in enumerate(pages):
-        if 'choice_options' in page:
-            lines.append(f'static const char PORT_INTRO_{i}[] = {font.encode_runs(page["choice_intro_runs"])};')
-            for j, runs in enumerate(page['choice_options']):
-                lines.append(f'static const char PORT_OPTION_{i}_{j}[] = {font.encode_runs(runs)};')
-            lines.append(f'static const char *const PORT_OPTIONS_{i}[] = {{' + ','.join(f'PORT_OPTION_{i}_{j}' for j in range(len(page['choice_options']))) + '};')
-    lines.append('static const PortChoice PORT_CHOICES[] = {')
-    for i, page in enumerate(pages):
+        if 'choice_options' not in page:
+            choice_blob += bytes(PORT_CHOICE_BYTES)
+            continue
+        intro, *options = story_places[i][1][1:]
         movable = sum(1 << option for option in page.get('choice_movable', [page.get('choice_selected', 0)]))
-        lines.append(f'{{PORT_OPTIONS_{i}, PORT_INTRO_{i}, {len(page["choice_options"])}, {page["choice_selected"]}, {movable}}},' if 'choice_options' in page else '{0,0,0,0,0},')
-    lines.append('};')
+        most_options = max(most_options, len(options))
+        choice_blob += struct.pack('>IIHHHH', option_addr + len(option_blob), intro,
+                                   len(options), page['choice_selected'], movable, 0)
+        option_blob += struct.pack(f'>{len(options)}I', *options)
+    story_banks.write_at(story_pages, option_where, option_blob)
+    story_banks.write_at(story_pages, choice_where, choice_blob)
+    lines += [f'#define PORT_CHOICE_BANK {choice_bank}',
+              '#define PORT_CHOICE_AT ((const PortChoice *)0x%06XUL)' % choice_addr,
+              f'#define PORT_OPTION_BANK {option_bank}',
+              f'#define PORT_CHOICE_OPTIONS_MAX {max(most_options, 1)}']
     program = [OPS["BG"], 0, OPS["BGM"], 3, OPS["FADEIN"], 0]
     resumes = []
     if route_mode:
@@ -929,32 +976,46 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
               # otherwise hold four longs for every page (main.c portResumeKey): the way of the
               # fifth repeat gate took the fixed area 129,670 bytes over its 3 MiB with a scene and
               # a long key for each of 3817 pages.
-              "typedef struct { unsigned short context_high, context_low, bank, address, bit_buffer, pc, scene; } PortResume;",
-              "static const PortResumeScene PORT_RESUME_SCENES[] = {"]
-    scene_at, scene_texts, resume_rows = {}, [], []
+              "typedef struct { unsigned short context_high, context_low, bank, address, bit_buffer, pc, scene, pad; } PortResume;"]
+    # Both tables are in the window (story_banks.place), so a page costs the fixed part nothing.
+    # A row is 16 bytes, padded, so the runtime reaches it with a shift instead of a multiply.
+    scene_at, scene_rows, resume_rows = {}, [], []
     for page, pc in resumes:
         scene = page["scene"]
         sils = scene['silhouettes']
         if len(sils) > 8: raise ValueError('Too many active silhouettes')
-        text = (f"{{{scene['bg']}, {scene['bgm']}, {scene['snow']}, {len(sils)}, "
-                f"{{{','.join(map(str,sils)) or '0'}}}, {scene.get('ambience', 65535)}, "
-                f"{scene.get('ambience_layer', 65535)}, {scene.get('text_y', 65535)}, "
-                f"{scene.get('palette_mode', 0)}, {scene.get('bgm_level', 128)}, "
-                f"{scene.get('sil_color', 65535)}, {scene.get('lens', 0)}, {scene.get('morph', 0)}, "
-                f"{scene.get('wave', 0)}, {scene.get('noise', 0)}, "
-                f"{scene.get('black', 0) | scene.get('overlay', 0) * 2 | scene.get('overlay_later', 0) * 4 | scene.get('red', 0) * 8 | scene.get('alone', 0) * 16 | scene.get('overlay_once', 0) * 32 | scene.get('overlay_next', 0) * 64 | scene.get('shake', 0) * 128 | scene.get('flashes', 0) * 256 | scene.get('curtain', 0) * 512}}},")
-        if text not in scene_at:
-            scene_at[text] = len(scene_texts)
-            scene_texts.append(text)
+        row = (scene['bg'], scene['bgm'], scene['snow'], len(sils),
+               *sils, *([0] * (8 - len(sils))),
+               scene.get('ambience', 65535), scene.get('ambience_layer', 65535),
+               scene.get('text_y', 65535), scene.get('palette_mode', 0),
+               scene.get('bgm_level', 128), scene.get('sil_color', 65535),
+               scene.get('lens', 0), scene.get('morph', 0), scene.get('wave', 0),
+               scene.get('noise', 0),
+               scene.get('black', 0) | scene.get('overlay', 0) * 2 | scene.get('overlay_later', 0) * 4 | scene.get('red', 0) * 8 | scene.get('alone', 0) * 16 | scene.get('overlay_once', 0) * 32 | scene.get('overlay_next', 0) * 64 | scene.get('shake', 0) * 128 | scene.get('flashes', 0) * 256 | scene.get('curtain', 0) * 512)
+        if any(not 0 <= word <= 0xFFFF for word in row):
+            raise ValueError(f'A scene does not fit the resume table: {page["key"]}')
+        if row not in scene_at:
+            scene_at[row] = len(scene_rows)
+            scene_rows.append(row)
         context, bank, address, bit_buffer = page["key"]
-        words = (context >> 16, context & 0xFFFF, bank, address, bit_buffer, pc, scene_at[text])
+        words = (context >> 16, context & 0xFFFF, bank, address, bit_buffer, pc, scene_at[row], 0)
         if any(not 0 <= word <= 0xFFFF for word in words):
             raise ValueError(f'A page does not fit the resume table: {page["key"]}, pc {pc}')
-        resume_rows.append("{" + ','.join(map(str, words)) + "},")
-    lines += scene_texts
-    lines += ["};", "static const PortResume PORT_RESUMES[] = {"]
-    lines += resume_rows
-    lines += ["};", "#endif"]
+        resume_rows.append(struct.pack('>8H', *words))
+    story_banks.write_at(story_pages, resume_where, b''.join(resume_rows))
+    story_banks.write_at(story_pages, scene_where,
+                         b''.join(struct.pack('>23H', *row) for row in scene_rows))
+    lines += [f'#define PORT_RESUME_BANK {resume_bank}',
+              '#define PORT_RESUME_AT ((const PortResume *)0x%06XUL)' % resume_addr,
+              f'#define PORT_SCENE_BANK {scene_bank}',
+              '#define PORT_SCENE_AT ((const PortResumeScene *)0x%06XUL)' % scene_addr,
+              f'#define PORT_SCENE_COUNT {len(scene_rows)}',
+              "#endif"]
+    story_out = header.parent.parent / 'out'
+    story_out.mkdir(parents=True, exist_ok=True)
+    (story_out / 'story.bin').write_bytes(story_banks.page_bytes(story_pages))
+    (story_out / 'story_banks.json').write_text(
+        json.dumps(story_banks.report(story_pages), indent=2) + '\n')
     header.write_text('\n'.join(lines) + '\n')
     (header.parent / 'profile_data.h').write_text(profile_text)
     if OPS['PORT_CREDITS'] in program[::2] and credits is None:

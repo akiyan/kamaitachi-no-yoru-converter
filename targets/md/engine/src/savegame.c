@@ -28,6 +28,7 @@ static void end_transfer(bool held)
     SRAM_disable();
 #endif
     if (!held) Z80_releaseBus();
+    portStoryWindowBack();      /* SRAM sat on the story's window; put the page back */
     SYS_enableInts();
 }
 

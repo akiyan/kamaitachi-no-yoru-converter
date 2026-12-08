@@ -431,12 +431,77 @@ static void swirlTick(void);
 static void swirlStart(void);
 static void swirlStop(void);
 #endif
+// 本文と選択肢の文字は、セガのマッパーの切り替え窓（$200000〜$27FFFF、$A130F9）にページごとに置く
+// （scripts/story_banks.py）。物語とともに伸びるのは本文なので、固定の2 MBには置かない。
+// 1ページの本文と、そのページが持つ選択肢の文字は同じ窓のページにあるので、選ぶのは1ページにつき1回でよい。
+// 本文は何フレームもかけて読む（novel.c の nvlPos）ので、窓がその間に動いてはいけない。この窓を持つのは
+// 本文だけだが、セーブの間は SRAM がこの番地に出る（標準マッパー）か、Everdrive-SSF が同じ登録簿を
+// 31番に使うので、毎フレーム選び直す（portStoryKeep）。
+static u8 gStoryPage = PORT_STORY_NONE;   // 今、窓にあるページ
+static u8 gStoryWant = PORT_STORY_NONE;   // 本文が見えていてほしいページ
+// 起動のたびに、持っているページも「見えていてほしいページ」も忘れる（ソフトリセットでRAMは残るため）。
+static void storyForgetPage(void) { gStoryPage = gStoryWant = PORT_STORY_NONE; }
+static void storySelect(u8 page)
+{
+    if (page == gStoryPage) return;
+#ifdef PORT_EVERDRIVE_SSF
+    *(vu16 *)(PORT_STORY_REGISTER - 1) = page;   // CTRL4 requires a word write.
+#else
+    *(vu8 *)PORT_STORY_REGISTER = page;
+#endif
+    gStoryPage = page;
+}
+// セーブの前後で窓が入れ替わっても、次のフレームで必ず戻す。書き込みは1フレームに1バイトで、
+// 覚えている値と比べないのは、比べても分からない入れ替わりがあるため。
+static void portStoryKeep(void)
+{
+    if (gStoryWant == PORT_STORY_NONE) return;
+    gStoryPage = PORT_STORY_NONE;
+    storySelect(gStoryWant);
+}
+// セーブの出口から呼ぶ（savegame.c end_transfer）。SRAMはこの窓の番地に出るので、取引のあとに戻す。
+void portStoryWindowBack(void) { portStoryKeep(); }
+// そのページの本文を読む番地。窓をそのページに合わせてから返す。
+static const char *portPageText(u16 page)
+{
+    gStoryWant = PORT_PAGE_BANK[page];
+    storySelect(gStoryWant);
+    return NVL_PAGES[page];
+}
+// ページごとの表（再開の鍵、場面、選択肢）も窓にある（scripts/story_banks.py）。表は本文とは別の
+// ページにあるので、借りて1行だけRAMへ写し、すぐ本文のページへ戻す。読み終えた後に窓が動いても
+// 困らないよう、呼ぶ側は必ず写しを見る。
+static void portResumeRow(u16 page, PortResume *row)
+{
+    storySelect(PORT_RESUME_BANK);
+    *row = PORT_RESUME_AT[page];
+    portStoryKeep();
+}
+static void portSceneRow(u16 scene, PortResumeScene *row)
+{
+    storySelect(PORT_SCENE_BANK);
+    *row = PORT_SCENE_AT[scene];
+    portStoryKeep();
+}
+// 選択肢は、行と、その項目の番地の並びを写す。項目の文字そのものはそのページの本文と同じ窓の
+// ページにあるので、写し終えて窓が戻れば、そのまま読める。
+static void portChoiceRow(u16 page, PortChoice *row, const char **options)
+{
+    storySelect(PORT_CHOICE_BANK);
+    *row = PORT_CHOICE_AT[page];
+    storySelect(PORT_OPTION_BANK);
+    for (u16 i = 0; i < row->count && i < PORT_CHOICE_OPTIONS_MAX; i++) options[i] = row->options[i];
+    row->options = (const char *const *)options;
+    portStoryKeep();
+}
+
 static bool gBgOwnTiles;             // the loaded picture has a VRAM tile per cell (else shared patterns)
 static bool gBgDisplayPaused;        // a hidden background load turned the display off
 static u16 *gBgPendingPalette;       // lives in the DMA scratch buffer until the next flush
 
 static void doVBlankFrame(void)
 {
+    portStoryKeep();            // 本文の窓を保つ（セーブや起動で入れ替わっても戻す）
 #if PORT_CURTAIN_BG != 0xFFFF
     curtainTick();
 #endif
@@ -7012,7 +7077,9 @@ static void portSetFlag(u16 n, bool on)
 // pages.
 static void portResumeKey(u16 page, ResumeKey *key)
 {
-    const PortResume *resume = &PORT_RESUMES[page];
+    PortResume row;
+    portResumeRow(page, &row);
+    const PortResume *resume = &row;
     key->context = ((u32)resume->context_high << 16) | resume->context_low;
     key->bank = resume->bank;
     key->address = resume->address;
@@ -7022,13 +7089,17 @@ static void portResumeKey(u16 page, ResumeKey *key)
 static s16 portFindResume(const ResumeKey *key)
 {
     u16 high = (u16)(key->context >> 16), low = (u16)key->context;
+    // The whole table is read here, so the window is borrowed once and given back at the end.
+    storySelect(PORT_RESUME_BANK);
+    s16 found = -1;
     for (u16 i = 0; i < NVL_PAGE_COUNT; i++) {
-        const PortResume *candidate = &PORT_RESUMES[i];
+        const PortResume *candidate = &PORT_RESUME_AT[i];
         if (candidate->context_high == high && candidate->context_low == low &&
             candidate->bank == key->bank && candidate->address == key->address &&
-            candidate->bit_buffer == key->bit_buffer) return i;
+            candidate->bit_buffer == key->bit_buffer) { found = (s16)i; break; }
     }
-    return -1;
+    portStoryKeep();
+    return found;
 }
 
 // What a page's resume word says about the screen (compile_port.py writes it packed: the fixed ROM
@@ -7046,7 +7117,11 @@ static s16 portFindResume(const ResumeKey *key)
 
 static void portRestoreScene(u16 page)
 {
-    const PortResumeScene *resume = &PORT_RESUME_SCENES[PORT_RESUMES[page].scene];
+    PortResume row;
+    PortResumeScene sceneRow;
+    portResumeRow(page, &row);
+    portSceneRow(row.scene, &sceneRow);
+    const PortResumeScene *resume = &sceneRow;
     snowStop();
     XGM2_stop();
     gFadeActive = FALSE;
@@ -7272,7 +7347,12 @@ static u16 portBoot(void)
     }
     port_boot_state = 2;
     portChapter = resume ? chosen.record.chapter : 0;
-    if (resume) { portRestoreScene(page); return PORT_RESUMES[page].pc; }
+    if (resume) {
+        PortResume row;
+        portRestoreScene(page);
+        portResumeRow(page, &row);
+        return row.pc;
+    }
     /* The profile screens used background tiles without changing runtime scene state. */
     bgLoaded = FALSE;
     return 0;
@@ -7393,6 +7473,7 @@ int main(bool hardReset)
 #endif
     // 窓のページは覚えているだけなので、起動のたびに忘れる（上の恒等の割り当てを書いた後）。
     bankForgetPage();
+    storyForgetPage();
 #ifdef PORT_PCM_WINDOWS
     pcmForgetPages();
 #endif
@@ -7535,7 +7616,14 @@ int main(bool hardReset)
 #ifdef NVL_PORT_SAVE
                 case NVL_OP_PORT_CHOICE:
                 {
-                    const PortChoice *choice = &PORT_CHOICES[arg];
+                    // その選択肢の文字は、その番号のページと同じ窓のページにある（story_banks.pack）。
+                    // 本文のないページの選択肢もあるので、ここで必ずそのページへ合わせる。
+                    gStoryWant = PORT_PAGE_BANK[arg];
+                    storySelect(gStoryWant);
+                    PortChoice choiceRow;
+                    const char *choiceOptionsRam[PORT_CHOICE_OPTIONS_MAX];
+                    portChoiceRow(arg, &choiceRow, choiceOptionsRam);
+                    const PortChoice *choice = &choiceRow;
                     portSavePage(arg);
                     port_display_page = arg;
                     // The cursor starts on the first option, as on the source, and moves over all of
@@ -7605,12 +7693,12 @@ int main(bool hardReset)
                     port_display_page = arg;
 #endif
 #ifdef NVL_PORT_SAVE
-                    NVL_showSourceSegment(NVL_PAGES[arg], TRUE);
+                    NVL_showSourceSegment(portPageText(arg), TRUE);
 #else
                     if (nextTextIsContinuation(pc))
-                        NVL_showPageToBeContinued(NVL_PAGES[arg]);
+                        NVL_showPageToBeContinued(portPageText(arg));
                     else
-                        NVL_showPage(NVL_PAGES[arg]);
+                        NVL_showPage(portPageText(arg));
 #endif
                     showing = TRUE;
                     break;
@@ -7619,9 +7707,9 @@ int main(bool hardReset)
                     port_display_page = arg;
 #endif
 #ifdef NVL_PORT_SAVE
-                    NVL_showSourceSegment(NVL_PAGES[arg], FALSE);
+                    NVL_showSourceSegment(portPageText(arg), FALSE);
 #else
-                    NVL_showPageContinue(NVL_PAGES[arg]);
+                    NVL_showPageContinue(portPageText(arg));
 #endif
                     showing = TRUE;
                     break;
