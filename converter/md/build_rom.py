@@ -13,10 +13,11 @@ ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/md/engine'
 sys.path[:0] = [str(ROOT / 'converter/common')]
 from rom_size import mbit  # noqa: E402
-# Sega mapper: $000000-$27FFFF stay fixed and three 512 KB windows switch: $280000 holds the PCM of
-# the scene ambiences and $300000 the one-shots (targets/md/engine/scripts/pcm_banks.py), $380000 the
-# background pages (targets/md/engine/scripts/rom_banks.py). See docs/rom-layout.md.
-FIXED_BYTES = 0x280000
+# Sega mapper: $000000-$1FFFFF stay fixed and four 512 KB windows switch: $200000 holds the story's
+# text (targets/md/engine/scripts/story_banks.py), $280000 the PCM of the scene ambiences and $300000
+# the one-shots (targets/md/engine/scripts/pcm_banks.py), $380000 the background pages
+# (targets/md/engine/scripts/rom_banks.py). See docs/rom-layout.md.
+FIXED_BYTES = 0x200000
 PAGE_BYTES = 0x80000
 MD_MAPPERS = ('sega', 'everdrive-ssf')
 # SGDK's MEMORY_HIGH (memory_base.h): the top of RAM less its 0xA00-byte stack.
@@ -32,6 +33,21 @@ def source_state():
     def git(*args):
         return subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, text=True).stdout.strip()
     return dict(head=git('rev-parse', 'HEAD') or None, status=git('status', '--porcelain=v1'))
+
+
+def pad_bytes(linked):
+    """The filler at the end of the linked image, which says nothing about how full the ROM is.
+
+    SGDK rounds out/rom.bin up to a multiple of 128 KB, and this build pads the fixed area to
+    $200000 anyway, so that filler is not content. `fixed_free_bytes` counts it as used, which is
+    the safe way round for the limit below; this is what to add to it to see the room really left.
+    A resource that itself ends in zeros is counted as filler too, so this is a lower bound on the
+    usage and the rounding bounds the error: the padding is always less than 128 KB.
+    """
+    end = len(linked)
+    while end and linked[end - 1] in (0x00, 0xFF):
+        end -= 1
+    return min(len(linked) - end, PAGE_BYTES // 4 - 1)
 
 
 def heap_bytes(symbols):
@@ -73,22 +89,28 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
     rom = run / 'rom.bin'
     linked = (work / 'out/rom.bin').read_bytes()
     pages = (work / 'out/banks.bin').read_bytes()
+    story = (work / 'out/story.bin').read_bytes()
     pcm = (work / 'out/pcm_banks.bin')
     pcm = pcm.read_bytes() if pcm.is_file() else b''
     ambience = (work / 'out/amb_banks.bin')
     ambience = ambience.read_bytes() if ambience.is_file() else b''
     if len(pcm) % PAGE_BYTES or len(ambience) % PAGE_BYTES:
         raise RuntimeError('PCM mapper pages are not page aligned')
+    if not story or len(story) % PAGE_BYTES:
+        raise RuntimeError('Story mapper pages are missing or not page aligned')
     if len(linked) > FIXED_BYTES:
         raise RuntimeError(f'The fixed ROM area exceeds ${FIXED_BYTES:06X} by {len(linked) - FIXED_BYTES} bytes')
     if not pages or len(pages) % PAGE_BYTES:
         raise RuntimeError('Mapper pages are missing or not page aligned')
-    if mapper == 'everdrive-ssf' and FIXED_BYTES + len(ambience) + len(pcm) + len(pages) > 30 * PAGE_BYTES:
+    if (mapper == 'everdrive-ssf'
+            and FIXED_BYTES + len(story) + len(ambience) + len(pcm) + len(pages) > 30 * PAGE_BYTES):
         raise RuntimeError('The ROM would overlap Extended-SSF reserved banks 30–31')
-    # The pages follow the fixed area in window order, so the first page of each window is the one
-    # the cartridge maps into it at reset: the ambiences' ($280000), then the one-shots' ($300000),
-    # then the background pages, which the runtime selects one of before it reads.
-    rom.write_bytes(linked + b'\xff' * (FIXED_BYTES - len(linked)) + ambience + pcm + pages)
+    # The pages follow the fixed area in window order, so the first page of the first window is the
+    # one the cartridge maps into it at reset: the story's ($200000), then the ambiences' ($280000),
+    # the one-shots' ($300000) and the background pages. The runtime selects a page of every window
+    # before it reads it (main.c storyForgetPage, bankForgetPage, pcmForgetPages), so the pages of
+    # the later windows need not sit at their own window's address.
+    rom.write_bytes(linked + b'\xff' * (FIXED_BYTES - len(linked)) + story + ambience + pcm + pages)
     shutil.copy2(work / 'out/symbol.txt', run / 'symbols.txt')
     shutil.copy2(work / 'out/port-source-map.json', run / 'port-source-map.json')
     # SGDK places code and C constants before _etext, then binary resources.
@@ -110,7 +132,9 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
     if heap_free < 0:
         raise RuntimeError(f'The RAM variables leave the heap {-heap_free} bytes short of the DMA buffers')
     return dict(rom=str(rom), bytes=rom.stat().st_size, mbit=mbit(rom.stat().st_size), sha256=hashlib.sha256(rom.read_bytes()).hexdigest(),
-                fixed_bytes=len(linked), fixed_free_bytes=FIXED_BYTES - len(linked), bank_pages=len(pages) // PAGE_BYTES,
+                fixed_bytes=len(linked), fixed_free_bytes=FIXED_BYTES - len(linked),
+                fixed_pad_bytes=pad_bytes(linked), bank_pages=len(pages) // PAGE_BYTES,
+                story_pages=len(story) // PAGE_BYTES,
                 pcm_pages=len(pcm) // PAGE_BYTES, ambience_pages=len(ambience) // PAGE_BYTES,
                 heap_free_bytes=heap_free,
                 title=title, mapper=mapper,

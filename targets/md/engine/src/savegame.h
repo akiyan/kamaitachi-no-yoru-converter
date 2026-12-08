@@ -8,4 +8,7 @@ enum SaveStatus savegame_write(uint16_t book, const SaveRecord *record, int new_
 void savegame_erase(uint16_t book);
 /* Leave SRAM alone from now on: loads report empty bookmarks, writes SAVE_DISABLED. */
 void savegame_disable(void);
+/* Put the story's window back after a transaction: SRAM sits at its address ($200000), and the
+   Everdrive-SSF build uses the same page register for it (main.c portStoryKeep). */
+void portStoryWindowBack(void);
 #endif

@@ -92,7 +92,12 @@ class SourceFont:
         self.used = set()
         self.root = root
 
-    def encode_runs(self, runs):
+    def runs_bytes(self, runs):
+        """The bytes the renderer reads for these runs, without the C literal around them.
+
+        The story's text is no longer a C array: it goes to a mapper page (scripts/story_banks.py),
+        so the bytes themselves are what the packer needs. `encode_runs` writes the same bytes as a
+        literal, for the tables that are still compiled in."""
         result = bytearray()
         for run in runs:
             if isinstance(run, str): result.extend(run.encode('shift_jis'))
@@ -101,7 +106,10 @@ class SourceFont:
                     if raw not in self.mapping: raise ValueError(f'Missing original glyph {raw}')
                     self.used.add(raw)
                     result.extend(self.mapping[raw].to_bytes(2, 'big'))
-        return '"' + ''.join(f'\\x{b:02x}' for b in result) + '"'
+        return bytes(result)
+
+    def encode_runs(self, runs):
+        return '"' + ''.join(f'\\x{b:02x}' for b in self.runs_bytes(runs)) + '"'
 
     def write(self, output):
         glyphs, widths = {}, bytearray(SLOTS)
