@@ -3891,6 +3891,31 @@
             "n_0e_8a56_1bf4",
             "n_0e_8ea0_76b4"
           ]
+        },
+        {
+          "condition": {
+            "node": "n_0e_9112_0e34",
+            "cursor": {
+              "bank": 14,
+              "address": 38170,
+              "bit_buffer": 11
+            }
+          },
+          "persistent": [
+            63
+          ],
+          "endpoint": {
+            "node": "n_0e_9bca_008f",
+            "cursor": {
+              "bank": 14,
+              "address": 42928,
+              "bit_buffer": 2530
+            },
+            "token": 4120
+          },
+          "expected_nodes": [
+            "n_0e_9bca_008f"
+          ]
         }
       ]
     },
