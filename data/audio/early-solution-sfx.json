@@ -1390,6 +1390,18 @@
       "sequence_id": 121,
       "loop": false,
       "duration_evidence": "The ROM driver's output ends after 8.421 s of a 16 s render: a one-shot. Measured by kamaitachi-ops scripts/sfx_duration.py."
+    },
+    {
+      "logical_id": 212,
+      "sequence_id": 182,
+      "loop": false,
+      "duration_evidence": "The ROM driver's output ends after 0.240 s of a 16 s render: a one-shot. Measured by kamaitachi-ops scripts/sfx_duration.py."
+    },
+    {
+      "logical_id": 213,
+      "sequence_id": 182,
+      "loop": false,
+      "duration_evidence": "The ROM driver's output ends after 1.856 s of a 16 s render: a one-shot. Measured by kamaitachi-ops scripts/sfx_duration.py."
     }
   ],
   "timeline": "Loop windows and trims refer to the ROM-rendered WAVs: 44.1 kHz with 35 ms of leading silence for sounds, the 32 040 Hz DSP rate from the control command for selector transitions."
