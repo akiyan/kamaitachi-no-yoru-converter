@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'converter/common')]
 import extract_route
 from add_branches import add
-from way_survey import endpoint_of, option_ways, ways
+from way_survey import coverage, endpoint_of, option_ways, verdict, ways, with_carried_flags
 
 
 def event(op, index, **kwargs):
@@ -409,3 +409,54 @@ class GatedWayTests(unittest.TestCase):
         inner = profile['branches'][0]['branches'][0]
         self.assertEqual([spec['option'] for spec in inner['branches']], [1])
         self.assertEqual(inner['branches'][0]['expected_nodes'], ['side', 'other', 'doom'])
+class CarriedFlagsTests(unittest.TestCase):
+    """A survey of a loop flag carries the flags that one comes with (2026-12-08)."""
+
+    def test_a_play_that_carries_52_carries_51(self):
+        self.assertEqual(with_carried_flags([52]), (51, 52))
+        self.assertEqual(with_carried_flags([53]), (51, 52, 53))
+        self.assertEqual(with_carried_flags([54]), (51, 52, 54))
+        self.assertEqual(with_carried_flags([45]), (45,))
+        self.assertEqual(with_carried_flags(None), ())
+
+    def test_asking_for_52_alone_opens_the_way_behind_51_as_well(self):
+        """What hid the rest of the story: with 52 alone the walk stopped at the gate on 51.
+
+        The option behind both gates is only reported when the survey carries 51 too, and until
+        2026-12-08 asking for 52 reported nothing at all."""
+        ir, profile = gated_fixture()
+        rows = option_ways(ir, profile, back=True, persistent=(52,))
+        self.assertEqual([(row['choice'], row['option']) for row in rows], [('gate2', 1)])
+
+
+class CoverageTests(unittest.TestCase):
+    """How much of the scenario the profile's ways carry (2026-12-08)."""
+
+    def test_the_counts_are_against_what_a_play_can_reach(self):
+        ir, profile = gated_fixture()
+        got = coverage(ir, profile, later_plays=True)
+        # The ways carry everything but `side`; `launch` is the launcher's own path, off the root.
+        self.assertEqual((got['nodes'], got['reachable_nodes'], got['total_nodes']), (5, 6, 7))
+        self.assertEqual(got['off_the_root'], ['launch'])
+        self.assertEqual(got['left_by_bank'], {'$01': dict(nodes=1, events=1)})
+        self.assertEqual((got['endings'], got['reachable_endings'], got['total_endings']), (1, 1, 1))
+        self.assertEqual(got['endings_left'], [])
+
+    def test_a_first_play_carries_neither_the_gated_way_nor_its_ending(self):
+        ir, profile = gated_fixture()
+        got = coverage(ir, profile)
+        self.assertEqual((got['nodes'], got['endings']), (2, 0))
+        self.assertEqual(got['endings_left'], [7])
+
+class ArgumentRefusalTests(unittest.TestCase):
+    """Arguments the compiler refuses, of a command the ways already carry (2026-12-08)."""
+
+    def test_a_fade_speed_past_the_sources_table_needs_code(self):
+        """`$1028 227` stopped a build the survey had called ready (`$0C:F00C` のB)."""
+        self.assertEqual(verdict(0x1028, (99,), False), 'the build has code for this command')
+        self.assertTrue(verdict(0x1028, (227,), False).startswith('NEEDS CODE'))
+
+    def test_the_one_step_past_the_table_the_ways_take_is_not_refused(self):
+        """`$1029` looks the speed up one higher, and 127 -> 128 is the step a way already takes."""
+        self.assertEqual(verdict(0x1029, (127,), False), 'the build has code for this command')
+        self.assertTrue(verdict(0x1029, (227,), False).startswith('NEEDS CODE'))

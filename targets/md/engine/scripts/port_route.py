@@ -68,6 +68,28 @@ def background_fade_arg(token, selector, maximum):
     return 0x4000 | (0x8000 if token in (0x1029, 0x102A) else 0) | maximum << 7 | selector
 
 
+# The commands whose own arguments can ask for something the build has no code for, even where the
+# ways already carry the command: the fade speed is the source's table index, and the runtime works
+# it out with the table's formula (main.c's configureSourceFade), which only holds for an index in
+# the table. A way that names one past it asks for a fade the port cannot express yet, and the
+# survey has to say so instead of calling the command carried (2026-12-08: `$1028 227` at $0C:F0A8,
+# on the way `$0C:F00C` B of the cipher story, stopped a build the survey had called ready).
+BACKGROUND_FADES = (0x1026, 0x1028, 0x1029, 0x102A)
+
+
+def argument_refusal(token, args):
+    """Why the compiler would refuse these arguments, or None if it would take them.
+
+    `way_survey` asks this of every command a way names, so that what stops a build is reported
+    before the build instead of by it."""
+    if token in BACKGROUND_FADES and args:
+        selector = args[0] + (1 if token == 0x1029 else 0)
+        if not 0 <= selector <= 127 and selector != 128:
+            return (f'the fade speed {args[0]} is past the source\'s own table of 128 '
+                    '(the runtime works the step out with the table\'s formula)')
+    return None
+
+
 RED_DELAY = 22      # picture effect $0E: frames from the input to its first red (MesenCE, 2026-11-24)
 NO_TINT = 0xFFFF    # PORT_SIL_COLOR: the default inks; else the BGR15 color that $103C-$103E subtract
 # Picture effects that subtract the flashback vignette, and their overlay variant
