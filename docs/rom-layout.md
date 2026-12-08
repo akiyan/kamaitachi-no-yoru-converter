@@ -28,6 +28,10 @@ kamaitachi-opsの`scripts/verify_soft_reset.py`）。
 ビルドの記録には、固定の部分の大きさ（`fixed_bytes`）、その残り（`fixed_free_bytes`）、背景のページ数（`bank_pages`）、
 一発もののページ数（`pcm_pages`）、環境音のページ数（`ambience_pages`）が残ります。
 
+ROM全体の大きさは、バイト数（`bytes`）と**Mbit**（`mbit`。1 Mbit = 131,072バイト）の両方で残します
+（2026-12-08のユーザー指示。カートリッジの大きさはMbitで言う）。GG版・MSX版の記録も同じで、
+`rom_bytes`と`rom_mbit`を持ちます（`converter/common/rom_size.py`）。報告にはMbitを書きます。
+
 RAMの変数（`_bend`まで）の後ろからSGDKのスタックまでがヒープで、DMAのキュー（640件）とデータのバッファ（8 KB）が使います。
 変数が増えてヒープが足りないと、確保に失敗したキューがROMの先頭を指し、VBlankごとにROMを転送の命令として送って
 起動から約12倍遅くなりました（2026-11-24）。`main.c`が要る量を`port_heap_need`に置き、`build_rom.py`がこれと比べて
