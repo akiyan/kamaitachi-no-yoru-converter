@@ -99,6 +99,39 @@
   "bgm_markers_notes": "$1046 on a sound played as a song waits for the ROM sequence's marker ($E1) and the song goes on. By logical ID, the frames from the $1041 that starts the sound to each marker, measured on the source (MesenCE, 2026-11-25): 21 at the stabbing route's ending ($08:A512), $1041 21 at frame 331,425 and the next command after the wait ($1043 [30, 75], the wind) at 340,993. The Mega Drive waits until the song has played as long; the n-th $1046 after the song starts waits for the n-th marker. 49 at the cipher story's ending ($0E:9B2C, 2026-11-26): $1041 49 at frame 3,124 of a play from the bookmark before it; after the wait the screen's brightness goes down a step every 8 frames from 5,052 and is back at 5,172, where the staff roll starts. The Mega Drive waits 112 frames for that fade, so the marker is 1,928 (the roll then starts within 8 frames of the source's).  22 at ending 11 ($0A:9CB2, 2026-12-01): sound 22 is silent on the source and its sequence is there to be timed by - $1041 22 at frame 260,875 of a play from the bookmark and the marker back at 260,889, so 14 frames. The build plays nothing for 22 (port_route.LEFT_OUT), so the way waits those frames outright. 4 on the way to ending 21 ($0D:CD7E, 2026-12-08): nine reads, measured on the ROM's own driver instead of on an emulator (rom_song.py markers 304 --reads 9, which plays the sequence and polls the driver's marker read once a frame as the scenario does). Eight are the sequence's own markers and the ninth is its end, where the driver answers that nothing plays it any more ($7F) - 5,280 frames in on the driver. The frames here are the port's, counted from the song's first note: the driver's own less the 65.9 frames of lead-in the entry's `skip` drops. The source also spends the upload before its sequence starts, which is why its run shows each wait about 90 frames later (MesenCE, the same play: 714 to 5,386 against 621 to 5,280 on the driver, which is that offset and the SNES's own frame rate); what the ear asks is that the text arrive on the same note, so the song's timeline is the one followed.",
   "screens_notes": "The name check and name entry screens play a song of their own: the rom_songs entry with that `screen` (318, the sequence of sound 18 with control 32, found by watching the APU ports).",
   "rom_songs": {
+    "302": {
+      "title": "結末21の曲（音2、ROMの曲データから変換）",
+      "logical": 2,
+      "seconds": 59.0032,
+      "timing": "exact",
+      "skip": 0.433,
+      "md_parts": {
+        "F1": [
+          4
+        ],
+        "F2": [
+          0
+        ],
+        "F3": [
+          1
+        ],
+        "F4": [
+          2
+        ],
+        "F5": [
+          3
+        ]
+      },
+      "evidence": "rom_song.py loop 2 / voices 302 (2026-12-08): the sequence turns every 59.0032 s from its first note at 0.453 s, and the driver plays five melodic voices and no drum - samples 9 (voices 0 and 1), 2 (voices 2 and 3) and 1 (voice 4).",
+      "notes": "The scene of ending 21 itself (sound 2), the second song of that way, and no $1046 waits for it (the source's run of the way reads markers on 4, 34, 99 and 210 only). Five melodic voices fit the five FM channels one each, so neither pair that takes turns has to share: voices 0 and 1 pass the recorder-like lead (sample 9) between them, voices 2 and 3 the plucked guitar (sample 2), and voice 4 is the bass (sample 1) on FM 1 as the other songs have it. No voice plays a drum sample, so the DAC and the PSG stay silent. The bass takes `bass_body` rather than the sample's own `bass_md`, which is what the source's note measures nearest at this pitch (3.1 dB against 6.9; `rom_song.py tone 302 4`): at 58 Hz `bass_md` leaves the fundamental 10 dB short and puts the difference at 320 Hz and above. 319 chose the same voice for this sample. `gains` lowers the two melodic samples instead of lifting the bass, since all 37 of the bass's notes already sit at the song's loudest note, where the volumes stop (the build says so), so a lift on it is lost.",
+      "fm_voices": {
+        "1": "bass_body"
+      },
+      "gains": {
+        "9": -3,
+        "2": -3
+      }
+    },
     "304": {
       "title": "結末21の道の曲（音4、ROMの曲データから変換）",
       "logical": 4,
@@ -3334,6 +3367,7 @@
     }
   },
   "rom_bgm": {
+    "2": 302,
     "4": 304,
     "30": 330,
     "12": 212,
@@ -3563,7 +3597,7 @@
         95
       ],
       "hold": true,
-      "name": "a high bell-like tone with a clean harmonic series: B6 (2002 Hz) at pitch 4096, its power from 1.3 to 10 kHz; held at its level, and 330 \u6697\u53f7\u7de8\u306e\u66f2 strikes it in 20 ms blips",
+      "name": "a high bell-like tone with a clean harmonic series: B6 (2002 Hz) at pitch 4096, its power from 1.3 to 10 kHz; held at its level, and 330 暗号編の曲 strikes it in 20 ms blips",
       "fm": "bell_high_md"
     },
     "35": {
