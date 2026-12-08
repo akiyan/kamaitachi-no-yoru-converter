@@ -1253,6 +1253,58 @@
         }
       ]
     },
+    "bell_high_md": {
+      "alg": 4,
+      "fb": 7,
+      "op": [
+        {
+          "ar": 31,
+          "dr": 20,
+          "sr": 8,
+          "rr": 8,
+          "sl": 15,
+          "tl": 8,
+          "ks": 0,
+          "ml": 1,
+          "dt": 1
+        },
+        {
+          "ar": 31,
+          "dr": 12,
+          "sr": 4,
+          "rr": 6,
+          "sl": 9,
+          "tl": 12,
+          "ks": 0,
+          "ml": 1,
+          "dt": 0
+        },
+        {
+          "ar": 31,
+          "dr": 20,
+          "sr": 0,
+          "rr": 8,
+          "sl": 2,
+          "tl": 32,
+          "ks": 0,
+          "ml": 3,
+          "dt": 5
+        },
+        {
+          "ar": 31,
+          "dr": 12,
+          "sr": 4,
+          "rr": 6,
+          "sl": 9,
+          "tl": 4,
+          "ks": 0,
+          "ml": 2,
+          "dt": 0
+        }
+      ],
+      "envelope": "source",
+      "notes": "2026-12-08: sample 36 of 330 暗号編の曲, a high bell struck in 20 ms blips (B6 at pitch 4096, a clean harmonic series with its second and fourth partials 4 and 12 dB under the first). Fitted from bell_md (`tone 330 2 --fit bell_md`): both modulators far louder (TL 36 and 46 to 8 and 32) and full feedback, which answers the source's 2.6 and 5 kHz, 10.4 dB away to 4.4."
+    },
     "bell_md": {
       "alg": 4,
       "fb": 5,
