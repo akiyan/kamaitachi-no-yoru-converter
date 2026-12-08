@@ -21,7 +21,7 @@ on a command it has no code for (`port_route.LEFT_OUT`); and the branches are pl
 source afterwards (`docs/branches.md`).
 
 usage: add_branches.py SCENARIO_IR SURVEY_JSON PROFILE [--only NODE[:OPTION]] [--limit N]
-                       [--new-commands] [--new-assets] [--dry-run]
+                       [--new-commands] [--new-assets] [--later-plays] [--dry-run]
 """
 import argparse
 import json
@@ -119,13 +119,20 @@ def wanted(row, new_commands, new_assets):
     return None
 
 
-def add(ir, rows, profile, only=(), limit=None, new_commands=False, new_assets=False):
+def add(ir, rows, profile, only=(), limit=None, new_commands=False, new_assets=False,
+        later_plays=False):
     """Append the surveyed options to the profile, keeping only the specs that resolve.
+
+    later_plays: resolve the ways a loop flag opens too, so an option of a later play finds the
+    branch that walks its choice (`way_survey.py --persistent`). Without it those branches are not
+    in the route, and every option inside one is left as 'no way of the profile reaches the choice
+    yet'. A spec written inside such a branch needs no flag of its own: it is reached only when its
+    host is, so the host's `condition` carries it.
 
     Returns (added rows, [(row, why it was left out)]). The profile is changed in place."""
     nodes = {n['id']: n for n in ir['nodes']}
-    route = extract_route.resolve(ir, profile)
-    specs = specs_in_order(profile)
+    route = extract_route.resolve(ir, profile, later_plays)
+    specs = specs_in_order(profile, later_plays)
     added, left = [], []
     for row in rows:
         if only and row['choice'] not in only and f"{row['choice']}:{row['option']}" not in only:
@@ -147,7 +154,7 @@ def add(ir, rows, profile, only=(), limit=None, new_commands=False, new_assets=F
             continue
         host.append(spec)
         try:
-            extract_route.resolve(ir, profile)
+            extract_route.resolve(ir, profile, later_plays)
         except ValueError as error:
             host.pop()
             left.append((row, f'{error}'))
@@ -173,11 +180,15 @@ def main():
                    help='also options whose way has a command the build has no code for')
     p.add_argument('--new-assets', action='store_true',
                    help='also options whose way brings a picture, silhouette or sound new to the build')
+    p.add_argument('--later-plays', action='store_true',
+                   help='options of a later play (way_survey.py --persistent): resolve the ways a '
+                        'loop flag opens, so a choice inside one is reached')
     p.add_argument('--dry-run', action='store_true', help='report without writing the profile')
     a = p.parse_args()
     ir, rows = json.loads(a.ir.read_text()), json.loads(a.survey.read_text())
     profile = json.loads(a.profile.read_text())
-    added, left = add(ir, rows, profile, a.only, a.limit, a.new_commands, a.new_assets)
+    added, left = add(ir, rows, profile, a.only, a.limit, a.new_commands, a.new_assets,
+                      a.later_plays)
     for row in added:
         where = f"merges at {row['merge']}" if row.get('merge') else f"ends at {row['endpoint']['node']}"
         print(f"+ {label(row)}  {where}, {len(row['path'])} node(s)"

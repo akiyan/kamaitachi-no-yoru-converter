@@ -1595,8 +1595,19 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     while True:
         work = [(here, n) for here, copies in branch_copies.items() for n in range(len(copies))
                 if (here, n) not in compiled]
-        work += [(here, None) for here in branch_jumps if (here, None) not in compiled]
+        # A condition with a way of a later play is compiled where it sits, so its state is known
+        # once the code it sits in has been compiled: on the route that is the first pass, but
+        # inside a branch it is that branch's turn, which can come in this round or a later one
+        # (`$09:804C`, the flag 44 gate inside a branch of a branch). Such a condition waits for the
+        # state instead of being taken now, and only a condition still waiting when there is no work
+        # left is one the build never reaches.
+        ready = [here for here in branch_jumps if (here, None) not in compiled and here in branch_states]
+        waiting = [here for here in branch_jumps if (here, None) not in compiled and here not in branch_states]
+        work += [(here, None) for here in ready]
         if not work:
+            if waiting:
+                raise ValueError('Branch choice(s) not compiled: '
+                                 + ', '.join(f'{node} {cursor}' for node, cursor in sorted(waiting)))
             break
         for here, copy in work:
             compiled.add((here, copy))
@@ -1606,7 +1617,6 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 if (branch.get('condition') is not None) != (copy is None):
                     continue
                 if copy is None:
-                    if here not in branch_states: raise ValueError(f'Branch choice {here} is not compiled')
                     state, names = branch_states[here], branch_slots[here]
                 else:
                     state, names = branch_copies[here][copy]['state'], branch_copies[here][copy]['names']
