@@ -24,6 +24,28 @@
       "loop_evidence": "Provisional: the ROM driver sustains it; the first 3.5 s repeat."
     },
     {
+      "logical_id": 13,
+      "sequence_id": 13,
+      "loop": true,
+      "loop_evidence": "The way to ending 21 plays it under the scene after the ending's own song ($0D:D570, 2026-12-08). Its sequence never ends - decode_seq runs all six channels to the tick limit - and it keys 1,204 notes of only 17 (sample, pitch) pairs in a hundred seconds, 7 of them with a pitch of their own: a texture, not a song (rom_song.py effects, which names sounds 2 and 4 of the same way as songs and leaves this one here).",
+      "controls": {
+        "37": {
+          "loop": true,
+          "render_delay_cycles": 4096000,
+          "loop_window": {
+            "start_frame": 32000,
+            "end_frame": 144000,
+            "max_cycles": 1,
+            "crossfade_frames": 8000,
+            "preserve_intro": true,
+            "intro_start_frame": 0,
+            "equal_power": true
+          }
+        }
+      },
+      "control_evidence": "Control 37 is not a selector but a volume ramp: its program in the driver's control table is 01 E2 24 FF - ramp at -30 a frame to level 36 (converter/md/build_route_sfx.volume_controls). The way to ending 21 sends it to sound 13 under the scene after the ending's own song ($0D:E9B4) and stops the sound later ($0D:EAEC). The port cannot lower a sound effect's volume - XGM2 plays PCM at one level (docs/music.md, sound 63's fade-in) - so the quieter sound is rendered as its own loop and the port switches to it, as a selector's phrase is. Measured on the ROM's driver with the control 4 s in: the ramp from 128 to 36 is 20*log10(36/128) = -11.0 dB and the render settles 11 dB under the plain one (-29 dBFS a second against -17.8), within a quarter of a second, since 30 a frame covers 92 steps in three frames. The first second is kept as the intro (the drop itself) and the 3.5 s after it is the loop, with an equal-power splice because the texture is noise; the sound's own pattern repeats every 14.7 s, which no PCM window of 64 KiB holds."
+    },
+    {
       "logical_id": 14,
       "sequence_id": 14,
       "loop": true,
@@ -1323,6 +1345,12 @@
       "sequence_id": 179,
       "loop": false,
       "duration_evidence": "The ROM driver's output ends after 2.185 s of a 16 s render: a one-shot. Measured by kamaitachi-ops scripts/sfx_duration.py."
+    },
+    {
+      "logical_id": 210,
+      "sequence_id": 180,
+      "loop": false,
+      "loop_evidence": "A one-shot of the way to ending 21 ($0D:D570, twice): its sequence is a single channel of two notes over 13 ticks at tempo 10 and it ends, and the driver's render is 1.43 s (scripts/sfx_duration.py). The way's $1046 210 waits for that end, which build_route_sfx takes from the ROM's own driver (101 frames from the start), because the port's PCM is shorter than the sequence."
     },
     {
       "logical_id": 211,

@@ -372,6 +372,7 @@ def build(route_path,music_path,decode,output,menu=None):
         entries.append(dict(logical_id=raw,sequence_id=sid,initial_control_id=control,md_id=len(entries),loop=loop,half=half,marker_min_frames=settings.get('marker_min_frames',derived.get('marker_min_frames',0)),marker_frames=settings.get('marker_frames',derived.get('marker_frames',[])),ambience_layer=settings.get('ambience_layer',False),**({'marker_source':derived['marker_source']} if derived else {}),**converted[key]))
     # The selectors the way sends to each sound ($1047 control, sound).
     selectors={}
+    scalars=volume_controls(rom)
     for events in route_paths(route):
         for item in events:
             e=item['event']
@@ -388,8 +389,18 @@ def build(route_path,music_path,decode,output,menu=None):
             if str(control) in transitions: continue
             branch=selector_branch(decode,rom,base['sequence_id'],control)
             if branch is None:
-                raise ValueError(f"Sound {base['logical_id']}'s selector {control} plays a phrase of "
-                                 f"its own: give sequence {base['sequence_id']} a `controls` rule in "
+                # Say which kind of control it is: the same command carries the driver's volume
+                # programs too, and those the port cannot follow on a sound effect at all (XGM2
+                # plays PCM at one level), so their rule renders the sound again at the new level.
+                scalar = scalars.get(str(control))
+                if scalar:
+                    rate = f" at {scalar['rate']} a frame" if 'rate' in scalar else ''
+                    what = (f"is a volume {scalar['kind']} to level {scalar['target']}{rate}, which "
+                            'the port cannot play on an effect')
+                else:
+                    what = 'plays a phrase of its own'
+                raise ValueError(f"Sound {base['logical_id']}'s control {control} {what}: give "
+                                 f"sequence {base['sequence_id']} a `controls` rule in "
                                  'data/audio/early-solution-sfx.json that says how to render it')
             base['controls'][str(control)]=None if branch=='stop' else base['md_id']
         for control,rule in transitions.items():
