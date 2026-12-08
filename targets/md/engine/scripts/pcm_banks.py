@@ -11,21 +11,24 @@ plays a sound on one of three slots (main.c portPlaySfxNow): slot 0 the one-shot
 slot 1 the scene's ambience and slot 2 a layered ambience. An ambience sounds
 through a whole scene while the one-shots fire, which is why the ambiences have
 a window of their own: of the sounds in each window only one slot can sound at
-a time. In the one-shot window the next sound's page is set as it starts (the
-sounds that can follow one another are kept in one page, close_plays below); in
-the ambience window the runtime stops the slot and waits for the Z80 to let go
-of the page before it switches (main.c pcmSelect), since an ambience that is
-being replaced never ends by itself. A sound a way plays as a layer (slot 2,
-which is the music's PCM channel) can sound beside the scene's ambience, so
-those stay in the fixed area.
+a time. In both windows the runtime stops what sounds in the window and waits a
+frame for the Z80 to let go of the page before it switches, and plays the sound
+then (main.c pcmReady, portSfxDeferPlay): an ambience that is being replaced
+never ends by itself, and a one-shot that another one interrupts would be cut on
+its channel anyway, while until the Z80 reads the new sample it reads the new
+page at the old address. A sound a way plays as a layer (slot 2, which is the
+music's PCM channel) can sound beside the scene's ambience, so those stay in the
+fixed area.
 
-Starting a one-shot while the slot's last one still sounds cuts it, as it
-would anyway on the same channel, and until the Z80 reads the new sample it
-reads the new page at the old address. So the pages follow the order the route
-plays the sounds in (next fit), which keeps the sounds of a scene together, and
-the sounds that can follow one another with nothing waiting in between
-(close_plays) are kept in one page. The runtime counts every switch made while
-the window still sounded (main.c port_pcm_cut, checked by the whole-run check).
+The packing is what keeps that wait rare, not what makes the switch safe. The
+pages follow the order the route plays the sounds in (next fit), which keeps the
+sounds of a scene together, and the sounds that can follow one another with
+nothing waiting in between (close_plays) are kept in one page. Those pairs chain
+into groups, and the one-shots' chain is far larger than a page (114 sounds,
+1.3 MB, 4 pages on 2026-12-08), so the pages are cut inside it: report's
+group_crossings are the pairs that fell apart, and the runtime waits a frame at
+them. It counts every switch it had to make while the window still sounded
+anyway (main.c port_pcm_cut, checked by the whole-run check).
 
 See docs/rom-layout.md.
 """
@@ -214,8 +217,10 @@ def page_bytes(pages):
 def report(pages, places, order, window=WINDOW, register=REGISTER, first_bank=None, together=()):
     """The record of the packing, with the places where the route crosses a page.
 
-    group_crossings are the pairs that have to sound in one page but did not fit in one (a group
-    larger than a page): the runtime would switch the window while the first one sounds.
+    group_crossings are the pairs that would rather sound in one page but did not fit in one: the
+    runtime stops the sound and waits a frame there before it switches the window. They come of
+    the pairs chaining into groups, so the record says how many sounds the largest group holds
+    (largest_group): once that chain is larger than a page, pack has to cut it.
     """
     if first_bank is None:
         first_bank = first_bank_of(window)
@@ -225,7 +230,9 @@ def report(pages, places, order, window=WINDOW, register=REGISTER, first_bank=No
             crossings.append([before, after])
     groups = [[before, after] for before, after in together
               if before in places and after in places and places[before][0] != places[after][0]]
+    chains = units(sorted(places), together)
     return dict(window=window, page_bytes=PAGE_BYTES, register=register,
                 pages=[dict(bank=first_bank + i, bytes=len(page)) for i, page in enumerate(pages)],
                 sounds=len(places), bytes=sum(len(page) for page in pages),
+                largest_group=max((len(chain) for chain in chains), default=0),
                 play_order_crossings=crossings, group_crossings=groups)

@@ -531,8 +531,8 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             if filename not in resources: resources[filename] = f'port_pcm_resource_{len(resources)}'
             samples[filename] = data
         # Each window takes the sounds of one slot: the one-shots go to the $300000 window and the
-        # scene ambiences to the $280000 one, whose page the runtime switches only after it has
-        # stopped the slot (main.c pcmSelect), since an ambience sounds on until it is replaced.
+        # scene ambiences to the $280000 one. The runtime switches either window only once what
+        # sounds in it has been stopped and the Z80 has let the page go (main.c pcmReady).
         # A sound played as a layer shares the music's PCM channel and can sound beside the scene's
         # ambience, so it stays in the fixed area (scripts/pcm_banks.py).
         played, layered = pcm_banks.plays(route_program, OPS) if route_mode else ([], set())
@@ -553,8 +553,8 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                     order.append(effects[i]['file'])
             return order
 
-        # The one-shots a way plays one after the other with nothing waiting in between have to share
-        # a page, or the window would be switched while the first one still sounds (pcm_banks).
+        # The one-shots a way plays one after the other with nothing waiting in between share a page
+        # where they fit in one, so that the runtime has nothing to stop and wait for (pcm_banks).
         order, amb_order = play_order(banked), play_order(ambient)
         ids = {i for i, effect in enumerate(effects) if effect['file'] in banked}
         together = [(effects[a]['file'], effects[b]['file'])
