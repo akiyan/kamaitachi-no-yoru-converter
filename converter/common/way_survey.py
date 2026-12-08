@@ -47,7 +47,28 @@ EFFECT = 0x103A
 # sound markers $1046 waits for.
 BY_ARGUMENT = (0x103A, 0x103B, 0x1046)
 END_WAIT = 0x1018               # the event every ending node ends with, where a branch stops
+ENDING_FLAG = 0x1020            # the set of the ending's own number, just before its service
 OPTION_NAMES = 'ABCDE'
+
+# What a later play carries along with a loop flag. The source's ending service ($103B $24,
+# $04:9AD2) sets 52 only once every ending of 1-20 and 43 is set, and endings 1-4 are what set 51,
+# so a play that carries 52 carries 51 as well; 53 is set by ending 24, which only the cipher story
+# behind 52 reaches, and 54 by clearing every option, so both carry 51 and 52 too (docs/branches.md,
+# the loop flags). Asking for 52 alone measures a state no bookmark can hold, and it hid a whole
+# flow of the story: with 51 as well the search walks 476 nodes instead of 264 and reports 113
+# options left instead of none (2026-12-08). So the flags a survey is asked for are closed over this
+# before anything is measured, and the report says which ones that added.
+LOOP_FLAG_CARRIES = {52: (51,), 53: (51, 52), 54: (51, 52)}
+
+
+def with_carried_flags(flags):
+    """The flags a play carries once it carries these (LOOP_FLAG_CARRIES), as a sorted tuple."""
+    out = set(flags or ())
+    while True:
+        more = out | {flag for one in out for flag in LOOP_FLAG_CARRIES.get(one, ())}
+        if more == out:
+            return tuple(sorted(out))
+        out = more
 
 
 def key_of(event):
@@ -98,11 +119,16 @@ def excuse(token, args):
 
 def verdict(token, args, token_is_new):
     """What the build needs for a command new to it."""
+    import port_route
     why = excuse(token, args)
     if why:
         return f'left out: {why}'
     if token_is_new or token in BY_ARGUMENT:
         return 'NEEDS CODE OR A REASON'
+    refusal = port_route.argument_refusal(token, args)
+    if refusal:
+        # The command is one the ways carry, but these arguments are not: the compiler would stop.
+        return f'NEEDS CODE OR A REASON: {refusal}'
     return 'the build has code for this command'
 
 
@@ -185,6 +211,84 @@ def carried(ir, profile, later_plays=False):
             route['nodes'], states)
 
 
+def ending_nodes(nodes):
+    """Every node that runs an ending's service, and the number it sets: {node: number or None}.
+
+    An ending sets its own number with `$1020 n` just before the service (`$103B $24`), so the last
+    set before the service in that node is the ending's number. One node has none of its own
+    (`n_0b_c4ec_0005`, whose number is set where another node jumps in), and is counted but
+    unnumbered."""
+    out = {}
+    for name, node in nodes.items():
+        number = None
+        for event in node['events']:
+            if event['op'] != 'control' or not event.get('token'):
+                continue
+            args = [a['value'] for a in event.get('arguments', ())]
+            if event['token'] == ENDING_FLAG:
+                number = args[0] if args else None
+            elif event['token'] == 0x103B and args and args[0] == ENDING_SERVICE:
+                out[name] = number
+                break
+    return out
+
+
+def coverage(ir, profile, later_plays=False):
+    """How much of the scenario the profile's ways carry: nodes, events and endings.
+
+    `--options` says what to add next; this says how far that has got, which is what filling the
+    story in asks (2026-12-08). It counts against two totals, not one: every node the decoder found,
+    and the nodes a play can reach from the profile's root at all - following every edge and
+    ignoring flags, so each way counts. The difference between them is the launcher's own paths, the
+    bookmark and continue screens the ports draw themselves (`docs/profile.md`), so measuring
+    against the total alone could never reach everything."""
+    nodes = {n['id']: n for n in ir['nodes']}
+    have_nodes, _keys, _tokens, _have, _route, _states = carried(ir, profile, later_plays)
+    fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
+
+    def after(name):
+        """Every node this one can hand on to, whatever the flags say: both sides of a condition."""
+        out = [fallthrough[name]] if name in fallthrough else []
+        for event in nodes[name]['events']:
+            for target in ([event['true_target']] if event['op'] == 'conditional_jump' else
+                           [event['target']] if event['op'] == 'jump' else
+                           [option['target'] for option in event.get('options', ())]):
+                if target.get('target_node_id'):
+                    out.append(target['target_node_id'])
+        return out
+
+    reach, stack = {profile['root']}, [profile['root']]
+    while stack:
+        for nxt in after(stack.pop()):
+            if nxt not in reach:
+                reach.add(nxt)
+                stack.append(nxt)
+    events = {name: len(node['events']) for name, node in nodes.items()}
+    endings = ending_nodes(nodes)
+    def bank_of(name):
+        """The ROM bank a node sits in, as its own cursor says (not as its id spells it)."""
+        cursor = nodes[name].get('ready_cursor') or nodes[name]['events'][0]['source_ready_cursor']
+        return f"${cursor['bank']:02X}"
+
+    left = {}
+    for name in reach - have_nodes:
+        counts = left.setdefault(bank_of(name), [0, 0])
+        counts[0] += 1
+        counts[1] += events[name]
+    out = dict(nodes=len(have_nodes), reachable_nodes=len(reach), total_nodes=len(nodes),
+               events=sum(events[n] for n in have_nodes),
+               reachable_events=sum(events[n] for n in reach),
+               total_events=sum(events.values()),
+               endings=len(have_nodes & set(endings)), reachable_endings=len(reach & set(endings)),
+               total_endings=len(endings),
+               endings_left=sorted((endings[n] if endings[n] is not None else -1)
+                                   for n in (reach & set(endings)) - have_nodes),
+               left_by_bank={bank: dict(nodes=count, events=count_events)
+                             for bank, (count, count_events) in sorted(left.items())},
+               off_the_root=sorted(set(nodes) - reach))
+    return out
+
+
 def blank_choices(nodes, fallthrough, own):
     """Choices on these nodes that the Mega Drive cannot draw: options with no text of their own.
 
@@ -231,7 +335,7 @@ def ways(ir, profile, persistent=()):
     """Per ending, what the cheapest way to it adds to what the profile carries."""
     nodes = {n['id']: n for n in ir['nodes']}
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
-    carries = frozenset(profile['initial_persistent_flags']) | frozenset(persistent)
+    carries = frozenset(profile['initial_persistent_flags']) | frozenset(with_carried_flags(persistent))
     have_nodes, have_keys, have_tokens, have, _route, states = carried(ir, profile, bool(persistent))
     rows = []
     for number, (walked, line, node) in sorted(cheapest(nodes, fallthrough, profile, have_nodes,
@@ -396,7 +500,7 @@ def option_ways(ir, profile, back=False, persistent=()):
     """
     nodes = {n['id']: n for n in ir['nodes']}
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
-    carries = frozenset(profile['initial_persistent_flags']) | frozenset(persistent)
+    carries = frozenset(profile['initial_persistent_flags']) | frozenset(with_carried_flags(persistent))
     have_nodes, have_keys, have_tokens, have, route, states = carried(ir, profile, bool(persistent))
     route_nodes = set(route)
     route_options = {(c['node'], cursor_key(c['cursor'])): c['option'] for c in profile['choices']}
@@ -464,11 +568,32 @@ def main():
                    help='with --options: walk on through the choices an option stops at until it '
                         'comes back to the route, and report the inner choices a branch has to take')
     p.add_argument('--persistent', type=int, action='append', metavar='FLAG',
-                   help='a later play that carries this persistent flag (51, 52, 53, 45, ...)')
+                   help='a later play that carries this persistent flag (51, 52, 53, 45, ...); the '
+                        'flags it carries with it are added (LOOP_FLAG_CARRIES)')
+    p.add_argument('--coverage', action='store_true',
+                   help='how much of the scenario the profile carries, instead of what to add')
     p.add_argument('--line', action='store_true', help='also print the way: every choice and option')
     p.add_argument('--json', type=Path)
     a = p.parse_args()
     ir, profile = json.loads(a.ir.read_text()), json.loads(a.profile.read_text())
+    if a.coverage:
+        got = coverage(ir, profile, bool(a.persistent))
+        print(f"nodes {got['nodes']}/{got['reachable_nodes']} reachable ({got['total_nodes']} in all), "
+              f"events {got['events']}/{got['reachable_events']} ({got['total_events']} in all), "
+              f"endings {got['endings']}/{got['reachable_endings']} ({got['total_endings']} in all)")
+        if got['endings_left']:
+            print('endings not carried: '
+                  + ', '.join('(unnumbered)' if n < 0 else str(n) for n in got['endings_left']))
+        for bank, counts in got['left_by_bank'].items():
+            print(f"  {bank}: {counts['nodes']} node(s), {counts['events']} event(s) left")
+        print(f"off the root (the launcher's own paths): {len(got['off_the_root'])} node(s)")
+        if a.json:
+            a.json.write_text(json.dumps(got, indent=2, ensure_ascii=False) + '\n')
+        return
+    flags = with_carried_flags(a.persistent)
+    if set(flags) - set(a.persistent or ()):
+        print('a play that carries ' + ', '.join(map(str, a.persistent))
+              + ' carries ' + ', '.join(map(str, flags)) + ' (LOOP_FLAG_CARRIES)')
     rows = (option_ways(ir, profile, a.back, a.persistent or ())
             if a.options else ways(ir, profile, a.persistent or ()))
     if a.ending:
