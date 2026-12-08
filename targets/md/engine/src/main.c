@@ -6499,9 +6499,9 @@ static void execAsyncOp(u16 op, u16 arg)
 static void novelBgmFadeHook(u8 speed) { XGM2_fadeOutAndStop(fadeFrames(speed)); curBgmId = 0xFFFF; }
 static void novelFadeOutHook(u8 speed) { execAsyncOp(NVL_OP_FADEOUT, (u16)speed | 0x8000); }
 
-static bool nextTextIsContinuation(u16 pc)
+static bool nextTextIsContinuation(u32 pc)
 {
-    while (pc + 1 < (u16)NVL_PROG_LEN)
+    while (pc + 1 < NVL_PROG_LEN)
     {
         u16 op = NVL_PROG[pc];
         if (op == NVL_OP_TEXTCONT)
@@ -7317,7 +7317,8 @@ static void portBootFlags(void)
     }
 }
 
-static u16 portBoot(void)
+// 戻り値は命令列の語の番号。命令は2語ずつなので、表やGOTOは命令の番号で持つ（port_route.py）。
+static u32 portBoot(void)
 {
     static const PrfHost host = {portProfileFrame, portProfileFadeIn, portProfileFadeOut, findBgIndex, portResumable,
                                  portProfileMusic, portProfileSound};
@@ -7351,7 +7352,7 @@ static u16 portBoot(void)
         PortResume row;
         portRestoreScene(page);
         portResumeRow(page, &row);
-        return row.pc;
+        return (u32)row.pc * 2;
     }
     /* The profile screens used background tiles without changing runtime scene state. */
     bgLoaded = FALSE;
@@ -7421,7 +7422,7 @@ static void portFinishStory(void)
 // reset). What the way left behind goes first - its song and sound, the snow, the 「終」 glyph's
 // sprite and the shadow - and resetRuntimeState() puts the engine back as it is at power-on. The
 // bookmark screen loads its own tiles and palette and clears the text itself.
-static u16 portEndingReturn(void)
+static u32 portEndingReturn(void)
 {
     u16 previous = JOY_readJoypad(JOY_1);
     while (TRUE)
@@ -7552,7 +7553,7 @@ int main(bool hardReset)
 
     // 独自スクリプト（script.h の NVL_PROG[]）を順に解釈する小さなインタプリタ。
     //   背景/フェード/BGM/ウェイトの各命令を実行し、TEXT 命令で 1 ページ表示して入力待ち。
-    u16 pc = 0;
+    u32 pc = 0;
 #ifdef NVL_PORT_SAVE
     pc = portBoot();
     bool restoreChoice = NVL_PROG[pc] == NVL_OP_PORT_CHOICE;
@@ -7715,7 +7716,7 @@ int main(bool hardReset)
                     break;
                 case NVL_OP_LABEL: break;
                 case NVL_OP_ONTYPED: pc += 2 * arg; break;   // 通常は TEXT 後に処理。単独到達時はスキップ
-                case NVL_OP_GOTO: pc = arg; break;
+                case NVL_OP_GOTO: pc = (u32)arg * 2; break;
 #ifdef NVL_OP_PORT_ON_CHOICE
                 // A branch: the GOTO after this runs only when this option was chosen.
                 case NVL_OP_PORT_ON_CHOICE: if (gChosen != arg) pc += 2; break;
@@ -7773,9 +7774,10 @@ int main(bool hardReset)
 
         // TEXT の直後に ONTYPED があれば、その本文を「表示しきった瞬間」に発火する命令群（"本文:命令"）。
         // ここで範囲を控え、pc を進めて本体ループでは実行しない（発火はページ表示ループ内で行う）。
-        u16 onTypedPc = 0, onTypedN = 0;
+        u32 onTypedPc = 0;
+        u16 onTypedN = 0;
         bool onTypedFired = TRUE;
-        if (pc + 1 < (u16)NVL_PROG_LEN && NVL_PROG[pc] == NVL_OP_ONTYPED)
+        if (pc + 1 < NVL_PROG_LEN && NVL_PROG[pc] == NVL_OP_ONTYPED)
         {
             onTypedN  = NVL_PROG[pc + 1];
             onTypedPc = pc + 2;
