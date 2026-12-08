@@ -7218,6 +7218,30 @@ static void portCulprit(u16 arg)
 }
 #endif
 
+// A reset turns a staff roll the player cut short into the other ending of the way it belongs to.
+// The source's boot does it in its service $00 ($04:985C): it tests persistent flag 62 of the work
+// area the battery keeps - the staff roll sets it ($1020 126, $0E:9514) and clears it where the
+// credits end ($0E:95E4), so only a reset or a power-off in between leaves it there - and with it
+// set runs state service $2C ($04:9E32), which sets persistent flag 63 and clears 62. The way then
+// reads 63 at its own condition ($1010 63, $0E:951A) and goes to that ending instead of the roll.
+// The service runs on a reset only: it first tests $03DF, which the reset code writes from its own
+// check that the signature it left in RAM is still there ($00:8022 compares $03E1 with the ROM's
+// $01:829E, $00:8059 stores the result), so a power-on finds 0 there and converts nothing. The
+// Mega Drive's boot tells the two apart the same way, by what the hardware kept: SGDK's startup
+// reads the controller ports' direction registers, which only a power-on clears, and calls main
+// with hardReset false after a reset (vendor/sgdk/src/boot/sega.s).
+static void portBootFlags(void)
+{
+    for (u16 book = 0; book < SAVE_BOOKS; book++) {
+        SaveRecord record;
+        if (savegame_load(book, &record) != SAVE_VALID) continue;
+        if (!(record.persistent[62 >> 3] & (1 << (62 & 7)))) continue;
+        record.persistent[62 >> 3] &= ~(1 << (62 & 7));
+        record.persistent[63 >> 3] |= 1 << (63 & 7);
+        savegame_write(book, &record, FALSE);
+    }
+}
+
 static u16 portBoot(void)
 {
     static const PrfHost host = {portProfileFrame, portProfileFadeIn, portProfileFadeOut, findBgIndex, portResumable,
@@ -7272,6 +7296,17 @@ static void portSavePage(u16 page)
     port_save_status = savegame_write(port_book, &record, port_force_new);
     if (port_save_status == SAVE_VALID) port_force_new = FALSE;
     port_save_checkpoint();
+}
+
+// $1020 n and $1021 n with n of 64 and up write a persistent flag, and the source writes it into the
+// work area the battery keeps ($04:9D6E stores SRAM $70:0010 + n / 8), so it is in the save as soon
+// as the command runs - even where no page is saved after it, which is what portBootFlags relies on.
+// The port keeps its flags in RAM and writes them with a page, so a persistent flag writes the
+// bookmark here. The play's own flags (n under 64) go with the next page as before; nothing reads
+// them until the ending, which saves.
+static void portWroteFlag(u16 n)
+{
+    if (n >= 64) portSavePage(port_resume_page);
 }
 
 // The bookmark counts completed endings ("N回"). The source counts and saves with engine
@@ -7343,7 +7378,8 @@ static void portChoiceRevealFrame(bool typing)
 
 int main(bool hardReset)
 {
-    (void)hardReset;
+    // Only a reset carries a cut-short staff roll over to the other ending (portBootFlags).
+    if (!hardReset) portBootFlags();
 #ifdef PORT_SOURCE_GLYPHS
     port_font_bytes = port_compiled_font_bytes;
 #endif
@@ -7617,8 +7653,8 @@ int main(bool hardReset)
 #ifdef NVL_OP_PORT_IF_FLAG
                 // A way of a later play follows (GOTO) only with the persistent flag set.
                 case NVL_OP_PORT_IF_FLAG: if (!portFlag(portPersistent, arg)) pc += 2; break;
-                case NVL_OP_PORT_SET_FLAG: portSetFlag(arg, TRUE); break;
-                case NVL_OP_PORT_CLEAR_FLAG: portSetFlag(arg, FALSE); break;
+                case NVL_OP_PORT_SET_FLAG: portSetFlag(arg, TRUE); portWroteFlag(arg); break;
+                case NVL_OP_PORT_CLEAR_FLAG: portSetFlag(arg, FALSE); portWroteFlag(arg); break;
 #endif
 #ifdef NVL_OP_PORT_COUNT_ENDING
                 case NVL_OP_PORT_COUNT_ENDING:
