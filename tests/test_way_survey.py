@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'converter/common')]
 import extract_route
-from add_branches import add
+from add_branches import add, asked_for
 from way_survey import coverage, endpoint_of, option_ways, verdict, ways, with_carried_flags
 
 
@@ -460,3 +460,19 @@ class ArgumentRefusalTests(unittest.TestCase):
         """`$1029` looks the speed up one higher, and 127 -> 128 is the step a way already takes."""
         self.assertEqual(verdict(0x1029, (127,), False), 'the build has code for this command')
         self.assertTrue(verdict(0x1029, (227,), False).startswith('NEEDS CODE'))
+
+
+class OnlyNamesTests(unittest.TestCase):
+    """--only takes the option as a letter, as every report writes it, or as its number."""
+
+    def row(self):
+        return dict(choice='n_0c_c2fc_2d74', option=1)
+
+    def test_letter_number_and_bare_node_all_name_the_option(self):
+        for name in ('n_0c_c2fc_2d74', 'n_0c_c2fc_2d74:B', 'n_0c_c2fc_2d74:1'):
+            self.assertTrue(asked_for(self.row(), [name]), name)
+
+    def test_another_option_of_the_same_node_is_not_named(self):
+        self.assertFalse(asked_for(self.row(), ['n_0c_c2fc_2d74:A']))
+        self.assertFalse(asked_for(self.row(), ['n_0c_c2fc_2d74:0']))
+        self.assertFalse(asked_for(self.row(), ['n_0d_c960_5d0f']))

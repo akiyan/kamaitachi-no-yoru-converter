@@ -29,6 +29,7 @@ from pathlib import Path
 
 import extract_route
 from extract_route import cursor_key
+from way_survey import OPTION_NAMES
 
 CURSOR_FIELDS = ('bank', 'address', 'bit_buffer')
 ASSETS = ('backgrounds', 'silhouettes', 'sounds', 'effects')
@@ -131,6 +132,19 @@ def wanted(row, new_commands, new_assets):
     return None
 
 
+def asked_for(row, only):
+    """Whether --only names this option: the node on its own, or with the option as a letter or as
+    its number ('n_0c_c2fc_2d74', 'n_0c_c2fc_2d74:B' and 'n_0c_c2fc_2d74:1' all name the same one).
+
+    The survey and every report write the option as a letter, so taking only the number matched
+    nothing without saying so: the run answered '0 branch(es) added, 0 left'.
+    """
+    names = {row['choice'], f"{row['choice']}:{row['option']}"}
+    if row['option'] is not None and row['option'] < len(OPTION_NAMES):
+        names.add(f"{row['choice']}:{OPTION_NAMES[row['option']]}")
+    return bool(names & set(only))
+
+
 def add(ir, rows, profile, only=(), limit=None, new_commands=False, new_assets=False,
         later_plays=False):
     """Append the surveyed options to the profile, keeping only the specs that resolve.
@@ -147,7 +161,7 @@ def add(ir, rows, profile, only=(), limit=None, new_commands=False, new_assets=F
     specs = specs_in_order(profile, later_plays)
     added, left = [], []
     for row in rows:
-        if only and row['choice'] not in only and f"{row['choice']}:{row['option']}" not in only:
+        if only and not asked_for(row, only):
             continue
         if limit is not None and len(added) >= limit:
             break
@@ -177,7 +191,7 @@ def add(ir, rows, profile, only=(), limit=None, new_commands=False, new_assets=F
 
 def label(row):
     return (f"${row['cursor'][0]:02X}:{row['cursor'][1]:04X} {row['choice']} "
-            f"option {'ABCDE'[row['option']]}")
+            f"option {OPTION_NAMES[row['option']]}")
 
 
 def main():
@@ -186,7 +200,7 @@ def main():
     p.add_argument('survey', type=Path, help='way_survey.py --options --back --json')
     p.add_argument('profile', type=Path)
     p.add_argument('--only', action='append', default=[], metavar='NODE[:OPTION]',
-                   help='only these options')
+                   help="only these options; the option is a letter or its number ('node:B')")
     p.add_argument('--limit', type=int, help='stop after this many branches')
     p.add_argument('--new-commands', action='store_true',
                    help='also options whose way has a command the build has no code for')
