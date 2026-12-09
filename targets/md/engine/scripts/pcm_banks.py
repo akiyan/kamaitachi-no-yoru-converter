@@ -32,8 +32,15 @@ group_crossings are the pairs that fell apart, and the runtime waits a frame at
 them. It counts every switch it had to make while the window still sounded
 anyway (main.c port_pcm_cut, checked by the whole-run check).
 
+What the fixed area has left over takes sounds out of the windows when that saves a page (spare):
+the fixed area is always there, so a sound in it needs no page (NO_PAGE) and plays like a layer.
+How much is left is known once the engine is linked, so converter/md/build_rom.py links again with
+that room when the first link says a page can be saved (2026-12-09: the ambiences were 32,000 bytes
+over two pages with 142,698 bytes left in the fixed area).
+
 See docs/rom-layout.md.
 """
+from itertools import combinations
 
 PAGE_BYTES = 0x80000
 WINDOW = 0x300000                   # the one-shots' window
@@ -263,6 +270,65 @@ def pack(samples, order, window=WINDOW, first_bank=None, together=()):
             page.extend(samples[name])
         pages.append(page)
     return pages, places
+
+
+def page_count(samples, order, together=()):
+    """How many pages pack lays ``samples`` out in."""
+    names = [name for name in order if name in samples]
+    names += sorted(name for name in samples if name not in names)
+    parts = pieces(units(names, together), samples)
+    return min(len(fill(parts, samples, way)) for way in WAYS) if parts else 0
+
+
+def fixed_cost(names, samples):
+    """The bytes ``names`` take from the fixed area: each is a resource aligned to ALIGN (sfx.res)."""
+    return sum(len(samples[name]) + ALIGN for name in names)
+
+
+def cheapest(samples, order, together=()):
+    """The sounds whose leaving takes the window a page down for the fewest bytes of the fixed area,
+    and those bytes: ``(bytes, names)``, or None when the window has no page to give. A group of
+    ``together`` (units) leaves whole, so the sounds that rather share a page still do; one group or
+    two are tried, the cheapest first, and a set too small to free a page is not packed at all."""
+    pages = page_count(samples, order, together)
+    if not pages:
+        return None
+    total = sum(len(data) for data in samples.values())
+    groups = units(sorted(samples), together)
+    sets = [tuple(group) for group in groups] + [tuple(a + b) for a, b in combinations(groups, 2)]
+    for cost, names in sorted((fixed_cost(names, samples), names) for names in sets):
+        if total - sum(len(samples[name]) for name in names) > (pages - 1) * PAGE_BYTES:
+            continue
+        rest = {name: data for name, data in samples.items() if name not in names}
+        if page_count(rest, order, together) < pages:
+            return cost, set(names)
+    return None
+
+
+def spare(windows, room):
+    """Which sounds of the windows to keep in the fixed area instead, within ``room`` bytes of it.
+
+    windows: {key: (samples, order, together)}. While the room lasts, the window that can give a page
+    for the fewest bytes gives it (cheapest). Returns ``(kept, used, offer)``: kept is {key: names},
+    used the bytes they take, and offer the bytes the next page would take (None when no window has
+    one to give), which is what build_rom compares with the room the first link leaves.
+    """
+    kept = {key: set() for key in windows}
+    used = 0
+    while True:
+        offers = []
+        for key, (samples, order, together) in windows.items():
+            rest = {name: data for name, data in samples.items() if name not in kept[key]}
+            found = cheapest(rest, order, together)
+            if found:
+                offers.append((found[0], key, found[1]))
+        if not offers:
+            return kept, used, None
+        cost, key, names = min(offers, key=lambda offer: (offer[0], offer[1]))
+        if used + cost > room:
+            return kept, used, cost
+        kept[key] |= names
+        used += cost
 
 
 def page_bytes(pages):

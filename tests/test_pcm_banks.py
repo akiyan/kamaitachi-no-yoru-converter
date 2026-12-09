@@ -135,5 +135,43 @@ class ReportTests(unittest.TestCase):
         self.assertEqual([page['bank'] for page in report['pages']], [FIRST_BANK, FIRST_BANK + 1])
 
 
+class SpareTests(unittest.TestCase):
+    """The sounds kept in the fixed area instead of a window (pcm_banks.spare)."""
+    QUARTER = PAGE_BYTES // 4
+
+    def samples(self, *quarters):
+        return {name: bytes(int(q * self.QUARTER)) for name, q in zip('abcdef', quarters)}
+
+    def test_the_fewest_bytes_that_free_a_page(self):
+        samples = self.samples(2, 2, 1, 0.5)     # a and b fill a page, c and d a second one
+        cost, names = pcm_banks.cheapest(samples, list('abcd'))
+        self.assertEqual(names, {'c', 'd'})      # cheaper than a or b alone, which free nothing anyway
+        self.assertEqual(cost, int(1.5 * self.QUARTER) + 2 * ALIGN)
+        self.assertEqual(pcm_banks.page_count({'a': samples['a'], 'b': samples['b']}, list('ab')), 1)
+
+    def test_a_window_that_fits_its_pages_gives_none_for_free(self):
+        samples = self.samples(2, 2)
+        self.assertEqual(pcm_banks.cheapest(samples, list('ab')),
+                         (4 * self.QUARTER + 2 * ALIGN, {'a', 'b'}))   # only the whole window frees its page
+        self.assertIsNone(pcm_banks.cheapest({}, []))
+
+    def test_a_group_leaves_whole(self):
+        samples = self.samples(3.75, 0.5, 0.25)          # a, b, c: 4.5 quarters, two pages
+        self.assertEqual(pcm_banks.cheapest(samples, list('abc'))[1], {'b'})
+        # b sounds with a, so it leaves with a or not at all, and c alone frees no page.
+        self.assertEqual(pcm_banks.cheapest(samples, list('abc'), together=[('b', 'a')])[1], {'a', 'b'})
+
+    def test_the_room_decides_and_the_next_page_is_offered(self):
+        windows = {'ambiences': (self.samples(2, 2, 0.25), list('abc'), ()),
+                   'one-shots': (self.samples(3, 1.5), list('ab'), ())}
+        kept, used, offer = pcm_banks.spare(windows, 0)
+        self.assertEqual((kept, used), ({'ambiences': set(), 'one-shots': set()}, 0))
+        self.assertEqual(offer, self.QUARTER // 4 + ALIGN)          # the ambiences' c, the cheapest page
+        kept, used, offer = pcm_banks.spare(windows, offer)
+        self.assertEqual(kept, {'ambiences': {'c'}, 'one-shots': set()})
+        self.assertEqual(used, self.QUARTER // 4 + ALIGN)
+        self.assertEqual(offer, int(1.5 * self.QUARTER) + ALIGN)    # then the one-shots' b
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -50,6 +50,21 @@ def pad_bytes(linked):
     return min(len(linked) - end, PAGE_BYTES // 4 - 1)
 
 
+def content_end(symbols):
+    """Where the linked image's content ends: the text section, then the data loaded after it
+    (SGDK md.ld: _stext is SIZEOF(.text), _sdata SIZEOF(.data)). The rest up to FIXED_BYTES is free."""
+    return symbols['_stext'] + symbols['_sdata']
+
+
+def read_symbols(path):
+    symbols = {}
+    for line in path.read_text().splitlines():
+        fields = line.split()
+        if len(fields) >= 3:
+            symbols[fields[2]] = int(fields[0], 16)
+    return symbols
+
+
 def heap_bytes(symbols):
     """SGDK's heap (memory.c MEM_init): from _bend, rounded up to a word, to MEMORY_HIGH less the end mark."""
     start = (symbols['_bend'] & 0xFFFFFF) + 1 & ~1
@@ -70,9 +85,6 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
     if 'bgm_files' not in json.loads((assets / 'audio.json').read_text()):
         raise ValueError('Link prepared music before building')
     work = run / 'workspace'
-    work.mkdir(parents=True)
-    subprocess.run(['rsync', '-a', *[f'--exclude={p}' for p in EXCLUDES], f'{ENGINE}/', f'{work}/'], check=True)
-    (work / 'vendor').symlink_to(sgdk.parent.resolve())
     # build.sh runs python3 from PATH; use this interpreter so its packages (numpy, Pillow) are found.
     path = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get('PATH', '')])
     env = dict(os.environ, PATH=path, TZ='Asia/Tokyo', PORT_IR=str(route.resolve(strict=True)),
@@ -83,9 +95,29 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
         env['PORT_TITLE_ART'] = str(title_art.resolve(strict=True))
     if not title:
         env['PORT_NO_TITLE'] = '1'
-    with (run / 'md-build.log').open('w') as log:
-        subprocess.run(['bash', './build.sh', f'-j{jobs}'], cwd=work, env=env, stdout=log,
-                       stderr=subprocess.STDOUT, check=True)
+
+    def engine(room, mode):
+        if work.exists():
+            shutil.rmtree(work)
+        work.mkdir(parents=True)
+        subprocess.run(['rsync', '-a', *[f'--exclude={p}' for p in EXCLUDES], f'{ENGINE}/', f'{work}/'], check=True)
+        (work / 'vendor').symlink_to(sgdk.parent.resolve())
+        with (run / 'md-build.log').open(mode) as log:
+            log.write(f'== engine build, {room} bytes of the fixed area for sounds ==\n')
+            log.flush()
+            subprocess.run(['bash', './build.sh', f'-j{jobs}'], cwd=work, env=dict(env, PORT_FIXED_ROOM=str(room)),
+                           stdout=log, stderr=subprocess.STDOUT, check=True)
+
+    # What the fixed area has left over keeps sounds out of the PCM windows where that saves a page
+    # (pcm_banks.spare), and only the link says how much is left: when the first link leaves room for
+    # the page compile_port offers (out/fixed_sounds.json), the engine is built again with that room.
+    engine(0, 'w')
+    fixed = work / 'out/fixed_sounds.json'
+    offer = json.loads(fixed.read_text())['offer'] if fixed.is_file() else None
+    room = FIXED_BYTES - content_end(read_symbols(work / 'out/symbol.txt'))
+    if offer is not None and offer <= room:
+        engine(room, 'a')
+    fixed_sounds = json.loads(fixed.read_text()) if fixed.is_file() else dict(bytes=0, sounds={})
     rom = run / 'rom.bin'
     linked = (work / 'out/rom.bin').read_bytes()
     pages = (work / 'out/banks.bin').read_bytes()
@@ -115,11 +147,7 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
     shutil.copy2(work / 'out/port-source-map.json', run / 'port-source-map.json')
     # SGDK places code and C constants before _etext, then binary resources.
     # SRAM transactions require the code to stay below the 2 MiB SRAM window.
-    symbols = {}
-    for line in (run / 'symbols.txt').read_text().splitlines():
-        fields = line.split()
-        if len(fields) >= 3:
-            symbols[fields[2]] = int(fields[0], 16)
+    symbols = read_symbols(run / 'symbols.txt')
     if symbols.get('_etext', 0x200000) >= 0x200000:
         raise RuntimeError('Code/C constants overlap the SRAM window')
     witness = symbols.get('port_compiled_font_bytes')
@@ -133,7 +161,10 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
         raise RuntimeError(f'The RAM variables leave the heap {-heap_free} bytes short of the DMA buffers')
     return dict(rom=str(rom), bytes=rom.stat().st_size, mbit=mbit(rom.stat().st_size), sha256=hashlib.sha256(rom.read_bytes()).hexdigest(),
                 fixed_bytes=len(linked), fixed_free_bytes=FIXED_BYTES - len(linked),
-                fixed_pad_bytes=pad_bytes(linked), bank_pages=len(pages) // PAGE_BYTES,
+                fixed_pad_bytes=pad_bytes(linked), fixed_room_bytes=FIXED_BYTES - content_end(symbols),
+                fixed_sound_bytes=fixed_sounds['bytes'],
+                fixed_sounds=sum(len(names) for names in fixed_sounds['sounds'].values()),
+                bank_pages=len(pages) // PAGE_BYTES,
                 story_pages=len(story) // PAGE_BYTES,
                 pcm_pages=len(pcm) // PAGE_BYTES, ambience_pages=len(ambience) // PAGE_BYTES,
                 heap_free_bytes=heap_free,
