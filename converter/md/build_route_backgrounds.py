@@ -884,7 +884,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
         if source_kind == 'profile':
             entries.append(dict(name=raw_id, source_load_frames=DEFAULT_LOAD_FRAMES, source_fade_max=31, source_fade_luma_max=31,
                                 source_kind=source_kind, source_file=source.name, md_id=len(entries), source_sha256=source_sha,
-                                tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
+                                tiles=tile_count, vram_tiles=vram_tiles, own_tiles=bool(own_tiles), settings=settings))
         else:
             # Under a lens the fade levels are still the picture's: the source subtracts after them.
             load_frames = transition_timing['backgrounds'].get(str(raw_id))
@@ -893,7 +893,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
                 # build says so (AGENTS.md: a table must not pass over what it does not hold).
                 unmeasured_load.append(raw_id)
                 load_frames = DEFAULT_LOAD_FRAMES
-            entries.append(dict(source_load_frames=load_frames, source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, sfc_id=raw_id, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, settings=settings))
+            entries.append(dict(source_load_frames=load_frames, source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, sfc_id=raw_id, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, own_tiles=bool(own_tiles), settings=settings))
         print(f'BG {label}: {len(tiles)} bytes', flush=True)
     if unmeasured_load:
         print(f'BG load latency: no measurement for {sorted(unmeasured_load)} ({DEFAULT_LOAD_FRAMES} frames each). Measure them with a run of their way (ops record_sfc.py --no-video --probe scripts/mesen/fade_timing_trace.lua --sram a bookmark of the page before the choice --choose FIELD=OPTION, then measure_fade_timing.py --backgrounds) and put them in data/config/background-transition-timing.json.', flush=True)
@@ -944,7 +944,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
     effect_h, effect_c = effect_files(curtain_md_id, *(curtain_data or ({}, (), None, None)), overlays=overlay_data)
     (output / 'effect_img.h').write_text(effect_h)
     (output / 'effect_img.c').write_text(effect_c)
-    (output / 'manifest.json').write_text(json.dumps(dict(format='kamaitachi-md-backgrounds', version=4,
+    (output / 'manifest.json').write_text(json.dumps(dict(format='kamaitachi-md-backgrounds', version=5,
         tuning=tuning, route=route['route'], tiles_bytes=len(blob), resources=entries, lenses=lens_list, palettes=pals,
         burn_table_count=tables,
         burn_tables=[{f'{c}/{s}': rows for (c, s), rows in b.items()} if b else None for b in burns],

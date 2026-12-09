@@ -349,11 +349,11 @@ static void slitArm(void);
 #endif
 #ifdef PORT_BLADES
 static void bladesTick(void);
-static void bladesArm(void);
+static void bladesArm(u16 picture);
 #endif
 #ifdef PORT_IRIS
 static void irisTick(void);
-static void irisArm(void);
+static void irisArm(u16 picture);
 static void irisStop(void);
 #endif
 #ifdef PORT_WAVES
@@ -1198,6 +1198,12 @@ static void bankSelect(u8 bank)
 #endif
     gBankPage = bank;
 }
+// The blades and the iris read the picture's patterns by tile number, as do the loads that give each
+// cell its own. rom_banks.compressed_pictures keeps every picture they can meet plain; stop if one is not.
+static void plainTiles(u16 i)
+{
+    if (back_tile_chunks[i]) SYS_die("A compressed picture's tiles are read by number");
+}
 // 名前入力の漢字表も窓に置く（profile.c）。窓の持ち主はここだけにして、選んだページの記憶とずれないようにする。
 void PRF_selectBank(u8 bank) { bankSelect(bank); }
 
@@ -1367,6 +1373,7 @@ static void loadBackgroundTilesHidden(u16 i)
     if (gLensCells) ownTiles = TRUE;
 #endif
     gBgOwnTiles = ownTiles;
+    if (ownTiles) plainTiles(i);
 #if BACK_LENSES
     if (gLensCells) lensLoad(i, src, yield);
     else
@@ -1395,6 +1402,24 @@ static void loadBackgroundTilesHidden(u16 i)
     }
     else
 #endif
+    if (back_tile_chunks[i])
+    {
+        // A picture the runtime only loads keeps its patterns as LZ4W blocks of BACK_CHUNK_TILES
+        // tiles (rom_banks.compress_tiles: the blocks' u16 offsets, then the blocks). Each is unpacked
+        // into this buffer on the stack (the heap has no room) and sent, a row's worth at a time.
+        u32 tiles[BACK_CHUNK_TILES * 8];
+        const u8 *blocks = back_tile_data[i];
+        for (u16 k = 0, first = 0; k < back_tile_chunks[i]; k++, first += BACK_CHUNK_TILES)
+        {
+            u16 count = back_numtiles[i] - first < BACK_CHUNK_TILES ? back_numtiles[i] - first : BACK_CHUNK_TILES;
+            lz4w_unpack(blocks + ((const u16 *)blocks)[k], (u8 *)tiles);
+            VDP_loadTileData(tiles, TILE_USER_INDEX + first, count, CPU);
+            loadYield(yield, k);
+        }
+        VDP_setTileMapDataRectEx(BG_B, back_map[i], TILE_USER_INDEX,
+                                 BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H, BACK_W, CPU);
+    }
+    else
     {
         if (yield)
         {
@@ -1410,13 +1435,13 @@ static void loadBackgroundTilesHidden(u16 i)
                                  BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H, BACK_W, CPU);
     }
 #ifdef PORT_BLADES
-    bladesArm();                      // $14: the picture stays hidden until the blades open it
+    bladesArm(i);                     // $14: the picture stays hidden until the blades open it
 #endif
 #ifdef NVL_OP_PORT_SLIT
     slitArm();                        // $17: and until it opens from the middle
 #endif
 #ifdef PORT_IRIS
-    irisArm();                        // $0D: and until the iris opens it
+    irisArm(i);                       // $0D: and until the iris opens it
 #endif
 #if PORT_OVERLAYS
     // Service $11 turns BG2 on before the picture that goes under it loads, so the overlay comes
@@ -5191,6 +5216,7 @@ static void bladesTick(void)
 // $1E: close the picture on the screen; the text waits until it is closed.
 static void bladesClose(u16 delay)
 {
+    plainTiles(curBg);
     u32 start = vtimer + delay;
     if (gSourceNextInputDelay != 0xFFFF)
     {
@@ -5211,9 +5237,10 @@ static void bladesClose(u16 delay)
 }
 
 // Called by the loader: a picture that $14 opens is hidden behind the blank tile until then.
-static void bladesArm(void)
+static void bladesArm(u16 picture)
 {
     if (!gBladeOpenNext) return;
+    plainTiles(picture);
     u16 delay = gBladeOpenNext & ~PORT_BLADE_OPEN;
     gBladeOpenNext = 0;
     if (!bladesCanTurn()) return;             // shown at once
@@ -5878,6 +5905,7 @@ static void irisStop(void) { gIrisOn = gIrisHalf = FALSE; gIrisAfterFade = FALSE
 // $0C: close the picture on the screen; the text waits until it is closed.
 static void irisClose(void)
 {
+    plainTiles(curBg);
     u32 start = vtimer + PORT_IRIS_CLOSE_DELAY;
     if (gSourceNextInputDelay != 0xFFFF)
     {
@@ -5906,9 +5934,10 @@ static void irisClose(void)
 }
 
 // Called by the loader: a picture that $0D opens is hidden behind the blank tile until then.
-static void irisArm(void)
+static void irisArm(u16 picture)
 {
     if (!gIrisOpenNext) return;
+    plainTiles(picture);
     gIrisOpenNext = FALSE;
     if (gSnowActive) return;                  // its tiles are the snow's: shown at once
     if (!irisScene(TRUE)) return;             // no RAM for it: shown at once

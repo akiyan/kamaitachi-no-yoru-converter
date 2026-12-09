@@ -151,8 +151,8 @@ class MapperPageTests(unittest.TestCase):
             assets, src, out = root / 'assets', root / 'src', root / 'out'
             for path in (assets, src, out):
                 path.mkdir()
-            (assets / 'manifest.json').write_text(json.dumps(dict(version=4, resources=[
-                dict(md_id=1, tiles=2, tile_offset=3), dict(md_id=0, tiles=3, tile_offset=0)])))
+            (assets / 'manifest.json').write_text(json.dumps(dict(version=5, resources=[
+                dict(md_id=1, tiles=2, tile_offset=3, own_tiles=True), dict(md_id=0, tiles=3, tile_offset=0, own_tiles=True)])))
             (assets / 'back_tiles.bin').write_bytes(tiles(3, 2))
             (assets / 'back_maps.bin').write_bytes(bytes(2 * MAP_BYTES))
             (assets / 'silhouettes.json').write_text(json.dumps(dict(version=5, mask_cells=[1, 1])))
@@ -175,9 +175,86 @@ class MapperPageTests(unittest.TestCase):
             self.assertIn(f'#define BANK_KANJI_GRID_DATA 0x{rom_banks.WINDOW + at:06X}UL', (src / 'bank_img.h').read_text())
             full = [bytearray(PAGE_BYTES - 8)]
             self.assertEqual(rom_banks.place_tables(full, dict(T=table)), dict(T=(FIRST_BANK + 1, rom_banks.WINDOW)))
-            (assets / 'manifest.json').write_text(json.dumps(dict(version=3, resources=[])))
+            (assets / 'manifest.json').write_text(json.dumps(dict(version=4, resources=[])))
             with self.assertRaises(ValueError):
                 rom_banks.build(assets / 'manifest.json', assets / 'silhouettes.json', [], OPS, [], src, out)
+
+
+ALL_OPS = dict(OPS, PORT_IF_FLAG=63, PORT_BLADES=48, PORT_IRIS=57, WAIT=7)
+
+
+def entry(md_id, tile_count, offset, own=False):
+    return dict(md_id=md_id, tiles=tile_count, tile_offset=offset, own_tiles=own)
+
+
+class CompressedPictureTests(unittest.TestCase):
+    def test_only_pictures_the_runtime_just_loads_are_compressed(self):
+        ops = ALL_OPS
+        program = [ops['BG'], 0, ops['TEXT'], 0,
+                   ops['BG'], 1, ops['PORT_BLADES'], 0,                 # the blades read picture 1
+                   ops['BG'], 2, ops['SILHOUETTE'], 3,                  # people on picture 2
+                   ops['PORT_IF_FLAG'], 1, ops['GOTO'], 24,
+                   ops['BG'], 4, ops['PORT_IRIS'], 0,                   # reached past the skipped GOTO
+                   ops['BG'], 5, ops['END'], 0,
+                   ops['BG'], 6, ops['WAIT'], 1]
+        entries = [entry(i, 4, 4 * i) for i in range(8)]
+        entries[5]['own_tiles'] = True                                  # a lens, the curtain, an overlay
+        drawn = rom_banks.drawn_masks(program, ops)
+        # 3 and 7 are never shown by the program (as the bookmark screen's picture): only loaded.
+        self.assertEqual(rom_banks.compressed_pictures(program, ops, entries, drawn), {0, 3, 6, 7})
+
+    def test_an_op_nobody_sorted_stops_the_build(self):
+        ops = dict(ALL_OPS, PORT_SOMETHING_NEW=99)
+        with self.assertRaises(ValueError):
+            rom_banks.compressed_pictures([ops['BG'], 0], ops, [entry(0, 1, 0)], {})
+        self.assertFalse(set(OPS) - rom_banks.READS_PICTURE - rom_banks.LEAVES_PICTURE)
+        self.assertFalse(rom_banks.READS_PICTURE & rom_banks.LEAVES_PICTURE)
+
+    def test_every_op_of_the_compiler_is_sorted(self):
+        import compile_port
+        self.assertFalse(set(compile_port.OPS) - rom_banks.READS_PICTURE - rom_banks.LEAVES_PICTURE)
+        self.assertFalse(rom_banks.READS_PICTURE - set(compile_port.OPS))
+
+    def test_compressed_tiles_unpack_by_block(self):
+        rng = __import__('random').Random(3)
+        data = bytes(rng.choice((0x00, 0x11, 0x23)) for _ in range(70 * TILE_BYTES))
+        packed = rom_banks.compress_tiles(data)
+        blocks = -(-70 // rom_banks.CHUNK_TILES)
+        starts = [int.from_bytes(packed[2 * k:2 * k + 2], 'big') for k in range(blocks)]
+        self.assertEqual(starts[0], 2 * blocks)
+        for k, start in enumerate(starts):
+            self.assertEqual(start % 2, 0)
+            tile = rom_banks.CHUNK_TILES * TILE_BYTES
+            self.assertEqual(rom_banks.lz4w.unpack(packed[start:]), data[k * tile:(k + 1) * tile])
+        self.assertLess(len(packed), len(data))
+
+    def test_build_compresses_the_loaded_pictures_and_keeps_their_maps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            assets, src, out = root / 'assets', root / 'src', root / 'out'
+            for path in (assets, src, out):
+                path.mkdir()
+            (assets / 'manifest.json').write_text(json.dumps(dict(version=5, resources=[
+                entry(0, 40, 0), entry(1, 2, 40, own=True)])))
+            plain = bytes([0x11, 0x22] * 16) * 40
+            (assets / 'back_tiles.bin').write_bytes(plain + tiles(2))
+            maps = bytes(range(256)) * 7
+            (assets / 'back_maps.bin').write_bytes(maps * 2)
+            (assets / 'silhouettes.json').write_text(json.dumps(dict(version=5, mask_cells=[1])))
+            (assets / 'silhouette_masks.bin').write_bytes(bytes(CELL_BYTES))
+            report = rom_banks.build(assets / 'manifest.json', assets / 'silhouettes.json',
+                                     [OPS['BG'], 0, OPS['TEXT'], 0, OPS['BG'], 1], OPS, [], src, out)
+            self.assertEqual(report['compressed_pictures'], [0])
+            packed = rom_banks.compress_tiles(plain)
+            self.assertEqual(report['compressed_bytes'], dict(plain=len(plain), compressed=len(packed)))
+            source = (src / 'bank_img.c').read_text()
+            self.assertIn('const u8 back_tile_chunks[BACK_IMAGES] = {2,0};', source)
+            page = (out / 'banks.bin').read_bytes()
+            self.assertEqual(page[:len(packed)], packed)
+            map_at = rom_banks.aligned(len(packed))
+            self.assertEqual(page[map_at:map_at + MAP_BYTES], maps)
+            self.assertIn(f'(const u16 *)0x{rom_banks.WINDOW + map_at:06X}UL', source)
+            self.assertIn('#define BACK_CHUNK_TILES 32', (src / 'bank_img.h').read_text())
 
 
 if __name__ == '__main__':
