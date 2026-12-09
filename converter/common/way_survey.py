@@ -19,7 +19,10 @@ nothing of the build - its new arguments only name another picture or sound, whi
 on its own - unless the token's first argument is what chooses its behaviour (BY_ARGUMENT).
 
 `--persistent 51` asks the same of a later play: the ways the loop flags open are walked too (and
-the profile's own ways of a later play count as carried, as `--later-plays` builds them).
+the profile's own ways of a later play count as carried, as the Mega Drive build has them).
+
+`--coverage` counts every way of the profile, those of later plays too, as the Mega Drive build
+carries them all.
 
 usage: way_survey.py SCENARIO_IR ROUTE_PROFILE [--ending N] [--persistent FLAG] [--json OUT]
 """
@@ -201,7 +204,7 @@ def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None, persiste
 def carried(ir, profile, later_plays=False):
     """What the profile's ways already carry: their nodes in order, their commands, assets and states.
 
-    later_plays: count the profile's ways behind a loop flag too, as a `--later-plays` build has them."""
+    later_plays: count the profile's ways behind a loop flag too, as the Mega Drive build has them."""
     states = {}
     route = extract_route.resolve(ir, profile, later_plays, states)
     have_nodes = set(route['nodes']) | {n for b in route['branches'] for n in b['nodes']}
@@ -233,7 +236,7 @@ def ending_nodes(nodes):
     return out
 
 
-def coverage(ir, profile, later_plays=False):
+def coverage(ir, profile, later_plays=True):
     """How much of the scenario the profile's ways carry: nodes, events and endings.
 
     `--options` says what to add next; this says how far that has got, which is what filling the
@@ -577,7 +580,7 @@ def main():
     a = p.parse_args()
     ir, profile = json.loads(a.ir.read_text()), json.loads(a.profile.read_text())
     if a.coverage:
-        got = coverage(ir, profile, bool(a.persistent))
+        got = coverage(ir, profile)
         print(f"nodes {got['nodes']}/{got['reachable_nodes']} reachable ({got['total_nodes']} in all), "
               f"events {got['events']}/{got['reachable_events']} ({got['total_events']} in all), "
               f"endings {got['endings']}/{got['reachable_endings']} ({got['total_endings']} in all)")

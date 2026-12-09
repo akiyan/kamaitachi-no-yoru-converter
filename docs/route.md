@@ -79,7 +79,8 @@
   **置かれるまで待つ**（2026-12-08。それまでは最初の周で取ろうとして
   `Branch choice ... is not compiled` で止まり、分岐の中の分岐にある7つ目の関門 `$09:804C` で
   `--later-plays` のビルドが通らなかった）。仕事が尽きても置かれていない関門だけが、道を置けない理由になる。
-- `extract_route.resolve(later_plays=True)` だけが解く。`convert.py --later-plays`（MD版だけ）で渡し、MSX版・GG版の `route.json` には入らない。
+- `extract_route.resolve(later_plays=True)` だけが解く。MD版の変換は必ずこれで解き（2026-12-09まではMD版でも
+  `convert.py --later-plays` を付けたときだけだった）、MSX版・GG版の `route.json` には入らない。
   **入れ子の `condition` も同じ**です（2026-12-07にそう直しました。それまで外していたのは一番外側だけで、分岐の中の
   `condition`（4つ目・7つ目・8つ目の道）が1周目の `route.json` に残り、分岐をすべて入れるMSX版の変換が
   「分岐が親の選択肢から始まっていない」で止まっていました）。

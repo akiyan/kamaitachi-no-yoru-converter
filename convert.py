@@ -67,18 +67,20 @@ TARGETS = ('md', 'gg', 'msx')
 
 
 def convert(rom, output, target='md', jobs=2, background_art=None, title_art=None, title=True,
-            trace_cache=None, later_plays=False, mml2vgm=None, md_mapper='sega'):
+            trace_cache=None, mml2vgm=None, md_mapper='sega'):
     if target not in TARGETS:
         raise ValueError(f'Unsupported target: {target}')
     if output.exists():
         raise ValueError('Use a new output directory; existing results are preserved')
     source = output / 'source'
-    # prepare validates the ROM before creating directories.
-    if later_plays and target != 'md':
-        raise ValueError('The ways of later plays are for the Mega Drive only')
     if md_mapper not in MD_MAPPERS or (md_mapper != 'sega' and target != 'md'):
         raise ValueError(f'Unsupported Mega Drive mapper {md_mapper!r} for {target}')
-    prepare(rom, source, ROOT / 'decoder', later_plays=later_plays)
+    # prepare validates the ROM before creating directories. The route is every way the route
+    # definition has: the Mega Drive takes the ways of later plays too (a way a loop flag opens, as
+    # the pink bookmark's cipher story; docs/branches.md), which only its runtime can gate, so the
+    # Game Gear and the MSX take the first play's. There is no build of the first play alone for the
+    # Mega Drive any more (2026-12-09): a build carries everything that is done.
+    prepare(rom, source, ROOT / 'decoder', later_plays=target == 'md')
     # Every target waits for the sounds' markers from the same measured frame counts, so the table is
     # checked against the sounds' own sequences before anything is built (rom_song.check_markers).
     rom_song.check_markers((source / 'original.smc').read_bytes(),
@@ -282,8 +284,6 @@ if __name__ == '__main__':
                    '(default: $MML2VGM, else the pinned build in vendor/mml2vgm-bin from '
                    './setup-mml2vgm-linux.sh)')
     p.add_argument('--jobs', type=int, default=2)
-    p.add_argument('--later-plays', action='store_true',
-                   help='md: also the ways of later plays (the pink bookmark; docs/branches.md). Its songs are not mapped yet')
     p.add_argument('--background-art', type=Path, help='Optional user-provided tuned background directory')
     p.add_argument('--title-art', type=Path, help='Optional user-created artwork replacing the converted title')
     p.add_argument('--no-title', action='store_true', help='Start at the menu without the converted title')
@@ -292,6 +292,6 @@ if __name__ == '__main__':
     if a.title_art and a.no_title: p.error('--title-art cannot be combined with --no-title')
     result = convert(a.rom.resolve(), a.output.resolve(), a.target, a.jobs,
                      a.background_art, a.title_art, not a.no_title,
-                     a.trace_cache.resolve() if a.trace_cache else None, a.later_plays,
+                     a.trace_cache.resolve() if a.trace_cache else None,
                      a.mml2vgm.resolve() if a.mml2vgm else None, md_mapper=a.md_mapper)
     print(json.dumps(result['result'], indent=2))
