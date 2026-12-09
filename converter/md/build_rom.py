@@ -117,8 +117,10 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
     sgdk = ENGINE / 'vendor/sgdk'
     if not (sgdk / 'makefile.gen').is_file():
         raise ValueError('SGDK is missing; run targets/md/engine/scripts/setup-sgdk-linux.sh first')
-    # The sound effects kept as codes need the fork's packed PCM (akiyan/SGDK 50e2db3, pcm_vq.py).
-    if 'XGM2_playPackedPCMEx' not in (sgdk / 'inc/snd/xgm2.h').read_text(errors='replace'):
+    # The sound effects kept as codes need the fork's packed PCM (akiyan/SGDK 50e2db3, pcm_vq.py),
+    # started on 64-byte boundaries (akiyan/SGDK 77a495b, XGM2_PCM_START_ALIGN).
+    xgm2 = (sgdk / 'inc/snd/xgm2.h').read_text(errors='replace')
+    if 'XGM2_playPackedPCMEx' not in xgm2 or 'XGM2_PCM_START_ALIGN' not in xgm2:
         raise ValueError('SGDK predates the packed PCM of the sound effects; '
                          'run targets/md/engine/scripts/setup-sgdk-linux.sh again to update it')
     for name in ('font/ui-glyphs.json', 'audio.json', 'manifest.json', 'silhouettes.json', 'profile/profile.json',

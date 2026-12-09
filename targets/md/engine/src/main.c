@@ -3266,9 +3266,10 @@ static bool portSfxPlayPCM(const PortSfx *effect, u32 offset, u32 length, SoundP
     pcmSelect(effect->page, channel);
     if (effect->vq)
     {
-        // Codes start on a 256-byte boundary, which is every 512 samples: a start between two goes
-        // back to the one before (the converter keeps loops on them, compile_port.vq_loops).
-        u16 back = offset & 511;
+        // The driver starts codes on XGM2_PCM_START_ALIGN-byte boundaries, which is every 128 samples:
+        // a start between two goes back to the one before (the converter's starts are all on them,
+        // compile_port.vq_starts).
+        u16 back = offset & (2 * XGM2_PCM_START_ALIGN - 1);
         return XGM2_playPackedPCMEx((const u8 *)portSfxAddress(effect, offset - back), length + back,
                                     channel, 15, effect->half, loop);
     }
@@ -3315,8 +3316,8 @@ static void portSfxServiceTimeline(const PortSfx *effect, u16 slot)
         segment = &effect->segments[timeline->next++];
     if (!segment) return;
 
-    // If a frame was missed, skip expired segments. XGM2's start address is
-    // aligned to 256 bytes, so a late start can only seek in whole blocks.
+    // If a frame was missed, skip expired segments, in whole blocks of 256 samples as the
+    // segments are laid out.
     u32 late = phase - segment->start * SFX_SAMPLE_UNITS;
     u16 rounding = timeline->step / 2;
     u32 skip = late > rounding ? ((late - rounding) / (256 * SFX_SAMPLE_UNITS)) * 256 : 0;
@@ -3580,8 +3581,9 @@ static void portServiceSfx(void)
         u32 blocks = (effect->size - effect->loop_offset) >> (effect->half ? 5 : 6);
         // The three external PCM entries are at the end of the XGM2 sample ID table.
         vu8 *descriptor = (vu8 *)(Z80_RAM + 0x1C00 + 0x1F4 + 4 * channel);
+        // address / 256, with address bits 6-7 in its top two bits (XGM2_PCM_START_ALIGN)
         descriptor[0] = address >> 8;
-        descriptor[1] = address >> 16;
+        descriptor[1] = ((address >> 16) & 0x3F) | (address & 0xC0);
         descriptor[2] = blocks;
         descriptor[3] = blocks >> 8;
         portSfxReload[slot] = NULL;
