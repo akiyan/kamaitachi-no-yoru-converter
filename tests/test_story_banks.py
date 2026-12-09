@@ -35,6 +35,17 @@ class PackTests(unittest.TestCase):
 
 
 class TableTests(unittest.TestCase):
+    def test_text_packed_after_the_tables_fills_the_room_they_leave(self):
+        pages = [bytearray()]
+        bank, address, _ = story_banks.place(pages, PAGE_BYTES // 2)
+        self.assertEqual((bank, address), (FIRST_BANK, WINDOW))
+        blocks = [[b'x' * 1022]] * (PAGE_BYTES // 1024)          # a page of text in 1 KB blocks
+        pages, places = story_banks.pack(blocks, pages=pages)
+        self.assertEqual(len(pages), 2)
+        self.assertEqual(len(pages[0]), PAGE_BYTES)                # nothing left over before the next page
+        self.assertEqual(len(pages[1]), PAGE_BYTES // 2)
+        self.assertEqual(places[0], (FIRST_BANK, [WINDOW + PAGE_BYTES // 2]))
+
     def test_a_table_is_written_where_it_was_reserved(self):
         pages, _ = story_banks.pack([[b'abc']])
         bank, address, where = story_banks.place(pages, 48)

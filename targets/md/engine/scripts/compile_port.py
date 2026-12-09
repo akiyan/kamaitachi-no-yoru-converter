@@ -489,13 +489,17 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     # builds again with it in PORT_FIXED_PAGES, {window: [page, address]}, and that page is read there.
     fixed_pages = json.loads(os.environ.get('PORT_FIXED_PAGES') or '{}')
     story_fixed = fixed_pages.get('story')
-    story_pages, story_places = story_banks.pack(story_blocks, fixed=story_fixed)
     # The tables a page is read by go to the window as well (main.c portResume, portChoice,
     # portResumeScene): they grow with the story the way the text does, and together they are what
     # was filling the fixed part up. The room is reserved here, before the later windows' pages are
     # counted, and filled in once the tables are built. A scene is kept once and the pages name it
     # (PortResume.scene), so its table takes the scenes the pages name: room for one a page left
     # most of a story page empty (2026-12-09: 1,501 scenes for 6,740 pages, 240,994 bytes).
+    # A table stays whole in one page and a block of text is small, so the tables go first and the
+    # text fills what they leave: the last page, which the fixed part can keep, is then only what
+    # does not fit (2026-12-10: the 70,656-byte scene table had a page of its own after 20 KB the
+    # first one had left).
+    story_pages = [bytearray()]
     PORT_RESUME_BYTES, PORT_CHOICE_BYTES, PORT_SCENE_BYTES = 16, 16, 46
     story_options = sum(len(page['choice_options']) for page in pages if 'choice_options' in page)
     option_bank, option_addr, option_where = story_banks.place(story_pages, 4 * story_options, fixed=story_fixed)
@@ -511,6 +515,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     scene_at = {row: i for i, row in enumerate(scene_rows)}
     scene_bank, scene_addr, scene_where = story_banks.place(
         story_pages, PORT_SCENE_BYTES * len(scene_rows), fixed=story_fixed)
+    story_pages, story_places = story_banks.pack(story_blocks, fixed=story_fixed, pages=story_pages)
     lines = ["#ifndef _SCRIPT_H_", "#define _SCRIPT_H_", '#include "savegame.h"',
              "#define NVL_PORT_SAVE 1", f"#define NVL_SKIP_TITLE {int(title_art is None and title_source is None)}",
              "#define NVL_SKIP_INTRO 1",
