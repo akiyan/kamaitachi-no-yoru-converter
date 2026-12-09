@@ -13,6 +13,8 @@ See docs/rom-layout.md.
 """
 import json
 
+import lz4w
+
 WINDOW = 0x380000
 PAGE_BYTES = 0x80000
 FIRST_BANK = WINDOW // PAGE_BYTES   # the page the cartridge maps into the window at reset
@@ -32,6 +34,95 @@ ALIGN = 4
 
 def aligned(size):
     return (size + ALIGN - 1) // ALIGN * ALIGN
+
+
+# Compressed pictures: a picture that the runtime only ever loads keeps its patterns as LZ4W blocks of
+# CHUNK_TILES tiles (lz4w.py), each unpacked into the load's row buffer on the stack (main.c
+# loadBackgroundTilesHidden; the heap has no room for more) and written to VRAM. Everything else
+# that reads a picture's patterns from its page does so by tile number while the picture shows:
+# the people's burn, the lens, the curtain, the blades and the iris (main.c applySilSet,
+# silBlindPhase, lensLoad, curtainPicture, bladeApply, irisRows). Their pictures stay plain.
+CHUNK_TILES = 32
+# The ops after which the runtime reads the picture on screen by tile number (main.c, 2026-12-09):
+# the burn (burnSilhouette, unburnSilhouette, silBlindTick), the lens (gLensNext), the blades and
+# the iris (armed for the next load, or closing the picture shown) and the curtain. A picture that
+# needs its own pattern in every cell (people, a lens, the curtain, an overlay: the manifest's
+# own_tiles) is plain whatever runs on it.
+READS_PICTURE = frozenset({'SILHOUETTE', 'UNSILHOUETTE', 'PORT_SIL_BLIND', 'PORT_LENS', 'PORT_BLADES',
+                           'PORT_IRIS', 'PORT_CURTAIN'})
+# The ops checked not to: their handlers reach those readers only through the frame loop, where the
+# burn, the blades and the iris read only after the ops above (the collapse, the noise and the red
+# wipe draw their own tiles and read the people's masks; the slit and the band read the map).
+# An op in neither set stops the build: say which it is before a picture can be compressed under it.
+LEAVES_PICTURE = frozenset({
+    'BG', 'FADEIN', 'CUT', 'FADEOUT', 'BGM', 'BGMSTOP', 'BGMFADE', 'WAIT', 'TEXT', 'RESTART', 'LABEL',
+    'CLEAR', 'ONTYPED', 'SNOWSTART', 'SNOWSTOP', 'SFX', 'GOTO', 'TEXTCONT', 'SFX_SYNC', 'KEYWAIT', 'END',
+    'BGMFADEIN_FRAMES', 'BGMFADEOUT_FRAMES', 'PORT_SFX_PLAY', 'PORT_SFX_STOP', 'PORT_CURY',
+    'PORT_FLASH', 'PORT_LUMA', 'PORT_SFX_WAIT', 'PORT_CHOICE', 'PORT_BGM_LEVEL', 'PORT_BGM_TARGET',
+    'PORT_BGM_RAMP', 'PORT_BLANK', 'PORT_STRETCH', 'PORT_CREDITS', 'PORT_BG_LATENCY', 'PORT_CULPRIT',
+    'PORT_INPUT_DELAY', 'PORT_ON_CHOICE', 'PORT_RED', 'PORT_SIL_COLOR', 'PORT_MORPH', 'PORT_SHUTTER',
+    'PORT_WAVE', 'PORT_NOISE', 'PORT_END_GLYPH', 'PORT_BGM_WAIT', 'PORT_COUNT_ENDING',
+    'PORT_BGM_SECTION', 'PORT_IF_FLAG', 'PORT_SET_FLAG', 'PORT_CLEAR_FLAG', 'PORT_SLIT', 'PORT_BAND',
+    'PORT_TEXT_DISSOLVE', 'PORT_WHITEOUT', 'PORT_BGM_FADE_WAIT', 'PORT_CHAPTER', 'PORT_SQUEEZE',
+    'PORT_BLINK', 'PORT_OVERLAY', 'PORT_TV_OFF', 'PORT_STATIC', 'PORT_SHAKE', 'PORT_FLASHES',
+    'PORT_SWIRL', 'PORT_OPTION_ROWS', 'PORT_SIL_WAIT', 'PORT_NOISE_SIL', 'PORT_COLLAPSE',
+    'PORT_COLLAPSE_SIL', 'PORT_RED_WIPE', 'PORT_BAND'})
+
+
+def walk(program, ops):
+    """Every (pc, background) the runtime can reach: GOTO jumps, PORT_ON_CHOICE and PORT_IF_FLAG may
+    skip the next command, END stops. background is the picture of the latest BG (None before one)."""
+    seen, work = set(), [(0, None)]
+    skips = {ops.get('PORT_ON_CHOICE'), ops.get('PORT_IF_FLAG')} - {None}
+    while work:
+        pc, background = work.pop()
+        while 0 <= pc < len(program) and (pc, background) not in seen:
+            seen.add((pc, background))
+            yield pc, background
+            op, arg = program[pc], program[pc + 1]
+            if op == ops['BG']:
+                background = arg
+            elif op == ops['GOTO']:
+                pc = arg
+                continue
+            elif op in skips:
+                work.append((pc + 4, background))
+            elif op == ops.get('END'):
+                break
+            pc += 2
+
+
+def compressed_pictures(program, ops, entries, drawn):
+    """The pictures whose tiles can be compressed: no own pattern per cell, no mask drawn on them, and no
+    op that reads the picture by tile number runs while they show (READS_PICTURE)."""
+    unknown = sorted(set(ops) - READS_PICTURE - LEAVES_PICTURE)
+    if unknown:
+        raise ValueError(f'Ops {unknown} are not sorted into rom_banks.READS_PICTURE or LEAVES_PICTURE')
+    reading = {ops[name] for name in READS_PICTURE if name in ops}
+    read = {background for pc, background in walk(program, ops) if program[pc] in reading}
+    if None in read:
+        raise ValueError('An op reads the picture before any picture is loaded')
+    if any('own_tiles' not in e for e in entries):
+        raise ValueError('Stale background assets: rebuild them for own_tiles')
+    return {e['md_id'] for e in entries
+            if not e['own_tiles'] and e['md_id'] not in read and not drawn.get(e['md_id'])}
+
+
+def compress_tiles(data):
+    """A picture's patterns as LZ4W blocks: a big-endian u16 offset of each block from the start,
+    then the blocks (word aligned; lz4w_unpack reads words)."""
+    blocks = [lz4w.pack(data[k:k + CHUNK_TILES * TILE_BYTES])
+              for k in range(0, len(data), CHUNK_TILES * TILE_BYTES)]
+    for k, block in enumerate(blocks):
+        if lz4w.unpack(block) != data[k * CHUNK_TILES * TILE_BYTES:(k + 1) * CHUNK_TILES * TILE_BYTES]:
+            raise ValueError('An LZ4W block does not unpack to its tiles')
+    out = bytearray(2 * len(blocks))
+    for k, block in enumerate(blocks):
+        out[2 * k:2 * k + 2] = len(out).to_bytes(2, 'big')
+        out += block
+    if len(out) > 0xFFFF:
+        raise ValueError('Compressed tiles exceed the u16 offsets')
+    return bytes(out)
 
 
 def drawn_masks(program, ops, scenes=()):
@@ -167,14 +258,16 @@ def burn_tiles(tile_data, tile_map, palette, nsil, mask, color=SIL_COLOR_BASE, m
 
 
 def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burned=None, attached=None,
-         first_bank=FIRST_BANK):
+         first_bank=FIRST_BANK, compressed=None):
     """Lay the groups out in pages (first fit). Return pages and window addresses.
 
     burned: {mask: tiles} of masks drawn on one picture, stored after the mask (long aligned)
     in the same order as its cells.
     attached: {picture: bytes} that are read while drawing the picture (its lenses), stored
-    right after its map."""
-    burned, attached = burned or {}, attached or {}
+    right after its map.
+    compressed: {picture: its compressed tiles (compress_tiles)}, stored in place of its tiles; the map
+    follows on a long word."""
+    burned, attached, compressed = burned or {}, attached or {}, compressed or {}
     if len(maps) != MAP_BYTES * len(tile_counts):
         raise ValueError('Background maps do not match the manifest')
     mask_offsets = [0]
@@ -189,11 +282,16 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burne
     back = [None] * len(tile_counts)
     sil = [None] * len(mask_cells)
     for picture_ids, mask_ids in groups(len(tile_counts), drawn):
-        parts = []
+        parts, map_at = [], {}
         for i in picture_ids:
             start = tile_offsets[i] * TILE_BYTES
-            parts.append((('back', i), tiles[start:start + tile_counts[i] * TILE_BYTES] +
-                          maps[i * MAP_BYTES:(i + 1) * MAP_BYTES] + attached.get(i, b'')))
+            if i in compressed:
+                if attached.get(i): raise ValueError(f'Compressed picture {i} has a lens')
+                pattern = compressed[i] + bytes(aligned(len(compressed[i])) - len(compressed[i]))
+            else:
+                pattern = tiles[start:start + tile_counts[i] * TILE_BYTES]
+            map_at[i] = len(pattern)
+            parts.append((('back', i), pattern + maps[i * MAP_BYTES:(i + 1) * MAP_BYTES] + attached.get(i, b'')))
         for m in mask_ids:
             data = masks[mask_offsets[m]:mask_offsets[m + 1]]
             if m in burned:
@@ -213,7 +311,7 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burne
             address = WINDOW + len(page)
             page.extend(data)
             if kind == 'back':
-                back[index] = (bank, address, address + tile_counts[index] * TILE_BYTES)
+                back[index] = (bank, address, address + map_at[index])
             else:
                 sil[index] = (bank, address)
     if not pages:
@@ -253,7 +351,7 @@ def lens_blocks(lenses, data):
 
 
 def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=None, steps=None,
-            first_bank=FIRST_BANK):
+            first_bank=FIRST_BANK, chunks=None):
     """C tables for the window addresses; sil entries are None for masks never drawn.
     burned_on: {mask: picture} of masks stored with their burned tiles.
     lenses: (picture, offset after its map) of each lens (lens_blocks)."""
@@ -265,6 +363,10 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=No
          'extern const u8 back_bank[BACK_IMAGES];',
          'extern const u8 *const back_tile_data[BACK_IMAGES];',
          'extern const u16 *const back_map[BACK_IMAGES];',
+         '// Compressed pictures (rom_banks.compress_tiles): the number of LZ4W blocks of BACK_CHUNK_TILES',
+         '// tiles their patterns are kept in, 0 for plain patterns (not BACK_PACKED_TILES: those share tiles).',
+         f'#define BACK_CHUNK_TILES {CHUNK_TILES}',
+         'extern const u8 back_tile_chunks[BACK_IMAGES];',
          '#if SIL_COUNT > 0',
          'extern const u8 sil_bank[SIL_COUNT];',
          'extern const SilCell *const sil_cells[SIL_COUNT];',
@@ -284,7 +386,8 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=No
     c = [f'#include "{header}"',
          'const u8 back_bank[BACK_IMAGES] = {' + ','.join(str(b) for b, _, _ in back) + '};',
          'const u8 *const back_tile_data[BACK_IMAGES] = {' + ','.join(f'(const u8 *)0x{a:06X}UL' for _, a, _ in back) + '};',
-         'const u16 *const back_map[BACK_IMAGES] = {' + ','.join(f'(const u16 *)0x{m:06X}UL' for _, _, m in back) + '};']
+         'const u16 *const back_map[BACK_IMAGES] = {' + ','.join(f'(const u16 *)0x{m:06X}UL' for _, _, m in back) + '};',
+         'const u8 back_tile_chunks[BACK_IMAGES] = {' + ','.join(str((chunks or {}).get(i, 0)) for i in range(len(back))) + '};']
     if lenses:
         c.append(f'const u8 *const back_lens_data[{len(lenses)}] = ' + '{' + ','.join(
             f'(const u8 *)0x{back[picture][2] + offset:06X}UL' for picture, offset in lenses) + '};')
@@ -302,8 +405,8 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
     """Write src/bank_img.[ch], out/banks.bin and out/banks.json from the converted assets."""
     assets = manifest_path.parent
     manifest = json.loads(manifest_path.read_text())
-    if manifest.get('version', 0) < 4:
-        raise ValueError('Stale background assets: rebuild them for the mapper pages')
+    if manifest.get('version', 0) < 5:
+        raise ValueError('Stale background assets: rebuild them for the mapper pages and own_tiles')
     entries = sorted(manifest['resources'], key=lambda e: e['md_id'])
     if [e['md_id'] for e in entries] != list(range(len(entries))):
         raise ValueError('Background IDs are not contiguous')
@@ -344,17 +447,27 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
         burned_on[m] = picture
     listed = manifest.get('lenses', [])
     attached, lenses = lens_blocks(listed, (assets / 'back_lens.bin').read_bytes() if listed else b'')
+    packable = compressed_pictures(program, ops, entries, drawn)
+    if any(lens['md_id'] in packable for lens in listed):
+        raise ValueError('A picture with a lens is not one the runtime only loads')
+    compressed = {i: compress_tiles(tiles[entries[i]['tile_offset'] * TILE_BYTES:
+                                  (entries[i]['tile_offset'] + entries[i]['tiles']) * TILE_BYTES]) for i in sorted(packable)}
+    chunks = {i: -(-entries[i]['tiles'] // CHUNK_TILES) for i in compressed}
     pages, back, sil = pack([e['tiles'] for e in entries], [e['tile_offset'] for e in entries],
-                            tiles, maps, silhouettes['mask_cells'], masks, drawn, burned, attached, first_bank)
+                            tiles, maps, silhouettes['mask_cells'], masks, drawn, burned, attached, first_bank, compressed)
     placed = place_tables(pages, tables or {}, first_bank)
-    header, source = sources('bank_img.h', back, sil, burned_on, placed, lenses, colors, burned_steps, first_bank)
+    header, source = sources('bank_img.h', back, sil, burned_on, placed, lenses, colors, burned_steps, first_bank,
+                             chunks)
     (src / 'bank_img.h').write_text(header)
     (src / 'bank_img.c').write_text(source)
     (out / 'banks.bin').write_bytes(b''.join(bytes(p) + b'\xff' * (PAGE_BYTES - len(p)) for p in pages))
     report = dict(window=WINDOW, page_bytes=PAGE_BYTES, first_bank=first_bank,
                   pages=[dict(bank=first_bank + i, bytes=len(p)) for i, p in enumerate(pages)],
                   undrawn_masks=[i for i, e in enumerate(sil) if e is None],
-                  burned_masks={str(m): p for m, p in burned_on.items()})
+                  burned_masks={str(m): p for m, p in burned_on.items()},
+                  compressed_pictures=sorted(compressed),
+                  compressed_bytes=dict(plain=sum(entries[i]['tiles'] * TILE_BYTES for i in compressed),
+                                    compressed=sum(len(data) for data in compressed.values())))
     if placed:
         report['tables'] = {name: dict(bank=bank, bytes=len(tables[name])) for name, (bank, _) in placed.items()}
     (out / 'banks.json').write_text(json.dumps(report, indent=2) + '\n')
