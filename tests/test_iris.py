@@ -1,4 +1,5 @@
-"""Picture effects $0C/$0D: the iris's frames for the MD, on a synthetic picture and circle."""
+"""Picture effects $0C/$0D: the iris's lines for the MD and the frames the runtime makes of them, on
+synthetic circles and pictures."""
 from pathlib import Path
 import sys
 import unittest
@@ -8,9 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'converter/md'))
 import iris  # noqa: E402
 import iris_tables  # noqa: E402
 
+T = iris_tables
+
 
 def windows(radius):
-    """224 (left, right) pairs of a circle around (128, 112) as hex, empty lines as (1, 0)."""
+    """224 (left, right) pairs of a circle around (128, 112) as hex, empty lines as (1, 0) (the source's)."""
     pairs = []
     for y in range(224):
         dy = y - 112
@@ -21,55 +24,99 @@ def windows(radius):
     return bytes(pairs).hex()
 
 
-def assets():
-    """A picture whose cell c shows tile c % 4 (tile t: every pixel t + 1), palette line 1, no people."""
-    tiles = b''.join(bytes([(t + 1) * 0x11] * 32) for t in range(4))
-    maps = b''.join((1 << 13 | c % 4).to_bytes(2, 'big') for c in range(32 * 28))
-    return dict(entry={}, tiles=tiles, maps=maps, palette=[[0] * 16] * 4, nsil=0, made=None, masks=b'',
-                mask_cells=[], colors={})
+def picture(own):
+    """Map words: tile c % 5, palette line 1 or 2 and the priority bit by the cell. The tiles: every pixel
+    of a row different (row r, pixel p: (r + p + t) % 15 + 1)."""
+    words = [(1 + c % 2) << 13 | (c % 3 == 0) << 15 | c % 5 for c in range(32 * 28)]
+    tiles = [bytes(((r + 2 * k + t) % 15 + 1) << 4 | (r + 2 * k + 1 + t) % 15 + 1
+                   for r in range(8) for k in range(4)) for t in range(5)]
+    return words, (lambda c: tiles[(words[c] & 0x7FF)] if not own else tiles[(c * 7) % 5])
+
+
+def reference(lines, words, own, shown):
+    """The frame pixel by pixel: a cell every pixel of which is inside shows the picture, one with none
+    the blank tile, the others their tile with the pixels outside cleared."""
+    cells, tiles = [], []
+    for c in range(32 * 28):
+        cy, cx = divmod(c, 32)
+        inside = [[lines[8 * cy + y][0] <= 8 * cx + x <= lines[8 * cy + y][1] for x in range(8)] for y in range(8)]
+        word = words[c]
+        if all(all(row) for row in inside):
+            cells.append(((word & 0xF800) | (c if own else word & 0x7FF)) + T.TILE_USER_INDEX)
+        elif not any(any(row) for row in inside):
+            cells.append(0)
+        else:
+            cells.append((word & 0xF800) | T.slot_tile(len(tiles)))
+            tile = bytearray(shown(c))
+            for y in range(8):
+                for x in range(8):
+                    if not inside[y][x]:
+                        tile[4 * y + x // 2] &= 0x0F if x % 2 == 0 else 0xF0
+            tiles.append(bytes(tile))
+    return cells, tiles
 
 
 class IrisTest(unittest.TestCase):
     def test_slots_follow_the_runs(self):
-        self.assertEqual(iris_tables.slot_tile(0), 0xC800 // 32)
-        self.assertEqual(iris_tables.slot_tile(64), 1920 + 93)
-        self.assertEqual(iris_tables.slot_tile(96), 0xEA00 // 32)
+        self.assertEqual(T.slot_tile(0), 0xC800 // 32)
+        self.assertEqual(T.slot_tile(64), 1920 + 93)
+        self.assertEqual(T.slot_tile(96), 0xEA00 // 32)
         with self.assertRaises(ValueError):
-            iris_tables.slot_tile(iris_tables.POOL)
+            T.slot_tile(T.POOL)
 
-    def test_inside_tile_keeps_the_pixels_inside(self):
-        tile = bytes([0x12] * 32)
-        out = iris_tables.inside_tile(tile, [0xC0] + [0] * 7)
-        self.assertEqual(out[:4], bytes([0x12, 0, 0, 0]))
-        self.assertEqual(out[4:], bytes(28))
+    def test_the_runtime_frame_is_the_circle_pixel_by_pixel(self):
+        # Every radius the closing and the opening pass, on shared and own tiles.
+        for own in (False, True):
+            words, shown = picture(own)
+            for radius in list(range(0, 260, 9)) + [3, 4, 7, 8, 112, 113, 120, 128, 255]:
+                lines = T.lines_of(windows(radius))
+                self.assertEqual(T.frame(lines, words, own, shown), reference(lines, words, own, shown),
+                                 f'radius {radius}, own {own}')
 
-    def test_frames_show_the_inside_blank_the_outside_and_edges_in_slots(self):
-        data = iris_tables.frames_of([windows(60)] * 64, dict(open=False, people=[]), assets())
-        self.assertEqual(len(data), iris_tables.FRAMES)
-        frame = data[0]
-        n = int.from_bytes(frame[:2], 'big')
-        cells = [int.from_bytes(frame[2 + 2 * c:4 + 2 * c], 'big') for c in range(32 * 28)]
-        middle = 14 * 32 + 16
-        self.assertEqual(cells[middle], iris_tables.TILE_USER_INDEX + (1 << 13 | middle % 4))
-        self.assertEqual(cells[0], 0)
-        slots = [c for c in cells if c & 0x7FF >= 0xC800 // 32]
-        self.assertEqual(len(slots), n)
-        self.assertEqual(len(frame), 2 + 2 * 32 * 28 + 32 * n)
-        # The end: closing blanks every cell, opening shows the picture.
-        self.assertEqual(set(data[-1][2:]), {0})
-        opened = iris_tables.frames_of([windows(60)] * 64, dict(open=True, people=[]), assets())[-1]
-        self.assertEqual(int.from_bytes(opened[2 + 2 * middle:4 + 2 * middle], 'big'),
-                         iris_tables.TILE_USER_INDEX + (1 << 13 | middle % 4))
+    def test_end_frames_hide_or_show_the_picture(self):
+        data = dict(close=[windows(60)] * 64, open=[windows(20)] * 64)
+        closing, opening = T.frames(data)
+        words, shown = picture(False)
+        self.assertEqual(T.frame(closing[-1], words, False, shown), ([0] * 896, []))
+        cells, tiles = T.frame(opening[-1], words, False, shown)
+        self.assertEqual(tiles, [])
+        self.assertEqual(cells[100], (words[100] & 0xF800 | words[100] & 0x7FF) + T.TILE_USER_INDEX)
 
-    def test_the_table_points_at_each_scene(self):
-        scenes = [dict(open=False, bg=0, people=[]), dict(open=True, bg=0, people=[])]
-        data = iris_tables.table(dict(close=[windows(100)] * 64, open=[windows(20)] * 64), scenes, lambda bg: assets())
-        self.assertEqual(int.from_bytes(data[:2], 'big'), 2)
-        first, second = (int.from_bytes(data[2 + 4 * k:6 + 4 * k], 'big') for k in range(2))
-        self.assertEqual(first, 2 + 8)
-        frame0 = int.from_bytes(data[first:first + 4], 'big')
-        self.assertEqual(frame0, 4 * iris_tables.FRAMES)
-        self.assertLess(first, second)
+    def test_the_table_makes_the_frames(self):
+        # The runtime's frames from the table, closing and opening, on shared and own tiles.
+        radii = list(range(255, 0, -4))
+        data = dict(close=[windows(r) for r in radii], open=[windows(r) for r in range(0, 256, 4)])
+        at, table, masks = T.table(data)
+        self.assertEqual([len(row) for row in at], [T.FRAMES, T.FRAMES])
+        self.assertLessEqual(len(masks), 64)
+        for own in (False, True):
+            words, shown = picture(own)
+            for direction, frames in enumerate(T.frames(data)):
+                for k, lines in enumerate(frames):
+                    self.assertEqual(T.make(table, at[direction][k], masks, words, own, shown),
+                                     reference(lines, words, own, shown), f'direction {direction} frame {k}')
+        # Closing's first frame: radius 255 crosses every row; its ranges follow, then the masks.
+        lines = T.lines_of(windows(255))
+        start = at[0][0]
+        self.assertEqual((table[start], table[start + 1]), (0, 28))
+        self.assertEqual(tuple(table[start + 2:start + 6]), T.row_ranges(lines, 0))
+        # The ends: closing has no row, opening every row inside and no mask.
+        self.assertEqual(table[at[0][-1] + 1], 0)
+        end = at[1][-1]
+        self.assertEqual(table[end:end + 2], bytes([0, 28]))
+        self.assertEqual(table[end + 2:end + 2 + 4 * 28], bytes([0, 0, 32, 32]) * 28)
+        self.assertEqual(at[1][-1] + 2 + 4 * 28, len(table))
+
+    def test_the_table_stops_on_what_the_runtime_cannot_make(self):
+        lines = T.lines_of(windows(50))
+        lines[60], lines[61] = (10, 20), (30, 40)         # two lines that do not overlap
+        with self.assertRaises(ValueError):
+            T.check_lines(lines)
+        with self.assertRaises(ValueError):            # a flipped cell
+            T.check_unflipped(bytes(2 * 900) + (0x0800).to_bytes(2, 'big'))
+        T.check_unflipped(bytes(2 * 900) + (0xE7FF).to_bytes(2, 'big'))
+        with self.assertRaises(ValueError):            # a frame short
+            T.frames(dict(close=[windows(60)] * 63, open=[windows(60)] * 64))
 
     def test_only_routes_with_the_effects_use_it(self):
         def events(effect):

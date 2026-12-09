@@ -1084,7 +1084,7 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual([p['scene']['silhouettes'] for p in pages],[[],[],[]])
         self.assertEqual(pages[0]['scene']['noise'],1)
 
-    def test_the_iris_names_its_picture_and_people(self):
+    def test_the_iris_closes_and_opens_after_its_picture(self):
         events=[]
         def cmd(token,*args):
             events.append(dict(event=dict(op='control',token=token,arguments=[dict(value=v) for v in args],source_ready_cursor=dict(bank=1,address=0x8000+len(events),bit_buffer=1))))
@@ -1099,11 +1099,12 @@ class RouteCompiler(unittest.TestCase):
                                 compile_port.OPS,compile_port.PUNCT,compile_port.key,sil)
         ops=compile_port.OPS
         pairs=list(zip(program[::2],program[1::2]))
-        iris=[(op,arg) for op,arg in pairs if op in (ops['PORT_IRIS'],ops['PORT_IRIS_BG'],ops['PORT_IRIS_SIL'])]
-        self.assertEqual(iris,[(ops['PORT_IRIS'],1),(ops['PORT_IRIS_BG'],0),(ops['PORT_IRIS_SIL'],7),
-                               (ops['PORT_IRIS'],0x8001+1),(ops['PORT_IRIS_BG'],1),(ops['PORT_IRIS_SIL'],8)])
+        # The runtime makes the frames from the picture and people on the screen: the closing and the
+        # opening name nothing else.
+        iris=[(op,arg) for op,arg in pairs if op==ops['PORT_IRIS']]
+        self.assertEqual(iris,[(ops['PORT_IRIS'],0),(ops['PORT_IRIS'],0x8000)])
         # The opening follows its picture's BG.
-        at=pairs.index((ops['PORT_IRIS'],0x8002))
+        at=pairs.index((ops['PORT_IRIS'],0x8000))
         self.assertEqual(pairs[at-1],(ops['BG'],1))
 
     def test_speed_80_changes_are_blinds_timed_by_their_kind(self):
