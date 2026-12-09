@@ -42,18 +42,22 @@ def drift(rng, frames, amount):
     return tuple(accumulate((step - mean for step in steps[:-1]), initial=0))
 
 
-def pack_frame(pixels):
-    # Sprites are in scan order, their constituent tiles in VDP column order.
-    frame = bytearray()
+def frame_order():
+    """The pixels (y * WIDTH + x) in the order of a frame's nibbles: sprites in scan order, their
+    tiles in VDP column order, two pixels a byte (the left one high)."""
+    order = []
     for sprite_y in range(0, HEIGHT, SPRITE_SIZE):
         for sprite_x in range(0, WIDTH, SPRITE_SIZE):
             for tile_x in range(sprite_x, sprite_x + SPRITE_SIZE, TILE_SIZE):
                 for tile_y in range(sprite_y, sprite_y + SPRITE_SIZE, TILE_SIZE):
                     for y in range(tile_y, tile_y + TILE_SIZE):
-                        start = y * WIDTH + tile_x
-                        for i in range(start, start + TILE_SIZE, 2):
-                            frame.append((pixels[i] << 4) | pixels[i + 1])
-    return frame
+                        order.extend(range(y * WIDTH + tile_x, y * WIDTH + tile_x + TILE_SIZE))
+    return order
+
+
+def pack_frame(pixels):
+    order = frame_order()
+    return bytes((pixels[order[k]] << 4) | pixels[order[k + 1]] for k in range(0, len(order), 2))
 
 
 def make_particles(heavy):
@@ -68,9 +72,10 @@ def make_particles(heavy):
     return particles
 
 
-def make_light_animation():
+def make_light_frames():
+    """The light snow's frames as pixel values (y * WIDTH + x), 0 to 3."""
     particles = make_particles(False)
-    animation = bytearray()
+    frames = []
     for frame in range(LIGHT_FRAMES):
         time = frame / LIGHT_FRAMES
         angle = tau * time
@@ -88,8 +93,32 @@ def make_light_animation():
                 i = ((y + py) % HEIGHT) * WIDTH + ((x + px) % WIDTH)
                 if value > pixels[i]:
                     pixels[i] = value
-        animation.extend(pack_frame(pixels))
-    return animation
+        frames.append(pixels)
+    return frames
+
+
+def make_light_animation():
+    """The light snow's frames as the sprite tiles the runtime sends (3,072 bytes a frame)."""
+    return b''.join(pack_frame(pixels) for pixels in make_light_frames())
+
+
+def make_light_points():
+    """The light snow as its grains: about 84 a frame, where the tiles took 3,072 bytes (196,608 in
+    all, now about 11 KB; 2026-12-09). LIGHT_FRAMES + 1 u16 offsets in words (frame f's bytes from
+    offset[f] to offset[f + 1]), then a u16 for each byte of the frame that is not 0: the byte's
+    place << 4, then the shades of its left and right pixel (0 to 3) in two bits each. The runtime
+    clears the frame and writes the bytes (main.c portSnowLoadFrame, snowGrainBytes), which makes
+    make_light_animation's frames."""
+    offsets, body = [], bytearray()
+    for pixels in make_light_frames():
+        offsets.append(LIGHT_FRAMES + 1 + len(body) // 2)
+        for at, byte in enumerate(pack_frame(pixels)):
+            if byte:
+                if byte & 0xCC:
+                    raise ValueError('A light snow grain is brighter than 3')
+                body += pack('>H', at << 4 | (byte >> 4) << 2 | byte & 3)
+    offsets.append(LIGHT_FRAMES + 1 + len(body) // 2)
+    return b''.join(pack('>H', o) for o in offsets) + bytes(body)
 
 
 def make_heavy_points():
@@ -127,7 +156,7 @@ def make_heavy_points():
 
 def build(output: Path):
     output.mkdir(parents=True, exist_ok=True)
-    (output / "port_snow_light.bin").write_bytes(make_light_animation())
+    (output / "port_snow_light.bin").write_bytes(make_light_points())
     (output / "port_snow_heavy.bin").write_bytes(make_heavy_points())
 
 

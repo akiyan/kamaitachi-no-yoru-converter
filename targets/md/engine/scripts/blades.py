@@ -75,17 +75,14 @@ def first_frames():
     return out
 
 
-def nibbles(bits):
-    """Eight pixels (bit 7 the left one) as the 4-bit pixels of a tile row: 0xF for each."""
-    return sum(0xF << (4 * (7 - i)) for i in range(8) if bits & (0x80 >> i))
-
-
 def table():
     """The cells whose covered pixels change at each frame, for the runtime (a mapper page):
     FRAMES u16 offsets in words (frame f's entries from offset[f] to offset[f + 1]; the last frame
     has none: the runtime covers everything), then entries: u16 cell | FULL, or the cell and its
-    covered pixels as eight 32-bit tile rows (0xF for a covered pixel), ready to AND with the
-    picture's tile. Big-endian; no picture under the blades has flipped cells (compile_port)."""
+    covered pixels as eight rows of a byte (bit 7 the left pixel), which the runtime spreads to the
+    nibbles of a tile row (main.c blindNibbles) to AND with the picture's tile. Big-endian; no
+    picture under the blades has flipped cells (compile_port). The rows took 32 bytes a cell as
+    tile rows: 107,460 bytes, now 32,916 (2026-12-09)."""
     first = first_frames()
     changes = [[] for _ in range(FRAMES - 1)]
     for cell in range(28 * 32):
@@ -101,7 +98,7 @@ def table():
             if all(r == 0xFF for r in rows):
                 body += (cell | FULL).to_bytes(2, 'big')
             else:
-                body += cell.to_bytes(2, 'big') + b''.join(nibbles(r).to_bytes(4, 'big') for r in rows)
+                body += cell.to_bytes(2, 'big') + bytes(rows)
     offsets.append(FRAMES + len(body) // 2)
     if offsets[-1] >= 1 << 16:
         raise ValueError('The blades table exceeds 128 KB')
