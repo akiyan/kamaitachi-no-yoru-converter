@@ -7511,6 +7511,13 @@ static u32 portBoot(void)
         PortResume row;
         portRestoreScene(page);
         portResumeRow(page, &row);
+        // The waits timed from the source's last input (PORT_INPUT_DELAY, a page clear's hold, the
+        // blood) count from an input this play never took: the bookmark can be anywhere after it,
+        // in a stretch of pages that go on by themselves too (the way to ending 21 runs about 90
+        // seconds without one, and its fades come up to 5,542 frames after the input). The source
+        // goes on with the page's own commands after a load as well, so until the player's next
+        // input nothing waits for one (all of them are under 0x8000 frames).
+        NVL_markInputAt(vtimer - 0x8000);
         return (u32)row.pc * 2;
     }
     /* The profile screens used background tiles without changing runtime scene state. */
