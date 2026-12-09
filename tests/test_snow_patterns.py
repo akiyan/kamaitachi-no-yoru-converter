@@ -16,6 +16,21 @@ class SnowPatterns(unittest.TestCase):
         self.assertEqual(hashlib.sha256(light).hexdigest(),
                          'c3d7bcb56187ac0e3c274d279b37969c3dd0cc16b50f5c170c197adcbb45fd74')
 
+    def test_light_points_make_the_frames(self):
+        points, light = snow.make_light_points(), snow.make_light_animation()
+        offsets = [o for o, in iter_unpack('>H', points[:2 * (snow.LIGHT_FRAMES + 1)])]
+        self.assertEqual(2 * offsets[-1], len(points))
+        size = snow.WIDTH * snow.HEIGHT // 2
+        for f in range(snow.LIGHT_FRAMES):
+            frame, seen = bytearray(size), set()
+            for k in range(offsets[f], offsets[f + 1]):
+                w = int.from_bytes(points[2 * k:2 * k + 2], 'big')
+                self.assertNotIn(w >> 4, seen)                  # the runtime writes, it does not or
+                seen.add(w >> 4)
+                frame[w >> 4] = (w >> 2 & 3) << 4 | w & 3
+            self.assertEqual(bytes(frame), light[f * size:(f + 1) * size], f)
+        self.assertLess(len(points), 12 * 1024)
+
     def test_heavy_point_bounds_and_wander(self):
         heavy = snow.make_heavy_points()
         x_end = 4 * snow.WIDTH

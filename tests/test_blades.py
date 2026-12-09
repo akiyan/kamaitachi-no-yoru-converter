@@ -70,9 +70,9 @@ class Compile(unittest.TestCase):
                     state[cy * 8:cy * 8 + 8, cx * 8:cx * 8 + 8] = True; at += 2
                     continue
                 for r in range(8):
-                    row = int.from_bytes(t[at + 2 + 4 * r:at + 6 + 4 * r], 'big')
-                    state[cy * 8 + r, cx * 8:cx * 8 + 8] = [(row >> (4 * (7 - i))) & 0xF == 0xF for i in range(8)]
-                at += 34
+                    row = t[at + 2 + r]
+                    state[cy * 8 + r, cx * 8:cx * 8 + 8] = [bool(row & (0x80 >> i)) for i in range(8)]
+                at += 10
             self.assertTrue((state == m[f]).all(), f)
 
     def test_flipped_cells_are_refused(self):

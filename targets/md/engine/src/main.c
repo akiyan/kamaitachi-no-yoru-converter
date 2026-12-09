@@ -1626,6 +1626,17 @@ static u16 curBg = 0;                // 現在の背景 index（デバッグ表�
 #define SIL_ADD_FLAG   0x8000        // arg ビット: 追加重ね合わせ（差し替えない）
 #define SIL_DEFER_FLAG 0x4000        // arg ビット: まだ合成しない（同一指定の後続あり）。最後の 1 つで一括適用
 #define SIL_ID_MASK    0x3FFF
+// A mask row (bit 7 = left pixel) as the pixels' nibbles of a tile row (the people's blinds and
+// band, the blades' table).
+#define NIB1(b) ((((b) & 0x80) ? 0xF0000000UL : 0) | (((b) & 0x40) ? 0x0F000000UL : 0) | \
+                 (((b) & 0x20) ? 0x00F00000UL : 0) | (((b) & 0x10) ? 0x000F0000UL : 0) | \
+                 (((b) & 0x08) ? 0x0000F000UL : 0) | (((b) & 0x04) ? 0x00000F00UL : 0) | \
+                 (((b) & 0x02) ? 0x000000F0UL : 0) | (((b) & 0x01) ? 0x0000000FUL : 0))
+#define NIB4(b) NIB1(b), NIB1((b) + 1), NIB1((b) + 2), NIB1((b) + 3)
+#define NIB16(b) NIB4(b), NIB4((b) + 4), NIB4((b) + 8), NIB4((b) + 12)
+#define NIB64(b) NIB16(b), NIB16((b) + 16), NIB16((b) + 32), NIB16((b) + 48)
+static const u32 blindNibbles[256] = { NIB64(0), NIB64(64), NIB64(128), NIB64(192) };
+
 #if SIL_COUNT > 0
 // A mask in its page (rom_banks.pack_mask) is its cells in ascending order: a word with the cell's
 // number, then its eight rows (four words) - or the word alone, with SIL_CELL_FULL, for a cell the
@@ -1913,10 +1924,20 @@ static void portSnowLoadFrame(void)
         // The next frame's composition runs after the previous VBlank queue has flushed.
         tiles = portSnowTiles;
     } else {
+        // The bytes of the frame that are not 0 (scripts/gen_port_snow.py make_light_points): the
+        // byte's place << 4, and the shades of its two pixels.
+        static const u8 snowGrainBytes[16] = {0x00, 0x01, 0x02, 0x03, 0x10, 0x11, 0x12, 0x13,
+                                              0x20, 0x21, 0x22, 0x23, 0x30, 0x31, 0x32, 0x33};
+        const u16 *offsets = (const u16 *)BANK_SNOW_LIGHT_DATA;
+        u8 *pixels = (u8 *)portSnowTiles;
+        memsetU32(portSnowTiles, 0, PORT_SNOW_FRAME_TILES * 8);
         bankSelect(BANK_SNOW_LIGHT);
-        memcpy(portSnowTiles, (const u32 *)(BANK_SNOW_LIGHT_DATA
-                                            + (u32)portSnowPattern * PORT_SNOW_FRAME_TILES * 32),
-               sizeof(portSnowTiles));
+        for (const u16 *grain = offsets + offsets[portSnowPattern], *end = offsets + offsets[portSnowPattern + 1];
+             grain < end; grain++)
+        {
+            u16 w = *grain;
+            pixels[w >> 4] = snowGrainBytes[w & 15];
+        }
         if (page != BANK_NONE) bankSelect(page);
 #ifdef PORT_FLAKES
         portFlakesDraw(FALSE, 0, 0);
@@ -2643,15 +2664,6 @@ static bool blindHas(const u16 *list, u16 n, u16 sil)
     return FALSE;
 }
 
-// A mask row (bit 7 = left pixel) as the pixels' nibbles of a tile row.
-#define NIB1(b) ((((b) & 0x80) ? 0xF0000000UL : 0) | (((b) & 0x40) ? 0x0F000000UL : 0) | \
-                 (((b) & 0x20) ? 0x00F00000UL : 0) | (((b) & 0x10) ? 0x000F0000UL : 0) | \
-                 (((b) & 0x08) ? 0x0000F000UL : 0) | (((b) & 0x04) ? 0x00000F00UL : 0) | \
-                 (((b) & 0x02) ? 0x000000F0UL : 0) | (((b) & 0x01) ? 0x0000000FUL : 0))
-#define NIB4(b) NIB1(b), NIB1((b) + 1), NIB1((b) + 2), NIB1((b) + 3)
-#define NIB16(b) NIB4(b), NIB4((b) + 4), NIB4((b) + 8), NIB4((b) + 12)
-#define NIB64(b) NIB16(b), NIB16((b) + 16), NIB16((b) + 32), NIB16((b) + 48)
-static const u32 blindNibbles[256] = { NIB64(0), NIB64(64), NIB64(128), NIB64(192) };
 
 #if BACK_W == 32
 #define BLIND_MAP(map, cell) (map)[cell]
@@ -5302,7 +5314,7 @@ static void bladesTick(void)
         for (u16 at = table[k], end = table[k + 1]; at < end; )
         {
             u16 word = table[at], cell = word & ~PORT_BLADE_FULL;
-            if (!(word & PORT_BLADE_FULL)) { at += 17; continue; }
+            if (!(word & PORT_BLADE_FULL)) { at += 5; continue; }
             at++;
             if (gBladeSlot[cell] == BLADE_DONE) continue;
             if (n == BLADE_STEPS - BLADE_STAGED / 2) { through = k - 1; break; }
@@ -5320,13 +5332,13 @@ static void bladesTick(void)
             if (!(*seen & bit) && gBladeSlot[cell] != BLADE_DONE)
             {
                 if (staged == BLADE_STAGED || n == BLADE_STEPS) break;
-                const u32 *rows = (const u32 *)(table + at + 1);
+                const u8 *rows = (const u8 *)(table + at + 1);       // a byte a row (scripts/blades.py)
                 u32 *tile = bladeStage(staged++);
-                for (u16 r = 0; r < 8; r++) tile[r] = rows[r];
+                for (u16 r = 0; r < 8; r++) tile[r] = blindNibbles[rows[r]];
                 *seen |= bit;
                 gBladeRam->cells[n++] = word;
             }
-            at += 17;
+            at += 5;
         }
     }
     bankSelect(back_bank[curBg]);
