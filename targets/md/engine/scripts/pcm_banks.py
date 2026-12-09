@@ -53,7 +53,10 @@ WINDOW = 0x300000                   # the one-shots' window
 REGISTER = 0xA130FD                 # the page register of that window
 AMBIENCE_WINDOW = 0x280000          # the scene ambiences' window
 AMBIENCE_REGISTER = 0xA130FB        # the page register of that window
-FIXED_BYTES = AMBIENCE_WINDOW       # what stays fixed, below the first window
+FIXED_BYTES = 0x200000              # what stays fixed, below the story's window (story_banks.py)
+# A window's page kept in the fixed area (keep_fixed) starts on a 32 KB bank, as it does in the ROM,
+# so the codebooks of its codes stay at the start of theirs (pcm_vq.py).
+FIXED_ALIGN = 0x8000
 MAX_BANK = 63                       # the page registers have six bits
 NO_PAGE = 0xFFFF                    # a sample in the fixed area
 # XGM2 starts a sample on a 256-byte boundary and the converter's samples are whole blocks.
@@ -418,6 +421,27 @@ def spare(windows, room):
         used += cost
 
 
+def keep_fixed(pages, places, first_bank, fixed, window=WINDOW):
+    """Keep page ``fixed[0]`` of a window in the fixed area at address ``fixed[1]``.
+
+    Its sounds are then played from there without a page (NO_PAGE, main.c pcmSelect) and the pages
+    after it take the numbers one lower, as the ROM leaves it out (converter/md/build_rom.py
+    fixed_pages). Returns the window's pages, the places and the kept page's bytes."""
+    if fixed is None:
+        return pages, places, b''
+    index, address = fixed
+    if not 0 <= index < len(pages):
+        raise ValueError(f'There is no PCM page {index} to keep in the fixed area')
+    kept = bytes(pages[index])
+    if address % FIXED_ALIGN or address + len(kept) > FIXED_BYTES:
+        raise ValueError(f'PCM page {index} does not fit the fixed area at ${address:06X}')
+    moved = {}
+    for name, (bank, at) in places.items():
+        number = bank - first_bank
+        moved[name] = (NO_PAGE, at - window + address) if number == index else (bank - (number > index), at)
+    return pages[:index] + pages[index + 1:], moved, kept
+
+
 def page_bytes(pages):
     """The pages padded to their full size, as the ROM carries them."""
     return b''.join(bytes(page) + b'\xff' * (PAGE_BYTES - len(page)) for page in pages)
@@ -434,6 +458,11 @@ def report(pages, places, order, window=WINDOW, register=REGISTER, first_bank=No
     """
     if first_bank is None:
         first_bank = first_bank_of(window)
+    # A sound in the fixed area (keep_fixed) is on no page: the window goes from the sound before it
+    # to the one after it.
+    fixed = {name for name, place in places.items() if place[0] == NO_PAGE}
+    places = {name: place for name, place in places.items() if name not in fixed}
+    order = [name for name in order if name not in fixed]
     crossings = []
     for before, after in zip(order, order[1:]):
         if before in places and after in places and places[before][0] != places[after][0]:

@@ -173,5 +173,29 @@ class SpareTests(unittest.TestCase):
         self.assertEqual(offer, int(1.5 * self.QUARTER) + ALIGN)    # then the one-shots' b
 
 
+
+class KeepFixedTests(unittest.TestCase):
+    def test_a_kept_page_plays_from_the_fixed_area_and_the_later_pages_close_up(self):
+        F = FIRST_BANK
+        pages = [bytearray(b'a' * 512), bytearray(b'b' * 256), bytearray(b'c' * 256)]
+        places = dict(x=(F, WINDOW), y=(F + 1, WINDOW), z=(F + 2, WINDOW))
+        window, moved, kept = pcm_banks.keep_fixed(pages, places, F, (1, 0x1F8000))
+        self.assertEqual([bytes(p) for p in window], [b'a' * 512, b'c' * 256])
+        self.assertEqual(kept, b'b' * 256)
+        self.assertEqual(moved, dict(x=(F, WINDOW), y=(pcm_banks.NO_PAGE, 0x1F8000), z=(F + 1, WINDOW)))
+        report = pcm_banks.report(window, moved, ['x', 'y', 'z'], first_bank=F)
+        self.assertEqual(report['sounds'], 2)
+        self.assertEqual(report['play_order_crossings'], [['x', 'z']])
+
+    def test_a_kept_page_starts_on_a_32_kb_bank_below_the_story_window(self):
+        pages = [bytearray(256)]
+        with self.assertRaises(ValueError):
+            pcm_banks.keep_fixed(pages, {}, FIRST_BANK, (0, 0x1F8100))
+        with self.assertRaises(ValueError):
+            pcm_banks.keep_fixed(pages, {}, FIRST_BANK, (0, pcm_banks.FIXED_BYTES))
+        with self.assertRaises(ValueError):
+            pcm_banks.keep_fixed(pages, {}, FIRST_BANK, (1, 0x1F8000))
+
+
 if __name__ == '__main__':
     unittest.main()

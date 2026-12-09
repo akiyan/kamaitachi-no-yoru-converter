@@ -180,6 +180,23 @@ class MapperPageTests(unittest.TestCase):
         self.assertEqual(start - 32, TILE_BYTES + MAP_BYTES)          # after the picture's tile and map
         self.assertEqual(start % 4, 0)
 
+    def test_a_page_kept_in_the_fixed_area_is_read_there_and_the_later_pages_close_up(self):
+        W, F = rom_banks.WINDOW, FIRST_BANK
+        pages = [bytearray(b'a' * 8), bytearray(b'b' * 8), bytearray(b'c' * 8)]
+        back = [(F, W, W + 4), (F + 1, W + 4, W + 6), (F + 2, W, W + 2)]
+        sil = [None, (F + 1, W)]
+        placed = dict(T=(F + 2, W + 4))
+        kept_pages, back, sil, placed, kept = rom_banks.keep_fixed(pages, back, sil, placed, F, (1, 0x1F0000))
+        self.assertEqual([bytes(p) for p in kept_pages], [b'a' * 8, b'c' * 8])
+        self.assertEqual(kept, b'b' * 8)
+        self.assertEqual(back, [(F, W, W + 4), (rom_banks.FIXED_PAGE, 0x1F0004, 0x1F0006), (F + 1, W, W + 2)])
+        self.assertEqual(sil, [None, (rom_banks.FIXED_PAGE, 0x1F0000)])
+        self.assertEqual(placed, dict(T=(F + 1, W + 4)))
+        with self.assertRaises(ValueError):
+            rom_banks.keep_fixed(pages, back, sil, placed, F, (3, 0x1F0000))
+        with self.assertRaises(ValueError):
+            rom_banks.keep_fixed(pages, back, sil, placed, F, (0, rom_banks.FIXED_END - 4))
+
     def test_build_writes_tables_and_padded_pages(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

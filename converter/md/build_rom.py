@@ -2,6 +2,7 @@
 """Build the Mega Drive ROM from a resolved route and converted assets."""
 import argparse
 import hashlib
+from itertools import combinations
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,12 @@ from rom_size import mbit  # noqa: E402
 FIXED_BYTES = 0x200000
 PAGE_BYTES = 0x80000
 MD_MAPPERS = ('sega', 'everdrive-ssf')
+# A window's page the fixed area keeps (fixed_page_choices) starts on this boundary: a sound page on a
+# 32 KB bank, as in the ROM, so the codebooks of its codes stay at the start of theirs (pcm_vq.py).
+FIXED_PAGE_ALIGN = dict(story=0x100, backgrounds=0x100, ambiences=0x8000, **{'one-shots': 0x8000})
+# Where each window's reports and kept page are (out/).
+FIXED_PAGE_FILES = dict(story=('story_banks.json', 'story_fixed.bin'), backgrounds=('banks.json', 'banks_fixed.bin'),
+                        ambiences=('amb_banks.json', 'amb_fixed.bin'), **{'one-shots': ('pcm_banks.json', 'pcm_fixed.bin')})
 # SGDK's MEMORY_HIGH (memory_base.h): the top of RAM less its 0xA00-byte stack.
 MEMORY_HIGH = 0x1000000 - 0x0A00
 # Generated or machine-local engine paths are never copied into a build workspace.
@@ -71,6 +78,38 @@ def heap_bytes(symbols):
     return MEMORY_HIGH - (start + 2)
 
 
+def fixed_page_choices(room, reports):
+    """The sets of windows' pages the fixed area's room can keep, best first: [{window: [page, address]}].
+
+    The candidates are the story's last page (story_banks.py) and the smallest page of each other
+    window (rom_banks.keep_fixed, pcm_banks.keep_fixed); each one kept is a page less in the ROM. The
+    most pages come first, then the fewest bytes, so the rest of the room stays for what the story
+    adds. They go at the top of the fixed area, the most aligned highest (FIXED_PAGE_ALIGN), so the
+    room a page takes is its size rounded up to its own boundary. reports: {window: its report
+    (FIXED_PAGE_FILES)} of a build that kept none; a window without one has no candidate. room is
+    what that build's link left: the next link only gives the addresses new values, so it should
+    end where this one did, and build() checks that it does."""
+    candidates = []
+    for name, report in reports.items():
+        pages = report['pages']
+        if pages:
+            index = len(pages) - 1 if name == 'story' else min(range(len(pages)), key=lambda i: pages[i]['bytes'])
+            candidates.append((name, index, pages[index]['bytes']))
+
+    def need(chosen):
+        return sum(-(-size // FIXED_PAGE_ALIGN[name]) * FIXED_PAGE_ALIGN[name] for name, _, size in chosen)
+
+    def placed(chosen):
+        top, kept = FIXED_BYTES, {}
+        for name, index, size in sorted(chosen, key=lambda c: -FIXED_PAGE_ALIGN[c[0]]):
+            top = (top - size) // FIXED_PAGE_ALIGN[name] * FIXED_PAGE_ALIGN[name]
+            kept[name] = [index, top]
+        return kept
+
+    fits = [c for count in range(len(candidates), 0, -1) for c in combinations(candidates, count) if need(c) <= room]
+    return [placed(c) for c in sorted(fits, key=lambda c: (-len(c), need(c)))]
+
+
 def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega'):
     """Compile the SGDK engine in a fresh workspace below ``run``."""
     if mapper not in MD_MAPPERS:
@@ -100,27 +139,44 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
     if not title:
         env['PORT_NO_TITLE'] = '1'
 
-    def engine(room, mode):
+    def engine(room, mode, kept=None):
         if work.exists():
             shutil.rmtree(work)
         work.mkdir(parents=True)
         subprocess.run(['rsync', '-a', *[f'--exclude={p}' for p in EXCLUDES], f'{ENGINE}/', f'{work}/'], check=True)
         (work / 'vendor').symlink_to(sgdk.parent.resolve())
         with (run / 'md-build.log').open(mode) as log:
-            log.write(f'== engine build, {room} bytes of the fixed area for sounds ==\n')
+            log.write(f'== engine build, {room} bytes of the fixed area for sounds, pages kept there: {kept or {}} ==\n')
             log.flush()
-            subprocess.run(['bash', './build.sh', f'-j{jobs}'], cwd=work, env=dict(env, PORT_FIXED_ROOM=str(room)),
+            subprocess.run(['bash', './build.sh', f'-j{jobs}'], cwd=work,
+                           env=dict(env, PORT_FIXED_ROOM=str(room), PORT_FIXED_PAGES=json.dumps(kept or {})),
                            stdout=log, stderr=subprocess.STDOUT, check=True)
 
     # What the fixed area has left over keeps sounds out of the PCM windows where that saves a page
     # (pcm_banks.spare), and only the link says how much is left: when the first link leaves room for
     # the page compile_port offers (out/fixed_sounds.json), the engine is built again with that room.
+    # What is left after that can keep whole pages of the windows (fixed_page_choices), with a third
+    # link that reads them at the top of the fixed area. Should that link end above them after all,
+    # the next choice is linked instead, and without any the build is linked again keeping none.
     engine(0, 'w')
     fixed = work / 'out/fixed_sounds.json'
     offer = json.loads(fixed.read_text())['offer'] if fixed.is_file() else None
     room = FIXED_BYTES - content_end(read_symbols(work / 'out/symbol.txt'))
-    if offer is not None and offer <= room:
-        engine(room, 'a')
+    sound_room = room if offer is not None and offer <= room else 0
+    if sound_room:
+        engine(sound_room, 'a')
+        room = FIXED_BYTES - content_end(read_symbols(work / 'out/symbol.txt'))
+    choices = fixed_page_choices(room, {name: json.loads((work / 'out' / report).read_text())
+                                        for name, (report, _) in FIXED_PAGE_FILES.items()
+                                        if (work / 'out' / report).is_file()})
+    kept = {}
+    for choice in choices:
+        engine(sound_room, 'a', choice)
+        if content_end(read_symbols(work / 'out/symbol.txt')) <= min(address for _, address in choice.values()):
+            kept = choice
+            break
+    if choices and not kept:
+        engine(sound_room, 'a')
     fixed_sounds = json.loads(fixed.read_text()) if fixed.is_file() else dict(bytes=0, sounds={})
     rom = run / 'rom.bin'
     linked = (work / 'out/rom.bin').read_bytes()
@@ -132,12 +188,28 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
     ambience = ambience.read_bytes() if ambience.is_file() else b''
     if len(pcm) % PAGE_BYTES or len(ambience) % PAGE_BYTES:
         raise RuntimeError('PCM mapper pages are not page aligned')
-    if not story or len(story) % PAGE_BYTES:
+    if len(story) % PAGE_BYTES or (not story and 'story' not in kept):
         raise RuntimeError('Story mapper pages are missing or not page aligned')
     if len(linked) > FIXED_BYTES:
         raise RuntimeError(f'The fixed ROM area exceeds ${FIXED_BYTES:06X} by {len(linked) - FIXED_BYTES} bytes')
-    if not pages or len(pages) % PAGE_BYTES:
+    if len(pages) % PAGE_BYTES or (not pages and 'backgrounds' not in kept):
         raise RuntimeError('Mapper pages are missing or not page aligned')
+    # The pages the fixed area keeps go above the linked image's content, at the addresses they are
+    # read at (fixed_page_choices); the rest of it, to $200000, is filler.
+    image = bytearray(linked + b'\xff' * (FIXED_BYTES - len(linked)))
+    end = content_end(read_symbols(work / 'out/symbol.txt'))
+    kept_bytes = {}
+    for name, (_, file) in FIXED_PAGE_FILES.items():
+        if name not in kept:
+            continue
+        blob, address = (work / 'out' / file).read_bytes(), kept[name][1]
+        if address < end:
+            raise RuntimeError(f'The {name} page kept in the fixed area overlaps the linked image by {end - address} bytes')
+        if address + len(blob) > FIXED_BYTES or any(address < k[1] + kept_bytes[n] and k[1] < address + len(blob)
+                                                    for n, k in kept.items() if n in kept_bytes):
+            raise RuntimeError(f'The {name} page kept in the fixed area does not fit where it was given')
+        image[address:address + len(blob)] = blob
+        kept_bytes[name] = len(blob)
     if (mapper == 'everdrive-ssf'
             and FIXED_BYTES + len(story) + len(ambience) + len(pcm) + len(pages) > 30 * PAGE_BYTES):
         raise RuntimeError('The ROM would overlap Extended-SSF reserved banks 30–31')
@@ -146,7 +218,7 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
     # the one-shots' ($300000) and the background pages. The runtime selects a page of every window
     # before it reads it (main.c storyForgetPage, bankForgetPage, pcmForgetPages), so the pages of
     # the later windows need not sit at their own window's address.
-    rom.write_bytes(linked + b'\xff' * (FIXED_BYTES - len(linked)) + story + ambience + pcm + pages)
+    rom.write_bytes(bytes(image) + story + ambience + pcm + pages)
     shutil.copy2(work / 'out/symbol.txt', run / 'symbols.txt')
     shutil.copy2(work / 'out/port-source-map.json', run / 'port-source-map.json')
     # SGDK places code and C constants before _etext, then binary resources.
@@ -165,7 +237,9 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
         raise RuntimeError(f'The RAM variables leave the heap {-heap_free} bytes short of the DMA buffers')
     return dict(rom=str(rom), bytes=rom.stat().st_size, mbit=mbit(rom.stat().st_size), sha256=hashlib.sha256(rom.read_bytes()).hexdigest(),
                 fixed_bytes=len(linked), fixed_free_bytes=FIXED_BYTES - len(linked),
-                fixed_pad_bytes=pad_bytes(linked), fixed_room_bytes=FIXED_BYTES - content_end(symbols),
+                fixed_pad_bytes=pad_bytes(linked),
+                fixed_room_bytes=min([FIXED_BYTES] + [address for _, address in kept.values()]) - content_end(symbols),
+                fixed_page_bytes=kept_bytes,
                 fixed_sound_bytes=fixed_sounds['bytes'],
                 fixed_sounds=sum(len(names) for names in fixed_sounds['sounds'].values()),
                 bank_pages=len(pages) // PAGE_BYTES,
