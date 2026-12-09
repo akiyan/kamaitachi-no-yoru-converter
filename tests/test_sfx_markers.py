@@ -42,6 +42,7 @@ typedef uint32_t u32; typedef unsigned SoundPCMChannel;
 #define SOUND_PCM_CH1 0
 #define SOUND_PCM_CH2 1
 #define SOUND_PCM_CH3 2
+#define XGM2_PCM_START_ALIGN 64
 static u8 zram[8192];
 #define Z80_RAM ((uintptr_t)zram)
 #define Z80_DRV_COMMAND (Z80_RAM+0x100)

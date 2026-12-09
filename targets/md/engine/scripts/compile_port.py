@@ -35,35 +35,19 @@ def sfx_slot(effect):
     return 2 if effect.get('ambience_layer') else int(effect.get('ambience', effect['loop']))
 
 
-def vq_loops(effects, samples, vq):
-    """The effects and the set ``vq`` with each loop of a sound kept as codes starting on a 512-sample
-    boundary, as the codes start (pcm_vq.py).
+VQ_START = 128     # samples: the driver starts codes (a byte for two) on XGM2_PCM_START_ALIGN = 64-byte boundaries
 
-    A loop that starts 256 samples off one takes its first 256 samples onto the intro and goes round
-    from there: intro + loop[:256] + loop[256:] + loop[:256], repeating from after the intro's 256,
-    sounds the same as intro + loop repeating. ``samples`` takes the longer data. A sound whose effects
-    loop from different places, or whose loop is too short, stays plain.
-    """
-    effects = [dict(effect) for effect in effects]
-    vq = set(vq)
-    for name in sorted(vq):
-        users = [effect for effect in effects if effect['file'] == name]
-        offsets = {effect.get('loop_offset_bytes', 0) for effect in users}
-        offset = offsets.pop()
-        data = samples[name]
-        if offsets or offset % 256:
-            vq.discard(name)
-            continue
-        turn = -offset % 512
-        if not turn:
-            continue
-        if not all(effect['loop'] for effect in users) or len(data) - offset < 2 * turn:
-            vq.discard(name)
-            continue
-        samples[name] = data + data[offset:offset + turn]
-        for effect in users:
-            effect.update(bytes=len(samples[name]), loop_offset_bytes=offset + turn)
-    return effects, vq
+
+def vq_starts(effects, vq):
+    """The sounds of ``vq`` that every start of falls on a boundary the driver can start codes on (VQ_START):
+    the loop, the variants of a fade tail and the segments of a sparse timeline. Any other one stays plain."""
+    starts = {}
+    for effect in effects:
+        points = starts.setdefault(effect['file'], set())
+        points.add(effect.get('loop_offset_bytes', 0))
+        points.update(effect.get('release_bytes', 0) * i for i in range(len(effect.get('release_phases', []))))
+        points.update(segment['offset_bytes'] for segment in effect.get('segments', []))
+    return {name for name in vq if all(point % VQ_START == 0 for point in starts.get(name, ()))}
 
 
 def sfx_segments(effect):
@@ -638,23 +622,16 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         banked -= barred
         ambient -= barred | banked
         # The sounds of the windows that never sound beside another one while the music plays
-        # (pcm_banks.crowded) are kept as codes, half their size (pcm_vq.py). Codes start on 512-sample
-        # boundaries, so a sound is kept plain when something starts it elsewhere: a sparse timeline,
-        # a timed switch or a fade tail (and the sound it fades out of). The menus' sounds play outside
-        # the program, so they stay plain too. A loop that starts off a boundary takes 256 samples of
-        # itself onto its intro (vq_loops), which plays the same.
+        # (pcm_banks.crowded) are kept as codes, half their size (pcm_vq.py). The driver starts codes
+        # every 128 samples (vq_starts), which takes every start the sounds have: loops, the segments of
+        # a sparse timeline, fade tails. The menus' sounds play outside the program, so they stay plain.
         slots = {i: sfx_slot(effect) for i, effect in enumerate(effects)}
         loops = {i for i, effect in enumerate(effects) if effect['loop']}
         busy = (pcm_banks.crowded(route_program, OPS, slots, loops) if route_mode
                 else set(range(len(effects))))
-        parents = {effect['release_parent'] for effect in effects if effect.get('release_phases')}
         menu = set((audio_config or {}).get('menu_sfx', {}).values())
-        plain = {effect['file'] for i, effect in enumerate(effects)
-                 if i in busy or i in menu or i in parents or effect.get('release_phases')
-                 or effect.get('transition') or effect.get('segments') or effect.get('timeline_bytes')
-                 or effect.get('switch_delay_frames') or effect.get('switch_period_16')}
-        vq = (banked | ambient) - plain
-        effects, vq = vq_loops(effects, samples, vq)
+        plain = {effect['file'] for i, effect in enumerate(effects) if i in busy or i in menu}
+        vq = vq_starts(effects, (banked | ambient) - plain)
         for name in vq:
             (pcm_out / name).write_bytes(samples[name])
 

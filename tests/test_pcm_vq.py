@@ -129,30 +129,23 @@ class CrowdedTests(unittest.TestCase):
             self.assertEqual(self.crowded(program), {1, 5}, skip)
 
 
-class LoopTests(unittest.TestCase):
-    def unrolled(self, data, offset, samples):
-        out = bytearray(data)
-        while len(out) < samples:
-            out += data[offset:]
-        return bytes(out[:samples])
+class StartTests(unittest.TestCase):
+    def test_sounds_started_off_a_code_boundary_stay_plain(self):
+        effects = [dict(file='loop', loop=True, loop_offset_bytes=768, bytes=2048),
+                   dict(file='tail', release_bytes=512, release_phases=[0, 99], bytes=1024),
+                   dict(file='sparse', segments=[dict(offset_bytes=0), dict(offset_bytes=256)], bytes=512),
+                   dict(file='odd', loop=True, loop_offset_bytes=64, bytes=1024),
+                   dict(file='odd tail', release_bytes=320, release_phases=[0, 99], bytes=640)]
+        names = {effect['file'] for effect in effects}
+        self.assertEqual(compile_port.vq_starts(effects, names), {'loop', 'tail', 'sparse'})
+        self.assertEqual(compile_port.vq_starts(effects, {'loop', 'odd'}), {'loop'})
 
-    def test_a_loop_off_a_boundary_turns_onto_it_and_plays_the_same(self):
-        data = bytes(range(256)) * 6                     # an intro of 768 and a loop of 768
-        effects = [dict(file='a', loop=True, loop_offset_bytes=768, bytes=len(data)),
-                   dict(file='b', loop=False, bytes=512)]
-        samples = {'a': data, 'b': bytes(512)}
-        out, vq = compile_port.vq_loops(effects, samples, {'a', 'b'})
-        self.assertEqual(vq, {'a', 'b'})
-        self.assertEqual(out[0]['loop_offset_bytes'], 1024)
-        self.assertEqual(out[0]['bytes'], len(data) + 256)
-        self.assertEqual(effects[0]['loop_offset_bytes'], 768)        # the caller's effects stay
-        self.assertEqual(self.unrolled(samples['a'], 1024, 9000), self.unrolled(data, 768, 9000))
-
-    def test_loops_from_different_places_stay_plain(self):
+    def test_a_sound_looped_from_two_places_is_coded_when_both_are_on_boundaries(self):
         effects = [dict(file='a', loop=True, loop_offset_bytes=256, bytes=2048),
-                   dict(file='a', loop=True, loop_offset_bytes=512, bytes=2048)]
-        out, vq = compile_port.vq_loops(effects, {'a': bytes(2048)}, {'a'})
-        self.assertEqual(vq, set())
+                   dict(file='a', loop=True, loop_offset_bytes=640, bytes=2048)]
+        self.assertEqual(compile_port.vq_starts(effects, {'a'}), {'a'})
+        effects[1]['loop_offset_bytes'] = 600
+        self.assertEqual(compile_port.vq_starts(effects, {'a'}), set())
 
 
 class RuntimeTests(unittest.TestCase):
@@ -165,13 +158,26 @@ int main(void) {
   assert(portSfxAddress(&e, 0x3FE) == 0x307E00 + 0x1FF);
   assert(portSfxAddress(&e, 0x400) == 0x308200);
   assert(portSfxAddress(&e, 0x400 + 2 * 0x7E00 + 6) == 0x310203);
-  // a start between two 512-sample boundaries goes back to the one before, and plays that much longer
-  assert(portSfxPlayPCM(&e, 0x300, 0x1000, SOUND_PCM_CH2, false));
-  assert(lastPacked && (uintptr_t)lastData == 0x307F00 && lastSize == 0x1100);
+  // codes start every 128 samples; a start between two goes back to the one before, and plays that much longer
+  assert(portSfxPlayPCM(&e, 0x380, 0x1000, SOUND_PCM_CH2, false));
+  assert(lastPacked && (uintptr_t)lastData == 0x307FC0 && lastSize == 0x1000);
+  assert(portSfxPlayPCM(&e, 0x3C0, 0x1000, SOUND_PCM_CH2, false));
+  assert(lastPacked && (uintptr_t)lastData == 0x307FC0 && lastSize == 0x1040);
   e.vq = 0; lastPacked = false;
   assert(portSfxAddress(&e, 0x10) == 0x307E10);
   assert(portSfxPlayPCM(&e, 0x300, 0x1000, SOUND_PCM_CH2, false));
   assert(!lastPacked && (uintptr_t)lastData == 0x308100 && lastSize == 0x1000);
+  // a loop goes back to code 0xC0: the descriptor holds the address / 256 with its bits 6-7 on top
+  PortSfx l = {.data=(const u8 *)(uintptr_t)0x307E00, .size=0x2000, .loop_offset=0x180, .half=1, .loop=1,
+               .ambience=1, .vq=1, .page=5};
+  portSfxPlaying[0] = portSfxPlaying[2] = 0xffff;
+  portSfxPlaying[1] = 1;
+  portSfxReload[1] = &l;
+  zram[0x100] = 0; zram[0x102] = 1 << SOUND_PCM_CH3; zram[0x160] = 0;
+  portServiceSfx();
+  const u8 *descriptor = zram + 0x1C00 + 0x1F4 + 4 * SOUND_PCM_CH3;
+  assert(!portSfxReload[1] && descriptor[0] == 0x7E && descriptor[1] == (0x30 | 0xC0));
+  assert(descriptor[2] == (0x2000 - 0x180) / 32 && descriptor[3] == 0);
   return 0;
 }
 '''
