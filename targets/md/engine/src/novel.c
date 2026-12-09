@@ -727,7 +727,6 @@ void NVL_hideChoiceCursor(void)
     if (choiceCursorOn) { TFB_spriteCursor(0, 0, 0, FALSE); choiceCursorOn = FALSE; }
 }
 
-#ifdef PORT_OPTION_ROWS
 // Engine services $23 and $27 ($00:A5BE and $00:A640): the source draws rows of its own that look
 // exactly like a choice into the text already on the page - the label at x=16 and the row at x=32,
 // `wait` frames after each one ($00:A6F0) - and then wanders the choice cursor over them without
@@ -771,7 +770,6 @@ void NVL_endSourceOptionRows(u16 count)
     sourceTextEndX = nvlPenX;
     sourceTextEndY = nvlLineY;
 }
-#endif
 #endif
 
 void NVL_setFastForwardYield(void (*hook)(void))
