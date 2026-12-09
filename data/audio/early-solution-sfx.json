@@ -613,6 +613,12 @@
       "half": false
     },
     {
+      "logical_id": 110,
+      "sequence_id": 101,
+      "loop": false,
+      "half": false
+    },
+    {
       "logical_id": 111,
       "sequence_id": 101,
       "loop": false,
@@ -948,6 +954,24 @@
       "sequence_id": 139,
       "loop": false,
       "half": false
+    },
+    {
+      "logical_id": 158,
+      "sequence_id": 134,
+      "loop": false,
+      "loop_evidence": "A one-shot: decode_seq reads one note on the ROM sequence's only channel and it ends (8 ticks at tempo 10)."
+    },
+    {
+      "logical_id": 159,
+      "sequence_id": 135,
+      "loop": true,
+      "loop_evidence": "Provisional: decode_seq runs the sequence's only channel to the tick limit (3,226 notes of one pitch at tempo 28), so the ROM driver sustains it; the first 3.5 s repeat."
+    },
+    {
+      "logical_id": 160,
+      "sequence_id": 135,
+      "loop": true,
+      "loop_evidence": "As 159, the same sequence from control 1. The way starts it and ends it at once with selector 8 ($0B:B294, $0B:B2A0)."
     },
     {
       "logical_id": 165,

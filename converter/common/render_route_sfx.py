@@ -25,6 +25,7 @@ RENDER_SECONDS = 12.0
 MARKER_READ = 0x09        # the driver command the scenario's $1046 sends (dispatch table at $0BA7)
 MARKER_NOT_PLAYING = 0x7F  # its reply once no slot plays the sound any more ($22C3 finds none)
 PORT_FRAME_RATE = 53693175 / (3420 * 262)   # the frames a port counts: NTSC Mega Drive / Game Gear
+RELEASE_DELAY_FRAMES = 2  # the frames a way spends between its play and its selector ($0B:B294)
 DECODER_MODULES = ('spc_core.py', 'sdsp.py', 'spc_host.py', 'spc_upload_sim.py', 'snes_dsp.py', 'romlib.py')
 
 
@@ -88,7 +89,7 @@ def render_sound(tools, rom, sequence, control, seconds=RENDER_SECONDS):
     return trim(resample(host.render(round(seconds * DSP_RATE))), OUTPUT_RATE)
 
 
-def marker_timing(tools, rom, logical, reads=1, seconds=RENDER_SECONDS):
+def marker_timing(tools, rom, logical, reads=1, seconds=RENDER_SECONDS, release=None):
     """What a sound's $1046 waits for, measured on the ROM's own driver.
 
     The scenario's $1046 (handler $00:B049) sends the driver's marker read once a frame until the
@@ -97,7 +98,11 @@ def marker_timing(tools, rom, logical, reads=1, seconds=RENDER_SECONDS):
     sound, which is how a sequence's own end ends the wait. So play the sound on the driver and poll
     it the same way, instead of measuring the wait by hand on an emulator.
 
-    Returns the port frames from the sound's start to each of its first ``reads`` answers: ``markers``
+    ``release`` is a selector the way sends on the sound before the read ($1047), which the
+    measurement sends too: a sound the selector ends answers nothing while it plays on.
+
+    Returns the port frames from the sound's start (or from ``release``) to each of its first ``reads``
+    answers: ``markers``
     for the ones the sequence raised and ``end`` for the answer that says it has stopped (None while
     it still plays). The frames are the port's, and count from the sequence, not from the source's
     play command: the source also spends the upload before the sequence starts and that time depends
@@ -111,6 +116,13 @@ def marker_timing(tools, rom, logical, reads=1, seconds=RENDER_SECONDS):
     host = _host(tools, rom)
     host.play(sequence, control)
     started, markers, end, frame = host.spc.cycles, [], None, 0.0
+    if release is not None:
+        # The way's own $1047 on the sound, which the source sends right after the play: the sound
+        # then ends with its selector's release instead of running on, and the frames are counted
+        # from the control, since the port's wait begins there too.
+        host.render(RELEASE_DELAY_FRAMES * round(DSP_RATE / PORT_FRAME_RATE))
+        host.control(sequence, release)
+        started = host.spc.cycles
     while len(markers) < reads and end is None and frame < seconds * PORT_FRAME_RATE:
         host.render(round(DSP_RATE / PORT_FRAME_RATE))
         host.command(MARKER_READ, sequence)
