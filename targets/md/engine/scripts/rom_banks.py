@@ -24,7 +24,10 @@ MAX_BANK = 63                       # the page registers have six bits
 NO_BANK = 0xFF
 TILE_BYTES = 32
 MAP_BYTES = 32 * 28 * 2
-CELL_BYTES = 10                     # SilCell {u16 cell; u8 rows[8]}
+CELL_BYTES = 10                     # SilCell {u16 cell; u8 rows[8]}, as the assets hold a mask
+# In the pages a cell the mask fills (half of all of them) is its number alone, with this bit set:
+# the runtime walks a mask with main.c silSkip and silRowsOf. Others keep the number and the eight rows.
+SIL_CELL_FULL = 0x8000
 SIL_ID_MASK = 0x3FFF
 # The silhouette burn copies a tile with long moves only when the source is
 # long aligned (otherwise byte by byte, about 9% slower per cell), so every
@@ -228,6 +231,25 @@ def burned_step(made, color):
     return steps[0] if steps else None
 
 
+def pack_mask(mask):
+    """The page's form of a mask (SilCell after SilCell): each cell's number as a big-endian word;
+    a cell whose eight rows are all set is that word alone with SIL_CELL_FULL, any other is
+    followed by its rows. 1,392,610 bytes of masks became 846,594 on 2026-12-09."""
+    if len(mask) % CELL_BYTES:
+        raise ValueError('A silhouette mask is not whole cells')
+    out = bytearray()
+    for i in range(0, len(mask), CELL_BYTES):
+        cell = int.from_bytes(mask[i:i + 2], 'big')
+        if cell & SIL_CELL_FULL:
+            raise ValueError(f'Silhouette cell {cell} collides with the full-cell bit')
+        rows = mask[i + 2:i + CELL_BYTES]
+        if rows == b'\xff' * 8:
+            out += (cell | SIL_CELL_FULL).to_bytes(2, 'big')
+        else:
+            out += mask[i:i + CELL_BYTES]
+    return bytes(out)
+
+
 def burn_tiles(tile_data, tile_map, palette, nsil, mask, color=SIL_COLOR_BASE, made=None):
     """The tiles of the mask's cells with the figure burned in, as main.c applySilSetInPage draws one
     figure: each picture byte (two pixels) maps through the palette line's table for the pixels the
@@ -261,8 +283,9 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burne
          first_bank=FIRST_BANK, compressed=None):
     """Lay the groups out in pages (first fit). Return pages and window addresses.
 
-    burned: {mask: tiles} of masks drawn on one picture, stored after the mask (long aligned)
-    in the same order as its cells.
+    Masks go in their page's form (pack_mask).
+    burned: {mask: tiles} of masks drawn on one picture, stored right before the mask in the
+    order of its cells, so the runtime finds a cell's tile back from the mask's address.
     attached: {picture: bytes} that are read while drawing the picture (its lenses), stored
     right after its map.
     compressed: {picture: its compressed tiles (compress_tiles)}, stored in place of its tiles; the map
@@ -293,10 +316,8 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burne
             map_at[i] = len(pattern)
             parts.append((('back', i), pattern + maps[i * MAP_BYTES:(i + 1) * MAP_BYTES] + attached.get(i, b'')))
         for m in mask_ids:
-            data = masks[mask_offsets[m]:mask_offsets[m + 1]]
-            if m in burned:
-                data = data + bytes(aligned(len(data)) - len(data)) + burned[m]
-            parts.append((('sil', m), data))
+            data = pack_mask(masks[mask_offsets[m]:mask_offsets[m + 1]])
+            parts.append((('sil', m), burned.get(m, b'') + data))
         size = sum(aligned(len(data)) for _, data in parts)
         if size > PAGE_BYTES:
             raise ValueError(f'Backgrounds {picture_ids} and their masks exceed one mapper page')
@@ -313,7 +334,7 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burne
             if kind == 'back':
                 back[index] = (bank, address, address + map_at[index])
             else:
-                sil[index] = (bank, address)
+                sil[index] = (bank, address + len(burned.get(index, b'')))   # the mask, after its tiles
     if not pages:
         pages.append(bytearray())
     return pages, back, sil
@@ -369,8 +390,10 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=No
          'extern const u8 back_tile_chunks[BACK_IMAGES];',
          '#if SIL_COUNT > 0',
          'extern const u8 sil_bank[SIL_COUNT];',
-         'extern const SilCell *const sil_cells[SIL_COUNT];',
-         '// The picture whose burned tiles follow the mask (long aligned), BANK_NONE if none.',
+         '// Each mask in its page (rom_banks.pack_mask; main.c silSkip walks it).',
+         f'#define SIL_CELL_FULL 0x{SIL_CELL_FULL:04X}',
+         'extern const u16 *const sil_cells[SIL_COUNT];',
+         '// The picture whose burned tiles come right before the mask, a tile a cell, BANK_NONE if none.',
          'extern const u8 sil_burned_on[SIL_COUNT];',
          '// The BGR15 colour each figure subtracts (main.c burnNibbles).',
          f'#define SIL_COLOR_BASE {SIL_COLOR_BASE}',
@@ -393,7 +416,7 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=No
             f'(const u8 *)0x{back[picture][2] + offset:06X}UL' for picture, offset in lenses) + '};')
     if sil:
         c += ['const u8 sil_bank[SIL_COUNT] = {' + ','.join(str(e[0]) if e else str(NO_BANK) for e in sil) + '};',
-              'const SilCell *const sil_cells[SIL_COUNT] = {' + ','.join(f'(const SilCell *)0x{e[1]:06X}UL' if e else '0' for e in sil) + '};',
+              'const u16 *const sil_cells[SIL_COUNT] = {' + ','.join(f'(const u16 *)0x{e[1]:06X}UL' if e else '0' for e in sil) + '};',
               'const u8 sil_burned_on[SIL_COUNT] = {' + ','.join(str(burned_on.get(i, NO_BANK)) for i in range(len(sil))) + '};',
               'const u16 sil_color[SIL_COUNT] = {' + ','.join(str((colors or {}).get(i, SIL_COLOR_BASE)) for i in range(len(sil))) + '};',
               'const u8 sil_burned_step[SIL_COUNT] = {' + ','.join(str((steps or {}).get(i, 0)) for i in range(len(sil))) + '};']
