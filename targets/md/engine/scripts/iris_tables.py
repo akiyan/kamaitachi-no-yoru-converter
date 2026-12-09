@@ -1,30 +1,47 @@
-"""Picture effects $0C and $0D (converter/md/iris.py): the iris's frames for the runtime (main.c, PORT_IRIS).
+"""Picture effects $0C and $0D (converter/md/iris.py): the round iris's table for the runtime (main.c PORT_IRIS,
+src/iris_a.s portIrisRows).
 
-On the source the iris shows the pixels of each line between the window's left and right (the
-circle) and hides the rest. Updating the cells along the circle every frame (about 98 cells partly
-inside, 142 cells changing) takes the Mega Drive's CPU three frames, so each frame is made here for
-the picture it is drawn on, with the people shown on it burned in (rom_banks.burn_tiles): plane B's
-map, where a cell wholly inside shows its picture tile, one wholly outside the blank tile 0, and one
-the circle crosses a tile of its own (a pool slot) holding the picture's pixels inside it. The
-runtime copies a frame's map and tiles to SGDK's DMA buffer, and the next VBlank sends them.
+On the source the iris shows the pixels of each line between the window's left and right (the circle of
+radius r around (128, 112)) and hides the rest. The circle is the same whatever the picture, so the ROM
+keeps only its lines, and the runtime makes each frame from them and the picture on the screen: plane
+B's map, where a cell wholly inside shows its picture tile, one wholly outside the blank tile 0, and one
+the circle crosses a tile of its own (a pool slot, SLOT_RUNS) holding the picture's pixels inside it.
 
-The source's 64 frames are followed by the end: closing hides the picture (all blank), opening
-shows it whole.
+Until 2026-12-09 the converter made every frame here, for the picture and people of each scene: plane B's
+whole map and the edge tiles of 65 frames, about 182 KB a scene and 3.46 MB for the 19 scenes of the
+later plays. Two thirds of that was the map, which the lines alone decide, and the tiles were the
+picture's own with the outside cleared.
 
-The table (a mapper page; compile_port.py makes one of each scene, BANK_IRISn; big-endian): u16 scenes, then the u32 byte offset of each
-scene; a scene: u32 byte offsets of its FRAMES frames (from the scene's start), then the frames: u16
-the number of tiles n, the 896 map words of the 32x28 cells, n tiles (32 bytes each) for the slots
-0..n-1 (SLOT_RUNS gives their VRAM tiles).
+The table (fixed ROM): port_iris_lines, per frame: u8 the first row of cells the circle crosses, u8 the
+rows n, the n rows' ranges (a, f, g, b: row_ranges), then each edge cell's 8 lines in the frame's order
+(rows down, cells left to right) as the offset of their mask in port_iris_masks (u32: the pixels of a
+tile row inside the circle). A row outside the n is outside. port_iris_at[2][FRAMES]: each frame's
+offset, closing then opening. The last frame (FRAMES - 1) is the end: closing hides the picture (no rows),
+opening shows it whole.
+
+How the runtime makes a frame (make() is the same in Python, for the tests): cells [0, a) and [b, 32) of
+a row are outside, [f, g) inside, the rest edges; an edge cell's tile is the picture's tile with each
+row ANDed with its line's mask. The ranges and the masks are the circle's alone, the same whatever the
+picture, so the converter works them out and the runtime only copies (2026-12-09: working them out from
+the lines on the MD took about 1.2 frames at the widest circles; the old ROM's per-scene frames took
+one). The ranges: from each row's 8 lines (left, right), the cells wholly inside (every line covers the
+cell: from (max left + 7) / 8 up to (min right + 1) / 8) and the cells any line reaches (min left / 8 to
+max right / 8); the ones between are the edge cells. That they are the cells the circle crosses rests
+on its lines overlapping one another (each holds the centre), which check_lines() checks.
 """
-from rom_banks import burn_tiles, TILE_BYTES, CELL_BYTES, SIL_COLOR_BASE
+from rom_banks import TILE_BYTES
 
 FRAMES = 65
+LINES = 224
+COLS, ROWS = 32, 28
+EMPTY = (255, 0)                # a line the circle misses: no cell is inside it or reaches it
+FULL = (0, 255)
 # The source's first frame (r = 255) comes 6 frames after the input of $0C, and opening's (r = 0) 2 after
 # the next picture's first fade step (MesenCE, 2026-11-24). A frame the runtime sends shows a frame later.
 CLOSE_DELAY = 4             # $0C: frames from the command to sending its first frame
 OPEN_DELAY = 1              # $0D: frames from the picture's first fade step to sending its first frame
-OPEN = 0x8000               # PORT_IRIS: the next picture opens, else the picture closes; low bits: the scene
-TILE_USER_INDEX = 16        # SGDK's first user tile (main.c checks it)
+OPEN = 0x8000               # PORT_IRIS: the next picture opens, else the picture closes
+TILE_USER_INDEX = 16        # SGDK's first user tile (main.c checks it; iris_a.s adds it)
 # The pool's VRAM tiles: the snow's window and tail tiles, then 8 above the sprite table (H32 reads
 # 64 entries, to 0xE9FF). main.c checks them against its own.
 SLOT_RUNS = ((0xC800 // 32, 64), (1920 + 93, 32), (0xEA00 // 32, 8))
@@ -38,101 +55,167 @@ def slot_tile(slot):
     raise ValueError('The iris needs more tiles than the pool has')
 
 
-def masks_of(blob, mask_cells, md_id):
-    at = sum(mask_cells[:md_id]) * CELL_BYTES
-    return blob[at:at + mask_cells[md_id] * CELL_BYTES]
+def lines_of(pairs):
+    """224 (left, right) pairs of the source (a hex string of the manifest or pairs), a line it misses as
+    EMPTY."""
+    if isinstance(pairs, str):
+        raw = bytes.fromhex(pairs)
+        pairs = [(raw[2 * y], raw[2 * y + 1]) for y in range(LINES)]
+    return [(l, r) if l <= r else EMPTY for l, r in pairs]
 
 
-def merged_mask(blob, mask_cells, people):
-    """The people's masks as one (rows OR'ed per cell, cells in order), in the masks' format."""
-    rows = {}
-    for md_id in people:
-        mask = masks_of(blob, mask_cells, md_id)
-        for i in range(0, len(mask), CELL_BYTES):
-            cell = int.from_bytes(mask[i:i + 2], 'big')
-            have = rows.setdefault(cell, [0] * 8)
-            for r in range(8): have[r] |= mask[i + 2 + r]
-    return b''.join(cell.to_bytes(2, 'big') + bytes(rows[cell]) for cell in sorted(rows))
+def band(lines):
+    """(first row, rows): the rows of cells from the first the circle crosses to the last."""
+    on = [y // 8 for y, line in enumerate(lines) if line != EMPTY]
+    if not on: return 0, 0
+    return on[0], on[-1] + 1 - on[0]
 
 
-def picture_tiles(scene, assets):
-    """{cell: its 32 tile bytes as the picture shows them with the scene's people}, and the map words."""
-    entry, tiles, maps, palette, nsil, made, blob, mask_cells, colors = (
-        assets[k] for k in ('entry', 'tiles', 'maps', 'palette', 'nsil', 'made', 'masks', 'mask_cells', 'colors'))
-    words = [int.from_bytes(maps[2 * c:2 * c + 2], 'big') for c in range(32 * 28)]
-    shown = {c: tiles[(w & 0x07FF) * TILE_BYTES:(w & 0x07FF) * TILE_BYTES + TILE_BYTES] for c, w in enumerate(words)}
-    if scene['people'] and nsil:
-        mask = merged_mask(blob, mask_cells, scene['people'])
-        color = colors.get(scene['people'][0], SIL_COLOR_BASE)
-        burned = burn_tiles(tiles, maps, palette, nsil, mask, color, made)
-        for i in range(0, len(mask), CELL_BYTES):
-            cell = int.from_bytes(mask[i:i + 2], 'big')
-            n = i // CELL_BYTES
-            shown[cell] = burned[n * TILE_BYTES:(n + 1) * TILE_BYTES]
-    return shown, words
-
-
-def inside_tile(tile, rows):
-    """The tile with its pixels outside the circle cleared: rows = 8 bytes, bit 7 the left pixel inside."""
-    out = bytearray(tile)
-    for r in range(8):
-        for k in range(4):
-            keep = (0xF0 if rows[r] & (0x80 >> 2 * k) else 0) | (0x0F if rows[r] & (0x40 >> 2 * k) else 0)
-            out[4 * r + k] &= keep
-    return bytes(out)
-
-
-def frames_of(windows, scene, assets):
-    """The scene's FRAMES frames (bytes each)."""
-    shown, words = picture_tiles(scene, assets)
-    own = assets['nsil'] != 0                   # pictures with people get a tile per cell (main.c)
-    picture = [TILE_USER_INDEX + ((w & 0xF800) | (c if own else w & 0x07FF)) for c, w in enumerate(words)]
+def frames(iris):
+    """Every frame's 224 lines, closing then opening, each ending in its end frame."""
     out = []
-    for f in range(FRAMES):
-        if f == FRAMES - 1:
-            out.append((0).to_bytes(2, 'big') + b''.join(
-                (picture[c] if scene['open'] else 0).to_bytes(2, 'big') for c in range(32 * 28)))
-            continue
-        pairs = bytes.fromhex(windows[f])
-        cells, tiles = [], bytearray()
-        for c in range(32 * 28):
-            cy, cx = divmod(c, 32)
-            rows = []
-            for r in range(8):
-                left, right = pairs[2 * (cy * 8 + r)], pairs[2 * (cy * 8 + r) + 1]
-                rows.append(sum(0x80 >> i for i in range(8) if left <= cx * 8 + i <= right))
-            if all(v == 0xFF for v in rows): cells.append(picture[c])
-            elif not any(rows): cells.append(0)
-            else:
-                slot = len(tiles) // TILE_BYTES
-                cells.append((words[c] & 0xF800) | slot_tile(slot))
-                tiles += inside_tile(shown[c], rows)
-        out.append((len(tiles) // TILE_BYTES).to_bytes(2, 'big') + b''.join(v.to_bytes(2, 'big') for v in cells) + bytes(tiles))
+    for name, end in (('close', EMPTY), ('open', FULL)):
+        out.append([lines_of(pairs) for pairs in iris[name]] + [[end] * LINES])
+        if len(out[-1]) != FRAMES:
+            raise ValueError(f'The iris {name}s in {len(out[-1]) - 1} frames, not {FRAMES - 1}')
     return out
 
 
-def table(iris, scenes, assets_of):
-    """The mapper page. scenes: [{'open', 'bg', 'people'}] in PORT_IRIS order; assets_of(bg) gives the
-    picture's data for picture_tiles."""
-    blocks = []
-    for scene in scenes:
-        frames = frames_of(iris['open' if scene['open'] else 'close'], scene, assets_of(scene['bg']))
-        head, at = [], 4 * FRAMES
-        for data in frames:
-            head.append(at); at += len(data)
-        blocks.append(b''.join(v.to_bytes(4, 'big') for v in head) + b''.join(frames))
-    out, at = bytearray(), 2 + 4 * len(scenes)
-    offsets = []
-    for block in blocks:
-        offsets.append(at); at += len(block)
-    out += len(scenes).to_bytes(2, 'big') + b''.join(v.to_bytes(4, 'big') for v in offsets)
-    for block in blocks: out += block
-    return bytes(out)
+def check_lines(lines):
+    """The frame's lines overlap one another where the circle crosses them (main.c finds the edge cells
+    from the extremes of 8 lines; a gap between two lines would leave cells it calls edges blank)."""
+    on = [line for line in lines if line != EMPTY]
+    if on and max(l for l, _ in on) > min(r for _, r in on):
+        raise ValueError('The iris has lines that do not overlap: the runtime would take them wrongly')
 
 
-def header_lines():
+def row_ranges(lines, cy):
+    """The row's (first cell any line reaches, first wholly inside, first after those inside, first after
+    any): edge cells are [a, f) and [g, b) when f < g, else [a, b)."""
+    eight = lines[8 * cy:8 * cy + 8]
+    min_l, max_l = min(l for l, _ in eight), max(l for l, _ in eight)
+    min_r, max_r = min(r for _, r in eight), max(r for _, r in eight)
+    if min_l > max_r: return 0, 0, 0, 0
+    a, b = min_l >> 3, (max_r >> 3) + 1
+    f, g = (max_l + 7) >> 3, (min_r + 1) >> 3
+    if g <= f: f = g = b
+    return a, f, g, b
+
+
+LEFT = [0xFFFFFFFF >> 4 * k for k in range(8)]                        # pixels k..7 of a tile row
+RIGHT = [(0xFFFFFFFF << 4 * (7 - k)) & 0xFFFFFFFF for k in range(8)]  # pixels 0..k
+
+
+def line_mask(line, cx):
+    """The pixels of the line inside the circle in cell column cx, as a tile row's nibbles."""
+    l, r = line
+    if line == EMPTY or l >> 3 > cx or r >> 3 < cx: return 0
+    m = 0xFFFFFFFF
+    if l >> 3 == cx: m &= LEFT[l & 7]
+    if r >> 3 == cx: m &= RIGHT[r & 7]
+    return m
+
+
+def check_unflipped(maps):
+    """The runtime keeps a tile row's pixels by the line's mask as they are: no cell of a picture may be
+    flipped (none is; blades.check_unflipped asks the same)."""
+    for at in range(0, len(maps), 2):
+        if int.from_bytes(maps[at:at + 2], 'big') & 0x1800:
+            raise ValueError(f'Background {at // (2 * 28 * 32)} has flipped cells; the iris cannot cut them')
+
+
+def edge_tile(tile, lines, cy, cx):
+    """The picture's tile with the pixels outside the circle cleared."""
+    return b''.join((int.from_bytes(tile[4 * s:4 * s + 4], 'big') & line_mask(lines[8 * cy + s], cx)).to_bytes(4, 'big')
+                    for s in range(8))
+
+
+def frame(lines, words, own, shown):
+    """A frame from its lines: the 896 map entries and the edge tiles in slot order (make() makes the same
+    from the table, as the runtime does). words: the picture's map words (none flipped: check_unflipped); own: it has a tile per cell (the
+    people are burned in them); shown(cell): the cell's tile as the screen shows it."""
+    cells, tiles = [0] * (COLS * ROWS), []
+    for cy in range(ROWS):
+        a, f, g, b = row_ranges(lines, cy)
+        for cx in range(a, b):
+            c = cy * COLS + cx
+            word = words[c]
+            if f <= cx < g:
+                cells[c] = ((word & 0xF800) | (c if own else word & 0x07FF)) + TILE_USER_INDEX
+            else:
+                cells[c] = (word & 0xF800) | slot_tile(len(tiles))
+                tiles.append(edge_tile(shown(c), lines, cy, cx))
+    return cells, tiles
+
+
+def edges(lines, cy):
+    """The row's edge cells, left to right."""
+    a, f, g, b = row_ranges(lines, cy)
+    return list(range(a, f)) + list(range(g, b)) if f < g else list(range(a, b))
+
+
+def make(data, at, masks, words, own, shown):
+    """What the runtime makes of a frame of the table (iris_a.s), as frame() does from the lines."""
+    first, rows = data[at], data[at + 1]
+    ranges, stream = at + 2, at + 2 + 4 * rows
+    cells, tiles = [0] * (COLS * ROWS), []
+    for cy in range(first, first + rows):
+        a, f, g, b = data[ranges:ranges + 4]
+        ranges += 4
+        for cx in range(a, b):
+            c = cy * COLS + cx
+            word = words[c]
+            if f <= cx < g:
+                cells[c] = ((word & 0xF800) | (c if own else word & 0x07FF)) + TILE_USER_INDEX
+                continue
+            cells[c] = (word & 0xF800) | slot_tile(len(tiles))
+            tile = shown(c)
+            tiles.append(b''.join((int.from_bytes(tile[4 * s:4 * s + 4], 'big') & masks[data[stream + s] // 4])
+                                  .to_bytes(4, 'big') for s in range(8)))
+            stream += 8
+    return cells, tiles
+
+
+def edge_counts(iris):
+    """The edge cells of each frame (the pool must hold the most)."""
+    return [sum(len(edges(lines, cy)) for cy in range(ROWS)) for direction in frames(iris) for lines in direction]
+
+
+def table(iris):
+    """(port_iris_at, port_iris_lines, port_iris_masks)."""
+    at, data, masks = [], bytearray(), []
+    def mask(m):
+        if m not in masks: masks.append(m)
+        if len(masks) > 64: raise ValueError('The iris needs more than 64 masks; their offsets are bytes')
+        return 4 * masks.index(m)
+    for direction in frames(iris):
+        row = []
+        for lines in direction:
+            check_lines(lines)
+            first, rows = band(lines)
+            row.append(len(data))
+            data += bytes([first, rows])
+            data += bytes(v for cy in range(first, first + rows) for v in row_ranges(lines, cy))
+            data += bytes(mask(line_mask(lines[8 * cy + s], cx))
+                          for cy in range(first, first + rows) for cx in edges(lines, cy) for s in range(8))
+        at.append(row)
+    if len(data) > 0xFFFF: raise ValueError('The iris\'s table exceeds its 16-bit offsets')
+    most = max(edge_counts(iris))
+    if most > POOL: raise ValueError(f'The iris crosses {most} cells at once; the pool has {POOL}')
+    return at, bytes(data), masks
+
+
+def header_lines(iris):
+    at, data, masks = table(iris)
+    slots = [slot_tile(s) for s in range(POOL)]
     return ['#define PORT_IRIS 1', f'#define PORT_IRIS_FRAMES {FRAMES}', f'#define PORT_IRIS_OPEN 0x{OPEN:04X}',
             f'#define PORT_IRIS_CLOSE_DELAY {CLOSE_DELAY}', f'#define PORT_IRIS_OPEN_DELAY {OPEN_DELAY}',
             f'#define PORT_IRIS_USER_INDEX {TILE_USER_INDEX}', f'#define PORT_IRIS_WINDOW_TILE {SLOT_RUNS[0][0]}',
             f'#define PORT_IRIS_TAIL_TILE {SLOT_RUNS[1][0]}', f'#define PORT_IRIS_TAIL_TILES {SLOT_RUNS[1][1]}',
-            'static const u16 port_iris_runs[3][2] = {' + ','.join(f'{{{a},{n}}}' for a, n in SLOT_RUNS) + '};']
+            f'#define PORT_IRIS_POOL {POOL}',
+            'static const u16 port_iris_runs[3][2] = {' + ','.join(f'{{{a},{n}}}' for a, n in SLOT_RUNS) + '};',
+            'static const u16 port_iris_slot[PORT_IRIS_POOL] = {' + ','.join(map(str, slots)) + '};',
+            'static const u16 port_iris_at[2][PORT_IRIS_FRAMES] = {'
+            + ','.join('{' + ','.join(map(str, row)) + '}' for row in at) + '};',
+            f'static const u8 port_iris_lines[{len(data)}] = {{' + ','.join(map(str, data)) + '};',
+            'static const u32 port_iris_masks[] = {' + ','.join(f'0x{m:08X}' for m in masks) + '};']

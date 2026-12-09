@@ -130,7 +130,7 @@ TV_OFF = 47
 # It is not the picture coming back: the picture returns with the next transition.
 STATIC = 15
 # $0C closes the picture with the round iris, $0D opens the next one with it (scripts/iris_tables.py):
-# PORT_IRIS (the scene, | OPEN), then PORT_IRIS_BG (the picture) and PORT_IRIS_SIL (its people).
+# PORT_IRIS 0 or OPEN. The runtime makes the frames from the picture and people on the screen.
 IRIS_CLOSE, IRIS_OPEN = 12, 13
 # $103F n: the pictures loaded after it fade in to step n of 31 of their colors, from black (the
 # source's morph $01:D1A5). 30 is the usual step, from the start of the story: the MD shows it as
@@ -368,7 +368,6 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     blades_open = False                 # $14: the next background opens with the blades
     iris_open = False                   # $0D: the next background opens with the iris
     slit_open = False                   # $17: the next background opens from a vertical line
-    iris_scenes = 0
     morph = MORPH_FULL                  # $103F: the step the next backgrounds fade in to
     noise_scenes = 0                    # PORT_NOISE scenes so far
     noise_people = []                   # raw IDs the red noise took (hidden after it; noise_end)
@@ -818,7 +817,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return raw_id in sections and sections[raw_id][1]['control'] == control
 
     def compile_event(index, item):
-        nonlocal blades_open, iris_open, slit_open, iris_scenes, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, pending_sil, black, fade_resume, gate_resume, gate_cursor, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
+        nonlocal blades_open, iris_open, slit_open, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, pending_sil, black, fade_resume, gate_resume, gate_cursor, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -1083,12 +1082,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if slit_open:
                 emit('PORT_SLIT', SLIT_OPENS | SLIT_DOTS[SLIT_CLOSE] << 8 | SLIT_OPEN_DELAY); slit_open = False
             if iris_open:
-                # The iris's frames are made from the plain picture (a picture that has a lens elsewhere
+                # The runtime reads the plain picture from its page (a picture that has a lens elsewhere
                 # loads without it here: PORT_LENS follows BG only where it is on).
                 if scene['lens']: raise ValueError(f"The iris cannot open picture {scene['bg']} under a lens")
-                iris_scenes += 1
-                emit('PORT_IRIS', iris_tables.OPEN | iris_scenes); emit('PORT_IRIS_BG', scene['bg'])
-                for raw in pending_sil: emit('PORT_IRIS_SIL', sil_map[raw]['steps'][-1]['md_id'])
+                emit('PORT_IRIS', iris_tables.OPEN)
                 iris_open = False
             scene['morph'] = morph if morph < MORPH_FULL else 0
             if scene['morph']: emit('PORT_MORPH', scene['morph'])
@@ -1361,10 +1358,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # The text waits until the iris has closed; the picture is then hidden.
             flush(); input_delay(event)
             if scene.get('lens'): raise ValueError(f"The iris cannot close picture {scene['bg']} under a lens")
-            iris_scenes += 1
-            emit('PORT_IRIS', iris_scenes); emit('PORT_IRIS_BG', scene['bg'])
-            people = [sil_map[raw]['steps'][-1]['md_id'] for raw in pending_sil] if black else list(active_controls.values())
-            for md_id in people: emit('PORT_IRIS_SIL', md_id)
+            emit('PORT_IRIS', 0)
             black = True; scene['alone'] = 0; fade_resume = None
         elif token == 0x103A and effect == IRIS_OPEN:
             iris_open = True

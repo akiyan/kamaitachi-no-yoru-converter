@@ -5646,59 +5646,187 @@ static void portStatic(u16 on)
 #endif
 
 #ifdef PORT_IRIS
-// Picture effects $0C (close the picture) and $0D (open the next one) with the round iris
-// (scripts/iris_tables.py): each frame's map of plane B and its edge tiles, made for the picture and
-// its people by the converter, are copied to SGDK's DMA buffer and go out in the next VBlank. A
-// frame holds the whole state, so frames the updates fall behind on are skipped. The text waits
-// for the closing; the opening runs beside it.
-_Static_assert(PORT_IRIS_USER_INDEX == TILE_USER_INDEX, "The iris's maps assume another first user tile");
+// Picture effects $0C (close the picture) and $0D (open the next one) with the round iris. The circle
+// is the same whatever the picture, so the ROM keeps only what it makes of the cells
+// (scripts/iris_tables.py: each frame's rows, which cells are outside, inside and on the edge, and the
+// edge cells' line masks), and each frame is made here from that and the picture on the screen
+// (iris_a.s portIrisRows): plane B's map, where a cell wholly inside shows the picture's tile, one
+// wholly outside the blank tile 0, and one the circle crosses a tile of its own in the pool (the snow's
+// tiles) holding the picture's pixels inside it. A frame holds the whole state, so the frames an update
+// falls behind on are skipped. The text waits for the closing; the opening runs beside it. Until
+// 2026-12-09 the converter made every frame for each scene's picture and people: 3.46 MB for the 19
+// scenes of the later plays, against the 44 KB of the table.
+_Static_assert(PORT_IRIS_USER_INDEX == TILE_USER_INDEX && TILE_USER_INDEX == 16, "iris_a.s adds the first user tile, 16");
 _Static_assert(PORT_IRIS_WINDOW_TILE == PORT_SNOW_WINDOW_TILE && PORT_IRIS_TAIL_TILE == PORT_SNOW_TAIL_TILE
                && PORT_IRIS_TAIL_TILES == PORT_SNOW_TAIL_TILES, "The iris's slots are not the snow's tiles");
+_Static_assert(BACK_W == 32 && BACK_H == 28 && BG_MARGIN_X == 0 && BG_MARGIN_Y == 0,
+               "iris_a.s makes plane B's 32x28 cells from the top left");
+
+// What portIrisRows reads and where it writes, and its place in the frame between calls (iris_a.s reads
+// the fields at these offsets).
+typedef struct
+{
+    const u16 *map;                           // the picture's map words (its page)
+    const u8 *tiles;                          // its tiles (its page)
+    const u8 *burned;                         // a bit a cell: its pixels are read back from VRAM
+    const u16 *slotTile;                      // the pool's VRAM tiles, in slot order
+    u16 *out;                                 // the frame's map
+    u32 *slots;                               // the edge tiles of the slots before split
+    u16 own;                                  // the picture has a tile per cell (gBgOwnTiles)
+    u16 pool;                                 // the slots (iris_a.s keeps their tiles on its stack)
+    const u32 *masks;                         // port_iris_masks
+    u32 *slotsAfter;                          // the edge tiles of the slots from split on
+    u16 split;
+    u16 end;                                  // make the rows before this one
+    const u8 *ranges;                         // the place: the next row's ranges,
+    const u8 *stream;                         // the next edge cell's masks,
+    u16 edges;                                // the edge tiles made
+    u16 row;                                  // and the next row
+    u16 row0, rows;                           // the frame's rows the circle crosses
+} IrisMake;
+_Static_assert(__builtin_offsetof(IrisMake, out) == 16 && __builtin_offsetof(IrisMake, own) == 24
+               && __builtin_offsetof(IrisMake, masks) == 28 && __builtin_offsetof(IrisMake, split) == 36
+               && __builtin_offsetof(IrisMake, ranges) == 40 && __builtin_offsetof(IrisMake, edges) == 48
+               && __builtin_offsetof(IrisMake, rows) == 54,
+               "iris_a.s reads IrisMake at other offsets");
+void portIrisRows(IrisMake *make);
+
+#define IRIS_CELLS (BACK_W * BACK_H)
 static u8 gIrisOn;
-// Each scene has a table of its own in a mapper page (compile_port.py: BANK_IRISn).
-static const struct { u8 bank; u32 data; } irisPages[] = PORT_IRIS_PAGES;
-static u8 gIrisBank;                          // the scene's page
-static u32 gIrisData;                         // and its table there
-static u32 gIrisScene;                        // the scene's byte offset in its table
+static u8 gIrisOpening;                       // the iris opens (else it closes)
 static u32 gIrisStart;                        // vtimer of frame 0
 static s16 gIrisShown;                        // the last frame sent, -1 before the first
-static u16 gIrisOpenNext;                     // PORT_IRIS of the next load (opening), 0 if none
+static bool gIrisOpenNext;                    // $0D: the next load opens with the iris
 static bool gIrisAfterFade;                   // opening: start PORT_IRIS_OPEN_DELAY after the fade's first step
+// The frame under way. The widest circles' frames take the 68000 more than a frame (about 250 lines at
+// most; 2026-12-09, BlastEM), and a frame made in one is sent with the next VBlank and shown the frame
+// after. When the last frame was done late in its frame, the next is made for the frame after (the
+// source's frame then) in two halves, one a frame, and sent with the second: it shows when the old
+// per-scene tables showed it, and the rest of the main loop (the text) still runs every frame. Fewer
+// steps, never late. The frame lives in RAM idle while the iris runs, as for the blades: its map and
+// the last slots' tiles in the staff roll's tile buffer (after the people's cells), the other slots'
+// tiles in the snow's frame buffer.
+static IrisMake gIris;
+static bool gIrisAhead;                       // make the next frame ahead, in halves
+static bool gIrisHalf;                        // the first half of gIrisMaking is made
+static s16 gIrisMaking;
+static u16 gIrisHalfLine;                     // the line the first half was done on
+#define IRIS_LATE_LINE 160                    // done past this line: the next frame may not be done in its own
+#define IRIS_EARLY_LINES 120                  // two halves done in about this: the whole fits in a frame
+// The cells with people burned in, a bit each (the staff roll's tile buffer).
+static u8 *gIrisBurned;
+static u16 gIrisPeople;                       // the people gIrisBurned was taken for
+static bool gIrisPeopleValid;
 
-static void irisScene(u16 arg)
+// FALSE: the RAM is not idle (the staff roll), and the picture closes or opens at once.
+static bool irisScene(bool opening)
 {
-    u8 page = gBankPage;
-    u16 n = (arg & ~PORT_IRIS_OPEN) - 1;
-    gIrisBank = irisPages[n].bank;
-    gIrisData = irisPages[n].data;
-    bankSelect(gIrisBank);
-    gIrisScene = *(const u32 *)((const u8 *)gIrisData + 2);
-    bankSelect(page);
+    u16 bytes;
+    u8 *scratch = CRD_scratch(&bytes);
+    u16 split = PORT_IRIS_POOL < PORT_SNOW_FRAME_TILES ? PORT_IRIS_POOL : PORT_SNOW_FRAME_TILES;
+    if (!scratch || CRD_isActive() || bytes < IRIS_CELLS / 8 + IRIS_CELLS * 2 + (PORT_IRIS_POOL - split) * 32)
+        return FALSE;
+    gIrisBurned = scratch;
+    gIris.out = (u16 *)(scratch + IRIS_CELLS / 8);
+    gIris.slotsAfter = (u32 *)(scratch + IRIS_CELLS / 8 + IRIS_CELLS * 2);
+    gIris.slots = portSnowTiles;
+    gIris.split = split;
+    gIris.slotTile = port_iris_slot;
+    gIris.pool = PORT_IRIS_POOL;
+    gIris.masks = port_iris_masks;
+    gIrisOpening = opening;
     gIrisShown = -1;
+    gIrisAhead = gIrisHalf = FALSE;
+    gIrisPeopleValid = FALSE;
+    return TRUE;
 }
 
-static void irisSend(const void *data, u16 to, u16 words)
+// The cells read back from VRAM: those the people on the screen are burned in (their tile is the
+// picture's own: gBgOwnTiles). Taken again when the people change, as they may while the iris opens.
+static const u8 *irisBurned(void)
 {
-    if (!DMA_copyAndQueueDma(DMA_VRAM, (void *)data, to, words, 2)) DMA_doDma(DMA_VRAM, (void *)data, to, words, 2);
+    if (!gBgOwnTiles) return NULL;
+#if SIL_COUNT > 0
+    u16 key = gActiveN;
+    for (u16 i = 0; i < gActiveN; i++) key = (u16)(key * 31 + gActiveSil[i] + 1);
+    if (gIrisPeopleValid && key == gIrisPeople) return gIrisBurned;
+    gIrisPeople = key;
+    gIrisPeopleValid = TRUE;
+    memset(gIrisBurned, 0, IRIS_CELLS / 8);
+    for (u16 i = 0; i < gActiveN; i++)
+    {
+        const SilCell *sc = sil_cells[gActiveSil[i]];
+        for (u16 n = sil_ncells[gActiveSil[i]]; n; n--, sc++)
+            gIrisBurned[sc->cell >> 3] |= (u8)(1 << (sc->cell & 7));
+    }
+#else
+    memset(gIrisBurned, 0, IRIS_CELLS / 8);
+#endif
+    return gIrisBurned;
 }
 
-static void irisFrame(u16 f)
+static void irisSend(void *data, u16 to, u16 words)
+{
+    if (!DMA_queueDmaFast(DMA_VRAM, data, to, words, 2)) DMA_doDma(DMA_VRAM, data, to, words, 2);
+}
+
+// The active line now (0 in the VBlank).
+static u16 irisLine(void)
+{
+    u16 line = GET_VCOUNTER;
+    return line < BACK_H * 8 ? line : 0;
+}
+
+static void irisBegin(u16 f)
+{
+    const u8 *frame = port_iris_lines + port_iris_at[gIrisOpening][f];
+    gIris.row0 = frame[0];
+    gIris.rows = frame[1];
+    gIris.ranges = frame + 2;
+    gIris.stream = frame + 2 + 4 * frame[1];
+    gIris.edges = gIris.row = 0;
+    gIrisMaking = (s16)f;
+}
+
+// The rows of the frame under way up to end, from the picture on the screen.
+static void irisRows(u16 end)
 {
     u8 page = gBankPage;
-    bankSelect(gIrisBank);
-    const u8 *scene = (const u8 *)gIrisData + gIrisScene;
-    const u16 *frame = (const u16 *)(scene + ((const u32 *)scene)[f]);
-    u16 n = frame[0];
-    irisSend(frame + 1, VDP_BG_B, BACK_W * BACK_H);
-    const u16 *tiles = frame + 1 + BACK_W * BACK_H;
-    for (u16 r = 0; r < 3 && n; r++)
-    {
-        u16 k = n < port_iris_runs[r][1] ? n : port_iris_runs[r][1];
-        irisSend(tiles, port_iris_runs[r][0] * 32, k * 16);
-        tiles += k * 16;
-        n -= k;
-    }
+    bankSelect(back_bank[curBg]);
+    burnSync();                               // the people's tiles are in VRAM
+    gIris.map = back_map[curBg];
+    gIris.tiles = back_tile_data[curBg];
+    gIris.burned = irisBurned();
+    gIris.own = gBgOwnTiles;
+    gIris.end = end;
+    VDP_setAutoInc(2);                        // VRAM reads; a fill before leaves a step of 1
+    portIrisRows(&gIris);
     bankSelect(page);
+}
+
+// Queue the frame made for the next VBlank: the map, then each run of slots (from either buffer).
+static void irisSendFrame(void)
+{
+    irisSend(gIris.out, VDP_BG_B, IRIS_CELLS);
+    u16 slot = 0;
+    for (u16 r = 0; r < 3 && slot < gIris.edges; r++)
+    {
+        u16 k = gIris.edges - slot < port_iris_runs[r][1] ? gIris.edges - slot : port_iris_runs[r][1];
+        for (u16 done = 0; done < k; )
+        {
+            u16 s = slot + done, m = k - done;
+            u32 *from = gIris.slotsAfter + (s - gIris.split) * 8;
+            if (s < gIris.split)
+            {
+                from = gIris.slots + s * 8;
+                if (gIris.split - s < m) m = gIris.split - s;
+            }
+            irisSend(from, (port_iris_runs[r][0] + done) * 32, m * 16);
+            done += m;
+        }
+        slot += k;
+    }
+    gIrisShown = gIrisMaking;
 }
 
 static void irisTick(void)
@@ -5710,16 +5838,45 @@ static void irisTick(void)
                      + PORT_IRIS_OPEN_DELAY;
         gIrisAfterFade = FALSE;
     }
-    s32 f = (s32)(vtimer - gIrisStart);
-    if (f < 0) return;
-    if (f >= PORT_IRIS_FRAMES - 1) { f = PORT_IRIS_FRAMES - 1; gIrisOn = FALSE; }
-    if (f > gIrisShown) { irisFrame((u16)f); gIrisShown = (s16)f; }
+    if (gIrisHalf)                            // the second half of a frame made ahead
+    {
+        irisRows(BACK_H);
+        irisSendFrame();
+        gIrisHalf = FALSE;
+        gIrisAhead = gIrisHalfLine + irisLine() >= IRIS_EARLY_LINES;
+    }
+    else
+    {
+        s32 f = (s32)(vtimer - gIrisStart);
+        if (f < 0) return;
+        f += gIrisAhead;
+        if (f > PORT_IRIS_FRAMES - 1) f = PORT_IRIS_FRAMES - 1;
+        if (f > gIrisShown)
+        {
+            irisBegin((u16)f);
+            if (gIrisAhead)
+            {
+                irisRows(BACK_H / 2);
+                gIrisHalf = TRUE;
+                gIrisHalfLine = irisLine();
+            }
+            else
+            {
+                u32 t = vtimer;
+                irisRows(BACK_H);
+                irisSendFrame();
+                u16 line = GET_VCOUNTER;
+                gIrisAhead = vtimer != t || (line < BACK_H * 8 && line >= IRIS_LATE_LINE);
+            }
+        }
+    }
+    if (gIrisShown == PORT_IRIS_FRAMES - 1) gIrisOn = FALSE;
 }
 
-static void irisStop(void) { gIrisOn = FALSE; gIrisAfterFade = FALSE; }
+static void irisStop(void) { gIrisOn = gIrisHalf = FALSE; gIrisAfterFade = FALSE; }
 
 // $0C: close the picture on the screen; the text waits until it is closed.
-static void irisClose(u16 arg)
+static void irisClose(void)
 {
     u32 start = vtimer + PORT_IRIS_CLOSE_DELAY;
     if (gSourceNextInputDelay != 0xFFFF)
@@ -5737,7 +5894,11 @@ static void irisClose(u16 arg)
 #ifdef PORT_BLADES
     bladesStop();
 #endif
-    irisScene(arg);
+    if (!irisScene(FALSE))                    // no RAM for it: closed at once
+    {
+        VDP_fillTileMapRect(BG_B, 0, BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H);
+        return;
+    }
     gIrisStart = start;
     gIrisOn = TRUE;
     while (gIrisOn) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
@@ -5748,11 +5909,10 @@ static void irisClose(u16 arg)
 static void irisArm(void)
 {
     if (!gIrisOpenNext) return;
-    u16 arg = gIrisOpenNext;
-    gIrisOpenNext = 0;
+    gIrisOpenNext = FALSE;
     if (gSnowActive) return;                  // its tiles are the snow's: shown at once
+    if (!irisScene(TRUE)) return;             // no RAM for it: shown at once
     VDP_fillTileMapRect(BG_B, 0, BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H);
-    irisScene(arg);
     gIrisAfterFade = TRUE;
     gIrisOn = TRUE;
 }
@@ -6385,10 +6545,9 @@ static void execAsyncOp(u16 op, u16 arg)
 #endif
 #ifdef PORT_IRIS
         case NVL_OP_PORT_IRIS:
-            if (arg & PORT_IRIS_OPEN) gIrisOpenNext = arg;
-            else irisClose(arg);
+            if (arg & PORT_IRIS_OPEN) gIrisOpenNext = TRUE;
+            else irisClose();
             break;
-        case NVL_OP_PORT_IRIS_BG: case NVL_OP_PORT_IRIS_SIL: break;   // the scene's frames have them
 #endif
 #ifdef PORT_MORPHS
         case NVL_OP_PORT_MORPH: gMorphNext = (u8)arg; break;
