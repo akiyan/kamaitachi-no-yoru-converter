@@ -20,7 +20,7 @@ NODES = ("n_05_fe6c_0054", "n_05_ff2c_03f4")
 OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
            WAIT=7, TEXT=8, RESTART=9, SILHOUETTE=10, UNSILHOUETTE=11, LABEL=12,
            CLEAR=13, ONTYPED=14, SNOWSTART=15, SNOWSTOP=16, SFX=17, GOTO=18,
-           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48, PORT_MORPH=49, PORT_SHUTTER=50, PORT_WAVE=51, PORT_NOISE=52, PORT_NOISE_SIL=53, PORT_COLLAPSE=54, PORT_COLLAPSE_SIL=55, PORT_END_GLYPH=56, PORT_IRIS=57, PORT_BGM_WAIT=60, PORT_COUNT_ENDING=61, PORT_BGM_SECTION=62, PORT_IF_FLAG=63, PORT_SET_FLAG=64, PORT_CLEAR_FLAG=65, PORT_SLIT=66, PORT_TEXT_DISSOLVE=67, PORT_WHITEOUT=68, PORT_RED_WIPE=69, PORT_BGM_FADE_WAIT=70, PORT_CHAPTER=71, PORT_SQUEEZE=72, PORT_BLINK=73, PORT_OVERLAY=74, PORT_TV_OFF=75, PORT_STATIC=76, PORT_SHAKE=77, PORT_FLASHES=78, PORT_SWIRL=79, PORT_CURTAIN=80)
+           TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48, PORT_MORPH=49, PORT_SHUTTER=50, PORT_WAVE=51, PORT_NOISE=52, PORT_NOISE_SIL=53, PORT_COLLAPSE=54, PORT_COLLAPSE_SIL=55, PORT_END_GLYPH=56, PORT_IRIS=57, PORT_BGM_WAIT=60, PORT_COUNT_ENDING=61, PORT_BGM_SECTION=62, PORT_IF_FLAG=63, PORT_SET_FLAG=64, PORT_CLEAR_FLAG=65, PORT_SLIT=66, PORT_TEXT_DISSOLVE=67, PORT_WHITEOUT=68, PORT_RED_WIPE=69, PORT_BGM_FADE_WAIT=70, PORT_CHAPTER=71, PORT_SQUEEZE=72, PORT_BLINK=73, PORT_OVERLAY=74, PORT_TV_OFF=75, PORT_STATIC=76, PORT_SHAKE=77, PORT_FLASHES=78, PORT_SWIRL=79, PORT_CURTAIN=80, PORT_OPTION_ROWS=81)
 PUNCT = dict(zip(range(0x1058, 0x1062), "。」』、！？！？「『"))
 NAME_MAX = 6  # source name entry box
 MIN_PCM_SEGMENT_GAP = 4 * 256  # keep enough silence to quantize starts to video frames
@@ -429,7 +429,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     if route_mode:
         if not backgrounds or prefix: raise ValueError("Resolved route needs backgrounds and no synthetic prefix")
         from port_route import extract as extract_route
-        pages, deferred, route_program, route_pcs, chapters, name_checks, gates = extract_route(ir, json.loads(backgrounds.read_text()), OPS, PUNCT, key, json.loads(silhouettes.read_text()) if silhouettes else None, audio_config, strict=True)
+        pages, deferred, route_program, route_pcs, chapters, name_checks, gates = extract_route(ir, json.loads(backgrounds.read_text()), OPS, PUNCT, key, json.loads(silhouettes.read_text()) if silhouettes else None, audio_config, strict=True, profile=json.loads(profile.read_text()) if profile is not None else None)
         from port_route import boot_program
         boot_ops = boot_program(ir['boot'], json.loads(backgrounds.read_text()), OPS) if 'boot' in ir else None
     else:
@@ -752,6 +752,38 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         blades.check_unflipped((Path(backgrounds).parent / 'back_maps.bin').read_bytes())
         lines += blades.header_lines()
         banked['BLADES'] = blades.table()
+    if OPS['PORT_OPTION_ROWS'] in program[::2]:
+        # Engine services $23/$27 (converter/common/option_rows.py): the rows the source draws by
+        # itself and the cursor's path over them, both read from the ROM into the profile. They are
+        # the same wherever the two services run, so they belong to the fixed part, not the story's
+        # window. The row is drawn as a choice's option is - the label at novel.c's own label x,
+        # the row at the x its wrapped lines take - so the run only has to move the pen once.
+        from port_route import PEN_X
+        services = json.loads(profile.read_text())['option_rows']
+        if services['label_x'] != 16 or services['row_x'] != 32:
+            raise ValueError("The source's option rows are not where the engine draws a choice's")
+        runs, first, counts, table = [], [], [], []
+        for service in services['services']:
+            first.append(len(runs))
+            counts.append(len(service['rows']))
+            runs += [[[row['label']], PEN_X + chr(0x40 + (services['row_x'] >> 4))
+                      + chr(0x40 + (services['row_x'] & 15)), row['glyphs']] for row in service['rows']]
+            table.append(service['steps'])
+        longest = max(len(steps) for steps in table)
+        lines += ['#define PORT_OPTION_ROWS 1',
+                  f"#define PORT_OPTION_ROW_WAIT {services['row_wait']}",
+                  f'#define PORT_OPTION_COUNT_MAX {max(counts)}',
+                  'static const char *const port_option_rows[] = {'
+                  + ','.join(font.encode_runs(run) for run in runs) + '};',
+                  'static const unsigned char port_option_first[] = {' + ','.join(map(str, first)) + '};',
+                  'static const unsigned char port_option_count[] = {' + ','.join(map(str, counts)) + '};',
+                  'static const unsigned char port_option_steps_count[] = {'
+                  + ','.join(str(len(steps)) for steps in table) + '};',
+                  f'static const unsigned char port_option_steps[][{longest}][2] = {{'
+                  + ','.join('{' + ','.join(['{%d,%d}' % (frames, row | visible << 7)
+                                             for frames, row, visible in steps]
+                                            + ['{0,0}'] * (longest - len(steps))) + '}'
+                             for steps in table) + '};']
     if OPS['PORT_MORPH'] in program[::2]:
         # $103F (port_route.morph_lut): each step's component levels, indexed by the step.
         from port_route import morph_lut

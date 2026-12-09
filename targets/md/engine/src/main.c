@@ -7832,6 +7832,43 @@ int main(bool hardReset)
                     break;
                 }
 #endif
+#ifdef PORT_OPTION_ROWS
+                case NVL_OP_PORT_OPTION_ROWS:
+                {
+                    // Engine services $23/$27 (scripts/option_rows.py): the source draws rows of its
+                    // own that look like a choice, and the cursor wavers over them faster and faster
+                    // while the hero panics. Nothing is chosen - the page's text goes on below them.
+                    u16 first = port_option_first[arg], count = port_option_count[arg];
+                    const char *rows[PORT_OPTION_COUNT_MAX];
+                    for (u16 i = 0; i < count; i++) rows[i] = port_option_rows[first + i];
+                    NVL_showSourceOptionRows(rows, count, PORT_OPTION_ROW_WAIT, portChoiceRevealFrame);
+#ifdef PORT_SOURCE_GLYPHS
+                    gSnowPlaneValid = FALSE;   // the snow lays its list out with the cursor's cell out
+#endif
+                    u16 row = 0; bool on = TRUE;
+                    for (u16 step = 0; step < port_option_steps_count[arg]; step++)
+                    {
+                        u16 want = port_option_steps[arg][step][1];
+                        if ((want & 0x7F) != row)
+                        {
+                            row = want & 0x7F;
+                            NVL_selectChoice(row);
+                            on = TRUE;
+#ifdef PORT_SOURCE_GLYPHS
+                            gSnowPlaneValid = FALSE;   // the cursor is over another cell now
+#endif
+                        }
+                        if ((want >> 7) != (u16)on) { on = !on; NVL_choiceCursorBlink(on); }
+                        for (u16 f = port_option_steps[arg][step][0]; f--; )
+                            portChoiceRevealFrame(FALSE);
+                    }
+                    NVL_endSourceOptionRows(count);
+#ifdef PORT_SOURCE_GLYPHS
+                    gSnowPlaneValid = FALSE;   // and the cell it covered snows again
+#endif
+                    break;
+                }
+#endif
                 case NVL_OP_KEYWAIT:
                 {
                     // ボタン（A/B/C/START）の立ち上がりまで進まない。

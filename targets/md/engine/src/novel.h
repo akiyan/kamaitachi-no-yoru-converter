@@ -76,6 +76,11 @@ void NVL_setNextTextY(u16 y);
 void NVL_showFixedChoice(const char *const *options, const char *intro, u16 count, u16 selected,
                          bool restore, void (*nextFrame)(bool typing));
 void NVL_hideChoiceCursor(void);
+/** 原典のengineサービス $23/$27：原典が自分で持っている行を本文の中に出し、答えを取らずに
+ *  選択カーソルを往復させる（`NVL_selectChoice` で動かし、`NVL_choiceCursorBlink` で点滅）。 */
+void NVL_showSourceOptionRows(const char *const *rows, u16 count, u16 wait,
+                              void (*nextFrame)(bool typing));
+void NVL_endSourceOptionRows(u16 count);
 void NVL_choiceCursorBlink(bool on);
 /* Move the choice cursor to another option: it is drawn in the choice color, the last one in white. */
 void NVL_selectChoice(u16 index);
