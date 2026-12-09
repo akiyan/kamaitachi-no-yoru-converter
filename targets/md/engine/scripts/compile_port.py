@@ -402,6 +402,24 @@ PCM_RATES = (13300, 6650)           # XGM2's PCM rate, full and half
 FRAME_RATE = 53693175 / (3420 * 262)
 
 
+def scene_row(page):
+    """A page's scene as the words of its PortResumeScene row (main.c portResumeScene)."""
+    scene = page["scene"]
+    sils = scene['silhouettes']
+    if len(sils) > 8: raise ValueError('Too many active silhouettes')
+    row = (scene['bg'], scene['bgm'], scene['snow'], len(sils),
+           *sils, *([0] * (8 - len(sils))),
+           scene.get('ambience', 65535), scene.get('ambience_layer', 65535),
+           scene.get('text_y', 65535), scene.get('palette_mode', 0),
+           scene.get('bgm_level', 128), scene.get('sil_color', 65535),
+           scene.get('lens', 0), scene.get('morph', 0), scene.get('wave', 0),
+           scene.get('noise', 0),
+           scene.get('black', 0) | scene.get('overlay', 0) * 2 | scene.get('overlay_later', 0) * 4 | scene.get('red', 0) * 8 | scene.get('alone', 0) * 16 | scene.get('overlay_once', 0) * 32 | scene.get('overlay_next', 0) * 64 | scene.get('shake', 0) * 128 | (scene.get('flashes', 0) == 1) * 256 | scene.get('curtain', 0) * 512 | (scene.get('flashes', 0) == 2) * 1024)
+    if any(not 0 <= word <= 0xFFFF for word in row):
+        raise ValueError(f'A scene does not fit the resume table: {page["key"]}')
+    return row
+
+
 def jingle_cases(effects, jingles):
     """PORT_JINGLE_CASES: the effects that a song plays (audio.json "jingles"), with the frames that
     their PCM lasts, which a marker wait for the sound keeps."""
@@ -456,8 +474,9 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     # The tables a page is read by go to the window as well (main.c portResume, portChoice,
     # portResumeScene): they grow with the story the way the text does, and together they are what
     # was filling the fixed part up. The room is reserved here, before the later windows' pages are
-    # counted, and filled in once the tables are built. The scenes are bounded by one per page,
-    # which is the most a page can name.
+    # counted, and filled in once the tables are built. A scene is kept once and the pages name it
+    # (PortResume.scene), so its table takes the scenes the pages name: room for one a page left
+    # most of a story page empty (2026-12-09: 1,501 scenes for 6,740 pages, 240,994 bytes).
     PORT_RESUME_BYTES, PORT_CHOICE_BYTES, PORT_SCENE_BYTES = 16, 16, 46
     story_options = sum(len(page['choice_options']) for page in pages if 'choice_options' in page)
     option_bank, option_addr, option_where = story_banks.place(story_pages, 4 * story_options)
@@ -465,8 +484,10 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         story_pages, PORT_RESUME_BYTES * len(pages))
     choice_bank, choice_addr, choice_where = story_banks.place(
         story_pages, PORT_CHOICE_BYTES * len(pages))
+    scene_rows = list(dict.fromkeys(scene_row(page) for page in pages))
+    scene_at = {row: i for i, row in enumerate(scene_rows)}
     scene_bank, scene_addr, scene_where = story_banks.place(
-        story_pages, PORT_SCENE_BYTES * len(pages))
+        story_pages, PORT_SCENE_BYTES * len(scene_rows))
     lines = ["#ifndef _SCRIPT_H_", "#define _SCRIPT_H_", '#include "savegame.h"',
              "#define NVL_PORT_SAVE 1", f"#define NVL_SKIP_TITLE {int(title_art is None and title_source is None)}",
              "#define NVL_SKIP_INTRO 1",
@@ -1016,24 +1037,9 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
               "typedef struct { unsigned short context_high, context_low, bank, address, bit_buffer, pc, scene, pad; } PortResume;"]
     # Both tables are in the window (story_banks.place), so a page costs the fixed part nothing.
     # A row is 16 bytes, padded, so the runtime reaches it with a shift instead of a multiply.
-    scene_at, scene_rows, resume_rows = {}, [], []
+    resume_rows = []
     for page, pc in resumes:
-        scene = page["scene"]
-        sils = scene['silhouettes']
-        if len(sils) > 8: raise ValueError('Too many active silhouettes')
-        row = (scene['bg'], scene['bgm'], scene['snow'], len(sils),
-               *sils, *([0] * (8 - len(sils))),
-               scene.get('ambience', 65535), scene.get('ambience_layer', 65535),
-               scene.get('text_y', 65535), scene.get('palette_mode', 0),
-               scene.get('bgm_level', 128), scene.get('sil_color', 65535),
-               scene.get('lens', 0), scene.get('morph', 0), scene.get('wave', 0),
-               scene.get('noise', 0),
-               scene.get('black', 0) | scene.get('overlay', 0) * 2 | scene.get('overlay_later', 0) * 4 | scene.get('red', 0) * 8 | scene.get('alone', 0) * 16 | scene.get('overlay_once', 0) * 32 | scene.get('overlay_next', 0) * 64 | scene.get('shake', 0) * 128 | (scene.get('flashes', 0) == 1) * 256 | scene.get('curtain', 0) * 512 | (scene.get('flashes', 0) == 2) * 1024)
-        if any(not 0 <= word <= 0xFFFF for word in row):
-            raise ValueError(f'A scene does not fit the resume table: {page["key"]}')
-        if row not in scene_at:
-            scene_at[row] = len(scene_rows)
-            scene_rows.append(row)
+        row = scene_row(page)
         context, bank, address, bit_buffer = page["key"]
         words = (context >> 16, context & 0xFFFF, bank, address, bit_buffer,
                  instruction_of(pc, program), scene_at[row], 0)
