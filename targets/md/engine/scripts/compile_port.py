@@ -502,7 +502,11 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             block.append(font.runs_bytes(page['choice_intro_runs']))
             block += [font.runs_bytes(runs) for runs in page['choice_options']]
         story_blocks.append(block)
-    story_pages, story_places = story_banks.pack(story_blocks)
+    # The link can leave room for the story's last page in the fixed part: converter/md/build_rom.py
+    # builds again with it in PORT_FIXED_PAGES, {window: [page, address]}, and that page is read there.
+    fixed_pages = json.loads(os.environ.get('PORT_FIXED_PAGES') or '{}')
+    story_fixed = fixed_pages.get('story')
+    story_pages, story_places = story_banks.pack(story_blocks, fixed=story_fixed)
     # The tables a page is read by go to the window as well (main.c portResume, portChoice,
     # portResumeScene): they grow with the story the way the text does, and together they are what
     # was filling the fixed part up. The room is reserved here, before the later windows' pages are
@@ -511,19 +515,19 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     # most of a story page empty (2026-12-09: 1,501 scenes for 6,740 pages, 240,994 bytes).
     PORT_RESUME_BYTES, PORT_CHOICE_BYTES, PORT_SCENE_BYTES = 16, 16, 46
     story_options = sum(len(page['choice_options']) for page in pages if 'choice_options' in page)
-    option_bank, option_addr, option_where = story_banks.place(story_pages, 4 * story_options)
+    option_bank, option_addr, option_where = story_banks.place(story_pages, 4 * story_options, fixed=story_fixed)
     resume_bank, resume_addr, resume_where = story_banks.place(
-        story_pages, PORT_RESUME_BYTES * len(pages))
+        story_pages, PORT_RESUME_BYTES * len(pages), fixed=story_fixed)
     # Only the pages with a choice have a row, after the list of those pages (u16 each, in order) that
     # the runtime looks the page up in (main.c portChoiceRow): a row for every page left 16 bytes on
     # each of the thousands without one (2026-12-09: 63 KB of the default build, its second story page).
     choice_pages = [i for i, page in enumerate(pages) if 'choice_options' in page]
     choice_bank, choice_addr, choice_where = story_banks.place(
-        story_pages, (2 + PORT_CHOICE_BYTES) * len(choice_pages))
+        story_pages, (2 + PORT_CHOICE_BYTES) * len(choice_pages), fixed=story_fixed)
     scene_rows = list(dict.fromkeys(scene_row(page) for page in pages))
     scene_at = {row: i for i, row in enumerate(scene_rows)}
     scene_bank, scene_addr, scene_where = story_banks.place(
-        story_pages, PORT_SCENE_BYTES * len(scene_rows))
+        story_pages, PORT_SCENE_BYTES * len(scene_rows), fixed=story_fixed)
     lines = ["#ifndef _SCRIPT_H_", "#define _SCRIPT_H_", '#include "savegame.h"',
              "#define NVL_PORT_SAVE 1", f"#define NVL_SKIP_TITLE {int(title_art is None and title_source is None)}",
              "#define NVL_SKIP_INTRO 1",
@@ -600,7 +604,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     import pcm_banks
     # The story's pages come first in the ROM, right after the fixed 2 MB, so every later window
     # starts further in than its own address says (story_banks.py, converter/md/build_rom.py).
-    pcm_banks_first = story_banks.FIRST_BANK + len(story_pages)
+    pcm_banks_first = story_banks.FIRST_BANK + len(story_banks.window_pages(story_pages, story_fixed))
     pcm_pages, amb_pages, pcm_places = [], [], {}   # pcm_places: both windows, by file
     if effects:
         import shutil
@@ -689,9 +693,15 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         amb_pages, amb_places = pcm_banks.pack({name: samples[name] for name in ambient}, amb_order,
                                                window=pcm_banks.AMBIENCE_WINDOW,
                                                first_bank=pcm_banks_first, together=amb_together, vq=vq)
+        # A window's smallest page can be kept in the fixed area whole (pcm_banks.keep_fixed), where the
+        # link leaves room for it (converter/md/build_rom.py fixed_pages).
+        amb_pages, amb_places, amb_kept = pcm_banks.keep_fixed(
+            amb_pages, amb_places, pcm_banks_first, fixed_pages.get('ambiences'), window=pcm_banks.AMBIENCE_WINDOW)
         pcm_first = pcm_banks_first + len(amb_pages)
         pcm_pages, one_places = pcm_banks.pack({name: samples[name] for name in banked}, order,
                                                first_bank=pcm_first, together=together, vq=vq)
+        pcm_pages, one_places, one_kept = pcm_banks.keep_fixed(pcm_pages, one_places, pcm_first,
+                                                               fixed_pages.get('one-shots'))
         pcm_places = {**amb_places, **one_places}
         (header.parent.parent / 'res/sfx.res').write_text(''.join(
             f'BIN {symbol} "port_pcm/{name}" 256 256 0 NONE FALSE\n'
@@ -703,19 +713,26 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             sounds={key: sorted(names) for key, names in kept.items()}), indent=2) + '\n')
         (out / 'amb_banks.bin').write_bytes(pcm_banks.page_bytes(amb_pages))
         (out / 'pcm_banks.bin').write_bytes(pcm_banks.page_bytes(pcm_pages))
-        (out / 'amb_banks.json').write_text(json.dumps(pcm_banks.report(
-            amb_pages, amb_places, amb_order, window=pcm_banks.AMBIENCE_WINDOW,
-            register=pcm_banks.AMBIENCE_REGISTER, first_bank=pcm_banks_first,
-            together=amb_together, vq=vq), indent=2) + '\n')
-        (out / 'pcm_banks.json').write_text(json.dumps(pcm_banks.report(
-            pcm_pages, one_places, order, first_bank=pcm_first, together=together, vq=vq), indent=2) + '\n')
+        for kept_file, kept_page in (('amb_fixed.bin', amb_kept), ('pcm_fixed.bin', one_kept)):
+            if kept_page:
+                (out / kept_file).write_bytes(kept_page)
+        for record_file, record, window_name, kept_page in (
+                ('amb_banks.json', pcm_banks.report(
+                    amb_pages, amb_places, amb_order, window=pcm_banks.AMBIENCE_WINDOW,
+                    register=pcm_banks.AMBIENCE_REGISTER, first_bank=pcm_banks_first,
+                    together=amb_together, vq=vq), 'ambiences', amb_kept),
+                ('pcm_banks.json', pcm_banks.report(
+                    pcm_pages, one_places, order, first_bank=pcm_first, together=together, vq=vq), 'one-shots', one_kept)):
+            if kept_page:
+                record['fixed'] = dict(address=fixed_pages[window_name][1], bytes=len(kept_page))
+            (out / record_file).write_text(json.dumps(record, indent=2) + '\n')
         # main.c pcmWindowOf tells a sound's window by its page, so each window's pages are named by
         # where they are in the ROM: after the story's (2026-12-09 the ambiences' were still named by the
         # window's own offset, 5, while they began at 7, and the sounds on their later pages were
         # switched through the one-shots' register and sounded the wrong page).
         for places, first, count in ((amb_places, pcm_banks_first, len(amb_pages)),
                                      (one_places, pcm_first, len(pcm_pages))):
-            if any(not first <= bank < first + count for bank, _ in places.values()):
+            if any(not first <= bank < first + count for bank, _ in places.values() if bank != pcm_banks.NO_PAGE):
                 raise ValueError('A PCM sound lies outside its window\'s pages')
         if amb_pages:
             lines += [f'#define PORT_AMB_BANK_FIRST {pcm_banks_first}',
@@ -755,7 +772,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             place = pcm_places.get(effect['file'])
             data = f'(const unsigned char *)0x{place[1]:06X}UL' if place else symbol
             size = str(effect['bytes']) if place else f'sizeof({symbol})'
-            page = str(place[0]) if place else 'PORT_PCM_NO_PAGE'
+            page = str(place[0]) if place and place[0] != pcm_banks.NO_PAGE else 'PORT_PCM_NO_PAGE'
             markers=effect.get('marker_frames',[])
             pointer=f'PORT_MARKERS_{i}' if markers else '0'
             offset = effect.get('loop_offset_bytes', 0)
@@ -800,6 +817,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     lines += ["#define PORT_STORY_WINDOW 0x%06XUL" % story_banks.WINDOW,
               "#define PORT_STORY_REGISTER 0xA130F9",
               "#define PORT_STORY_NONE 0xFF",
+              f"#define PORT_STORY_FIXED 0x{story_banks.FIXED_PAGE:02X}",
               "static const char *const NVL_PAGES[] = {"
               + ','.join('(const char *)0x%06XUL' % addresses[0] for _, addresses in story_places) + "};",
               "static const unsigned char PORT_PAGE_BANK[] = {"
@@ -1079,7 +1097,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     build_banks(backgrounds, silhouettes, program, OPS,
                 [(page['scene']['bg'], page['scene']['silhouettes']) for page, _ in resumes],
                 header.parent, header.parent.parent / 'out', banked,
-                first_bank=pcm_banks_first + len(amb_pages) + len(pcm_pages))
+                first_bank=pcm_banks_first + len(amb_pages) + len(pcm_pages), fixed=fixed_pages.get('backgrounds'))
     if logo is not None and (title_art is not None or title_source is not None):
         # Power-on logo before the title (converter/md/build_logo.py).
         import shutil
@@ -1136,9 +1154,11 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
               "#endif"]
     story_out = header.parent.parent / 'out'
     story_out.mkdir(parents=True, exist_ok=True)
-    (story_out / 'story.bin').write_bytes(story_banks.page_bytes(story_pages))
+    (story_out / 'story.bin').write_bytes(story_banks.page_bytes(story_pages, story_fixed))
+    if story_fixed is not None:
+        (story_out / 'story_fixed.bin').write_bytes(story_banks.fixed_bytes(story_pages, story_fixed))
     (story_out / 'story_banks.json').write_text(
-        json.dumps(story_banks.report(story_pages), indent=2) + '\n')
+        json.dumps(story_banks.report(story_pages, fixed=story_fixed), indent=2) + '\n')
     header.write_text('\n'.join(lines) + '\n')
     (header.parent / 'profile_data.h').write_text(profile_text)
     if OPS['PORT_CREDITS'] in program[::2] and credits is None:

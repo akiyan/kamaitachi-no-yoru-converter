@@ -9,6 +9,9 @@ mask drawn on it share one page, with the picture's flashback lenses, so drawing
 needs two pages at once.
 Tables that only the CPU copies, outside drawing (the name entry's kanji), can
 take the room that is left in the pages.
+One page can be kept in the fixed area instead, where the link leaves room for it
+(converter/md/build_rom.py, keep_fixed): its pictures, masks and tables are read there, their bank
+is FIXED_PAGE, which the runtime does not select (main.c bankSelect), and the ROM is a page shorter.
 See docs/rom-layout.md.
 """
 import json
@@ -22,6 +25,8 @@ FIRST_BANK = WINDOW // PAGE_BYTES   # the page the cartridge maps into the windo
 # the background pages really start at; the runtime sets the window before its first read.
 MAX_BANK = 63                       # the page registers have six bits
 NO_BANK = 0xFF
+FIXED_PAGE = 0x40                   # the page kept in the fixed area: nothing to select (main.c)
+FIXED_END = 0x200000                # the fixed area ends where the story's window begins
 TILE_BYTES = 32
 MAP_BYTES = 32 * 28 * 2
 CELL_BYTES = 10                     # SilCell {u16 cell; u8 rows[8]}, as the assets hold a mask
@@ -358,6 +363,37 @@ def place_tables(pages, tables, first_bank=FIRST_BANK):
     return placed
 
 
+def keep_fixed(pages, back, sil, placed, first_bank, fixed):
+    """Keep page ``fixed[0]`` in the fixed area at address ``fixed[1]`` and number the rest again.
+
+    Nothing in a page points into it (the addresses are in the C tables), so the page moves whole:
+    what was on it is read at the fixed address with bank FIXED_PAGE, and the pages after it take the
+    numbers one lower. Returns the window's pages, back, sil and placed, and the kept page's bytes."""
+    if fixed is None:
+        return pages, back, sil, placed, b''
+    index, address = fixed
+    if not 0 <= index < len(pages):
+        raise ValueError(f'There is no background page {index} to keep in the fixed area')
+    kept = bytes(pages[index])
+    if address % ALIGN or address + len(kept) > FIXED_END:
+        raise ValueError(f'Background page {index} does not fit the fixed area at ${address:06X}')
+
+    def move(bank, at):
+        number = bank - first_bank
+        if number == index:
+            return FIXED_PAGE, at - WINDOW + address
+        return bank - (number > index), at
+
+    def moved(entry):
+        if entry is None:
+            return None
+        bank, at = move(entry[0], entry[1])
+        return (bank, at, *(other - entry[1] + at for other in entry[2:]))
+
+    return (pages[:index] + pages[index + 1:], [moved(e) for e in back], [moved(e) for e in sil],
+            {name: moved(e) for name, e in placed.items()}, kept)
+
+
 def lens_blocks(lenses, data):
     """{picture: its lens blocks} and (picture, offset after its map) of each lens."""
     attached, places = {}, []
@@ -381,6 +417,7 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=No
          '#include "silhouette_img.h"',
          f'#define BANK_WINDOW 0x{WINDOW:06X}UL', '#define BANK_REGISTER 0xA130FF',
          f'#define BANK_FIRST {first_bank}', f'#define BANK_NONE 0x{NO_BANK:02X}',
+         f'#define BANK_FIXED 0x{FIXED_PAGE:02X}',
          'extern const u8 back_bank[BACK_IMAGES];',
          'extern const u8 *const back_tile_data[BACK_IMAGES];',
          'extern const u16 *const back_map[BACK_IMAGES];',
@@ -424,8 +461,10 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=No
 
 
 def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, tables=None,
-          first_bank=FIRST_BANK):
-    """Write src/bank_img.[ch], out/banks.bin and out/banks.json from the converted assets."""
+          first_bank=FIRST_BANK, fixed=None):
+    """Write src/bank_img.[ch], out/banks.bin and out/banks.json from the converted assets.
+    fixed: (page, address) of the page to keep in the fixed area (keep_fixed), written to
+    out/banks_fixed.bin."""
     assets = manifest_path.parent
     manifest = json.loads(manifest_path.read_text())
     if manifest.get('version', 0) < 5:
@@ -479,11 +518,14 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
     pages, back, sil = pack([e['tiles'] for e in entries], [e['tile_offset'] for e in entries],
                             tiles, maps, silhouettes['mask_cells'], masks, drawn, burned, attached, first_bank, compressed)
     placed = place_tables(pages, tables or {}, first_bank)
+    pages, back, sil, placed, kept = keep_fixed(pages, back, sil, placed, first_bank, fixed)
     header, source = sources('bank_img.h', back, sil, burned_on, placed, lenses, colors, burned_steps, first_bank,
                              chunks)
     (src / 'bank_img.h').write_text(header)
     (src / 'bank_img.c').write_text(source)
     (out / 'banks.bin').write_bytes(b''.join(bytes(p) + b'\xff' * (PAGE_BYTES - len(p)) for p in pages))
+    if fixed is not None:
+        (out / 'banks_fixed.bin').write_bytes(kept)
     report = dict(window=WINDOW, page_bytes=PAGE_BYTES, first_bank=first_bank,
                   pages=[dict(bank=first_bank + i, bytes=len(p)) for i, p in enumerate(pages)],
                   undrawn_masks=[i for i, e in enumerate(sil) if e is None],
@@ -491,6 +533,8 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
                   compressed_pictures=sorted(compressed),
                   compressed_bytes=dict(plain=sum(entries[i]['tiles'] * TILE_BYTES for i in compressed),
                                     compressed=sum(len(data) for data in compressed.values())))
+    if fixed is not None:
+        report['fixed'] = dict(address=fixed[1], bytes=len(kept))
     if placed:
         report['tables'] = {name: dict(bank=bank, bytes=len(tables[name])) for name, (bank, _) in placed.items()}
     (out / 'banks.json').write_text(json.dumps(report, indent=2) + '\n')

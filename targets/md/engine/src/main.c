@@ -447,7 +447,8 @@ static u8 gStoryWant = PORT_STORY_NONE;   // 本文が見えていてほしい�
 static void storyForgetPage(void) { gStoryPage = gStoryWant = PORT_STORY_NONE; }
 static void storySelect(u8 page)
 {
-    if (page == gStoryPage) return;
+    // The last page can be in the fixed area (story_banks.py): it is read there, with no window.
+    if (page == gStoryPage || page == PORT_STORY_FIXED) return;
 #ifdef PORT_EVERDRIVE_SSF
     *(vu16 *)(PORT_STORY_REGISTER - 1) = page;   // CTRL4 requires a word write.
 #else
@@ -1205,7 +1206,8 @@ static void bankForgetPage(void) { gBankPage = BANK_NONE; }   // 起動のたび
 volatile u16 port_bank_miss;          // 窓にないマスクを焼こうとした回数（検証用。0 のはず）
 static void bankSelect(u8 bank)
 {
-    if (bank == gBankPage) return;
+    // A page kept in the fixed area (rom_banks.keep_fixed) is read there, with no window.
+    if (bank == gBankPage || bank == BANK_FIXED) return;
 #ifdef PORT_EVERDRIVE_SSF
     *(vu16 *)(BANK_REGISTER - 1) = bank; // CTRL7 requires a word write.
 #else

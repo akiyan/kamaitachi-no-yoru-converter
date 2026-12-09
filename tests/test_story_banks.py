@@ -60,5 +60,37 @@ class TableTests(unittest.TestCase):
             story_banks.write_at(pages, where, b'x' * 9)
 
 
+
+class FixedPageTests(unittest.TestCase):
+    def test_the_last_page_kept_in_the_fixed_part_is_read_there(self):
+        blocks = [[b'x' * (PAGE_BYTES - 4)], [b'abc', b'de']]
+        fixed = (1, 0x1F0000)
+        pages, places = story_banks.pack(blocks, fixed=fixed)
+        self.assertEqual(places[0][0], FIRST_BANK)
+        self.assertEqual(places[1], (story_banks.FIXED_PAGE, [0x1F0000, 0x1F0004]))
+        bank, address, where = story_banks.place(pages, 8, fixed=fixed)
+        self.assertEqual((bank, address), (story_banks.FIXED_PAGE, 0x1F0008))
+        story_banks.write_at(pages, where, b'\1\2')
+        self.assertEqual(len(story_banks.page_bytes(pages, fixed)), PAGE_BYTES)
+        kept = story_banks.fixed_bytes(pages, fixed)
+        self.assertEqual(kept[:4], b'abc\0')
+        self.assertEqual(kept[8:10], b'\1\2')
+        report = story_banks.report(pages, fixed=fixed)
+        self.assertEqual(report['pages'], [dict(bank=FIRST_BANK, bytes=PAGE_BYTES - 2)])
+        self.assertEqual(report['fixed'], dict(address=0x1F0000, bytes=len(kept)))
+
+    def test_a_page_after_the_kept_one_stops_the_build(self):
+        with self.assertRaises(ValueError):
+            story_banks.pack([[b'x' * (PAGE_BYTES - 16)], [b'y' * 32]], fixed=(0, 0x100000))
+        pages, _ = story_banks.pack([[b'x' * (PAGE_BYTES - 16)]], fixed=(0, 0x100000))
+        with self.assertRaises(ValueError):
+            story_banks.place(pages, 64, fixed=(0, 0x100000))
+
+    def test_a_kept_page_that_runs_past_the_fixed_part_stops_the_build(self):
+        pages, _ = story_banks.pack([[b'abc']], fixed=(0, story_banks.FIXED_END - 2))
+        with self.assertRaises(ValueError):
+            story_banks.page_bytes(pages, (0, story_banks.FIXED_END - 2))
+
+
 if __name__ == '__main__':
     unittest.main()
