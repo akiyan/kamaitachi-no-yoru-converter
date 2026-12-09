@@ -653,8 +653,16 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             together=amb_together), indent=2) + '\n')
         (out / 'pcm_banks.json').write_text(json.dumps(pcm_banks.report(
             pcm_pages, one_places, order, first_bank=pcm_first, together=together), indent=2) + '\n')
+        # main.c pcmWindowOf tells a sound's window by its page, so each window's pages are named by
+        # where they are in the ROM: after the story's (2026-12-09 the ambiences' were still named by the
+        # window's own offset, 5, while they began at 7, and the sounds on their later pages were
+        # switched through the one-shots' register and sounded the wrong page).
+        for places, first, count in ((amb_places, pcm_banks_first, len(amb_pages)),
+                                     (one_places, pcm_first, len(pcm_pages))):
+            if any(not first <= bank < first + count for bank, _ in places.values()):
+                raise ValueError('A PCM sound lies outside its window\'s pages')
         if amb_pages:
-            lines += [f'#define PORT_AMB_BANK_FIRST {pcm_banks.AMBIENCE_FIRST_BANK}',
+            lines += [f'#define PORT_AMB_BANK_FIRST {pcm_banks_first}',
                       f'#define PORT_AMB_BANK_REGISTER 0x{pcm_banks.AMBIENCE_REGISTER:06X}',
                       f'#define PORT_AMB_BANK_PAGES {len(amb_pages)}']
         if pcm_pages:

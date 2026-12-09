@@ -60,7 +60,6 @@ def first_bank_of(window):
 
 
 FIRST_BANK = first_bank_of(WINDOW)
-AMBIENCE_FIRST_BANK = first_bank_of(AMBIENCE_WINDOW)
 
 
 def aligned(size):
