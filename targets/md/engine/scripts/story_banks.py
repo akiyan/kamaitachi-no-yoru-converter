@@ -49,15 +49,16 @@ def locate(pages, first_bank=FIRST_BANK, fixed=None):
     return first_bank + index, WINDOW
 
 
-def pack(blocks, first_bank=FIRST_BANK, fixed=None):
+def pack(blocks, first_bank=FIRST_BANK, fixed=None, pages=None):
     """Place every block in a page and say where each of its items landed.
 
     ``blocks`` is one list of byte strings per story page: its text first, then its choice's
     question and options where it has one. Each item is stored NUL terminated, as the renderer
-    reads it. Returns ``(pages, places)`` where ``places[i]`` is ``(bank, [address, ...])`` with
-    the addresses the runtime reads through the window.
+    reads it. ``pages`` goes on after what is already in them (the tables ``place`` reserved).
+    Returns ``(pages, places)`` where ``places[i]`` is ``(bank, [address, ...])`` with the
+    addresses the runtime reads through the window.
     """
-    pages, places = [bytearray()], []
+    pages, places = pages if pages is not None else [bytearray()], []
     for block in blocks:
         need = sum(aligned(len(item) + 1) for item in block)
         if need > PAGE_BYTES:
