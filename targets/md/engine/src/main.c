@@ -488,11 +488,19 @@ static void portSceneRow(u16 scene, PortResumeScene *row)
     portStoryKeep();
 }
 // 選択肢は、行と、その項目の番地の並びを写す。項目の文字そのものはそのページの本文と同じ窓の
-// ページにあるので、写し終えて窓が戻れば、そのまま読める。
+// ページにあるので、写し終えて窓が戻れば、そのまま読める。行は選択肢のあるページにだけあり、
+// そのページの番号の並び（昇順）から探す（compile_port.py）。
 static void portChoiceRow(u16 page, PortChoice *row, const char **options)
 {
     storySelect(PORT_CHOICE_BANK);
-    *row = PORT_CHOICE_AT[page];
+    u16 lo = 0, hi = PORT_CHOICE_COUNT;
+    while (lo < hi)
+    {
+        u16 mid = (lo + hi) >> 1;
+        if (PORT_CHOICE_PAGES[mid] < page) lo = mid + 1; else hi = mid;
+    }
+    if (lo == PORT_CHOICE_COUNT || PORT_CHOICE_PAGES[lo] != page) SYS_die("A choice on a page without one");
+    *row = PORT_CHOICE_AT[lo];
     storySelect(PORT_OPTION_BANK);
     for (u16 i = 0; i < row->count && i < PORT_CHOICE_OPTIONS_MAX; i++) options[i] = row->options[i];
     row->options = (const char *const *)options;
