@@ -347,6 +347,10 @@ static inline void burnSync(void) {}
 static void slitTick(void);
 static void slitArm(void);
 #endif
+#if defined(NVL_OP_PORT_BAND) && defined(PORT_BAND_CLOSE_STEPS)
+static void bandTick(void);
+static void bandArm(void);
+#endif
 #ifdef PORT_BLADES
 static void bladesTick(void);
 static void bladesArm(u16 picture);
@@ -552,6 +556,9 @@ static void doVBlankFrame(void)
 #endif
 #ifdef NVL_OP_PORT_SLIT
     slitTick();
+#endif
+#if defined(NVL_OP_PORT_BAND) && defined(PORT_BAND_CLOSE_STEPS)
+    bandTick();
 #endif
 #ifdef PORT_IRIS
     irisTick();
@@ -1439,6 +1446,9 @@ static void loadBackgroundTilesHidden(u16 i)
 #endif
 #ifdef NVL_OP_PORT_SLIT
     slitArm();                        // $17: and until it opens from the middle
+#endif
+#if defined(NVL_OP_PORT_BAND) && defined(PORT_BAND_CLOSE_STEPS)
+    bandArm();                        // $1B: and until it opens from a line across it
 #endif
 #ifdef PORT_IRIS
     irisArm(i);                       // $0D: and until the iris opens it
@@ -4048,7 +4058,7 @@ static void whiteoutSlowTick(void)
 }
 #endif
 
-#ifdef PORT_FLASH_MASK
+#ifdef PORT_FLASH_LEVEL
 // Picture effect $40 ($03:8F9B): the screen flashes white at random intervals until $103A 0. The
 // source waits (random & $3F) + 8 frames, writes its white over the backdrop and 120 of its colours
 // for a single frame, puts them back and waits again - the colours above those 120 it leaves alone,
@@ -4058,21 +4068,66 @@ static void whiteoutSlowTick(void)
 // they subtract, as the whiteouts do, and reads the palette again for every flash instead of once
 // at the start: the source's own snapshot
 // would put back the colours of the page the effect began on, and here the people change under it.
+// Picture effect $31 ($03:8EFF) strobes instead of waiting at random: it fills the same run of
+// colours with its dark colour and keeps that as what it puts back ($03:C02E saves the shadow it has
+// just filled), then walks a table of frame counts - the dark for one count, the white for the next -
+// restarting the table at its zero, until $103A 0. The counts are the ROM's (PORT_FLASH_STEPS) and
+// the dark is read with them, so the MD only has to hold each state for as many frames. The cancel
+// puts back what the source kept, which is the dark, not the picture.
+#define PORT_FLASHES_STROBE 2   // PORT_FLASHES: 1 the random flashes of $40, 2 the strobe of $31
 static bool gFlashesOn;
 static u16 gFlashesWait;
+#ifdef PORT_FLASH_STEPS
+static bool gFlashesTable;           // the strobe of $31, not the random flashes of $40
+static u16 gFlashesStep;             // the pair of counts it is on
+static bool gFlashesWhite;           // the white is up, so the count running is its own
+static void flashesDark(void)
+{
+    if (gFadeActive) bgFadeRun();
+    readBackgroundPalette(gWhiteKept);
+    whiteoutStep(PORT_FLASH_DARK_LEVEL, portSilOnWhite(PORT_FLASH_DARK5), 64);
+}
+#endif
+static void flashesWhite(void)
+{
+    if (gFadeActive) bgFadeRun();
+    readBackgroundPalette(gWhiteKept);
+    whiteoutStep(PORT_FLASH_LEVEL, portSilOnWhite(PORT_FLASH_WHITE5), 64);
+}
 static void flashesWait(void)
 {
+#ifdef PORT_FLASH_MASK
     gFlashesWait = (random() & PORT_FLASH_MASK) + PORT_FLASH_ADD;
+#else
+    gFlashesWait = 1;
+#endif
 }
 static void flashesStart(void)
 {
     if (gFlashesOn) return;
-    gFlashesOn = TRUE; flashesWait();
+    gFlashesOn = TRUE;
+#ifdef PORT_FLASH_STEPS
+    gFlashesTable = FALSE;
+#endif
+    flashesWait();
 }
+#ifdef PORT_FLASH_STEPS
+static void flashesStrobe(void)
+{
+    if (gFlashesOn) return;
+    gFlashesOn = gFlashesTable = TRUE;
+    gFlashesStep = 0; gFlashesWhite = FALSE;
+    gFlashesWait = port_flash_dark[0];
+    flashesDark();
+}
+#endif
 static void flashesStop(void)
 {
     if (!gFlashesOn) return;
     gFlashesOn = FALSE;
+#ifdef PORT_FLASH_STEPS
+    if (gFlashesTable) { gFlashesTable = FALSE; flashesDark(); return; }
+#endif
     // The source's cancel puts the colours back ($03:8FEB runs $03:C04C), which matters only where
     // the cancel lands on the one frame the white is up.
     if (!gFlashesWait) PAL_setColors(0, gWhiteKept, 64, DMA_QUEUE);
@@ -4080,14 +4135,30 @@ static void flashesStop(void)
 static void flashesTick(void)
 {
     if (!gFlashesOn) return;
+#ifdef PORT_FLASH_STEPS
+    if (gFlashesTable)
+    {
+        if (--gFlashesWait) return;
+        if (gFlashesWhite)
+        {
+            gFlashesStep++;
+            if (gFlashesStep >= PORT_FLASH_STEPS) gFlashesStep = 0;   // the table's zero starts it again
+            gFlashesWhite = FALSE;
+            gFlashesWait = port_flash_dark[gFlashesStep];
+            flashesDark();
+        }
+        else
+        {
+            gFlashesWhite = TRUE;
+            gFlashesWait = port_flash_white[gFlashesStep];
+            flashesWhite();
+        }
+        return;
+    }
+#endif
     if (gFlashesWait)
     {
-        if (--gFlashesWait == 0)
-        {
-            if (gFadeActive) bgFadeRun();
-            readBackgroundPalette(gWhiteKept);
-            whiteoutStep(PORT_FLASH_LEVEL, portSilOnWhite(PORT_FLASH_WHITE5), 64);   // the one frame of white
-        }
+        if (--gFlashesWait == 0) flashesWhite();                      // the one frame of white
         return;
     }
     PAL_setColors(0, gWhiteKept, 64, DMA_QUEUE);       // and the picture's colours back
@@ -5378,6 +5449,95 @@ static void slitArm(void)
 }
 #endif
 
+#if defined(NVL_OP_PORT_BAND) && defined(PORT_BAND_CLOSE_STEPS)
+/* Picture effects $1C (close the picture to a horizontal line in the middle) and $1B (open the next
+ * one from it): the source's window hides port_band_close / port_band_open lines at the top and at
+ * the bottom of the screen, one entry a frame, over BG1 and BG2 but not over BG3, so the text stays
+ * ($03:AF06, $03:AF80 and the table builder $03:B052; converter/common/slit_band.py). A step here is
+ * whole cell rows of plane B - the blank tile, or the picture's map entries again - as the vertical
+ * slit's step is whole columns, since the Mega Drive's window is not at dot precision.
+ */
+#define BAND_OPENS 0x8000
+#define BAND_ROWS (BACK_H / 2)                // cell rows a side, which PORT_BAND_HALF lines are
+enum { BAND_NONE, BAND_CLOSING, BAND_OPENING };
+static u8 gBandMode;
+static u32 gBandStart;                        // vtimer of frame 0
+static s16 gBandHidden;                       // rows hidden a side as the screen stands
+static u16 gBandOpenNext;                     // PORT_BAND of the next load (opening), 0 if none
+
+// A cell row of plane B, as portMapColumn is a column of it.
+static void portMapRow(u16 y, bool show)
+{
+    vu32 *ctrl = (vu32 *)VDP_CTRL_PORT;
+    vu16 *data = (vu16 *)VDP_DATA_PORT;
+    *ctrl = VDP_WRITE_VRAM_ADDR((u32)bgb_addr + ((((u32)BG_MARGIN_Y + y) << planeWidthSft) + BG_MARGIN_X) * 2);
+    for (u16 cell = y * BACK_W, end = cell + BACK_W; cell < end; cell++)
+    {
+        u16 word = back_map[curBg][cell];
+        *data = show ? (u16)(((word & 0xF800) | (gBgOwnTiles ? cell : (word & 0x07FF))) + TILE_USER_INDEX) : 0;
+    }
+}
+
+static void bandTick(void)
+{
+    if (gBandMode == BAND_NONE) return;
+    s32 f = (s32)(vtimer - gBandStart);
+    if (f < 0) return;
+    bool closing = gBandMode == BAND_CLOSING;
+    u16 steps = closing ? PORT_BAND_CLOSE_STEPS : PORT_BAND_OPEN_STEPS;
+    // The open's table stops short of the whole picture ($0C lines a side) and the source's cleanup
+    // takes the window off on the frame after its last step ($03:AFEE), so the open runs one frame
+    // longer than its table and that frame is the whole picture.
+    u16 frames = closing ? steps : (u16)(steps + 1);
+    bool done = f >= (s32)frames - 1;
+    u16 at = (u16)f < steps ? (u16)f : (u16)(steps - 1);
+    // The row the source's window has reached: its lines rounded to the row they fall in, so a row
+    // goes when the window has covered half of it.
+    s16 rows = (s16)((u16)(closing ? port_band_close[at] : port_band_open[at]) + 4) / 8;
+    if (done && !closing) rows = 0;
+    u8 page = gBankPage;
+    bankSelect(back_bank[curBg]);
+    for (s16 k = rows; k < gBandHidden; k++) { portMapRow((u16)k, TRUE); portMapRow(BACK_H - 1 - (u16)k, TRUE); }
+    for (s16 k = gBandHidden; k < rows; k++) { portMapRow((u16)k, FALSE); portMapRow(BACK_H - 1 - (u16)k, FALSE); }
+    bankSelect(page);
+    gBandHidden = rows;
+    if (done) gBandMode = BAND_NONE;
+}
+
+// $1C: close the picture on the screen; the text waits until it is closed.
+// PORT_BAND: BAND_OPENS | the frames from the command.
+static void bandClose(u16 arg)
+{
+    u16 delay = arg & 0xFF;
+    u32 start = vtimer + delay;
+    if (gSourceNextInputDelay != 0xFFFF)
+    {
+        u32 at = NVL_inputAt() + gSourceNextInputDelay;
+        if ((s32)(at - start) > 0) start = at;
+        gSourceNextInputDelay = 0xFFFF;
+    }
+    if (!bgLoaded || gScreenBlack) return;
+    gBandMode = BAND_CLOSING;
+    gBandStart = start;
+    gBandHidden = 0;
+    while (gBandMode != BAND_NONE) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
+}
+
+// Called by the loader: a picture that $1B opens is hidden behind the blank tile until then.
+static void bandArm(void)
+{
+    gBandMode = BAND_NONE;
+    if (!gBandOpenNext) return;
+    u16 delay = gBandOpenNext & 0xFF;
+    gBandOpenNext = 0;
+    VDP_fillTileMapRect(BG_B, 0, BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H);
+    gBandMode = BAND_OPENING;
+    gBandHidden = BAND_ROWS;
+    gBandStart = gSourceBgIssuedAt + delay;
+    if ((s32)(vtimer - gBandStart) > 0) gBandStart = vtimer;
+}
+#endif
+
 #if defined(NVL_OP_PORT_TV_OFF) && defined(PORT_TV_STEPS)
 /* Picture effect $2F ($03:A46F): the television goes off. The source walks the steps of its table
  * ($03:A546, converter/md/television.py) one frame apart, and each of them
@@ -6566,6 +6726,12 @@ static void execAsyncOp(u16 op, u16 arg)
             else slitClose(arg);
             break;
 #endif
+#if defined(NVL_OP_PORT_BAND) && defined(PORT_BAND_CLOSE_STEPS)
+        case NVL_OP_PORT_BAND:
+            if (arg & BAND_OPENS) gBandOpenNext = arg;
+            else bandClose(arg);
+            break;
+#endif
 #ifdef PORT_BLADES
         case NVL_OP_PORT_BLADES:
             if (arg & PORT_BLADE_OPEN) gBladeOpenNext = arg;
@@ -6588,7 +6754,12 @@ static void execAsyncOp(u16 op, u16 arg)
         case NVL_OP_PORT_SHAKE: if (arg) shakeStart(); else shakeStop(); break;
 #endif
 #ifdef PORT_FLASH_MASK
-        case NVL_OP_PORT_FLASHES: if (arg) flashesStart(); else flashesStop(); break;
+        case NVL_OP_PORT_FLASHES:
+#ifdef PORT_FLASH_STEPS
+            if (arg == PORT_FLASHES_STROBE) flashesStrobe(); else
+#endif
+            if (arg) flashesStart(); else flashesStop();
+            break;
 #endif
 #ifdef PORT_SWIRL_SHIFT
         case NVL_OP_PORT_SWIRL: if (arg) swirlStart(); else swirlStop(); break;
@@ -7302,6 +7473,7 @@ static s16 portFindResume(const ResumeKey *key)
 #define RESUME_SHAKE 128        // the earthquake is shaking the picture ($3F until $103A 0)
 #define RESUME_FLASHES 256      // the screen is flashing white at random ($40 until $103A 0)
 #define RESUME_CURTAIN 512      // the curtains flap and the snow blows in ($30 until $103A 0)
+#define RESUME_FLASH_TABLE 1024 // the screen strobes to the ROM's own table ($31 until $103A 0)
 
 static void portRestoreScene(u16 page)
 {
@@ -7387,6 +7559,9 @@ static void portRestoreScene(u16 page)
     if (resume->screen & RESUME_SHAKE) shakeStart(); else shakeStop();
 #endif
 #ifdef PORT_FLASH_MASK
+#ifdef PORT_FLASH_STEPS
+    if (resume->screen & RESUME_FLASH_TABLE) flashesStrobe(); else
+#endif
     if (resume->screen & RESUME_FLASHES) flashesStart(); else flashesStop();
 #endif
 #if PORT_CURTAIN_BG != 0xFFFF

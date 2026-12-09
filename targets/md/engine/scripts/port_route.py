@@ -123,6 +123,12 @@ BLADES_CLOSE, BLADES_OPEN = 30, 20
 SLIT_CLOSE, SLIT_OPEN, SLIT_CLOSE_SLOW = 24, 23, 46
 SLIT_DOTS = {SLIT_CLOSE: 8, SLIT_CLOSE_SLOW: 3}
 SLIT_OPENS, SLIT_OPEN_DELAY, SLIT_CLOSE_DELAY = 0x8000, 58, 6
+# $1C closes the picture to a horizontal line in the middle and $1B opens the next one from it
+# ($03:AF06 and $03:AF80, converter/common/slit_band.py). The source's window hides the lines of its
+# eased table at the top and at the bottom; the runtime reads the table itself (PORT_BAND_CLOSE,
+# PORT_BAND_OPEN) and hides whole cell rows. PORT_BAND: BAND_OPENS | the frames from the command.
+BAND_CLOSE, BAND_OPEN = 28, 27
+BAND_OPENS, BAND_OPEN_DELAY, BAND_CLOSE_DELAY = 0x8000, SLIT_OPEN_DELAY, SLIT_CLOSE_DELAY
 # $05 ($03:A3EE): the picture squeezes to the middle line, two frames a step, and ends black.
 SQUEEZE = 5
 # $2C ($03:9051): the picture and the overlay $1037 put on BG2 alternate every frame until $103A 0
@@ -187,6 +193,9 @@ SHAKE = 0x3F
 # do - the text's among them - which is why the text stays readable through the flashes
 # (PORT_FLASHES 1 / 0: the MD whitens every colour but the text's inks, as the whiteout does).
 FLASHES = 0x40
+# $31 ($03:8EFF): the screen strobes between the dark the handler fills and that white, to a table of
+# frame counts the ROM holds, until $103A 0 (converter/md/flashes.py, main.c's PORT_FLASHES_STROBE).
+STROBE, STROBE_MODE = 0x31, 2
 # $15 ($03:C108): the same whiteout as $16 taken slowly and held. Both run the source's two ramps
 # ($03:C7DC towards the target and $03:C883 back, an accumulator that takes a step a frame until it
 # carries or borrows), but $15 steps $0800 out, waits 180 frames at the full white ($03:BEBC) and
@@ -382,6 +391,7 @@ def not_left_out(deferred):
 def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=None, strict=False,
             profile=None):
     current_effects = {}
+    sfx_released = {}                   # a sound the way ended with a $1047 selector, by its control
     mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
     # The flashback lens of a picture: its number in the lens data (converter/md/background_lens.py).
     lens_numbers = {(e['sfc_id'], e['variant']): n + 1 for n, e in enumerate(backgrounds.get('lenses', []))}
@@ -389,6 +399,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     blades_open = False                 # $14: the next background opens with the blades
     iris_open = False                   # $0D: the next background opens with the iris
     slit_open = False                   # $17: the next background opens from a vertical line
+    band_open = False                   # $1B: and from a horizontal one
     morph = MORPH_FULL                  # $103F: the step the next backgrounds fade in to
     noise_scenes = 0                    # PORT_NOISE scenes so far
     noise_people = []                   # raw IDs the red noise took (hidden after it; noise_end)
@@ -842,7 +853,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return raw_id in sections and sections[raw_id][1]['control'] == control
 
     def compile_event(index, item):
-        nonlocal blades_open, iris_open, slit_open, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, pending_sil, black, fade_resume, gate_resume, gate_cursor, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
+        nonlocal blades_open, iris_open, slit_open, band_open, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, sfx_released, pending_sil, black, fade_resume, gate_resume, gate_cursor, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -1107,6 +1118,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 emit('PORT_BLADES', blades.OPEN | blades.OPEN_DELAY); blades_open = False
             if slit_open:
                 emit('PORT_SLIT', SLIT_OPENS | SLIT_DOTS[SLIT_CLOSE] << 8 | SLIT_OPEN_DELAY); slit_open = False
+            if band_open:
+                emit('PORT_BAND', BAND_OPENS | BAND_OPEN_DELAY); band_open = False
             if iris_open:
                 # The runtime reads the plain picture from its page (a picture that has a lens elsewhere
                 # loads without it here: PORT_LENS follows BG only where it is on).
@@ -1301,6 +1314,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x103A and effect == FLASHES:
             # The screen flashes white at random intervals until $103A 0; the text stays readable.
             flush(); emit('PORT_FLASHES', 1); scene['flashes'] = 1
+        elif token == 0x103A and effect == STROBE:
+            # The same, to the ROM's own table of frame counts, against the dark it fills first.
+            flush(); emit('PORT_FLASHES', STROBE_MODE); scene['flashes'] = STROBE_MODE
         elif token == 0x103A and effect == CURTAIN:
             # The curtains flap and the snow blows in through the window until $103A 0.
             flush(); emit('PORT_CURTAIN', 1); scene['curtain'] = 1
@@ -1383,6 +1399,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); input_delay(event); emit('PORT_SLIT', SLIT_DOTS[effect] << 8 | SLIT_CLOSE_DELAY)
         elif token == 0x103A and effect == SLIT_OPEN:
             slit_open = True
+        elif token == 0x103A and effect == BAND_CLOSE:
+            # The text waits until the picture is closed, as it does for the vertical slit.
+            flush(); input_delay(event); emit('PORT_BAND', BAND_CLOSE_DELAY)
+        elif token == 0x103A and effect == BAND_OPEN:
+            band_open = True
         elif token == 0x103A and effect == BLADES_OPEN:
             blades_open = True
         elif token == 0x103A and effect == IRIS_CLOSE:
@@ -1462,6 +1483,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 if effect_id is None:
                     emit('PORT_SFX_STOP', current_effects[raw_id])
                     scene['ambience_layer'] = 0xFFFF
+                    sfx_released[raw_id] = event['arguments'][0]['value']
                     return
                 if effect_id == current_effects.get(raw_id):
                     return
@@ -1473,6 +1495,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 if effect_id is None:       # a selector that ends the sound
                     emit('PORT_SFX_STOP', current_effects.get(raw_id, sound_effects[raw_id]['md_id']))
                     scene['ambience'] = 0xFFFF; active_ambience = None
+                    sfx_released[raw_id] = event['arguments'][0]['value']
                     return
                 if effect_id == current_effects.get(raw_id):
                     return
@@ -1489,7 +1512,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if token in (0x1041, 0x1043):
                 layer_here = effect.get('layer_start_cursor') == cursor
                 emit('PORT_SFX_PLAY', effect['md_id'] | (0x8000 if layer_here else 0))
-                current_effects[raw_id]=effect['md_id']
+                current_effects[raw_id]=effect['md_id'];sfx_released.pop(raw_id, None)
                 if effect.get('ambience_layer') or layer_here:
                     if scene['bgm'] != 0xFFFF:
                         lost = pcm_only_samples(scene['bgm'])
@@ -1554,6 +1577,16 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # events earlier; the opening's songs (18, 45, 68) are the same case from the other side,
             # never started on the way at all.
             flush()
+        elif (token == 0x1046 and event['arguments'][0]['value'] in sfx_released
+              and effects_by_id[sound_effects[event['arguments'][0]['value']]['md_id']]['marker_min_frames']):
+            # The way ended the sound with a $1047 selector just before the read. The source's slot
+            # stays busy while the selector's release sounds, which the ROM's own driver was asked
+            # with the same selector (build_route_sfx.py reads the way's own $1047), and the port
+            # stopped its PCM there, so what is left of the source's wait is time alone.
+            raw_id = event['arguments'][0]['value']
+            frames = effects_by_id[sound_effects[raw_id]['md_id']]['marker_min_frames']
+            sfx_released.pop(raw_id)
+            flush(); emit('WAIT', frames)
         elif token == 0x1046 and event['arguments'][0]['value'] in sound_effects:
             raw_id = event['arguments'][0]['value']
             effect_id = current_effects.get(raw_id, sound_effects[raw_id]['md_id'])
@@ -1618,14 +1651,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         if chars is not None:
             text += chars; runs.append(chars)
             sources.append(dict(cursor=event['source_ready_cursor'], control=token))
-    STATE = ('blades_open', 'iris_open', 'slit_open', 'morph', 'current_effects', 'vignette', 'fade_runs', 'active_ambience', 'active_sound', 'fading_song',
+    STATE = ('blades_open', 'iris_open', 'slit_open', 'band_open', 'morph', 'current_effects', 'sfx_released', 'vignette', 'fade_runs', 'active_ambience', 'active_sound', 'fading_song',
              'song_marker_reads', 'pending_sil', 'black', 'active_controls', 'overlay_fade_max', 'picture_effect', 'palette_full',
              'silhouette_slots', 'scene', 'text', 'runs', 'sources', 'screen_runs', 'hidden', 'fresh', 'quote',
              'suppress', 'skip_line_feed', 'skip_clear_wait', 'skip_echo', 'glyph_frames', 'title',
              'next_tint', 'sil_tints', 'noise_people', 'people_reset')
 
     def snapshot():
-        return deepcopy(dict(blades_open=blades_open, iris_open=iris_open, slit_open=slit_open, morph=morph, current_effects=current_effects, vignette=vignette,
+        return deepcopy(dict(blades_open=blades_open, iris_open=iris_open, slit_open=slit_open, band_open=band_open, morph=morph, current_effects=current_effects, sfx_released=sfx_released, vignette=vignette,
                              fade_runs=fade_runs, active_ambience=active_ambience, active_sound=active_sound, fading_song=fading_song,
                              song_marker_reads=song_marker_reads, pending_sil=pending_sil, black=black, active_controls=active_controls,
                              overlay_fade_max=overlay_fade_max, picture_effect=picture_effect, palette_full=palette_full,
@@ -1637,13 +1670,13 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                              people_reset=people_reset))
 
     def restore(state):
-        nonlocal blades_open, iris_open, slit_open, morph, current_effects, vignette, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black, \
+        nonlocal blades_open, iris_open, slit_open, band_open, morph, current_effects, sfx_released, vignette, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, \
             skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume, gate_resume, people_reset, gate_cursor
         state = deepcopy(state)
         fade_resume = gate_resume = gate_cursor = None
-        (blades_open, iris_open, slit_open, morph, current_effects, vignette, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black,
+        (blades_open, iris_open, slit_open, band_open, morph, current_effects, sfx_released, vignette, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait,
          skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, people_reset) = (state[name] for name in STATE)
