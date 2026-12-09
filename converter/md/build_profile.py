@@ -18,6 +18,7 @@ import sys
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
+import option_rows  # noqa: E402
 from profile_source import (  # noqa: E402,F401
     DEFAULT_NAMES, DIGITS, CARD_GLYPHS, PLACEHOLDER, HIRAGANA, KATAKANA, KANJI, KANJI_END, ROW, NAME_MAX,
     STRIPS, CURSOR, UI_TILES, UI_TILE_BYTES, BOOKMARK_GFX, PENSION_GFX, GFX_POINTERS, BLEND_TABLE,
@@ -219,7 +220,8 @@ def build(source, output):
                    strips=strips(rom), cursor=rom[file_offset(CURSOR):file_offset(CURSOR) + 64].hex(),
                    ui_tiles=rom[file_offset(UI_TILES):file_offset(UI_TILES) + UI_TILE_BYTES].hex(),
                    card_offsets=CARD_OFFSETS, card=card_sprites(rom, source), stack=stack_layer(rom, source),
-                   shadow_rows=SHADOW_ROWS, backgrounds=backgrounds, culprit=culprit(rom))
+                   shadow_rows=SHADOW_ROWS, backgrounds=backgrounds, culprit=culprit(rom),
+                   option_rows=option_rows.extract(rom))
     (output / 'profile.json').write_text(json.dumps(profile, separators=(',', ':')) + '\n')
     return profile
 

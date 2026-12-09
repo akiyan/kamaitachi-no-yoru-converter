@@ -726,6 +726,52 @@ void NVL_hideChoiceCursor(void)
     TFB_cursor(0, 0, 0, FALSE);
     if (choiceCursorOn) { TFB_spriteCursor(0, 0, 0, FALSE); choiceCursorOn = FALSE; }
 }
+
+#ifdef PORT_OPTION_ROWS
+// Engine services $23 and $27 ($00:A5BE and $00:A640): the source draws rows of its own that look
+// exactly like a choice into the text already on the page - the label at x=16 and the row at x=32,
+// `wait` frames after each one ($00:A6F0) - and then wanders the choice cursor over them without
+// ever taking an answer. The rows are the ROM's (scripts/option_rows.py); only the pen moves here,
+// so the page's text goes on below them (NVL_endSourceOptionRows).
+void NVL_showSourceOptionRows(const char *const *rows, u16 count, u16 wait,
+                              void (*nextFrame)(bool typing))
+{
+    nvlChoiceIndent = TRUE;
+    choiceFrame = nextFrame;
+    for (u16 i = 0; i < count; i++)
+    {
+        if (i) newLine(FALSE);
+        if (i < CHOICE_MAX) choiceY[i] = nvlLineY;
+        revealChoiceOption(rows[i], choiceTypingFrame);
+        if (i < CHOICE_MAX) choiceBottom[i] = sourceTextEndY + NVL_LINE_PITCH;
+        for (u16 f = 0; f < wait; f++) nextFrame(FALSE);
+    }
+    nvlChoiceIndent = FALSE;
+    // The rows are not redrawn (only recoloured), so choiceOptions is left alone: the caller's array
+    // is gone by the time a real choice reads it.
+    // The first row is read like a chosen option from here on: $00:A540 turns its rows to the other
+    // colour before every move of the cursor, and $00:A66E draws the cursor left of its label.
+    choiceSelected = 0;
+    TFB_recolorRows(choiceY[0], choiceBottom[0] - choiceY[0], TFB_GLYPH_PAL_IDX, TFB_CHOICE_PAL_IDX);
+    TFB_spriteCursor(CHOICE_CURSOR_CODE, CHOICE_CURSOR_X, choiceY[0], TRUE); choiceCursorOn = TRUE;
+}
+
+void NVL_endSourceOptionRows(u16 count)
+{
+    NVL_hideChoiceCursor();
+    TFB_recolorRows(choiceY[choiceSelected], choiceBottom[choiceSelected] - choiceY[choiceSelected],
+                    TFB_CHOICE_PAL_IDX, TFB_GLYPH_PAL_IDX);
+    // $00:A628 leaves the pen at the left margin on the line below the last row.
+    nvlLineY = choiceY[count - 1] + NVL_LINE_PITCH;
+    nvlPenX = NVL_X0;
+    nvlCurX = nvlPenX;
+    nvlCurY = nvlLineY;
+    nvlHung = FALSE;
+    sourceRightEdge = FALSE;
+    sourceTextEndX = nvlPenX;
+    sourceTextEndY = nvlLineY;
+}
+#endif
 #endif
 
 void NVL_setFastForwardYield(void (*hook)(void))

@@ -359,7 +359,8 @@ def not_left_out(deferred):
     return out
 
 
-def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=None, strict=False):
+def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=None, strict=False,
+            profile=None):
     current_effects = {}
     mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
     # The flashback lens of a picture: its number in the lens data (converter/md/background_lens.py).
@@ -424,6 +425,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # raises the sound slot's counter at $03EF+slot; $1046 reads that counter and clears it, so a sound
     # started again is read from its first marker again. A sequence without an $E1 (22 and 49) has one
     # entry: the wait then ends with the sound itself (docs/music.md).
+    # Engine services $23/$27 (converter/common/option_rows.py): the rows the source draws by itself
+    # and the cursor it wanders over them. The profile carries both, read from the ROM, so the
+    # command's argument here is the entry of the runtime's tables (compile_port.py).
+    option_services = [entry['service'] for entry in (profile or {}).get('option_rows', {}).get('services', [])]
     song_markers = {int(k): v for k, v in (audio or {}).get('bgm_markers', {}).items()}
     song_marker_reads = {}
     # The songs whose sequence has no marker at all (converter/md/build_route_sfx.py, from the ROM): a
@@ -1332,6 +1337,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # Engine service $01 starts the staff roll task ($01:D96D). It runs
             # beside the scenario, which goes on with the ending pictures.
             flush(); emit('PORT_CREDITS')
+        elif token == 0x103B and event['arguments'][0]['value'] in option_services:
+            # Engine services $23 and $27 ($00:A5BE, $00:A640) draw rows of the source's own that
+            # look like a choice and wander the cursor over them without taking an answer. The text
+            # waits while they run and goes on below the rows.
+            flush(); emit('PORT_OPTION_ROWS', option_services.index(event['arguments'][0]['value']))
         elif 0x103C <= token <= 0x103E:
             shift = 10 - 5 * (token - 0x103C)       # blue, green, red
             next_tint = (next_tint or 0) & ~(31 << shift) | min(event['arguments'][0]['value'], 31) << shift
