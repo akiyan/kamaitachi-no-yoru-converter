@@ -8002,6 +8002,12 @@ int main(bool hardReset)
     u16 base = TILE_USER_INDEX + BACK_MAXTILES;
 
     NVL_init(BG_A, PAL_TEXT, base);
+#ifdef PORT_SHORT_FIRST
+#if PORT_SHORT_FIRST != NVL_SHORT_FIRST
+#error "The story's one-byte glyphs start where novel.c does not read them"
+#endif
+    NVL_setShortCodes(port_short_codes);   // the story's text has its most used glyphs as a byte
+#endif
     NVL_setFastForwardYield(novelFastForwardYield);
     NVL_setBgmFadeHook(novelBgmFadeHook);
     NVL_setFadeOutHook(novelFadeOutHook);
