@@ -88,6 +88,10 @@ echo "    OK: bintos / convsym / sjasm / xgmtool"
 
 echo "==> 5/5 libmd.a をローカル m68k-elf ツールチェーンで再ビルド"
 export PATH="${GDK}/bin:${PATH}"
+# 前のオブジェクトを消してから作る。makelib.gen は変わったソースの分しか作り直さないので、別のツールチェーンや
+# 版で作ったオブジェクトが残ると混ざる（2026-12-09、XGM2 を更新した clone で、新旧が混ざった libmd.a の ROM が
+# しおりからの再開で落ちた。消して作り直すと、新しく clone したものと同じ ROM になった）。
+make -C "${GDK}" -f makelib.gen GDK="${GDK}" cleanrelease >/dev/null
 make -C "${GDK}" -f makelib.gen GDK="${GDK}" \
   PREFIX="${PREFIX}" EXTRA_FLAGS="-std=gnu11" >/dev/null
 test -f "${GDK}/lib/libmd.a" || { echo "error: libmd.a のビルドに失敗" >&2; exit 1; }
