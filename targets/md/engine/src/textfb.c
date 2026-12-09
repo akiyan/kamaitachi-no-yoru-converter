@@ -1,26 +1,26 @@
 #include <genesis.h>
 #include "textfb.h"
-#include "resources.h"     // const u8 font12_4bpp[]（東雲 12dot 影込み 4bpp グリフ blob）
+#include "resources.h"     // const u8 font12_1bpp[]: the story's glyphs, ink only (scripts/port_font.py)
 
 // グリフ blob のインデックス方式（scripts/genfont12_4bpp.py と一致）
 //   lead 0x81..0x9F -> 0..30, 0xE0..0xFC -> 31..59
 //   trail 0x40-0x7E -> 0..62, 0x80-0xFC -> 63..187
 //   index = leadIdx*188 + trailIdx
-//   ただし ROM に載る font12_4bpp[] は本シナリオが使う字だけを詰めた blob
+//   ただし ROM に載る font12_1bpp[] は本シナリオが使う字だけを詰めた blob
 //   上記 index → 詰めた位置の変換は font12_idx[]（u16）が持つ。
 #define FONT12_STRIDE         188
-#ifdef PORT_SOURCE_GLYPHS
-const u32 port_compiled_font_bytes = sizeof(font12_4bpp);
+#ifndef PORT_SOURCE_GLYPHS
+#error "The font is the source's glyphs as ink rows (scripts/port_font.py): build with PORT_SOURCE_GLYPHS"
+#endif
+const u32 port_compiled_font_bytes = sizeof(font12_1bpp);
+// The blit draws a 16x16 fragment of 4bpp pairs: 15 the ink, 14 its shadow, 0 nothing.
 #define FONT12_FRAG_W         16
 #define FONT12_FRAG_H         16
 #define FONT12_FRAG_ROW_BYTES 8
-#define FONT12_GLYPH_BYTES    FONT12_FRAG_BYTES
-#else
-#define FONT12_FRAG_W         14
-#define FONT12_FRAG_H         14    // かまいたち 13 行グリフ + 右下シャドウ 1px
-#define FONT12_FRAG_ROW_BYTES 7
-#define FONT12_GLYPH_BYTES    (FONT12_FRAG_BYTES * 2)
-#endif
+// The ROM keeps only the ink, 14 rows of 16 bits with bit 15 the left pixel: 28 bytes a glyph
+// where the fragment is 128. glyphFrag makes the fragment from them.
+#define FONT12_INK_ROWS       14
+#define FONT12_GLYPH_BYTES    (FONT12_INK_ROWS * 2)
 #define FONT12_FRAG_BYTES     (FONT12_FRAG_ROW_BYTES * FONT12_FRAG_H)
 #define FONT12_SLOT_ABSENT    0xFFFF   // font12_idx[] の「未収録」（subsetfont.py と一致）
 #define TFB_PX_W              (TFB_WT * 8)
@@ -102,10 +102,10 @@ static inline u16 tileIndexForCell(u16 cell)
 }
 #endif
 
-// SJIS 全角 → glyph 先頭ポインタ（範囲外/未収録は NULL）
-//   font12_4bpp[] は本シナリオが使う字だけを詰めた blob（scripts/subsetfont.py が生成）なので、
+// SJIS 全角 → glyph のインクの行（範囲外/未収録は NULL）
+//   font12_1bpp[] は本シナリオが使う字だけを詰めた blob（scripts/port_font.py が生成）なので、
 //   密インデックスをそのまま掛け算せず font12_idx[] で「詰めた位置」へ引き直してから参照する。
-static const u8 *glyphPtr(u8 lead, u8 trail)
+static const u16 *glyphPtr(u8 lead, u8 trail)
 {
     s16 li = fontLeadIdx(lead);
     s16 ti = fontTrailIdx(trail);
@@ -118,26 +118,51 @@ static const u8 *glyphPtr(u8 lead, u8 trail)
     if (slot == FONT12_SLOT_ABSENT)
         return NULL;
     u32 base = (u32)slot * FONT12_GLYPH_BYTES;
-    if (base + FONT12_GLYPH_BYTES > sizeof(font12_4bpp))
+    if (base + FONT12_GLYPH_BYTES > sizeof(font12_1bpp))
         return NULL;
-    return &font12_4bpp[base];
+    return (const u16 *)&font12_1bpp[base];
 }
 
-#ifdef PORT_SOURCE_GLYPHS
-static void sourceBoldGlyph(const u8 *normal, u8 *bold)
-{
-    // Overlay a copy shifted right by one pixel. OR preserves the palette
-    // priority for these glyphs: blank is 0, shadow is 14, and ink is 15.
-    for (u16 row = 0; row < FONT12_FRAG_H; row++) {
-        u8 previous = 0;
-        for (u16 column = 0; column < FONT12_FRAG_ROW_BYTES; column++) {
-            u8 pair = *normal++;
-            *bold++ = pair | (previous << 4) | (pair >> 4);
-            previous = pair & 0x0F;
-        }
-    }
-}
+// A byte of pixels as four bytes of 4bpp pairs, 15 for each pixel that is set (glyph_a.s reads it).
+#define SPREAD4(b) (((b) & 8 ? 0xF000u : 0) | ((b) & 4 ? 0x0F00u : 0) | ((b) & 2 ? 0x00F0u : 0) | ((b) & 1 ? 0x000Fu : 0))
+#define SPREAD1(b) (((u32)SPREAD4((b) >> 4) << 16) | SPREAD4((b) & 15))
+#define SPREAD4X(b) SPREAD1(b), SPREAD1((b) + 1), SPREAD1((b) + 2), SPREAD1((b) + 3)
+#define SPREAD16(b) SPREAD4X(b), SPREAD4X((b) + 4), SPREAD4X((b) + 8), SPREAD4X((b) + 12)
+const u32 tfbSpreadPixels[256] = {
+    SPREAD16(0x00), SPREAD16(0x10), SPREAD16(0x20), SPREAD16(0x30), SPREAD16(0x40), SPREAD16(0x50), SPREAD16(0x60), SPREAD16(0x70),
+    SPREAD16(0x80), SPREAD16(0x90), SPREAD16(0xA0), SPREAD16(0xB0), SPREAD16(0xC0), SPREAD16(0xD0), SPREAD16(0xE0), SPREAD16(0xF0),
+};
+
+// Longs of pixels are in the 68000's order; a host test (little-endian) swaps them to match.
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define BE32(v) __builtin_bswap32(v)
+#else
+#define BE32(v) (v)
 #endif
+
+// The glyph's 4bpp fragment from its ink rows: 15 the ink, 14 its shadow one pixel right, down and
+// down-right (port_font.render). Bold, as the source draws it, is the glyph over a copy one pixel
+// to the right; ORing the 4bpp pairs that way gives the same as widening the ink and shading that.
+// The fragment's rows [*top, return) hold anything; rows 0..14 are written, row 15 is left as it was.
+static u16 glyphFrag(const u16 *ink, bool bold, u32 frag[FONT12_FRAG_H * 2], u16 *top)
+{
+    u16 above = 0, first = FONT12_FRAG_H, end = 0;
+    for (u16 y = 0; y <= FONT12_INK_ROWS; y++)    // the last row is the shadow of the ink's last
+    {
+        u16 row = y < FONT12_INK_ROWS ? ink[y] : 0;
+        if (bold) row |= row >> 1;
+        u16 shade = (row >> 1) | above | (above >> 1);
+        above = row;
+        if (!(row | shade)) { frag[2 * y] = frag[2 * y + 1] = 0; continue; }
+        // Ink wins where both are set: 15 | 14 is 15.
+        frag[2 * y] = BE32(tfbSpreadPixels[row >> 8] | (tfbSpreadPixels[shade >> 8] & 0xEEEEEEEE));
+        frag[2 * y + 1] = BE32(tfbSpreadPixels[row & 0xFF] | (tfbSpreadPixels[shade & 0xFF] & 0xEEEEEEEE));
+        if (first == FONT12_FRAG_H) first = y;
+        end = y + 1;
+    }
+    *top = first;
+    return end;
+}
 
 // Glyph body pixels (15 in the font) are written with this index.
 static u8 tfbInk = TFB_GLYPH_PAL_IDX;
@@ -649,91 +674,93 @@ static void blitRows(const u16 *rows, u8 n, s16 px, s16 py, bool bold)
     uploadTiles(ox >> 3, oy >> 3, (ox + 13) >> 3, (oy + n + 1) >> 3);
 }
 
-static void blitGlyph4bpp(const u8 *frag, s16 px, s16 py)
+// From each pixel row's long in the mirror to the next row's, for the glyph's first row at each
+// place in its tile: the next long in the tile, or past its last row the first of the tile below.
+#define ROW_STEP(p, y) (((p) + (y) + 1) & 7 ? 4 : TFB_WT * 32 - 28)
+#define ROW_STEPS(p) { ROW_STEP(p, 0), ROW_STEP(p, 1), ROW_STEP(p, 2), ROW_STEP(p, 3), ROW_STEP(p, 4), \
+    ROW_STEP(p, 5), ROW_STEP(p, 6), ROW_STEP(p, 7), ROW_STEP(p, 8), ROW_STEP(p, 9), ROW_STEP(p, 10), \
+    ROW_STEP(p, 11), ROW_STEP(p, 12), ROW_STEP(p, 13) }
+static const s16 glyphRowSteps[8][FONT12_INK_ROWS] = {
+    ROW_STEPS(0), ROW_STEPS(1), ROW_STEPS(2), ROW_STEPS(3), ROW_STEPS(4), ROW_STEPS(5), ROW_STEPS(6), ROW_STEPS(7),
+};
+
+// The glyph's 15 rows into the mirror, a tile row (8 pixels, a long) at a time: the 14 rows of ink
+// (bit 15 the left pixel, bold already widened), then the shadow of the last. line: the long of the
+// first row in the tile of the left pixel; shift: the left pixel's place in that tile (ox & 7);
+// shadows: 0xFFFF draws shadows, 0 none; inkColor: the ink's index in every nibble; steps: from
+// glyphRowSteps. The ink goes over anything; the shadow (one pixel right, down and down-right of
+// the ink, not on it) gives 14 where the area is still empty (0). glyph_a.s on the 68000; this is
+// its reference for the host tests (tests/test_glyph_frag.py).
+#ifdef __m68k__
+void portGlyphRows(const u16 *ink, u32 *line, u16 shift, u16 shadows, u32 inkColor, const s16 *steps);
+#else
+static void portGlyphRows(const u16 *ink, u32 *line, u16 shift, u16 shadows, u32 inkColor, const s16 *steps)
+{
+    u16 above = 0;
+    for (u16 y = 0; y <= FONT12_INK_ROWS; y++)
+    {
+        u16 row = y < FONT12_INK_ROWS ? ink[y] : 0;
+        u16 shade = ((row >> 1) | above | (above >> 1)) & ~row & shadows;
+        above = row;
+        u32 rowBits = (u32)row << (16 - shift), shadeBits = (u32)shade << (16 - shift);
+        for (u16 tile = 0; tile < 3; tile++)
+        {
+            u8 inkByte = rowBits >> 24, shadeByte = shadeBits >> 24;
+            rowBits <<= 8;
+            shadeBits <<= 8;
+            if (!(inkByte | shadeByte)) continue;
+            u32 inkMask = tfbSpreadPixels[inkByte], shadeMask = tfbSpreadPixels[shadeByte] & 0xEEEEEEEE;
+            u32 pixels = BE32(line[tile * 8]);
+            // The drawn nibbles: a bit for each, spread to its four.
+            u32 used = pixels | (pixels >> 1);
+            used = (used | (used >> 2)) & 0x11111111;
+            pixels |= shadeMask & ~((used << 4) - used);
+            line[tile * 8] = BE32((pixels & ~inkMask) | (inkColor & inkMask));
+        }
+        if (y < FONT12_INK_ROWS) line = (u32 *)((u8 *)line + steps[y]);
+    }
+}
+#endif
+
+// A glyph at (px, py): ink pixels take the ink (tfbInk), shadow pixels 14 where the area is still
+// empty there and shadows are on.
+//
+// The ink rows are masks, so the glyph goes in a tile row (8 pixels, a long) at a time
+// (portGlyphRows). Drawing pixel by pixel from a 4bpp fragment took about 25,000 cycles a glyph,
+// a fifth of a frame, and a choice's options some 17 frames to come up. Glyphs the area clips go
+// pixel by pixel.
+static void blitGlyph(const u16 *ink, bool bold, s16 px, s16 py)
 {
     s16 ox = px - TFB_RX * 8;
     s16 oy = py - TFB_RY * 8;
-    bool fast = (ox >= 0 && oy >= 0 &&
-                 ox + FONT12_FRAG_W <= TFB_PX_W &&
-                 oy + FONT12_FRAG_H <= TFB_PX_H);
-
-    if (fast)
+    if (ox < 0 || oy < 0 || ox + FONT12_FRAG_W > TFB_PX_W || oy + FONT12_FRAG_H > TFB_PX_H)
     {
-        // 走査ポインタ方式: 4bpp ミラー tfbFb[cell][32] は「同じ tile 内で +1 byte、
-        // tile 境界で +29 byte(=32-3)」で歩ける。per-nibble の cell*32+base 再計算
-        // （旧実装で 1 グリフ ~500subtick の主因）を排し、pair 単位で load/store 1 回に畳む。
-        // ox の偶奇は 1 グリフで固定なのでループ外で 1 回だけ分岐する。
-        const u16 tileCol0 = (u16)(ox >> 3);
-        const u8  intra0   = (u8)((ox & 7) >> 1);
-        if (!(ox & 1))
-        {
-            // 偶数 ox: pair の 2 画素は同一 byte（hi=上ニブル, lo=下ニブル）
-            for (u8 gy = 0; gy < FONT12_FRAG_H; gy++)
+        u32 frag[FONT12_FRAG_H * 2];
+        u16 top, end = glyphFrag(ink, bold, frag, &top);
+        const u8 *bytes = (const u8 *)frag;
+        for (u16 gy = top; gy < end; gy++)
+            for (u16 gx = 0; gx < FONT12_FRAG_W; gx++)
             {
-                s16 y = oy + gy;
-                u8 *p = tfbFb[(u16)(y >> 3) * TFB_WT + tileCol0] + (y & 7) * 4 + intra0;
-                u8  intra = intra0;
-                const u8 *src = &frag[gy * FONT12_FRAG_ROW_BYTES];
-                for (u8 xb = 0; xb < FONT12_FRAG_ROW_BYTES; xb++)
-                {
-                    u8 pair = src[xb];
-                    if (pair)
-                    {
-                        u8 hi = pair >> 4, lo = pair & 0x0F;
-                        u8 v = *p;
-                        if (hi && TFB_DRAWN(hi) && (hi == 15 || (v & 0xF0) == 0)) v = (v & 0x0F) | (TFB_INK(hi) << 4);
-                        if (lo && TFB_DRAWN(lo) && (lo == 15 || (v & 0x0F) == 0)) v = (v & 0xF0) | TFB_INK(lo);
-                        *p = v;
-                    }
-                    if (intra == 3) { intra = 0; p += 29; } else { intra++; p += 1; }
-                }
+                u8 pair = bytes[gy * FONT12_FRAG_ROW_BYTES + (gx >> 1)];
+                u8 c = gx & 1 ? pair & 0x0F : pair >> 4;
+                if (c) blendPix(ox + gx, oy + gy, c);
             }
-        }
-        else
-        {
-            // 奇数 ox: pair の第1画素(x,奇)=byte p の下ニブル, 第2画素(x+1,偶)=次 byte pn の上ニブル
-            for (u8 gy = 0; gy < FONT12_FRAG_H; gy++)
-            {
-                s16 y = oy + gy;
-                u8 *p = tfbFb[(u16)(y >> 3) * TFB_WT + tileCol0] + (y & 7) * 4 + intra0;
-                u8  intra = intra0;
-                const u8 *src = &frag[gy * FONT12_FRAG_ROW_BYTES];
-                for (u8 xb = 0; xb < FONT12_FRAG_ROW_BYTES; xb++)
-                {
-                    u8 pair = src[xb];
-                    u8 *pn = (intra == 3) ? p + 29 : p + 1;
-                    if (pair)
-                    {
-                        u8 hi = pair >> 4, lo = pair & 0x0F;
-                        if (hi && TFB_DRAWN(hi) && (hi == 15 || (*p  & 0x0F) == 0)) *p  = (*p  & 0xF0) | TFB_INK(hi);
-                        if (lo && TFB_DRAWN(lo) && (lo == 15 || (*pn & 0xF0) == 0)) *pn = (*pn & 0x0F) | (TFB_INK(lo) << 4);
-                    }
-                    p = pn;
-                    intra = (intra == 3) ? 0 : intra + 1;
-                }
-            }
-        }
     }
     else
     {
-        for (u8 gy = 0; gy < FONT12_FRAG_H; gy++)
+        u16 wide[FONT12_INK_ROWS];
+        if (bold)
         {
-            const u8 *src = &frag[gy * FONT12_FRAG_ROW_BYTES];
-            for (u8 xb = 0; xb < FONT12_FRAG_ROW_BYTES; xb++)
-            {
-                u8 pair = src[xb];
-                if (!pair)
-                    continue;
-                u8 hi = pair >> 4;
-                u8 lo = pair & 0x0F;
-                s16 x = ox + (xb << 1);
-                s16 y = oy + gy;
-                if (hi) blendPix(x,     y, hi);
-                if (lo) blendPix(x + 1, y, lo);
-            }
+            for (u16 y = 0; y < FONT12_INK_ROWS; y++) wide[y] = ink[y] | (ink[y] >> 1);
+            ink = wide;
         }
+        u32 inkColor = tfbInk;
+        inkColor |= inkColor << 4;
+        inkColor |= inkColor << 8;
+        inkColor |= inkColor << 16;
+        portGlyphRows(ink, (u32 *)tfbFb[(oy >> 3) * TFB_WT + (ox >> 3)] + (oy & 7), ox & 7,
+                      tfbShadow ? 0xFFFF : 0, inkColor, glyphRowSteps[oy & 7]);
     }
-
     uploadTiles(ox >> 3, oy >> 3,
                 (ox + FONT12_FRAG_W - 1) >> 3,
                 (oy + FONT12_FRAG_H - 1) >> 3);
@@ -777,21 +804,10 @@ void TFB_putTiles2bppMap(const u8 *tiles, u16 count, s16 col, s16 row, const u8 
 
 void TFB_blitGlyph(u8 lead, u8 trail, s16 px, s16 py, bool bold)
 {
-    const u8 *g = glyphPtr(lead, trail);
+    const u16 *g = glyphPtr(lead, trail);
     if (!g)
         return;                              // 未収録は空白（呼び出し側が桁送り）
-
-    if (bold) {
-#ifdef PORT_SOURCE_GLYPHS
-        u8 boldGlyph[FONT12_FRAG_BYTES];
-        sourceBoldGlyph(g, boldGlyph);
-        blitGlyph4bpp(boldGlyph, px, py);
-        return;
-#else
-        g += FONT12_FRAG_BYTES;
-#endif
-    }
-    blitGlyph4bpp(g, px, py);
+    blitGlyph(g, bold, px, py);
 }
 
 // 可変幅: グリフのインク幅（px）。font12_w[] は genfont_kamaitachi.py が出力（1 byte/index）。
@@ -955,8 +971,12 @@ void TFB_cursor(const u16 *icon, s16 px, s16 py, bool on)
 // keep the glyph's colours (15 the ink, 14 the shadow). dx, dy: where the tiles start in its cell.
 bool TFB_glyphSprite(u16 code, u32 tiles[16], s16 *dx, s16 *dy)
 {
-    const u8 *g = glyphPtr(code >> 8, code & 255);
-    if (!g) return FALSE;
+    const u16 *ink = glyphPtr(code >> 8, code & 255);
+    if (!ink) return FALSE;
+    u32 frag[FONT12_FRAG_H * 2] = {0};
+    u16 drawn;
+    glyphFrag(ink, FALSE, frag, &drawn);
+    const u8 *g = (const u8 *)frag;
     s16 left = FONT12_FRAG_W, top = FONT12_FRAG_H;
     for (s16 y = 0; y < FONT12_FRAG_H; y++)
         for (s16 x = 0; x < FONT12_FRAG_W; x++)

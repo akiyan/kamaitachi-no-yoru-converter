@@ -47,10 +47,22 @@ def bdf_rows(path):
     return glyphs
 
 
-def render(rows, bold):
+INK_ROWS = 14
+
+
+def ink_rows(rows):
+    """The glyph's ink as the ROM keeps it: rows 0..13, 16 bits each, bit 15 the left pixel.
+
+    The runtime (textfb.c glyphFrag) makes the shadow and the bold from these, as `render` does."""
     # BDF is bottom-aligned. Move the full maximum 14-row glyph to rows 0..13.
     if any(rows[:2]): raise ValueError('Glyph exceeds the supported 14-row source box')
     if any(row & 3 for row in rows[2:]): raise ValueError('Glyph exceeds the bold and shadow box')
+    return rows[2:]
+
+
+def render(rows, bold):
+    """The glyph's 4bpp fragment, 16x16: 15 the ink, 14 its shadow one pixel right, down and down-right."""
+    ink_rows(rows)
     ink = set()
     for y, row in enumerate(rows[2:]):
         for x in range(16):
@@ -115,20 +127,20 @@ class SourceFont:
         glyphs, widths = {}, bytearray(SLOTS)
         for code, raw in sorted(self.ui.items()):
             idx = index(code)
-            glyphs[idx] = render(self.rows[raw], False)
+            glyphs[idx] = self.rows[raw]
             widths[idx] = layout_width(raw, self.meta[raw]['width'])
         for raw in sorted(self.used):
             idx = index(self.mapping[raw])
-            glyphs[idx] = render(self.rows[raw], False)
+            glyphs[idx] = self.rows[raw]
             widths[idx] = layout_width(raw, self.meta[raw]['width'])
         blob = bytearray()
         # Omit the unused tail. Keep gaps between the assigned transport slots.
         slots = max(glyphs) + 1
         indices = [0xFFFF] * slots
-        for slot, (idx, data) in enumerate(sorted(glyphs.items())):
+        for slot, (idx, rows) in enumerate(sorted(glyphs.items())):
             indices[idx] = slot
-            blob.extend(data)
-        (output / 'font12_4bpp.bin').write_bytes(blob)
+            blob.extend(struct.pack(f'>{INK_ROWS}H', *ink_rows(rows)))
+        (output / 'font12_1bpp.bin').write_bytes(blob)
         (output / 'font12_idx.bin').write_bytes(struct.pack(f'>{slots}H', *indices))
         (output / 'font12_w.bin').write_bytes(widths[:slots])
         return dict(original_glyphs=len(self.used), font_bytes=len(blob), transport='renderer-two-byte-slots',
