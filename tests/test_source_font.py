@@ -1,5 +1,4 @@
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -28,31 +27,6 @@ class SourceFontTests(unittest.TestCase):
         bold = render(rows, True)
         self.assertEqual(bold[14*8+7] >> 4, 14)
 
-    def test_reconstructed_bold_matches_precomputed_bitmap(self):
-        source = (ROOT / 'targets/md/engine/src/textfb.c').read_text()
-        start = source.index('static void sourceBoldGlyph(')
-        end = source.index('\n}', start) + 2
-        harness = """#include <stdio.h>
-typedef unsigned char u8;
-typedef unsigned short u16;
-#define FONT12_FRAG_H 16
-#define FONT12_FRAG_ROW_BYTES 8
-""" + source[start:end] + """
-int main(void) {
-    u8 normal[128], bold[128];
-    if (fread(normal, 1, sizeof(normal), stdin) != sizeof(normal)) return 1;
-    sourceBoldGlyph(normal, bold);
-    return fwrite(bold, 1, sizeof(bold), stdout) != sizeof(bold);
-}
-"""
-        rows = [0, 0] + [0x8000, 0x0004, 0xaaa8, 0, 0x5554, 0x0300, 0xfffc] * 2
-        with tempfile.TemporaryDirectory() as tmp:
-            program = Path(tmp) / 'source-bold'
-            subprocess.run(['cc', '-std=c99', '-x', 'c', '-', '-o', str(program)],
-                           input=harness.encode(), check=True)
-            bold = subprocess.check_output([str(program)], input=render(rows, False))
-        self.assertEqual(bold, render(rows, True))
-
     def test_raw_glyphs_never_alias_other_raw_glyphs(self):
         root = ROOT / 'targets/md/engine'
         if not (root / 'assets/font/kamaitachi_rom_font.bdf').exists(): self.skipTest('local source font absent')
@@ -74,13 +48,13 @@ int main(void) {
             (assets/'charmap/kamaitachi_charmap_full.json').write_text(json.dumps({'Ａ':'0x0001'}))
             font=SourceFont(root,'Ａ');font.encode_runs([[1]])
             output=root/'res';output.mkdir();report=font.write(output)
-            glyphs = (output/'font12_4bpp.bin').read_bytes()
+            glyphs = (output/'font12_1bpp.bin').read_bytes()
             widths = (output/'font12_w.bin').read_bytes()
             indices = (output/'font12_idx.bin').read_bytes()
             slots = {index(code) for code in (*font.ui, font.mapping[1])}
-            self.assertEqual(report['font_bytes'], 128 * len(slots))
+            self.assertEqual(report['font_bytes'], 28 * len(slots))
             ui_slot = int.from_bytes(indices[2 * index(0x8260):2 * index(0x8260) + 2], 'big')
-            self.assertEqual(glyphs[ui_slot * 128:(ui_slot + 1) * 128], render(rows, False))
+            self.assertEqual(glyphs[ui_slot * 28:(ui_slot + 1) * 28], b''.join(r.to_bytes(2, 'big') for r in rows[2:]))
             self.assertEqual(widths[index(0x8260)] & 63, 9)
             last_slot = max(slots)
             self.assertEqual(len(widths), last_slot + 1)

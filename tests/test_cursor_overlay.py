@@ -36,7 +36,7 @@ void VDP_loadTileData(const u32 *d, u16 index, u16 n, int mode) {
  for (u16 t = 0; t < n; t++) { zeroTile[index + t] = true; for (int k = 0; k < 8; k++) if (d[t * 8 + k]) zeroTile[index + t] = false; } }
 void memsetU32(u32 *to, u32 value, u32 len) { while (len--) *to++ = value; }
 ''')
-            (p/'resources.h').write_text('const u8 font12_4bpp[512]={0},font12_w[11280]={0},font12_idx[22560]={0};\n')
+            (p/'resources.h').write_text('const u8 font12_1bpp[512]={0},font12_w[11280]={0},font12_idx[22560]={0};\n')
             (p/'test.c').write_text('''#include <assert.h>
 #include <string.h>
 #include "textfb.c"

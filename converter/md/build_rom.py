@@ -158,7 +158,7 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
     if witness is None:
         raise RuntimeError('Missing compiled resource-size witness')
     compiled = int.from_bytes(rom.read_bytes()[witness:witness + 4], 'big')
-    if compiled != symbols.get('font12_4bpp_size'):
+    if compiled != symbols.get('font12_1bpp_size'):
         raise RuntimeError('C compilation used a stale resource header')
     heap_free = heap_bytes(symbols) - int.from_bytes(rom.read_bytes()[symbols['port_heap_need']:][:4], 'big')
     if heap_free < 0:
