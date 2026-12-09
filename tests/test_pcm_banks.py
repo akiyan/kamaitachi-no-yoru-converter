@@ -82,6 +82,31 @@ class PackTests(unittest.TestCase):
         self.assertEqual(places['c'][1], WINDOW)
         self.assertEqual(places['d'][1], WINDOW + ALIGN)
 
+    def test_a_page_is_filled_again_where_that_saves_one(self):
+        half, three = PAGE_BYTES // 2, PAGE_BYTES // 4 * 3
+        samples = {'a': bytes(half), 'b': bytes(three), 'c': bytes(half)}
+        # Next fit: a, then b in a page of its own, then c in a third. c fits beside a instead.
+        pages, places = pcm_banks.pack(samples, ['a', 'b', 'c'])
+        self.assertEqual(len(pages), 2)
+        self.assertEqual(places['c'][0], places['a'][0])
+        self.assertEqual(places['c'][1], WINDOW + half)
+
+    def test_the_largest_groups_first_where_that_saves_a_page(self):
+        small, large = ALIGN * 820, ALIGN * 1228            # 820 + 1228 blocks fill a page exactly
+        samples = {'a': bytes(small), 'b': bytes(small), 'c': bytes(large), 'd': bytes(large)}
+        # In play order both next fit and first fit take three pages (a and b, then c, then d).
+        pages, places = pcm_banks.pack(samples, ['a', 'b', 'c', 'd'])
+        self.assertEqual(len(pages), 2)
+        self.assertTrue(all(len(page) == PAGE_BYTES for page in pages))
+
+    def test_a_group_stays_whole_in_every_way_of_filling(self):
+        small, large = ALIGN * 820, ALIGN * 1228
+        samples = {'a': bytes(small), 'b': bytes(small), 'c': bytes(large), 'd': bytes(large)}
+        pages, places = pcm_banks.pack(samples, ['a', 'b', 'c', 'd'], together=[('a', 'b')])
+        # a and b (1640 blocks) fit beside neither c nor d, so the group costs the third page.
+        self.assertEqual(places['a'][0], places['b'][0])
+        self.assertEqual(len(pages), 3)
+
     def test_samples_the_route_never_plays_follow_in_name_order(self):
         samples = {'z': bytes(ALIGN), 'y': bytes(ALIGN), 'x': bytes(ALIGN)}
         pages, places = pcm_banks.pack(samples, ['y'])

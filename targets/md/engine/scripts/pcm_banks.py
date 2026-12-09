@@ -21,9 +21,11 @@ music's PCM channel) can sound beside the scene's ambience, so those stay in the
 fixed area.
 
 The packing is what keeps that wait rare, not what makes the switch safe. The
-pages follow the order the route plays the sounds in (next fit), which keeps the
-sounds of a scene together, and the sounds that can follow one another with
-nothing waiting in between (close_plays) are kept in one page. Those pairs chain
+sounds that can follow one another with nothing waiting in between (close_plays)
+are kept in one page, and the pages take the fewest of three ways of filling them
+(pack): in the order the route plays the sounds (next fit), which keeps the sounds
+of a scene together and is kept where it costs no page, or filling the room an
+earlier page left (first fit, in that order or the largest groups first). Those pairs chain
 into groups, and the one-shots' chain is far larger than a page (114 sounds,
 1.3 MB, 4 pages on 2026-12-08), so the pages are cut inside it: report's
 group_crossings are the pairs that fell apart, and the runtime waits a frame at
@@ -163,13 +165,76 @@ def units(names, together):
     return out
 
 
+def pieces(groups, samples):
+    """The groups as the packing places them: a group larger than a page is cut, in its order, into
+    runs that each fit in one (report's group_crossings says where)."""
+    out = []
+    for group in groups:
+        if room(group, samples) <= PAGE_BYTES:
+            out.append(list(group))
+            continue
+        run = []
+        for name in group:
+            if run and room(run + [name], samples) > PAGE_BYTES:
+                out.append(run)
+                run = []
+            run.append(name)
+        out.append(run)
+    return out
+
+
+def room(names, samples):
+    """The bytes ``names`` take from the start of a page, each sample block-aligned."""
+    total = 0
+    for name in names:
+        total = aligned(total) + len(samples[name])
+    return total
+
+
+def fill(parts, samples, way):
+    """The pages (lists of names) that one way of filling them makes of ``parts``.
+
+    next: in the order given, and a page is closed for good when a part does not fit, so the sounds
+    the route plays one after another stay in one page. first: in the order given, each part into the
+    first page it fits in. decreasing: the same, the largest parts first.
+    """
+    if way == 'decreasing':
+        parts = sorted(parts, key=lambda part: -room(part, samples))
+    pages = []
+    for part in parts:
+        size = room(part, samples)
+        open_pages = pages[-1:] if way == 'next' else pages
+        for page in open_pages:
+            if aligned(room(page, samples)) + size <= PAGE_BYTES:
+                page.extend(part)
+                break
+        else:
+            pages.append(list(part))
+    return pages
+
+
+WAYS = ('next', 'first', 'decreasing')
+
+
+def crossings(pages, order):
+    """How many times the play order goes from one page to another."""
+    where = {name: i for i, page in enumerate(pages) for name in page}
+    names = [name for name in order if name in where]
+    return sum(where[a] != where[b] for a, b in zip(names, names[1:]))
+
+
 def pack(samples, order, window=WINDOW, first_bank=None, together=()):
-    """Lay the samples out in pages, next fit in ``order``, and return (pages, places).
+    """Lay the samples out in pages and return (pages, places).
 
     samples: {name: bytes} to put in ``window``. order: the names the route plays first
     at the front; the rest follow in name order. places: {name: (page, window address)}.
-    Next fit, not first fit: a page is closed for good when a sample does not fit, so the
-    sounds the route plays one after another stay in one page.
+    The groups of ``together`` (units) are placed whole. Every way of filling (fill, WAYS) is tried,
+    and the one with the fewest pages wins, then the one whose play order crosses pages least, then
+    the earlier way: next fit, which keeps the sounds the route plays one after another in one page,
+    stays where it costs no page. Next fit alone left a page half empty in each window (2026-12-09:
+    the ambiences took 3 pages for 1,046,272 bytes and the one-shots 4 for 1,526,272): a page it
+    closes keeps the room the next group did not fit in. The runtime switches a window only once
+    what sounds in it has stopped (main.c pcmReady), so the order is not what makes it safe.
 
     ``first_bank`` is where this window's pages begin in the ROM file, which is the page
     number the runtime writes to the window's register. It defaults to the window's own
@@ -180,32 +245,23 @@ def pack(samples, order, window=WINDOW, first_bank=None, together=()):
         first_bank = first_bank_of(window)
     names = [name for name in order if name in samples]
     names += sorted(name for name in samples if name not in names)
+    for name in names:
+        if len(samples[name]) > PAGE_BYTES:
+            raise ValueError(f'PCM sample {name} exceeds one mapper page')
+    parts = pieces(units(names, together), samples)
+    layouts = [fill(parts, samples, way) for way in WAYS]
+    best = min(range(len(WAYS)), key=lambda i: (len(layouts[i]), crossings(layouts[i], order), i))
     pages, places = [], {}
-
-    def room(group):
-        """The bytes the group takes from the page it starts in, each sample block-aligned."""
-        total = 0
-        for name in group:
-            total = aligned(total) + len(samples[name])
-        return total
-
-    for group in units(names, together):
-        for name in group:
-            if len(samples[name]) > PAGE_BYTES:
-                raise ValueError(f'PCM sample {name} exceeds one mapper page')
-        if not pages or aligned(len(pages[-1])) + room(group) > PAGE_BYTES:
-            pages.append(bytearray())
-        for name in group:
-            data = samples[name]
-            if aligned(len(pages[-1])) + len(data) > PAGE_BYTES:
-                pages.append(bytearray())      # a group larger than a page; report says where
-            page = pages[-1]
+    for i, members in enumerate(layouts[best]):
+        bank = first_bank + i
+        if bank > MAX_BANK:
+            raise ValueError('Mapper pages exceed the six-bit page registers')
+        page = bytearray()
+        for name in members:
             page.extend(bytes(aligned(len(page)) - len(page)))
-            bank = first_bank + len(pages) - 1
-            if bank > MAX_BANK:
-                raise ValueError('Mapper pages exceed the six-bit page registers')
             places[name] = (bank, window + len(page))
-            page.extend(data)
+            page.extend(samples[name])
+        pages.append(page)
     return pages, places
 
 
