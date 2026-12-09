@@ -602,6 +602,19 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         silhouette_slots[:] = [None] * 4
         pending_sil.clear(); sil_tints.clear(); active_controls.clear()
 
+    def reveal_people():
+        # A picture effect shows the screen without the fade-in the loads above were waiting for
+        # ($103A $40 and $31 on a black screen): the source's people are sprites, in VRAM since
+        # their load, so what the flash lights up is the person loaded last. The MD burns people
+        # into the picture, so it draws the waiting ones now, under the dark palette.
+        nonlocal pending_sil
+        if not pending_sil: return
+        for raw in pending_sil: active_controls[raw] = sil_map[raw]['steps'][0]['md_id']
+        sync_silhouettes()
+        for raw in pending_sil:
+            if len(sil_map[raw]['steps']) > 1: show_sil(raw)
+        pending_sil = []
+
     def allocate_sil(raw_id):
         # Original $02:82DB rejects duplicate loads; $02:8322 requires a
         # contiguous run in four graphics blocks. A failed load keeps the old
@@ -1162,7 +1175,16 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # The casing the television left stays: the source's fade-out works on the picture's
             # palette rows, not BG2's (measured; the MD skips a fade-out on a black screen).
             fade_resume = at if token == 0x102A and not black else None; black = True
-            silhouette_slots[:] = [None]*4
+            # The fade-out arms the free of every person: when it reaches black the source turns
+            # its layers off ($01:D132, the one place in the ROM that sets $091C bit 0) and the
+            # next person's load takes the bit ($02:8C53, which both load workers $02:8C64 and
+            # $02:8CA0 call first) by freeing all four graphics blocks ($02:8259). This is the
+            # other half of the $1684 reservation (runtime.md), and it is what makes room for a
+            # person who needs more blocks than are left. Measured on the source
+            # (scripts/mesen/sfc_people_probe.lua in ops, 2026-12-09): at $0B:E46C the fade-out
+            # armed it three frames before the load of the next person, whose four blocks only fit
+            # because the standing pair's three were freed there.
+            people_reset = True
             overlay_fade_max = 0
         elif token in (0x1020, 0x1021):
             # $1020 n sets and $1021 n clears a persistent flag ($00:AF18, state services $23/$24):
@@ -1313,10 +1335,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             flush(); emit('PORT_SHAKE', 1); scene['shake'] = 1
         elif token == 0x103A and effect == FLASHES:
             # The screen flashes white at random intervals until $103A 0; the text stays readable.
-            flush(); emit('PORT_FLASHES', 1); scene['flashes'] = 1
+            flush(); reveal_people(); emit('PORT_FLASHES', 1); scene['flashes'] = 1
         elif token == 0x103A and effect == STROBE:
             # The same, to the ROM's own table of frame counts, against the dark it fills first.
-            flush(); emit('PORT_FLASHES', STROBE_MODE); scene['flashes'] = STROBE_MODE
+            flush(); reveal_people(); emit('PORT_FLASHES', STROBE_MODE); scene['flashes'] = STROBE_MODE
         elif token == 0x103A and effect == CURTAIN:
             # The curtains flap and the snow blows in through the window until $103A 0.
             flush(); emit('PORT_CURTAIN', 1); scene['curtain'] = 1
