@@ -3364,6 +3364,52 @@
         "24": "strings_dark"
       },
       "md_notes": "Mega Drive (2026-12-05): voices 0 and 1 hand one strings line to each other (sample 10, 71 and 71 notes), so FM 1 holds both - holding them shortens 65 of the 137 notes and loses none of their sounding time. Voices 2 and 3 are two more strings lines of the same sample, a third and a fourth part rather than one line handed over (they key different notes at different times), so they take FM 2 and FM 3. Voices 4 and 5 are two low lines of sample 24 at 49 Hz (68 notes each): unlike song 319's bass they are not one note doubled, since their notes and their timing differ, so they keep a channel each on FM 4 and FM 5. Voice 5 also holds three bell notes (sample 19) to the key-off. Nothing goes to the PSG: every sample in this song has a pitch (tonality 1.50 for 24, 0.76 for 10, 0.99 for 19, all above the 0.6 a toneless sample falls under), so the noise line every port's rule asks for where a sample has no pitch does not arise here. The instruments are the ones the other songs chose for these samples: strings_bright for 10 (three songs), bell4_md for 19 (eleven), and strings_dark for 24 (four), which is also the closest of the library's voices to the source's own note here (1.9 dB against bass_body's 5.1 and bass_md's 7.8). The checks: pitch 0.99 at +0 semitones, loudness over time 0.90, every band within 4.3 dB, all 379 melodic notes keyed. 11,626 bytes of XGM (8,395 of VGM)."
+    },
+    "356": {
+      "title": "ピアノ線の場面へ向かう道の曲（音56、ROMの曲データから変換）",
+      "logical": 56,
+      "seconds": 66.9812,
+      "timing": "exact",
+      "skip": 1.442,
+      "loop_from": 1.379,
+      "evidence": "rom_song.py loop 56 (2026-12-09): on the ROM's driver the first note comes 1.462 s after the play command, the turn is 65.6022 s long (2,101,896 DSP samples) and it repeats from 2.831 s.",
+      "md_parts": {
+        "F1": [
+          0
+        ],
+        "F2": [
+          1
+        ],
+        "F3": [
+          2
+        ],
+        "F4": [
+          4
+        ],
+        "F5": [
+          5
+        ],
+        "S1": [
+          6
+        ],
+        "F6": [
+          3
+        ],
+        "S4": [
+          3
+        ]
+      },
+      "drums_on": {
+        "3": "F6",
+        "4": "F6",
+        "6": "F6",
+        "5": "S4",
+        "14": "S4"
+      },
+      "gains": {
+        "5@S4": 6.0,
+        "14@S4": 6.0
+      }
     }
   },
   "rom_bgm": {
@@ -3399,7 +3445,8 @@
     "18": 318,
     "60": 360,
     "19": 319,
-    "26": 326
+    "26": 326,
+    "56": 356
   },
   "rom_songs_notes": "Every song of the route, converted from the ROM's own sequences (converter/common/rom_song.py traces the driver; each console's MML writer turns a trace into music: converter/common/rom_mml.py for the Mega Drive, converter/gg/gg_mml.py, converter/msx/msx_mml.py). `logical` is the sound the story plays, `seconds` its turn and `loop_from` where it repeats; `parts` and the shared `rom_samples` say what each ROM sample is; `md_parts`, `gg_parts` and `msx_parts` put the driver's voices on each console's channels, with that console's voices, levels and drums beside them. An entry with `trace`, `selection`, `section` or `screen` is a version of a song for one place in the story. A sound the game plays whose entry has no parts for a console stops that console's build.",
   "rom_samples": {
