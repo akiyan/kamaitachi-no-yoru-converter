@@ -43,6 +43,28 @@ def control_selector(rom, control):
     return aram[at+1] if aram[at] == SET_SELECTOR and aram[at+2] == 0xFF else None
 
 
+def marker_reads(route):
+    """Every $1046 of the ways, by sound, each read as the $1047 selector it is under or None.
+
+    A sound answers its read differently under a selector that ends it, so the measurement on the
+    ROM's driver needs the way's own selector (render_route_sfx.marker_timing): the way to the
+    horizontal slit starts sound 160 at $0B:B294, sends selector 8, and reads it at $0B:B2A0.
+    A play, a stop or a fade on the sound puts it back out from under one.
+    """
+    reads = {}
+    for events in route_paths(route):
+        selector = {}
+        for item in events:
+            event = item['event']; token = event.get('token'); arguments = event.get('arguments') or []
+            if token in (0x1041, 0x1042, 0x1043, 0x1044) and arguments:
+                selector.pop(arguments[-1]['value'], None)
+            elif token == 0x1047 and len(arguments) == 2:
+                selector[arguments[1]['value']] = arguments[0]['value']
+            elif token == 0x1046 and arguments:
+                reads.setdefault(arguments[0]['value'], []).append(selector.get(arguments[0]['value']))
+    return reads
+
+
 def selector_branch(decode, rom, sequence, control):
     """What a $1047 selector does to a sound, read from the ROM: 'stop', 'same' or None.
 
@@ -325,23 +347,24 @@ def build(route_path,music_path,decode,output,menu=None):
     # a wait, and the compiler stops there unless that read is one it leaves out on purpose
     # (port_route.LEFT_OUT): the port must not be left waiting only for its PCM, which is shorter
     # than the source's sequence.
-    reads = {}
-    for events in route_paths(route):
-        for item in events:
-            e = item['event']
-            if e.get('token') == 0x1046 and e.get('arguments'):
-                raw = e['arguments'][0]['value']
-                reads[raw] = reads.get(raw, 0) + 1
+    reads = marker_reads(route)
     marker_timings = {}
     for raw in sorted(set(reads) & ids):
         settings = timing.get(raw, {})
         if 'marker_frames' in settings or 'marker_min_frames' in settings:
             marker_timings[raw] = dict(marker_source='table')   # measured on the source; see the table
             continue
-        found = marker_timing(decode/'tools', rom, raw, reads[raw])
+        under = set(reads[raw])
+        if len(under) > 1:
+            raise ValueError(f'Sound {raw} is read both under a $1047 selector and without one '
+                             f'({sorted(c for c in under if c is not None)}): one measurement cannot '
+                             'answer for both reads, so give the entry its own marker_min_frames')
+        release = under.pop()
+        found = marker_timing(decode/'tools', rom, raw, len(reads[raw]), release=release)
         marker_timings[raw] = dict(marker_frames=[round(f) for f in found['markers']],
                                    marker_min_frames=round(found['end'] or 0),
-                                   marker_source='rom_driver' if found['markers'] or found['end']
+                                   marker_source=('rom_driver' if release is None else f'rom_driver after selector {release}')
+                                   if found['markers'] or found['end']
                                    else f'unanswered in {found["limit"]:.0f} frames')
     converted={};entries=[]
     for raw in sorted(ids):
