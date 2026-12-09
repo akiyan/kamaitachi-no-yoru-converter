@@ -57,7 +57,17 @@ echo "==> 3/5 SGDK ${SGDK_TAG}（${SGDK_REPO}）を ${GDK} に用意"
 if [ ! -f "${GDK}/makefile.gen" ]; then
   git clone --depth 1 --branch "${SGDK_TAG}" "${SGDK_REPO}" "${GDK}"
 else
-  echo "    既に存在（スキップ）"
+  # 既にある clone もフォークの新しいコミットへ進める（2026-12-09 から効果音の符号化 PCM を
+  # XGM2 ドライバに足したので、古い clone では build_rom.py が止まる）。libmd.a は下の 5/5 で作り直す。
+  # 浅い clone は pull で先へ進めないので、先端を取り出して切り替える（手元で作り直した lib/libmd.a のように
+  # そのコミットが触れないファイルの変更は残る。触れるファイルに手元の変更があれば git が止める）。
+  echo "    既に存在：${SGDK_TAG} の先端を取り込みます"
+  if ! git -C "${GDK}" fetch --depth 1 "${SGDK_REPO}" "${SGDK_TAG}" \
+      || ! git -C "${GDK}" checkout --detach FETCH_HEAD; then
+    echo "error: ${GDK} を ${SGDK_TAG} の先端へ進められません。手元の変更を確かめるか、消してから再実行してください。" >&2
+    exit 1
+  fi
+  echo "    OK: $(git -C "${GDK}" log --oneline -1)"
 fi
 
 echo "==> 4/5 ホストツール（bintos / convsym / sjasm）をネイティブビルド + xgmtool 配置"

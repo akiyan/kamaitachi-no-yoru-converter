@@ -35,6 +35,37 @@ def sfx_slot(effect):
     return 2 if effect.get('ambience_layer') else int(effect.get('ambience', effect['loop']))
 
 
+def vq_loops(effects, samples, vq):
+    """The effects and the set ``vq`` with each loop of a sound kept as codes starting on a 512-sample
+    boundary, as the codes start (pcm_vq.py).
+
+    A loop that starts 256 samples off one takes its first 256 samples onto the intro and goes round
+    from there: intro + loop[:256] + loop[256:] + loop[:256], repeating from after the intro's 256,
+    sounds the same as intro + loop repeating. ``samples`` takes the longer data. A sound whose effects
+    loop from different places, or whose loop is too short, stays plain.
+    """
+    effects = [dict(effect) for effect in effects]
+    vq = set(vq)
+    for name in sorted(vq):
+        users = [effect for effect in effects if effect['file'] == name]
+        offsets = {effect.get('loop_offset_bytes', 0) for effect in users}
+        offset = offsets.pop()
+        data = samples[name]
+        if offsets or offset % 256:
+            vq.discard(name)
+            continue
+        turn = -offset % 512
+        if not turn:
+            continue
+        if not all(effect['loop'] for effect in users) or len(data) - offset < 2 * turn:
+            vq.discard(name)
+            continue
+        samples[name] = data + data[offset:offset + turn]
+        for effect in users:
+            effect.update(bytes=len(samples[name]), loop_offset_bytes=offset + turn)
+    return effects, vq
+
+
 def sfx_segments(effect):
     timeline = effect.get('timeline_bytes', 0)
     segments = effect.get('segments', [])
@@ -599,6 +630,26 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             group.add(effect['file'])
         banked -= barred
         ambient -= barred | banked
+        # The sounds of the windows that never sound beside another one while the music plays
+        # (pcm_banks.crowded) are kept as codes, half their size (pcm_vq.py). Codes start on 512-sample
+        # boundaries, so a sound is kept plain when something starts it elsewhere: a sparse timeline,
+        # a timed switch or a fade tail (and the sound it fades out of). The menus' sounds play outside
+        # the program, so they stay plain too. A loop that starts off a boundary takes 256 samples of
+        # itself onto its intro (vq_loops), which plays the same.
+        slots = {i: sfx_slot(effect) for i, effect in enumerate(effects)}
+        loops = {i for i, effect in enumerate(effects) if effect['loop']}
+        busy = (pcm_banks.crowded(route_program, OPS, slots, loops) if route_mode
+                else set(range(len(effects))))
+        parents = {effect['release_parent'] for effect in effects if effect.get('release_phases')}
+        menu = set((audio_config or {}).get('menu_sfx', {}).values())
+        plain = {effect['file'] for i, effect in enumerate(effects)
+                 if i in busy or i in menu or i in parents or effect.get('release_phases')
+                 or effect.get('transition') or effect.get('segments') or effect.get('timeline_bytes')
+                 or effect.get('switch_delay_frames') or effect.get('switch_period_16')}
+        vq = (banked | ambient) - plain
+        effects, vq = vq_loops(effects, samples, vq)
+        for name in vq:
+            (pcm_out / name).write_bytes(samples[name])
 
         def play_order(files):
             order = []
@@ -626,16 +677,17 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         # out/fixed_sounds.json offers.
         fixed_room = int(os.environ.get('PORT_FIXED_ROOM') or 0)
         kept, fixed_used, fixed_offer = pcm_banks.spare(
-            {'ambiences': ({name: samples[name] for name in ambient}, amb_order, amb_together),
-             'one-shots': ({name: samples[name] for name in banked}, order, together)}, fixed_room)
+            {'ambiences': ({name: samples[name] for name in ambient}, amb_order, amb_together, vq),
+             'one-shots': ({name: samples[name] for name in banked}, order, together, vq)}, fixed_room)
         ambient -= kept['ambiences']
         banked -= kept['one-shots']
+        vq &= ambient | banked                  # the fixed area keeps plain samples
         amb_pages, amb_places = pcm_banks.pack({name: samples[name] for name in ambient}, amb_order,
                                                window=pcm_banks.AMBIENCE_WINDOW,
-                                               first_bank=pcm_banks_first, together=amb_together)
+                                               first_bank=pcm_banks_first, together=amb_together, vq=vq)
         pcm_first = pcm_banks_first + len(amb_pages)
         pcm_pages, one_places = pcm_banks.pack({name: samples[name] for name in banked}, order,
-                                               first_bank=pcm_first, together=together)
+                                               first_bank=pcm_first, together=together, vq=vq)
         pcm_places = {**amb_places, **one_places}
         (header.parent.parent / 'res/sfx.res').write_text(''.join(
             f'BIN {symbol} "port_pcm/{name}" 256 256 0 NONE FALSE\n'
@@ -650,9 +702,9 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         (out / 'amb_banks.json').write_text(json.dumps(pcm_banks.report(
             amb_pages, amb_places, amb_order, window=pcm_banks.AMBIENCE_WINDOW,
             register=pcm_banks.AMBIENCE_REGISTER, first_bank=pcm_banks_first,
-            together=amb_together), indent=2) + '\n')
+            together=amb_together, vq=vq), indent=2) + '\n')
         (out / 'pcm_banks.json').write_text(json.dumps(pcm_banks.report(
-            pcm_pages, one_places, order, first_bank=pcm_first, together=together), indent=2) + '\n')
+            pcm_pages, one_places, order, first_bank=pcm_first, together=together, vq=vq), indent=2) + '\n')
         # main.c pcmWindowOf tells a sound's window by its page, so each window's pages are named by
         # where they are in the ROM: after the story's (2026-12-09 the ambiences' were still named by the
         # window's own offset, 5, while they began at 7, and the sounds on their later pages were
@@ -675,7 +727,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                   *(f'#define PORT_SFX_{name.upper()} {index}'
                     for name, index in sorted(audio_config.get('menu_sfx', {}).items())),
                   'typedef struct { unsigned long start, offset, size; } PortSfxSegment;',
-                  'typedef struct { const unsigned char *data; unsigned long size, loop_offset; unsigned short half, loop, ambience, transition, marker_min_frames, marker_count, switch_delay, switch_period, switch_count, switch_first; const unsigned short *markers, *switch_points; unsigned short release_parent, release_count, release_bytes; const unsigned long *release_phases; unsigned long timeline_size; unsigned short segment_count; const PortSfxSegment *segments; unsigned short page; } PortSfx;']
+                  'typedef struct { const unsigned char *data; unsigned long size, loop_offset; unsigned short half, loop, ambience, transition, marker_min_frames, marker_count, switch_delay, switch_period, switch_count, switch_first; const unsigned short *markers, *switch_points; unsigned short release_parent, release_count, release_bytes; const unsigned long *release_phases; unsigned long timeline_size; unsigned short segment_count; const PortSfxSegment *segments; unsigned short page, vq; } PortSfx;']
         for i,effect in enumerate(effects):
             markers=effect.get('marker_frames',[])
             if any(not isinstance(m,int) or not 0 < m < 65536 for m in markers) or markers!=sorted(set(markers)):
@@ -735,7 +787,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                 raise ValueError('Invalid SFX switch schedule')
             if not isinstance(first, int) or not 0 <= first < 65536 or (first and (not points or first * 16 < points[0])):
                 raise ValueError('Invalid SFX first switch time')
-            lines.append(f"{{{data}, {size}, {offset}, {int(effect['half'])}, {int(effect['loop'])}, {slot}, {int(effect.get('transition',False))}, {effect.get('marker_min_frames',0)}, {len(markers)}, {delay}, {period}, {len(points)}, {first}, {pointer}, {point_pointer}, {release_parent}, {len(phases)}, {release_bytes}, {phase_pointer}, {timeline}, {len(schedules[i])}, {segment_pointer}, {page}}},")
+            lines.append(f"{{{data}, {size}, {offset}, {int(effect['half'])}, {int(effect['loop'])}, {slot}, {int(effect.get('transition',False))}, {effect.get('marker_min_frames',0)}, {len(markers)}, {delay}, {period}, {len(points)}, {first}, {pointer}, {point_pointer}, {release_parent}, {len(phases)}, {release_bytes}, {phase_pointer}, {timeline}, {len(schedules[i])}, {segment_pointer}, {page}, {int(effect['file'] in vq)}}},")
         lines += ['};']
     lines += [f"#define NVL_OP_{name} {value}" for name, value in OPS.items()]
     lines.append(f"#define PORT_CHAPTERS {len(chapters)}")

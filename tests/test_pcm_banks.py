@@ -162,8 +162,8 @@ class SpareTests(unittest.TestCase):
         self.assertEqual(pcm_banks.cheapest(samples, list('abc'), together=[('b', 'a')])[1], {'a', 'b'})
 
     def test_the_room_decides_and_the_next_page_is_offered(self):
-        windows = {'ambiences': (self.samples(2, 2, 0.25), list('abc'), ()),
-                   'one-shots': (self.samples(3, 1.5), list('ab'), ())}
+        windows = {'ambiences': (self.samples(2, 2, 0.25), list('abc'), (), frozenset()),
+                   'one-shots': (self.samples(3, 1.5), list('ab'), (), frozenset())}
         kept, used, offer = pcm_banks.spare(windows, 0)
         self.assertEqual((kept, used), ({'ambiences': set(), 'one-shots': set()}, 0))
         self.assertEqual(offer, self.QUARTER // 4 + ALIGN)          # the ambiences' c, the cheapest page

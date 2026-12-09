@@ -3236,10 +3236,32 @@ static void pcmSelect(u16 page, SoundPCMChannel channel)
 #endif
 }
 
+// Where sample `offset` of a sound is. A sound kept as codes (PortSfx.vq, scripts/pcm_vq.py) has a
+// byte for two samples, and its codes go on past their 32 KB bank 512 bytes into the next one, after
+// that bank's codebook.
+static u32 portSfxAddress(const PortSfx *effect, u32 offset)
+{
+    u32 address = (u32)effect->data;
+    if (!effect->vq) return address + offset;
+    u32 codes = offset >> 1, room = 0x8000UL - (address & 0x7FFF);
+    if (codes < room) return address + codes;
+    codes -= room;
+    u16 banks = (u16)(codes / 0x7E00);
+    return (address & ~0x7FFFUL) + 0x8000UL * (banks + 1) + 0x200 + (codes - banks * 0x7E00UL);
+}
+
 // 効果音の PCM を鳴らす唯一の入口。窓のページを選んでから XGM2 に渡す。
 static bool portSfxPlayPCM(const PortSfx *effect, u32 offset, u32 length, SoundPCMChannel channel, u16 loop)
 {
     pcmSelect(effect->page, channel);
+    if (effect->vq)
+    {
+        // Codes start on a 256-byte boundary, which is every 512 samples: a start between two goes
+        // back to the one before (the converter keeps loops on them, compile_port.vq_loops).
+        u16 back = offset & 511;
+        return XGM2_playPackedPCMEx((const u8 *)portSfxAddress(effect, offset - back), length + back,
+                                    channel, 15, effect->half, loop);
+    }
     return XGM2_playPCMEx(effect->data + offset, length, channel, 15, effect->half, loop);
 }
 
@@ -3544,7 +3566,7 @@ static void portServiceSfx(void)
         u16 channel = portSfxChannel[slot];
         u8 bit = 1 << channel;
         if ((commands & bit) || !(status & bit)) continue;
-        u32 address = (u32)(effect->data + effect->loop_offset);
+        u32 address = portSfxAddress(effect, effect->loop_offset);
         u32 blocks = (effect->size - effect->loop_offset) >> (effect->half ? 5 : 6);
         // The three external PCM entries are at the end of the XGM2 sample ID table.
         vu8 *descriptor = (vu8 *)(Z80_RAM + 0x1C00 + 0x1F4 + 4 * channel);
