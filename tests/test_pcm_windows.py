@@ -6,8 +6,9 @@ is switched only after the slot sounding in it has been stopped and the Z80 has 
 an ambience sounds on until another replaces it, and a one-shot can outlast the sound that follows
 it where the packing had to cut the chain of sounds that follow one another (scripts/pcm_banks.py).
 
-A whole run waits a few times at most (`port_pcm_quiesce` was 2 over the way of the television of
-Otogirisou on 2026-12-08, and 0 over the early-solution route), so this is what says the wait works.
+A whole run waits a few times (`port_pcm_quiesce` was 2 over the way of the television of Otogirisou
+on 2026-12-08; 11 over the early-solution route once the packing took fewer pages on 2026-12-09), so
+this is what says the wait works.
 """
 from pathlib import Path
 import sys
@@ -58,7 +59,7 @@ int main(void) {
  // comes back a frame later, leaving the window alone until the Z80 has let the page go.
  unsigned stops = pcmStops;
  portPlaySfxNow(3, false);
- assert(portSfxPlaying[1] == 2 && portSfxPending == 3);
+ assert(portSfxPlaying[1] == 2 && portSfxDeferId[1] == 3);
  assert(port_pcm_quiesce == 1 && pcmStops == stops + 1 && pageWrites[0] == 1);
  vtimer++; portServiceSfx();
  assert(portSfxPlaying[1] == 2 && port_pcm_quiesce == 2);     // still sounding: wait again
@@ -96,7 +97,7 @@ int main(void) {
  cut = port_pcm_cut;
  stops = pcmStops;
  portPlaySfxNow(6, false);                    // the other page, while the Z80 still reads this one
- assert(portSfxPlaying[0] == 0 && portSfxPending == 6);
+ assert(portSfxPlaying[0] == 0 && portSfxDeferId[0] == 6);
  assert(port_pcm_quiesce == quiesced + 1 && pcmStops == stops + 1 && pageWrites[1] == 1);
  soundingMask = 0;
  vtimer++; portServiceSfx();
@@ -132,9 +133,37 @@ int main(void) {
 """
 
 
+# A one-shot held back for its window, and the scene's ambience starting in the same frame (the
+# early-solution route does this once the one-shots take three pages, 2026-12-09). The ambience
+# used to clear the place the held one-shot waited in, and the one-shot never sounded.
+HELD_ACROSS_AN_AMBIENCE = r"""
+#define AMB portSfxChannel[1]
+#define ONE portSfxChannel[0]
+
+int main(void) {
+ vtimer = 100;
+ curBgmId = 1;                                // so that 6 plays its PCM, not a jingle
+ portPlaySfxNow(0, false);                    // a one-shot of page 7
+ soundingMask = 1 << ONE;
+ portPlaySfxNow(6, false);                    // one of page 8 while 0 sounds: held back a frame
+ assert(portSfxPlaying[0] == 0 && portSfxDeferId[0] == 6 && port_pcm_quiesce == 1);
+ portPlaySfxNow(1, false);                    // the scene's ambience, in the same frame
+ assert(portSfxPlaying[1] == 1 && portSfxDeferId[0] == 6);
+ soundingMask = 1 << AMB;                     // the Z80 has let the one-shot's page go
+ vtimer++; portServiceSfx();
+ assert(portSfxPlaying[0] == 6 && portSfxPlaying[1] == 1 && pageWritten[1] == 8);
+ assert(port_pcm_cut == 0 && portSfxDeferId[0] == 0xFFFF);
+ return 0;
+}
+"""
+
+
 class PcmWindows(unittest.TestCase):
     def test_both_windows_wait_for_the_z80_before_they_switch(self):
         build_and_run(HARNESS + WINDOWS, effects_code(), MAIN)
+
+    def test_a_held_one_shot_sounds_though_an_ambience_starts_in_its_frame(self):
+        build_and_run(HARNESS + WINDOWS, effects_code(), HELD_ACROSS_AN_AMBIENCE)
 
     def test_a_boot_forgets_the_page_each_window_holds(self):
         build_and_run(HARNESS + WINDOWS, effects_code(), FORGET)

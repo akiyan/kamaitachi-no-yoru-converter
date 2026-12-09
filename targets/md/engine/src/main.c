@@ -3068,7 +3068,13 @@ static u16 portSfxPending = 0xFFFF;
 static u16 portSfxPendingDelay;
 static u32 portSfxPendingAt;
 static bool portSfxPendingResume;
-static u16 portSfxDeferred;           // 窓を替えるために鳴らし直しを待った回数（続けて数える）
+// A sound held back for a frame so that its window can change page (pcmReady), one per slot: the
+// slot's next sound would replace it anyway. Its own place, not portSfxPending, which a timed
+// ambience switch uses and a scene's ambience clears: sharing it lost a one-shot held back in the
+// frame an ambience started. Bit 15 of the id is the layer, bit 14 a resume.
+static u16 portSfxDeferId[3] = {0xFFFF, 0xFFFF, 0xFFFF};
+static u16 portSfxDeferAt[3];         // the frame it was held back in (low 16 bits)
+static u8 portSfxDeferCount[3];       // 窓を替えるために鳴らし直しを待った回数（続けて数える）
 static volatile bool portSfxLayerRestart;
 
 // XGM2 plays about 110.7 half-rate samples per NTSC frame in BlastEM. Scale
@@ -3322,17 +3328,22 @@ static bool portPlayJingle(u16 id, u16 slot)
 }
 #endif
 
-// 窓のページを替えるのに前の環境音を止めたら、Z80 がページを手放す次のフレームに鳴らし直す。
-// 待ちが続くときは諦めて鳴らす（pcmSelect が port_pcm_late に数える）。
-static bool portSfxDeferPlay(u16 id, bool resume)
+// 窓のページを替えるのに前の音を止めたら、Z80 がページを手放す次のフレームに鳴らし直す。
+// 待ちが続くときは諦めて鳴らす（pcmSelect が port_pcm_cut に数える）。
+static bool portSfxDeferPlay(u16 id, bool resume, u16 slot)
 {
-    if (portSfxDeferred >= 4) return FALSE;
-    portSfxDeferred++;
-    portSfxPending = id;
-    portSfxPendingAt = vtimer;
-    portSfxPendingDelay = 1;
-    portSfxPendingResume = resume;
+    if (portSfxDeferCount[slot] >= 4) return FALSE;
+    portSfxDeferCount[slot]++;
+    portSfxDeferId[slot] = id | (resume ? 0x4000 : 0);
+    portSfxDeferAt[slot] = (u16)vtimer;
     return TRUE;
+}
+
+static bool portSfxDeferred(u16 id)
+{
+    for (u16 slot = 0; slot < 3; slot++)
+        if (portSfxDeferId[slot] != 0xFFFF && (portSfxDeferId[slot] & 0x3FFF) == id) return TRUE;
+    return FALSE;
 }
 
 static void portPlaySfxNow(u16 id, bool resume)
@@ -3358,9 +3369,10 @@ static void portPlaySfxNow(u16 id, bool resume)
     if (!segmented && !resume && !effect->release_count) jingle = portPlayJingle(id, slot);
 #endif
     if (!jingle && !pcmReady(effect->page)
-            && portSfxDeferPlay(id | (layer ? 0x8000 : 0), resume))
+            && portSfxDeferPlay(id | (layer ? 0x8000 : 0), resume, slot))
         return;
-    portSfxDeferred = 0;
+    portSfxDeferCount[slot] = 0;
+    portSfxDeferId[slot] = 0xFFFF;            // a sound held back on the slot gives way to this one
     if (segmented || jingle || portSfxPlayPCM(effect, offset, length, channel, effect->loop))
     {
 #ifdef PORT_JINGLE_CASES
@@ -3448,6 +3460,13 @@ static void portPlaySfx(u16 id)
 
 static void portServiceSfx(void)
 {
+    for (u16 slot = 0; slot < 3; slot++) {
+        u16 held = portSfxDeferId[slot];
+        if (held != 0xFFFF && (u16)((u16)vtimer - portSfxDeferAt[slot]) >= 1) {
+            portSfxDeferId[slot] = 0xFFFF;
+            portPlaySfxNow(held & ~0x4000, (held & 0x4000) != 0);
+        }
+    }
     if (portSfxPending != 0xFFFF &&
             vtimer - portSfxPendingAt >= portSfxPendingDelay) {
         u16 id = portSfxPending;
@@ -3518,7 +3537,7 @@ static void portWaitSfx(u16 id)
 {
     port_sfx_wait_active = 1;
     NVL_setAdvanceBlocked(TRUE);
-    while (portSfxPending == id) {
+    while (portSfxPending == id || portSfxDeferred(id)) {
         bgFadeTick(); snowTick(FALSE); doVBlankFrame();
     }
     // Allow the asynchronous Z80 command to become visible before querying it.
@@ -3555,6 +3574,8 @@ static void portWaitSfx(u16 id)
 }
 static void portStopSfx(u16 id)
 {
+    for (u16 slot = 0; slot < 3; slot++)
+        if (portSfxDeferId[slot] != 0xFFFF && (portSfxDeferId[slot] & 0x3FFF) == id) portSfxDeferId[slot] = 0xFFFF;
     if (portSfxPending != 0xFFFF && (portSfxPending & 0x7FFF) == id) {
         id = portSfxPlaying[(portSfxPending & 0x8000) ? 2 : 1];
         portSfxPending = 0xFFFF;
@@ -7584,6 +7605,8 @@ static void portRestoreScene(u16 page)
     portSfxPending = 0xFFFF;
     portSfxLayerRestart = FALSE;
     for (u16 slot = 0; slot < 3; slot++) {
+        portSfxDeferId[slot] = 0xFFFF;
+        portSfxDeferCount[slot] = 0;
         portSfxPlaying[slot] = 0xFFFF;
         portSfxReload[slot] = NULL;
 #ifdef PORT_JINGLE_CASES
