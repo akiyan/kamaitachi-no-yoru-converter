@@ -433,8 +433,9 @@ class CoverageTests(unittest.TestCase):
     """How much of the scenario the profile's ways carry (2026-12-08)."""
 
     def test_the_counts_are_against_what_a_play_can_reach(self):
+        """Every way of the profile counts, those a loop flag opens too: the build carries them all."""
         ir, profile = gated_fixture()
-        got = coverage(ir, profile, later_plays=True)
+        got = coverage(ir, profile)
         # The ways carry everything but `side`; `launch` is the launcher's own path, off the root.
         self.assertEqual((got['nodes'], got['reachable_nodes'], got['total_nodes']), (5, 6, 7))
         self.assertEqual(got['off_the_root'], ['launch'])
@@ -444,7 +445,7 @@ class CoverageTests(unittest.TestCase):
 
     def test_a_first_play_carries_neither_the_gated_way_nor_its_ending(self):
         ir, profile = gated_fixture()
-        got = coverage(ir, profile)
+        got = coverage(ir, profile, later_plays=False)
         self.assertEqual((got['nodes'], got['endings']), (2, 0))
         self.assertEqual(got['endings_left'], [7])
 

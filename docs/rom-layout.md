@@ -31,6 +31,9 @@ SGDKの`_reset_entry`がRAMも初期値付きの変数も戻さず、カート�
 kamaitachi-opsの`scripts/verify_soft_reset.py`）。
 
 固定の部分は`$200000`を超えるとビルドが止まります（`converter/md/build_rom.py`）。
+MD版のビルドは、ルート定義のすべての道（後の周回の暗号編などを含む）を持つ1種類です。2026-12-09のユーザー指示で、
+1周目の道だけのビルド（下の記録で「既定」と書いているもの）はなくしました。下の「既定」と「暗号編入り」の数は、
+その日までの記録です。
 ビルドの記録には、固定の部分の大きさ（`fixed_bytes`）、その残り（`fixed_free_bytes`）、本文のページ数（`story_pages`）、
 背景のページ数（`bank_pages`）、一発もののページ数（`pcm_pages`）、環境音のページ数（`ambience_pages`）が残ります。
 
