@@ -476,6 +476,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     active_sound = None
     # The song a $1044 faded out, until another song starts: its $1046 waits for the fade's end.
     fading_song = None
+    # The rate each $1044 faded a sound effect with, until the sound is played again: a $1046 on a
+    # sound whose sequence raises no marker waits for that fade to reach zero (docs/music.md).
+    fading_sfx = {}
     if (silhouettes or {}).get('format') == 'kamaitachi-md-silhouettes':
         if silhouettes.get('version', 0) < 2 or any('allocation_slots' not in r for r in silhouettes['resources']):
             raise ValueError('Stale silhouette allocation metadata: rebuild source assets')
@@ -1535,6 +1538,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 layer_here = effect.get('layer_start_cursor') == cursor
                 emit('PORT_SFX_PLAY', effect['md_id'] | (0x8000 if layer_here else 0))
                 current_effects[raw_id]=effect['md_id'];sfx_released.pop(raw_id, None)
+                fading_sfx.pop(raw_id, None)
                 if effect.get('ambience_layer') or layer_here:
                     if scene['bgm'] != 0xFFFF:
                         lost = pcm_only_samples(scene['bgm'])
@@ -1552,6 +1556,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                     emit('PORT_SFX_PLAY', release['md_id'])
                 else:
                     emit('PORT_SFX_STOP', current_effects.get(raw_id,effect['md_id']))
+                # $1042 cuts the sound; $1044 leaves the source's own fade running, which is what a
+                # $1046 on a markerless sound waits for.
+                if token == 0x1044: fading_sfx[raw_id] = event['arguments'][0]['value']
+                else: fading_sfx.pop(raw_id, None)
                 if active_ambience == raw_id:
                     scene['ambience'] = 0xFFFF; active_ambience = None
                 if scene['ambience_layer'] == effect['md_id']:
@@ -1609,6 +1617,21 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             frames = effects_by_id[sound_effects[raw_id]['md_id']]['marker_min_frames']
             sfx_released.pop(raw_id)
             flush(); emit('WAIT', frames)
+        elif (token == 0x1046 and event['arguments'][0]['value'] in fading_sfx
+              and sound_effects[event['arguments'][0]['value']].get('markerless')):
+            # The source's $1046 ends when the sound stops. A sound whose sequence raises no marker
+            # ($E1) stops where the $1044 fade-out before this read reaches zero: the ambiences 32
+            # ($0D:C072, the way of $0D:BAEC) and 63 ($0B:B59E, the piano-wire ways) are both faded
+            # at rate 30 and then waited for. The frames of that fade come from the rate the command
+            # names and the tempo of the ROM's own sequence, exactly as a song's fade does
+            # (music_fade_frames); the port has already stopped its PCM at the $1044, since it has no
+            # fade of its own, so what is left of the source's wait is time alone. Where the sound's
+            # own end was measured and is sooner, the slot frees there instead, so that is the wait.
+            raw_id = event['arguments'][0]['value']
+            effect = effects_by_id[current_effects.get(raw_id, sound_effects[raw_id]['md_id'])]
+            frames = music_fade_frames(fading_sfx.pop(raw_id), sound_effects[raw_id]['tempo'])
+            ends = effect['marker_min_frames']
+            flush(); emit('WAIT', min(frames, ends) if ends else frames)
         elif token == 0x1046 and event['arguments'][0]['value'] in sound_effects:
             raw_id = event['arguments'][0]['value']
             effect_id = current_effects.get(raw_id, sound_effects[raw_id]['md_id'])

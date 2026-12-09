@@ -350,9 +350,17 @@ def build(route_path,music_path,decode,output,menu=None):
     reads = marker_reads(route)
     marker_timings = {}
     for raw in sorted(set(reads) & ids):
+        # Whether this sound's sequence raises a marker at all ($E1), and the tempo its own header
+        # names, both read from the ROM rather than from a render: a $1046 on a sound that raises
+        # none ends when the sound stops (docs/music.md), so where the way fades it out first the
+        # compiler waits that fade's frames instead (port_route, music_fade_frames). Only a sound a
+        # $1046 reads needs them, and only its own sequence is decoded for them.
+        about = dict(markerless=not rom_song.marker_bytes(rom, sound_descriptor(rom, raw)[0],
+                                                          decode/'tools'),
+                     tempo=rom_song.tempo_of(rom, sound_descriptor(rom, raw)[0], decode/'tools'))
         settings = timing.get(raw, {})
         if 'marker_frames' in settings or 'marker_min_frames' in settings:
-            marker_timings[raw] = dict(marker_source='table')   # measured on the source; see the table
+            marker_timings[raw] = dict(about, marker_source='table')  # measured on the source; see the table
             continue
         under = set(reads[raw])
         if len(under) > 1:
@@ -361,7 +369,7 @@ def build(route_path,music_path,decode,output,menu=None):
                              'answer for both reads, so give the entry its own marker_min_frames')
         release = under.pop()
         found = marker_timing(decode/'tools', rom, raw, len(reads[raw]), release=release)
-        marker_timings[raw] = dict(marker_frames=[round(f) for f in found['markers']],
+        marker_timings[raw] = dict(about, marker_frames=[round(f) for f in found['markers']],
                                    marker_min_frames=round(found['end'] or 0),
                                    marker_source=('rom_driver' if release is None else f'rom_driver after selector {release}')
                                    if found['markers'] or found['end']
@@ -392,7 +400,7 @@ def build(route_path,music_path,decode,output,menu=None):
             target=pcm/f'seq-{sid:03d}-control-{control:02d}-{int(half)}-{int(loop)}{suffix}.pcm'
             converted[key]=convert_pcm(source,target,half,duration,loop_window=loop_window)
         derived = marker_timings.get(raw, {})
-        entries.append(dict(logical_id=raw,sequence_id=sid,initial_control_id=control,md_id=len(entries),loop=loop,half=half,marker_min_frames=settings.get('marker_min_frames',derived.get('marker_min_frames',0)),marker_frames=settings.get('marker_frames',derived.get('marker_frames',[])),ambience_layer=settings.get('ambience_layer',False),**({'marker_source':derived['marker_source']} if derived else {}),**converted[key]))
+        entries.append(dict(logical_id=raw,sequence_id=sid,initial_control_id=control,md_id=len(entries),loop=loop,half=half,marker_min_frames=settings.get('marker_min_frames',derived.get('marker_min_frames',0)),marker_frames=settings.get('marker_frames',derived.get('marker_frames',[])),ambience_layer=settings.get('ambience_layer',False),**{key:derived[key] for key in ('marker_source','markerless','tempo') if key in derived},**converted[key]))
     # The selectors the way sends to each sound ($1047 control, sound).
     selectors={}
     scalars=volume_controls(rom)

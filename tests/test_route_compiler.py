@@ -414,6 +414,37 @@ class RouteCompiler(unittest.TestCase):
         self.assertIn((compile_port.OPS['PORT_SFX_STOP'],2),pairs)
         self.assertEqual(deferred,[])
 
+    def test_marker_of_a_faded_ambience_waits_for_the_fade(self):
+        """$1046 on a sound with no marker of its own ends when the sound stops, and a $1044 before
+        it is what stops it: the wait is that fade's frames (sound 32 at $0D:C08A, 63 at $0B:B5DC).
+        A sound that is cut by $1042 instead has nothing left to wait for, and one whose own end
+        comes first frees the slot there."""
+        events=[]
+        controls=[(0x1041,[32]),(0x1044,[30,32]),(0x1046,[32]),
+                  (0x1041,[63]),(0x1042,[63]),(0x1046,[63]),
+                  (0x1041,[70]),(0x1044,[30,70]),(0x1046,[70])]
+        for i,(token,args) in enumerate(controls):
+            cursor=dict(bank=1,address=0x9000+i*2,bit_buffer=1)
+            events.append(dict(node='test',event=dict(op='control',token=token,
+                arguments=[dict(value=a) for a in args],source_ready_cursor=cursor)))
+            events.append(dict(node='test',event=dict(op='text',text='x',glyph_codes=[1],
+                source_ready_cursor={**cursor,'address':cursor['address']+1})))
+        audio=dict(bgm={},sfx=[
+            dict(logical_id=32,md_id=0,loop=True,markerless=True,tempo=110,marker_min_frames=0,marker_frames=[]),
+            dict(logical_id=63,md_id=1,loop=True,markerless=True,tempo=60,marker_min_frames=0,marker_frames=[]),
+            # Its own end (12 frames) comes before the fade (93), so the slot frees there.
+            dict(logical_id=70,md_id=2,loop=False,markerless=True,tempo=110,marker_min_frames=12,marker_frames=[])])
+        pages, deferred, program, _, *_ = extract(dict(names={},events=events),
+            dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,
+            compile_port.key,audio=audio)
+        pairs=list(zip(program[::2],program[1::2]))
+        waits=[arg for op,arg in pairs if op == compile_port.OPS['WAIT']]
+        # 4096/30 steps at 0.8 x tempo a second: 93 frames at tempo 110, and the 70's own 12.
+        self.assertEqual([wait for wait in waits if wait in (93,12)],[93,12])
+        # The $1042 cut sound 63, so its read has nothing to wait for and no code: it is deferred.
+        self.assertEqual([d['token'] for d in deferred],[0x1046])
+        self.assertEqual([d['arguments'][0]['value'] for d in deferred],[63])
+
     def test_selector_that_ends_a_loop_stops_it(self):
         events=[]
         for i,(token,args) in enumerate([(0x1041,[139]),(0x1047,[9,139]),(0x1041,[22])]):
