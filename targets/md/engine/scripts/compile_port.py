@@ -7,6 +7,7 @@ script/DSL is generated or reparsed.
 """
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 import struct
@@ -619,6 +620,16 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             if effect['file'] in ambient:
                 variants.setdefault(effect['sequence_id'], []).append(effect['file'])
         amb_together = [(group[0], other) for group in variants.values() for other in group[1:]]
+        # What the fixed area has left keeps sounds out of the windows where that saves a page
+        # (pcm_banks.spare). It is known once the engine is linked: converter/md/build_rom.py links
+        # again with it in PORT_FIXED_ROOM when the first link leaves room for the page that
+        # out/fixed_sounds.json offers.
+        fixed_room = int(os.environ.get('PORT_FIXED_ROOM') or 0)
+        kept, fixed_used, fixed_offer = pcm_banks.spare(
+            {'ambiences': ({name: samples[name] for name in ambient}, amb_order, amb_together),
+             'one-shots': ({name: samples[name] for name in banked}, order, together)}, fixed_room)
+        ambient -= kept['ambiences']
+        banked -= kept['one-shots']
         amb_pages, amb_places = pcm_banks.pack({name: samples[name] for name in ambient}, amb_order,
                                                window=pcm_banks.AMBIENCE_WINDOW,
                                                first_bank=pcm_banks_first, together=amb_together)
@@ -631,6 +642,9 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             for name, symbol in resources.items() if name not in pcm_places))
         out = header.parent.parent / 'out'
         out.mkdir(parents=True, exist_ok=True)
+        (out / 'fixed_sounds.json').write_text(json.dumps(dict(
+            room=fixed_room, bytes=fixed_used, offer=fixed_offer,
+            sounds={key: sorted(names) for key, names in kept.items()}), indent=2) + '\n')
         (out / 'amb_banks.bin').write_bytes(pcm_banks.page_bytes(amb_pages))
         (out / 'pcm_banks.bin').write_bytes(pcm_banks.page_bytes(pcm_pages))
         (out / 'amb_banks.json').write_text(json.dumps(pcm_banks.report(
