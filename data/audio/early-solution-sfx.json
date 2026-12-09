@@ -1402,6 +1402,43 @@
       "sequence_id": 182,
       "loop": false,
       "duration_evidence": "The ROM driver's output ends after 1.856 s of a 16 s render: a one-shot. Measured by kamaitachi-ops scripts/sfx_duration.py."
+    },
+    {
+      "logical_id": 85,
+      "sequence_id": 83,
+      "loop": false,
+      "duration_evidence": "The ROM driver's output ends after 3.352 s of a 16 s render: a one-shot. Measured by kamaitachi-ops scripts/sfx_duration.py."
+    },
+    {
+      "logical_id": 119,
+      "sequence_id": 108,
+      "loop": false,
+      "duration_evidence": "The ROM driver's output ends after 0.449 s of a 16 s render: a one-shot. Measured by kamaitachi-ops scripts/sfx_duration.py."
+    },
+    {
+      "logical_id": 155,
+      "sequence_id": 131,
+      "loop": false,
+      "duration_evidence": "The ROM driver's output ends after 0.574 s of a 16 s render: a one-shot. Measured by kamaitachi-ops scripts/sfx_duration.py."
+    },
+    {
+      "logical_id": 201,
+      "sequence_id": 171,
+      "loop": false,
+      "duration_evidence": "The ROM driver's output ends after 0.569 s of a 16 s render: a one-shot. Measured by kamaitachi-ops scripts/sfx_duration.py."
+    },
+    {
+      "logical_id": 61,
+      "sequence_id": 61,
+      "loop": true,
+      "loop_window": {
+        "start_frame": 0,
+        "end_frame": 131282,
+        "max_cycles": 1,
+        "crossfade_frames": 0,
+        "preserve_intro": false
+      },
+      "loop_evidence": "The ROM driver rendered 96 s: the level settles at -23.3 dBFS and the waveform repeats every 2.9769 s (correlation 0.886; a shorter lag only reaches 0.885, so the cycle is the whole 2.9769 s). Its two channels are nearly uncorrelated (0.253), so an ordinary mono mix keeps it. Measured by kamaitachi-ops scripts/sfx_loop_window.py."
     }
   ],
   "timeline": "Loop windows and trims refer to the ROM-rendered WAVs: 44.1 kHz with 35 ms of leading silence for sounds, the 32 040 Hz DSP rate from the control command for selector transitions."

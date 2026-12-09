@@ -3410,6 +3410,89 @@
         "5@S4": 6.0,
         "14@S4": 6.0
       }
+    },
+    "346": {
+      "title": "ピアノ線の場面の曲（音46、ROMの曲データから変換）",
+      "logical": 46,
+      "seconds": 46.748,
+      "timing": "exact",
+      "skip": 0.825,
+      "loop_from": 0.49,
+      "evidence": "rom_song.py loop 46 (2026-12-09): on the ROM's driver the first note comes 0.845 s after the play command, the turn is 46.258 s long (1,482,105 DSP samples) and every later turn has the notes from 1.325 s on.",
+      "md_parts": {
+        "F1": [
+          2
+        ],
+        "F2": [
+          0
+        ],
+        "F3": [
+          1
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          4
+        ],
+        "S1": [
+          5
+        ],
+        "S4": [
+          6
+        ]
+      },
+      "drums_on": {
+        "5": "S4"
+      }
+    },
+    "355": {
+      "title": "結末15の曲（音55、ROMの曲データから変換）",
+      "logical": 55,
+      "seconds": 249.762,
+      "timing": "exact",
+      "skip": 0.403,
+      "ends": true,
+      "evidence": "rom_song.py loop 55 (2026-12-09): the sequence has no turn - it ends - and on the ROM's driver (420 s from the play command) its first note comes 0.423 s in, its last at 244.085 s, and the last event is at 249.762 s; the rest of the trace is empty.",
+      "md_parts": {
+        "F1": [
+          0,
+          1
+        ],
+        "F2": [
+          6
+        ],
+        "F3": [
+          7
+        ],
+        "F4": [
+          3
+        ],
+        "F5": [
+          2
+        ],
+        "S1": [
+          4
+        ],
+        "S2": [
+          5
+        ]
+      },
+      "fm_voices": {
+        "0": "breath_lead_md",
+        "8": "epiano_md",
+        "10": "strings_dark",
+        "24": "strings_dark",
+        "44": "flute_md",
+        "47": "reed_md"
+      },
+      "gains": {
+        "24": 5,
+        "44": -4,
+        "47": -6
+      },
+      "notes": "A flute-like lead (0) and a steady tone (47) on voices 0 and 1 in turn, an electric piano (8), strings (10) and a held tone (44) across voices 2 to 5, and the low strings (24) down to 49 Hz on voices 6 and 7.",
+      "md_notes": "Mega Drive (2026-12-09): voices 0 and 1 take turns on one line (the measurement says one part would shorten 9 of their 269 notes and lose 0 % of their sounding time), so they share FM 1. Voices 6 and 7 carry the low strings (24) down to 49 Hz, which the PSG cannot reach at all, so they take FM 2 and 3; of the four voices of the middle (2 to 5), the two louder take FM 4 and 5 and the two quieter the squares. The song has no percussion, so FM 6 and the noise stay free. Each sample was answered by the closest voice of the library against the source's own note in this song (`rom_song.py tone`): 8 on epiano_md 2.3 dB (piano_md 10.6, pluck 5.0), 44 on flute_md 3.8 (pad_pulse 5.0), 24 at 70 Hz on strings_dark 3.7 (the voice 344 and 370 give the same sample), 10 at 329 Hz on strings_dark 5.1 (strings_md 6.1), 0 at 774 Hz on breath_lead_md 6.4 (flute_md 9.5), 47 at 613 Hz on reed_md 6.5 (breath_lead_md 8.9, flute_md 12.7), so this song needed no voice of its own. The `gains` lift the low strings 5 dB and lower the two held tones (44 by 4 dB, 47 by 6): with the voices chosen the song sat 7.3 dB under the source at 30 Hz and 8.0 under at 60, and 4.4 dB over at 125, and with the levels set every band is within 3.6 dB (30 Hz -0.9, 60 -1.4, 125 +3.6, 250 +1.9, 500 -1.7, 1 kHz +0.3, 2 kHz -2.6, 4 kHz -2.7, 8 kHz -1.0)."
     }
   },
   "rom_bgm": {
@@ -3446,7 +3529,9 @@
     "60": 360,
     "19": 319,
     "26": 326,
-    "56": 356
+    "56": 356,
+    "46": 346,
+    "55": 355
   },
   "rom_songs_notes": "Every song of the route, converted from the ROM's own sequences (converter/common/rom_song.py traces the driver; each console's MML writer turns a trace into music: converter/common/rom_mml.py for the Mega Drive, converter/gg/gg_mml.py, converter/msx/msx_mml.py). `logical` is the sound the story plays, `seconds` its turn and `loop_from` where it repeats; `parts` and the shared `rom_samples` say what each ROM sample is; `md_parts`, `gg_parts` and `msx_parts` put the driver's voices on each console's channels, with that console's voices, levels and drums beside them. An entry with `trace`, `selection`, `section` or `screen` is a version of a song for one place in the story. A sound the game plays whose entry has no parts for a console stops that console's build.",
   "rom_samples": {
@@ -3843,6 +3928,17 @@
       ],
       "voices": "auto",
       "name": "a tone at A3 (222 Hz) at pitch 4096; 349 意外な結末 plays it on voice 6"
+    },
+    "47": {
+      "program": 73,
+      "reference": [
+        4096,
+        72
+      ],
+      "voices": "auto",
+      "hold": true,
+      "name": "a steady tone at C5 (534 Hz) at pitch 4096, held with no decay; the driver gives it vibrato in 355 結末15の曲, where voices 0 and 1 take turns on it",
+      "fm": "reed_md"
     }
   },
   "rom_samples_notes": "Parts by the ROM sample table's ID for the songs of rom_songs (a song's own parts come first). 2026-11-26: references are the samples' fundamentals at pitch 4096 (autocorrelation of the rendered sample), rounded on the semitone grid that each song's pitch values fall on; programs follow the instruments that the fan-made MIDI arrangements give the matching parts (the user allowed them as a reference for instruments and expression, not for notes). hold: the sample holds its level until the key-off (flat envelope, ADSR2 $E0). level attack: the sample dies away while held. 2026-11-26, after the user's listening (accompaniment came out in front of the melody): hold is for the lead samples only; strings and pads take midi2vgm's own voices, which swell and fall as FM strings do, and the string pad (10) plays 4 dB softer. The user asked for the Mega Drive's own character over closeness to the source. fm: the sample's YM2612 voice by name (data/audio/md-fm-voices.json) in the MML for mml2vgm (converter/common/rom_mml.py). 2026-11-26: the user chose the modulating voices (reed_md, strings_md, brass: candidate B) and asked for FM modulation from now on. The pad's 4 dB cut is gone: it stood out because every note was held to the voice's next key-on, not to the gate time where the driver lets it fall.",
