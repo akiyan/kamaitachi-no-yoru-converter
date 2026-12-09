@@ -38,9 +38,15 @@ How much is left is known once the engine is linked, so converter/md/build_rom.p
 that room when the first link says a page can be saved (2026-12-09: the ambiences were 32,000 bytes
 over two pages with 142,698 bytes left in the fixed area).
 
+The sounds that never play beside another one while the music plays (crowded) are kept as codes,
+half their size, with a codebook at the start of each 32 KB bank their codes are in (layout,
+pcm_vq.py).
+
 See docs/rom-layout.md.
 """
 from itertools import combinations
+
+import pcm_vq
 
 PAGE_BYTES = 0x80000
 WINDOW = 0x300000                   # the one-shots' window
@@ -138,6 +144,64 @@ def close_plays(program, ops, ids=None):
     return pairs
 
 
+def crowded(program, ops, slots, loops):
+    """The sounds one way can play beside another while the music plays, or beside two others.
+
+    The Z80 mixes the music's frames and every sounding PCM channel in turn, and a sound kept as
+    codes (pcm_vq.py) takes it longer than a plain one: with the music, one sound at a time keeps up
+    either way, but two at once delay the music's frames, several times more with codes (akiyan/SGDK
+    XGM2_playPackedPCMEx: 3.6 s of two sounds over a song delayed 7-13 frames plain, 45-67 as codes).
+    Those sounds stay plain.
+
+    slots: {id: the slot it plays on (sfx_slot)}; a layer (bit 15 of the id) plays on slot 2. loops:
+    the ids that loop. The walk follows the program like plays(), with what sounds on each slot and
+    whether the music plays: BGM starts it, BGMSTOP stops it, a fade goes on until the fade's wait or
+    the next barrier (close_plays'); a sound plays until it is stopped or replaced on its slot, and one
+    that does not loop also ends at a barrier.
+    """
+    play, stop, goto = ops['PORT_SFX_PLAY'], ops['PORT_SFX_STOP'], ops['GOTO']
+    barriers = {ops[name] for name in ('CLEAR', 'KEYWAIT', 'PORT_SFX_WAIT', 'PORT_BGM_WAIT',
+                                       'PORT_CHOICE', 'PORT_CULPRIT', 'PORT_CREDITS')
+                if name in ops}
+    fades = {ops[name] for name in ('BGMFADE', 'BGMFADEOUT_FRAMES') if name in ops}
+    # a choice's option and a flag may skip the next command: both ways are walked
+    skips = {ops[name] for name in ('PORT_ON_CHOICE', 'PORT_IF_FLAG') if name in ops}
+    out, seen = set(), set()
+    work = [(0, 0, (None, None, None))]     # pc, music (0 off, 1 on, 2 fading), the slots' sounds
+    while work:
+        pc, music, sounding = work.pop()
+        while 0 <= pc < len(program) - 1 and (pc, music, sounding) not in seen:
+            seen.add((pc, music, sounding))
+            op, arg = program[pc], program[pc + 1]
+            if op == ops['END']:
+                break
+            if op == ops['BGM']:
+                music = 1
+            elif op == ops['BGMSTOP'] or op == ops.get('PORT_BGM_FADE_WAIT'):
+                music = 0
+            elif op in fades:
+                music = 2 if music else 0
+            elif op == play:
+                sound = arg & 0x7FFF
+                slot = 2 if arg & 0x8000 else slots[sound]
+                sounding = tuple(sound if i == slot else other for i, other in enumerate(sounding))
+            elif op == stop:
+                sounding = tuple(None if other == arg else other for other in sounding)
+            elif op in barriers:
+                sounding = tuple(other if other in loops else None for other in sounding)
+                music = 1 if music == 1 else 0
+            playing = [sound for sound in sounding if sound is not None]
+            if len(playing) >= 3 or (music and len(playing) >= 2):
+                out.update(playing)
+            if op == goto:
+                pc = arg
+                continue
+            if op in skips:
+                work.append((pc + 4, music, sounding))
+            pc += 2
+    return out
+
+
 def units(names, together):
     """``names`` as the groups the packing places as one: the pairs of ``together``, joined up.
 
@@ -171,17 +235,17 @@ def units(names, together):
     return out
 
 
-def pieces(groups, samples):
+def pieces(groups, samples, vq=frozenset()):
     """The groups as the packing places them: a group larger than a page is cut, in its order, into
     runs that each fit in one (report's group_crossings says where)."""
     out = []
     for group in groups:
-        if room(group, samples) <= PAGE_BYTES:
+        if room(group, samples, vq) <= PAGE_BYTES:
             out.append(list(group))
             continue
         run = []
         for name in group:
-            if run and room(run + [name], samples) > PAGE_BYTES:
+            if run and room(run + [name], samples, vq) > PAGE_BYTES:
                 out.append(run)
                 run = []
             run.append(name)
@@ -189,15 +253,33 @@ def pieces(groups, samples):
     return out
 
 
-def room(names, samples):
-    """The bytes ``names`` take from the start of a page, each sample block-aligned."""
-    total = 0
-    for name in names:
-        total = aligned(total) + len(samples[name])
-    return total
+def layout(names, samples, vq=frozenset()):
+    """Where ``names`` go in a page: (the bytes they take, {name: page offset}).
+
+    The sounds kept as codes (``vq``, pcm_vq.py) come first, in their order, half their size, and a
+    codebook opens each 32 KB bank their codes are in; the other sounds follow, in their order. Each
+    sound starts block-aligned.
+    """
+    at, places = 0, {}
+    for name in [name for name in names if name in vq] + [name for name in names if name not in vq]:
+        at = aligned(at)
+        if name in vq:
+            if at % pcm_vq.BANK == 0:
+                at += pcm_vq.BOOK
+            places[name] = at
+            at = pcm_vq.code_end(at, len(samples[name]) // 2)
+        else:
+            places[name] = at
+            at += len(samples[name])
+    return at, places
 
 
-def fill(parts, samples, way):
+def room(names, samples, vq=frozenset()):
+    """The bytes ``names`` take from the start of a page (layout)."""
+    return layout(names, samples, vq)[0]
+
+
+def fill(parts, samples, way, vq=frozenset()):
     """The pages (lists of names) that one way of filling them makes of ``parts``.
 
     next: in the order given, and a page is closed for good when a part does not fit, so the sounds
@@ -205,13 +287,12 @@ def fill(parts, samples, way):
     first page it fits in. decreasing: the same, the largest parts first.
     """
     if way == 'decreasing':
-        parts = sorted(parts, key=lambda part: -room(part, samples))
+        parts = sorted(parts, key=lambda part: -room(part, samples, vq))
     pages = []
     for part in parts:
-        size = room(part, samples)
         open_pages = pages[-1:] if way == 'next' else pages
         for page in open_pages:
-            if aligned(room(page, samples)) + size <= PAGE_BYTES:
+            if room(page + part, samples, vq) <= PAGE_BYTES:
                 page.extend(part)
                 break
         else:
@@ -229,7 +310,7 @@ def crossings(pages, order):
     return sum(where[a] != where[b] for a, b in zip(names, names[1:]))
 
 
-def pack(samples, order, window=WINDOW, first_bank=None, together=()):
+def pack(samples, order, window=WINDOW, first_bank=None, together=(), vq=frozenset()):
     """Lay the samples out in pages and return (pages, places).
 
     samples: {name: bytes} to put in ``window``. order: the names the route plays first
@@ -246,6 +327,9 @@ def pack(samples, order, window=WINDOW, first_bank=None, together=()):
     number the runtime writes to the window's register. It defaults to the window's own
     offset, which is where the first window's pages start; the pages of a later window
     follow the earlier windows' (compile_port.py).
+
+    The sounds of ``vq`` are kept as codes (layout, pcm_vq.py): a place is then where its first
+    code is.
     """
     if first_bank is None:
         first_bank = first_bank_of(window)
@@ -254,29 +338,31 @@ def pack(samples, order, window=WINDOW, first_bank=None, together=()):
     for name in names:
         if len(samples[name]) > PAGE_BYTES:
             raise ValueError(f'PCM sample {name} exceeds one mapper page')
-    parts = pieces(units(names, together), samples)
-    layouts = [fill(parts, samples, way) for way in WAYS]
+    parts = pieces(units(names, together), samples, vq)
+    layouts = [fill(parts, samples, way, vq) for way in WAYS]
     best = min(range(len(WAYS)), key=lambda i: (len(layouts[i]), crossings(layouts[i], order), i))
     pages, places = [], {}
     for i, members in enumerate(layouts[best]):
         bank = first_bank + i
         if bank > MAX_BANK:
             raise ValueError('Mapper pages exceed the six-bit page registers')
-        page = bytearray()
-        for name in members:
-            page.extend(bytes(aligned(len(page)) - len(page)))
-            places[name] = (bank, window + len(page))
-            page.extend(samples[name])
+        size, offsets = layout(members, samples, vq)
+        page = bytearray(size)
+        for name, at in offsets.items():
+            places[name] = (bank, window + at)
+            if name not in vq:
+                page[at:at + len(samples[name])] = samples[name]
+        pcm_vq.write(page, {name: (at, samples[name]) for name, at in offsets.items() if name in vq})
         pages.append(page)
     return pages, places
 
 
-def page_count(samples, order, together=()):
+def page_count(samples, order, together=(), vq=frozenset()):
     """How many pages pack lays ``samples`` out in."""
     names = [name for name in order if name in samples]
     names += sorted(name for name in samples if name not in names)
-    parts = pieces(units(names, together), samples)
-    return min(len(fill(parts, samples, way)) for way in WAYS) if parts else 0
+    parts = pieces(units(names, together), samples, vq)
+    return min(len(fill(parts, samples, way, vq)) for way in WAYS) if parts else 0
 
 
 def fixed_cost(names, samples):
@@ -284,22 +370,24 @@ def fixed_cost(names, samples):
     return sum(len(samples[name]) + ALIGN for name in names)
 
 
-def cheapest(samples, order, together=()):
+def cheapest(samples, order, together=(), vq=frozenset()):
     """The sounds whose leaving takes the window a page down for the fewest bytes of the fixed area,
     and those bytes: ``(bytes, names)``, or None when the window has no page to give. A group of
     ``together`` (units) leaves whole, so the sounds that rather share a page still do; one group or
-    two are tried, the cheapest first, and a set too small to free a page is not packed at all."""
-    pages = page_count(samples, order, together)
+    two are tried, the cheapest first, and a set too small to free a page is not packed at all.
+    A sound kept as codes in the window (``vq``) is a plain sample in the fixed area."""
+    pages = page_count(samples, order, together, vq)
     if not pages:
         return None
-    total = sum(len(data) for data in samples.values())
+    total = sum(len(data) // (2 if name in vq else 1) for name, data in samples.items())
     groups = units(sorted(samples), together)
     sets = [tuple(group) for group in groups] + [tuple(a + b) for a, b in combinations(groups, 2)]
     for cost, names in sorted((fixed_cost(names, samples), names) for names in sets):
-        if total - sum(len(samples[name]) for name in names) > (pages - 1) * PAGE_BYTES:
+        if total - sum(len(samples[name]) // (2 if name in vq else 1) for name in names) \
+                > (pages - 1) * PAGE_BYTES:
             continue
         rest = {name: data for name, data in samples.items() if name not in names}
-        if page_count(rest, order, together) < pages:
+        if page_count(rest, order, together, vq) < pages:
             return cost, set(names)
     return None
 
@@ -307,8 +395,8 @@ def cheapest(samples, order, together=()):
 def spare(windows, room):
     """Which sounds of the windows to keep in the fixed area instead, within ``room`` bytes of it.
 
-    windows: {key: (samples, order, together)}. While the room lasts, the window that can give a page
-    for the fewest bytes gives it (cheapest). Returns ``(kept, used, offer)``: kept is {key: names},
+    windows: {key: (samples, order, together, vq)}. While the room lasts, the window that can give a
+    page for the fewest bytes gives it (cheapest). Returns ``(kept, used, offer)``: kept is {key: names},
     used the bytes they take, and offer the bytes the next page would take (None when no window has
     one to give), which is what build_rom compares with the room the first link leaves.
     """
@@ -316,9 +404,9 @@ def spare(windows, room):
     used = 0
     while True:
         offers = []
-        for key, (samples, order, together) in windows.items():
+        for key, (samples, order, together, vq) in windows.items():
             rest = {name: data for name, data in samples.items() if name not in kept[key]}
-            found = cheapest(rest, order, together)
+            found = cheapest(rest, order, together, vq)
             if found:
                 offers.append((found[0], key, found[1]))
         if not offers:
@@ -335,7 +423,8 @@ def page_bytes(pages):
     return b''.join(bytes(page) + b'\xff' * (PAGE_BYTES - len(page)) for page in pages)
 
 
-def report(pages, places, order, window=WINDOW, register=REGISTER, first_bank=None, together=()):
+def report(pages, places, order, window=WINDOW, register=REGISTER, first_bank=None, together=(),
+           vq=frozenset()):
     """The record of the packing, with the places where the route crosses a page.
 
     group_crossings are the pairs that would rather sound in one page but did not fit in one: the
@@ -355,5 +444,6 @@ def report(pages, places, order, window=WINDOW, register=REGISTER, first_bank=No
     return dict(window=window, page_bytes=PAGE_BYTES, register=register,
                 pages=[dict(bank=first_bank + i, bytes=len(page)) for i, page in enumerate(pages)],
                 sounds=len(places), bytes=sum(len(page) for page in pages),
+                vq_sounds=sorted(name for name in places if name in vq),
                 largest_group=max((len(chain) for chain in chains), default=0),
                 play_order_crossings=crossings, group_crossings=groups)

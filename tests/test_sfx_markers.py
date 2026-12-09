@@ -59,7 +59,7 @@ static const u8 pcm[3072];
 #define PORT_PCM_NO_PAGE 0xFFFF
 typedef struct { unsigned long start,offset,size; } PortSfxSegment;
 static const PortSfxSegment sparseSegments[]={ {256,0,512}, {3072,512,512}, {5120,1024,512} };
-typedef struct { const u8 *data; unsigned long size,loop_offset; u16 half,loop,ambience,transition,marker_min_frames,marker_count,switch_delay,switch_period,switch_count,switch_first; const u16 *markers,*switch_points; u16 release_parent,release_count,release_bytes; const unsigned long *release_phases; unsigned long timeline_size; u16 segment_count; const PortSfxSegment *segments; u16 page; } PortSfx;
+typedef struct { const u8 *data; unsigned long size,loop_offset; u16 half,loop,ambience,transition,marker_min_frames,marker_count,switch_delay,switch_period,switch_count,switch_first; const u16 *markers,*switch_points; u16 release_parent,release_count,release_bytes; const unsigned long *release_phases; unsigned long timeline_size; u16 segment_count; const PortSfxSegment *segments; u16 page, vq; } PortSfx;
 // .page is ignored unless the windows are defined (tests/test_pcm_windows.py defines them): pages 5
 // and 6 are the ambiences' window, 7 and 8 the one-shots', PORT_PCM_NO_PAGE the fixed area.
 static const PortSfx PORT_SFX[]={
@@ -101,6 +101,10 @@ void doVBlankFrame(void) {
 }
 bool XGM2_playPCMEx(const void *p,unsigned long size,unsigned c,unsigned pr,bool h,bool l) {
  pcmPlays++;lastChannel=c;lastLoop=l;lastData=p;lastSize=size;zram[0x100]|=1<<c;return true;
+}
+static bool lastPacked;
+bool XGM2_playPackedPCMEx(const void *p,unsigned long size,unsigned c,unsigned pr,bool h,bool l) {
+ lastPacked=true;return XGM2_playPCMEx(p,size,c,pr,h,l);
 }
 void XGM2_stopPCM(unsigned c) { pcmStops++; lastStopChannel=c; }
 bool Z80_isBusTaken(void) { return false; }
