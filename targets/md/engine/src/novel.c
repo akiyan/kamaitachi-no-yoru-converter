@@ -82,6 +82,7 @@ static bool nvlMarkOn;        // カーソル/▼ の点滅状態
 static bool nvlAdvanceBlocked;// SFX 再生中など、送り入力/アイコンを一時停止
 
 static const char *nvlPos;    // 現在ページ内の読み取り位置
+static const u16 *nvlShortCodes;  // NVL_setShortCodes: 1バイトの字の転送コード
 static const char *nvlNameReturn; // 名前の展開中なら本文へ戻る位置
 static char nvlNames[NVL_NAMES][NVL_NAME_BYTES + 1];
 static u16  nvlPause;         // 句読点の小休止カウント（>0 の間は描画を進めない）
@@ -426,27 +427,31 @@ static u8 revealOne(void)
             continue;
         }
 
-        if (c >= 0x81 && c <= 0x9F)       // 全角先頭バイト
+        // 全角先頭バイトと次のバイト、または表の1字を指す1バイト（NVL_setShortCodes）
+        u8 size = c >= NVL_SHORT_FIRST && nvlShortCodes ? 1 : c >= 0x81 && c <= 0x9F ? 2 : 0;
+        if (size)
         {
-            u8 trail = (u8)nvlPos[1];
-            u16 code = ((u16)c << 8) | trail;
+            u16 code = size == 1 ? nvlShortCodes[c - NVL_SHORT_FIRST] : ((u16)c << 8) | (u8)nvlPos[1];
+            u8 lead = code >> 8, trail = code & 0xFF;
 
 #ifdef PORT_SOURCE_GLYPHS
+            (void)lead;
+            (void)trail;
             sourceGlyph(code);
-            nvlPos += 2;
+            nvlPos += size;
             nvlLastCode = code;
             return RV_GLYPH;
 #else
-            u16 adv = glyphAdvance(c, trail);
+            u16 adv = glyphAdvance(lead, trail);
             if (nvlPenX + adv > NVL_RIGHT)
             {
                 // 行に収まらない。行頭禁則文字は右余白へぶら下げ（1 行 1 回）。
                 if (isHeadKinsoku(code) && !nvlHung)
                 {
-                    putGlyph(c, trail);
+                    putGlyph(lead, trail);
                     nvlHung = TRUE;
                     nvlPenX += adv;
-                    nvlPos += 2;
+                    nvlPos += size;
                     nvlLastCode = code;
                     return RV_GLYPH;
                 }
@@ -461,13 +466,13 @@ static u8 revealOne(void)
             // 行頭（nvlPenX==NVL_X0）に来た 　(0x8140) を無視し、ペンも進めない。
             if (code == 0x8140 && nvlPenX == NVL_X0)
             {
-                nvlPos += 2;
+                nvlPos += size;
                 continue;
             }
 
-            putGlyph(c, trail);
+            putGlyph(lead, trail);
             nvlPenX += adv;
-            nvlPos += 2;
+            nvlPos += size;
             nvlLastCode = code;
             return RV_GLYPH;
 #endif
@@ -569,6 +574,8 @@ void NVL_setName(u16 which, const char *transport)
 }
 
 const char *NVL_name(u16 which) { return nvlNames[which < NVL_NAMES ? which : 0]; }
+
+void NVL_setShortCodes(const u16 *codes) { nvlShortCodes = codes; }
 
 void NVL_init(VDPPlane plane, u16 pal, u16 baseTile)
 {

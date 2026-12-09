@@ -65,6 +65,10 @@ void NVL_setFadeOutHook(void (*hook)(u8));
  *  0=主人公（$101B）、1=ヒロイン（$101C）、2-4=犯人の名前の判定がリスト0-2に残した名前
  *  （$101D-$101F。$04:9629 が判定のたびに slot = リスト + 2 へ書く）。 */
 #define NVL_NAMES 5
+/** 本文の NVL_SHORT_FIRST 以上の1バイトは、表 codes[byte - NVL_SHORT_FIRST] の字（2バイトの転送コード）。
+ *  よく出る字を1バイトにして本文を小さくする（scripts/port_font.py short_codes）。NULL なら使わない。 */
+#define NVL_SHORT_FIRST 0xA0
+void NVL_setShortCodes(const u16 *codes);
 /** 本文の名前を転送コードの字列で設定する。NUL終端。 */
 void NVL_setName(u16 which, const char *transport);
 const char *NVL_name(u16 which);

@@ -13,7 +13,7 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
-from port_font import SourceFont, render as render_glyph
+from port_font import SHORT_FIRST, SourceFont, render as render_glyph
 # A program counter in the ROM counts instructions, not words (port_route.instruction_of).
 from port_route import by_instruction, instruction_of
 
@@ -494,14 +494,13 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     # part that grows with the story — about 17 bytes of every event — and the fixed part is 2 MB.
     # A page's own text and the text of the choice it carries make one block, so the runtime selects
     # the window once for the page it shows and reads nothing of another page while it is up.
+    # The glyphs it uses most are a byte each there (port_font.SourceFont.short_codes, novel.c
+    # NVL_setShortCodes), chosen from this build's own text.
     import story_banks
-    story_blocks = []
-    for page in pages:
-        block = [font.runs_bytes(page['runs'])]
-        if 'choice_options' in page:
-            block.append(font.runs_bytes(page['choice_intro_runs']))
-            block += [font.runs_bytes(runs) for runs in page['choice_options']]
-        story_blocks.append(block)
+    story_texts = [[page['runs']] + ([page['choice_intro_runs']] + page['choice_options'] if 'choice_options' in page else [])
+                   for page in pages]
+    story_short = font.short_codes(runs for block in story_texts for runs in block)
+    story_blocks = [[font.runs_bytes(runs, story_short) for runs in block] for block in story_texts]
     # The link can leave room for the story's last page in the fixed part: converter/md/build_rom.py
     # builds again with it in PORT_FIXED_PAGES, {window: [page, address]}, and that page is read there.
     fixed_pages = json.loads(os.environ.get('PORT_FIXED_PAGES') or '{}')
@@ -822,6 +821,10 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
               + ','.join('(const char *)0x%06XUL' % addresses[0] for _, addresses in story_places) + "};",
               "static const unsigned char PORT_PAGE_BANK[] = {"
               + ','.join(str(bank) for bank, _ in story_places) + "};"]
+    if story_short:
+        lines += [f"#define PORT_SHORT_FIRST 0x{SHORT_FIRST:02X}",
+                  "static const unsigned short port_short_codes[] = {"
+                  + ','.join(f'0x{code:04X}' for code, _ in sorted(story_short.items(), key=lambda item: item[1])) + "};"]
     if route_mode:
         entries = sorted(json.loads(backgrounds.read_text())['resources'], key=lambda e:e['md_id'])
         lines.append('static const unsigned short PORT_BG_LOAD_FRAMES[] = {' + ','.join(str(e.get('source_load_frames',14)) for e in entries) + '};')

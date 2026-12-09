@@ -1,10 +1,16 @@
 """Preserve ROM glyph identity while using the existing two-byte renderer transport."""
+from collections import Counter
 import json
 import struct
 from pathlib import Path
 
 PUNCTUATION = '　。、，．・：；？！ー―…」』）「『（っゃゅょぁぃぅぇぉ'
 SLOTS = 60 * 188
+# A byte from SHORT_FIRST up is one of the glyphs the story uses most (SourceFont.short_codes), which
+# the renderer looks up in the build's table (novel.c NVL_setShortCodes); every other glyph keeps its
+# two bytes. The transport codes' leads stop at 0x9F, and novel.c reads no byte above them otherwise.
+SHORT_FIRST = 0xA0
+SHORT_COUNT = 0x100 - SHORT_FIRST
 # Fixed transport slots consumed by TFB_cursorGlyph; raw ROM identities.
 CURSOR_GLYPHS = {0x85FB: 0x06F4, 0x85FC: 0x06E4}
 
@@ -104,20 +110,43 @@ class SourceFont:
         self.used = set()
         self.root = root
 
-    def runs_bytes(self, runs):
-        """The bytes the renderer reads for these runs, without the C literal around them.
-
-        The story's text is no longer a C array: it goes to a mapper page (scripts/story_banks.py),
-        so the bytes themselves are what the packer needs. `encode_runs` writes the same bytes as a
-        literal, for the tables that are still compiled in."""
-        result = bytearray()
+    def codes(self, runs):
+        """What the renderer reads for these runs, unit by unit: a control byte or its argument (below
+        0x80) or a glyph's two-byte code."""
         for run in runs:
-            if isinstance(run, str): result.extend(run.encode('shift_jis'))
+            if isinstance(run, str):
+                for char in run:
+                    data = char.encode('shift_jis')
+                    if len(data) == 1 and data[0] >= 0x80:
+                        raise ValueError(f'{char!r} is a byte the renderer would read as a glyph')
+                    yield data[0] if len(data) == 1 else int.from_bytes(data, 'big')
             else:
                 for raw in run:
                     if raw not in self.mapping: raise ValueError(f'Missing original glyph {raw}')
                     self.used.add(raw)
-                    result.extend(self.mapping[raw].to_bytes(2, 'big'))
+                    yield self.mapping[raw]
+
+    def short_codes(self, texts):
+        """{code: byte}: the SHORT_COUNT glyphs these texts (lists of runs) use most, as one byte each.
+
+        Most of the story's text is a few kana and marks (in the 2026-12-09 build the 96 most used
+        glyphs were 82% of 293,000), so a byte for those takes about 40% off the story's text."""
+        counts = Counter(code for runs in texts for code in self.codes(runs) if code > 0xFF)
+        ranked = sorted(counts, key=lambda code: (-counts[code], code))[:SHORT_COUNT]
+        return {code: SHORT_FIRST + i for i, code in enumerate(sorted(ranked))}
+
+    def runs_bytes(self, runs, short=None):
+        """The bytes the renderer reads for these runs, without the C literal around them.
+
+        The story's text is no longer a C array: it goes to a mapper page (scripts/story_banks.py),
+        so the bytes themselves are what the packer needs. `encode_runs` writes the same bytes as a
+        literal, for the tables that are still compiled in. short: {code: byte} of the glyphs written
+        as one byte (short_codes), for the text the renderer reads with that table."""
+        result = bytearray()
+        for code in self.codes(runs):
+            if code <= 0xFF: result.append(code)
+            elif short and code in short: result.append(short[code])
+            else: result.extend(code.to_bytes(2, 'big'))
         return bytes(result)
 
     def encode_runs(self, runs):
