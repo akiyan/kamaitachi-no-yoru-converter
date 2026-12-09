@@ -7745,6 +7745,13 @@ int main(bool hardReset)
                     // The MD clear and first glyph upload already account for about four.
                     if (pc + 1 < NVL_PROG_LEN && NVL_PROG[pc] == NVL_OP_PORT_CHOICE)
                         for (u16 i = 0; i < 10; i++) portChoiceRevealFrame(FALSE);
+                    // Otherwise the source's reader comes back from a page clear $1025 that waited
+                    // arg frames after the input (bit 15; port_route.CLEAR_WAIT_FRAMES), and nothing
+                    // after it runs earlier: a picture effect or a sound after a clear came 8 frames
+                    // early. A clear that did not wait has 0.
+                    else if (arg & 0x8000)
+                        for (u32 until = NVL_inputAt() + (arg & 0x7FFF); (s32)(until - vtimer) > 0; )
+                            { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
 #endif
                     break;
                 // 本文の流れに関わらない命令（背景・BGM・効果音・演出）は execAsyncOp に集約する

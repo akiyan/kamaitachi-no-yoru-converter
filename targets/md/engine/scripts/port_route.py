@@ -22,6 +22,22 @@ CHECK_NAMES = {0x101D: 0, 0x101E: 1, 0x101F: 2}   # name token -> the list whose
 # ($00:AC7F) when text appeared since the last wait. A punctuation wait right
 # before it is skipped ($00:A197/$A272); novel.c NVL_PAGEWAIT.
 PAGE_WAIT = "\x10"
+# The reader comes back from a page clear that waits this many frames after the input that ended the
+# wait (CLEAR's argument with CLEAR_FROM_INPUT; main.c holds the next command until then): the input
+# in the frame it comes, the page cursor down ($00:AD5D) in 2 frames, and the clear itself ($00:ACFC:
+# the text buffer in WRAM $7F:0000-$37FF, then its transfer) in 7. Measured on the source (MesenCE,
+# 2026-12-09, a probe at $00:ACBA/$ACC4/$ACE4 over the first 30,000 frames of the fixed route): 65 of
+# the 68 clears that waited came back 9 frames after the input (3, whose clear started late in its
+# frame, 11). The text after a clear waited about as long on the MD already (it is drawn once the MD's
+# own clear is done, about 8 frames for a full page), but the other commands ran at once - a picture
+# effect after a clear came 8 frames early (the iris of $0D:D0BA and $0D:DC9E), and so did the sounds.
+# A clear that does not wait comes back 7 frames after the reader reached it, but the MD shares no
+# frame with the source there to count from (it reaches the clear on its own time): it is not held.
+# Held 7 frames from where the MD reached it, the two at the start of the story made the first wait
+# 22 frames late instead of 9; counted from the MD's arrival instead of the input, the waited ones came
+# a few frames late, as the MD takes the input a few frames before its command loop gets to the clear.
+CLEAR_WAIT_FRAMES = 9
+CLEAR_FROM_INPUT = 0x8000
 NAME_CHECKS = {0x20: 0, 0x21: 1, 0x22: 2}   # $103B services that check an entered name, list
 # A choice command holds its option count in the low two bits ($00:9AAB: (byte1 & 3) + 2).
 # $1050-$1053 and $1054-$1057 differ only in what the engine does with the page afterwards
@@ -978,14 +994,15 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             emit('PORT_CHAPTER', scene['chapter'])
             return
         if token == 0x1025:
-            if not hidden and not skip_clear_wait:
+            waits = not hidden and not skip_clear_wait
+            if waits:
                 text += PAGE_WAIT; runs.append(PAGE_WAIT)
                 sources.append(dict(cursor=event['source_ready_cursor'], control=token))
             skip_clear_wait = False
             name_slots.clear()
             flush(); hidden = title = False; fresh = True; screen_runs.clear()
             gate_resume = None          # the next page is saved after the gate, as the source does
-            emit('CLEAR')
+            emit('CLEAR', CLEAR_FROM_INPUT | CLEAR_WAIT_FRAMES if waits else 0)
             glyph_frames = 1  # the source restores its normal speed after the page clear ($00:ACE1)
             return
         if hidden:

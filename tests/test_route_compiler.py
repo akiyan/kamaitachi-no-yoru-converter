@@ -1169,6 +1169,22 @@ class RouteCompiler(unittest.TestCase):
         self.assertLess(pairs.index((color,red)),next(i for i,(op,_) in enumerate(pairs) if op==compile_port.OPS['SILHOUETTE']))
         self.assertEqual(deferred,[])
 
+    def test_a_page_clear_holds_what_follows_as_long_as_the_source(self):
+        # The source's reader comes back from $1025 9 frames after the input when the clear waits
+        # (the input, the page cursor down in 2, the clear in 7: counted from the input, bit 15).
+        # A clear that does not wait ($103B 7 skips it) has no input to count from and is not held.
+        def event(token, *args, at=0):
+            return dict(node='fixture', event=dict(op='control', token=token,
+                arguments=[dict(value=x) for x in args],
+                source_ready_cursor=dict(bank=1,address=0x8000+at,bit_buffer=1)))
+        def text(at):
+            return dict(node='fixture',event=dict(op='text',text='x',glyph_codes=[1],
+                source_ready_cursor=dict(bank=1,address=0x9000+at,bit_buffer=1)))
+        route=dict(names={},events=[text(0),event(0x1025,at=1),text(2),event(0x103B,7,at=3),event(0x1025,at=4),text(5)])
+        _, _, program, _, *_ = extract(route,dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
+        clears=[arg for op,arg in zip(program[::2],program[1::2]) if op==compile_port.OPS['CLEAR']]
+        self.assertEqual(clears,[0x8000|9,0])
+
     def test_finite_sound_marker_barrier_keeps_command_order(self):
         def event(token, *args):
             return dict(node='fixture', event=dict(op='control', token=token,
@@ -1181,7 +1197,7 @@ class RouteCompiler(unittest.TestCase):
         _, deferred, program, _, *_ = extract(route,dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
         pairs=list(zip(program[::2],program[1::2]))
         self.assertLess(pairs.index((26,0)),pairs.index((31,0)))
-        self.assertLess(pairs.index((31,0)),pairs.index((compile_port.OPS['CLEAR'],0)))
+        self.assertLess(pairs.index((31,0)),pairs.index((compile_port.OPS['CLEAR'],port_route.CLEAR_FROM_INPUT|port_route.CLEAR_WAIT_FRAMES)))
         self.assertEqual(deferred,[])
         audio['sfx'][0]['loop']=True
         _, pending, program, _, *_ = extract(route,dict(resources=[]),compile_port.OPS,compile_port.PUNCT,compile_port.key,audio=audio)
