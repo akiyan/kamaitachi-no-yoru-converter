@@ -77,7 +77,10 @@ void NVL_showFixedChoice(const char *const *options, const char *intro, u16 coun
                          bool restore, void (*nextFrame)(bool typing));
 void NVL_hideChoiceCursor(void);
 /** 原典のengineサービス $23/$27：原典が自分で持っている行を本文の中に出し、答えを取らずに
- *  選択カーソルを往復させる（`NVL_selectChoice` で動かし、`NVL_choiceCursorBlink` で点滅）。 */
+ *  選択カーソルを往復させる（`NVL_selectChoice` で動かし、`NVL_choiceCursorBlink` で点滅）。
+ *  この2つは `PORT_OPTION_ROWS` で囲まない：その定義は生成される `script.h` にあり、
+ *  それを読むのは `main.c` だけなので、`novel.c` 側で囲むとリンクで消える。呼ばない道では
+ *  リンカが落とす。 */
 void NVL_showSourceOptionRows(const char *const *rows, u16 count, u16 wait,
                               void (*nextFrame)(bool typing));
 void NVL_endSourceOptionRows(u16 count);

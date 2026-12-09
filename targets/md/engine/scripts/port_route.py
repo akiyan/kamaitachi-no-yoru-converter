@@ -316,8 +316,12 @@ LEFT_OUT = {
              41: 'sets that bit 3: the pair marks the source\'s own save, not the screen'},
     0x1040: 'chooses the sound slots of the next commands; no sound of its own',
     0x1041: {22: 'sound 22 is silent on the source'},
-    0x1046: {18: 'the marker of the opening\'s sound; the way waits as the source does without it',
-             45: 'as 18', 68: 'as 18'},
+    # A song that is sounding and does have markers: the source's wait ends at the next marker or at
+    # the fade-out running over it, whichever comes first, so it has no measured length (docs/music.md).
+    # A marker of a song that is not sounding at all needs no entry here: `extract` answers it from the
+    # way's own state, since $1046 on a stopped sound returns at once.
+    0x1046: {45: 'the marker of a song that is fading out; the source\'s wait ends at the fade',
+             68: 'as 45'},
     0x104D: 'keeps sound data resident: no sound (docs/branches.md)',
     0x104E: 'keeps sound data resident: no sound (docs/branches.md)',
     0x104F: 'frees resident sound data: no sound (docs/branches.md)',
@@ -1523,6 +1527,16 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # A song that does have a marker keeps its own handling: the source's wait there ends at
             # the marker or at the fade, whichever comes first (45 and 68 on the route, LEFT_OUT).
             flush(); emit('PORT_BGM_FADE_WAIT', 0)
+        elif (token == 0x1046 and event['arguments'][0]['value'] in music
+              and event['arguments'][0]['value'] not in (active_sound, fading_song)):
+            # The marker of a song that is not sounding on this way. $1046 reads the counter of the
+            # sound's slot ($03EF+slot, raised by the sequence's $E1) and, where the sequence raises
+            # none, waits for the sound itself to end (docs/music.md): a song the way has already
+            # stopped answers at once, so neither the source nor the port waits here. The way to the
+            # piano-wire scene does it at $0A:E046 with sound 8, which its own $1042 stopped 180
+            # events earlier; the opening's songs (18, 45, 68) are the same case from the other side,
+            # never started on the way at all.
+            flush()
         elif token == 0x1046 and event['arguments'][0]['value'] in sound_effects:
             raw_id = event['arguments'][0]['value']
             effect_id = current_effects.get(raw_id, sound_effects[raw_id]['md_id'])
