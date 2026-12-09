@@ -1463,6 +1463,26 @@
         "preserve_intro": false
       },
       "loop_evidence": "The ROM driver rendered 96 s: the level settles at -23.3 dBFS and the waveform repeats every 2.9769 s (correlation 0.886; a shorter lag only reaches 0.885, so the cycle is the whole 2.9769 s). Its two channels are nearly uncorrelated (0.253), so an ordinary mono mix keeps it. Measured by kamaitachi-ops scripts/sfx_loop_window.py."
+    },
+    {
+      "logical_id": 37,
+      "sequence_id": 37,
+      "loop": false,
+      "duration_evidence": "The ROM driver's output ends after 2.006 s of a 16 s render: a one-shot. Measured by kamaitachi-ops scripts/sfx_duration.py."
+    },
+    {
+      "logical_id": 32,
+      "sequence_id": 32,
+      "loop": true,
+      "loop_window": {
+        "start_frame": 44100,
+        "end_frame": 220500,
+        "max_cycles": 1,
+        "crossfade_frames": 22050,
+        "preserve_intro": false,
+        "equal_power": true
+      },
+      "loop_evidence": "The ROM driver rendered 48 s: the waveform repeats at no lag the search can see (no cycle over 0.75: the best lag is 4.3595 s at 0.597) and the level moves 3.6 dB from its median after it settles, more than the 1.5 dB a seam can hide, so this is a texture whose turn is longer than a loop can carry: the flattest 4.0 s, from 1.0 s, is looped with an equal-power crossfade of 0.5 s, and what that loses is the 1.8 dB the span itself moves. Its two channels correlate 0.828. Measured by kamaitachi-ops scripts/sfx_loop_window.py."
     }
   ],
   "timeline": "Loop windows and trims refer to the ROM-rendered WAVs: 44.1 kHz with 35 ms of leading silence for sounds, the 32 040 Hz DSP rate from the control command for selector transitions."
