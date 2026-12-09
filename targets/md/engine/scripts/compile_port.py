@@ -514,8 +514,12 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     option_bank, option_addr, option_where = story_banks.place(story_pages, 4 * story_options)
     resume_bank, resume_addr, resume_where = story_banks.place(
         story_pages, PORT_RESUME_BYTES * len(pages))
+    # Only the pages with a choice have a row, after the list of those pages (u16 each, in order) that
+    # the runtime looks the page up in (main.c portChoiceRow): a row for every page left 16 bytes on
+    # each of the thousands without one (2026-12-09: 63 KB of the default build, its second story page).
+    choice_pages = [i for i, page in enumerate(pages) if 'choice_options' in page]
     choice_bank, choice_addr, choice_where = story_banks.place(
-        story_pages, PORT_CHOICE_BYTES * len(pages))
+        story_pages, (2 + PORT_CHOICE_BYTES) * len(choice_pages))
     scene_rows = list(dict.fromkeys(scene_row(page) for page in pages))
     scene_at = {row: i for i, row in enumerate(scene_rows)}
     scene_bank, scene_addr, scene_where = story_banks.place(
@@ -809,11 +813,10 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     # addresses of its options, are in the window's tables; the runtime copies the row and the
     # addresses into RAM and then puts the window back on the text (main.c portChoice).
     lines.append('typedef struct { const char *const *options; const char *intro; unsigned short count, selected, movable, pad; } PortChoice;')
-    option_blob, choice_blob, most_options = bytearray(), bytearray(), 0
-    for i, page in enumerate(pages):
-        if 'choice_options' not in page:
-            choice_blob += bytes(PORT_CHOICE_BYTES)
-            continue
+    option_blob, most_options = bytearray(), 0
+    choice_blob = bytearray(struct.pack(f'>{len(choice_pages)}H', *choice_pages))
+    for i in choice_pages:
+        page = pages[i]
         intro, *options = story_places[i][1][1:]
         movable = sum(1 << option for option in page.get('choice_movable', [page.get('choice_selected', 0)]))
         most_options = max(most_options, len(options))
@@ -823,7 +826,9 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     story_banks.write_at(story_pages, option_where, option_blob)
     story_banks.write_at(story_pages, choice_where, choice_blob)
     lines += [f'#define PORT_CHOICE_BANK {choice_bank}',
-              '#define PORT_CHOICE_AT ((const PortChoice *)0x%06XUL)' % choice_addr,
+              f'#define PORT_CHOICE_COUNT {len(choice_pages)}',
+              '#define PORT_CHOICE_PAGES ((const unsigned short *)0x%06XUL)' % choice_addr,
+              '#define PORT_CHOICE_AT ((const PortChoice *)0x%06XUL)' % (choice_addr + 2 * len(choice_pages)),
               f'#define PORT_OPTION_BANK {option_bank}',
               f'#define PORT_CHOICE_OPTIONS_MAX {max(most_options, 1)}']
     program = [OPS["BG"], 0, OPS["BGM"], 3, OPS["FADEIN"], 0]
