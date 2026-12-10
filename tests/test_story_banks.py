@@ -103,5 +103,31 @@ class FixedPageTests(unittest.TestCase):
             story_banks.page_bytes(pages, (0, story_banks.FIXED_END - 2))
 
 
+class HeadTests(unittest.TestCase):
+    """Every window page starts with the head (the runs' table): the window then has it whichever
+    page is selected. The page the fixed part keeps does without, as the window holds the first."""
+    HEAD = b'HEAD'
+
+    def test_every_new_page_starts_with_the_head(self):
+        pages = [bytearray(self.HEAD)]
+        pages, places = story_banks.pack([[b'x' * (PAGE_BYTES - 16)], [b'y' * 32]], pages=pages, head=self.HEAD)
+        self.assertEqual([bytes(page[:4]) for page in pages], [self.HEAD, self.HEAD])
+        self.assertEqual(places[1], (FIRST_BANK + 1, [WINDOW + len(self.HEAD)]))
+        bank, address, _ = story_banks.place(pages, PAGE_BYTES - 16, head=self.HEAD)
+        self.assertEqual((bank, address), (FIRST_BANK + 2, WINDOW + len(self.HEAD)))
+        self.assertEqual(story_banks.report(pages, head=self.HEAD)['head'], len(self.HEAD))
+
+    def test_a_block_with_the_head_beyond_a_page_stops_the_build(self):
+        with self.assertRaises(ValueError):
+            story_banks.pack([[b'x' * (PAGE_BYTES - 2)]], head=self.HEAD)
+
+    def test_the_kept_page_goes_without_the_head(self):
+        fixed = (1, 0x1F0000)
+        pages, places = story_banks.pack([[b'x' * (PAGE_BYTES - 6)], [b'abc']],
+                                         fixed=fixed, pages=[bytearray(self.HEAD)], head=self.HEAD)
+        self.assertEqual(places[1], (story_banks.FIXED_PAGE, [0x1F0000]))
+        self.assertEqual(story_banks.fixed_bytes(pages, fixed), b'abc\0')
+
+
 if __name__ == '__main__':
     unittest.main()

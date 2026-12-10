@@ -1,14 +1,13 @@
 """Preserve ROM glyph identity while using the existing two-byte renderer transport."""
-from collections import Counter
 import json
 import struct
 from pathlib import Path
 
 PUNCTUATION = '　。、，．・：；？！ー―…」』）「『（っゃゅょぁぃぅぇぉ'
 SLOTS = 60 * 188
-# A byte from SHORT_FIRST up is one of the glyphs the story uses most (SourceFont.short_codes), which
-# the renderer looks up in the build's table (novel.c NVL_setShortCodes); every other glyph keeps its
-# two bytes. The transport codes' leads stop at 0x9F, and novel.c reads no byte above them otherwise.
+# A byte from SHORT_FIRST up is one of the glyphs or runs of glyphs the story uses most
+# (story_tokens.encode), which the renderer looks up in the build's table (novel.c NVL_setShortCodes);
+# every other glyph keeps its two bytes. The transport codes' leads stop at 0x9F, and novel.c reads no byte above them otherwise.
 SHORT_FIRST = 0xA0
 SHORT_COUNT = 0x100 - SHORT_FIRST
 # Fixed transport slots consumed by TFB_cursorGlyph; raw ROM identities.
@@ -126,14 +125,12 @@ class SourceFont:
                     self.used.add(raw)
                     yield self.mapping[raw]
 
-    def short_codes(self, texts):
-        """{code: byte}: the SHORT_COUNT glyphs these texts (lists of runs) use most, as one byte each.
-
-        Most of the story's text is a few kana and marks (in the 2026-12-09 build the 96 most used
-        glyphs were 82% of 293,000), so a byte for those takes about 40% off the story's text."""
-        counts = Counter(code for runs in texts for code in self.codes(runs) if code > 0xFF)
-        ranked = sorted(counts, key=lambda code: (-counts[code], code))[:SHORT_COUNT]
-        return {code: SHORT_FIRST + i for i, code in enumerate(sorted(ranked))}
+    def token_codes(self):
+        """The transport codes after every glyph's, in order, but for those the UI reserved: free for
+        the story's runs (story_tokens.py). The renderer knows a run's code by its range and by the
+        runs' table naming it, so a reserved glyph among them stays a glyph (novel.c revealOne)."""
+        first = max(index(code) for code in self.mapping.values()) + 1
+        return [transport(slot) for slot in range(first, 31 * 188) if transport(slot) not in self.reserved]
 
     def runs_bytes(self, runs, short=None):
         """The bytes the renderer reads for these runs, without the C literal around them.
@@ -141,7 +138,7 @@ class SourceFont:
         The story's text is no longer a C array: it goes to a mapper page (scripts/story_banks.py),
         so the bytes themselves are what the packer needs. `encode_runs` writes the same bytes as a
         literal, for the tables that are still compiled in. short: {code: byte} of the glyphs written
-        as one byte (short_codes), for the text the renderer reads with that table."""
+        as one byte (story_tokens.encode), for the text the renderer reads with that table."""
         result = bytearray()
         for code in self.codes(runs):
             if code <= 0xFF: result.append(code)

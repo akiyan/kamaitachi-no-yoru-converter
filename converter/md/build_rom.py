@@ -94,7 +94,10 @@ def fixed_page_choices(room, reports):
         pages = report['pages']
         if pages:
             index = len(pages) - 1 if name == 'story' else min(range(len(pages)), key=lambda i: pages[i]['bytes'])
-            candidates.append((name, index, pages[index]['bytes']))
+            # The story's pages after the first start with its runs' table, which the window still
+            # holds while the fixed part's page is read (story_banks.new_page).
+            head = report.get('head', 0) if name == 'story' and index else 0
+            candidates.append((name, index, pages[index]['bytes'] - head))
 
     def need(chosen):
         return sum(-(-size // FIXED_PAGE_ALIGN[name]) * FIXED_PAGE_ALIGN[name] for name, _, size in chosen)

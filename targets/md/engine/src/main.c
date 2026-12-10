@@ -447,8 +447,14 @@ static u8 gStoryWant = PORT_STORY_NONE;   // 本文が見えていてほしい�
 static void storyForgetPage(void) { gStoryPage = gStoryWant = PORT_STORY_NONE; }
 static void storySelect(u8 page)
 {
-    // The last page can be in the fixed area (story_banks.py): it is read there, with no window.
-    if (page == gStoryPage || page == PORT_STORY_FIXED) return;
+    // The last page can be in the fixed area (story_banks.py): it is read there, with no window. The
+    // window then holds the first page, whose start has the runs' table the text names (NVL_setTokens).
+#ifdef PORT_STORY_TOKENS
+    if (page == PORT_STORY_FIXED) page = PORT_STORY_FIRST;
+#else
+    if (page == PORT_STORY_FIXED) return;
+#endif
+    if (page == gStoryPage) return;
 #ifdef PORT_EVERDRIVE_SSF
     *(vu16 *)(PORT_STORY_REGISTER - 1) = page;   // CTRL4 requires a word write.
 #else
@@ -8077,6 +8083,9 @@ int main(bool hardReset)
 #error "The story's one-byte glyphs start where novel.c does not read them"
 #endif
     NVL_setShortCodes(port_short_codes);   // the story's text has its most used glyphs as a byte
+#endif
+#ifdef PORT_STORY_TOKENS
+    NVL_setTokens(PORT_STORY_TOKENS, PORT_TOKEN_FIRST_CODE, PORT_TOKEN_FIRST, PORT_TOKEN_LAST);
 #endif
     NVL_setFastForwardYield(novelFastForwardYield);
     NVL_setBgmFadeHook(novelBgmFadeHook);
