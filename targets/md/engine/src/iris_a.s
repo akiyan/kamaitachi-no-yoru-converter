@@ -4,7 +4,8 @@
 // void portIrisRows(IrisMake *make)
 //
 // A frame of port_iris_lines: u8 the first row the circle crosses, u8 the rows n, the n rows' ranges (a,
-// f, g, b), then each edge cell's 8 lines' mask offsets in make->masks. Cells [0, a) and [b, 32) of a row
+// f, g, b), then each edge cell's 8 lines as 4 pairs, a byte each: the pair's index in make->masks
+// (u32[2], the two lines' masks). Cells [0, a) and [b, 32) of a row
 // are outside (tile 0), [f, g) inside (the picture's entry + 16; a picture with a tile per cell: the
 // cell's tile), the rest edges; a row outside the n is outside. An edge cell gets the next slot's tile
 // with the picture's flags, and the slot the picture's pixels (from its page, or read back from VRAM for
@@ -17,7 +18,7 @@
 // tile rows each) and the map's 896 entries, which go two a long. The converter has worked out which
 // cells are what and every mask, so nothing here compares.
 //
-// Registers: d1 a mask's offset (bits 8-15 stay clear), d3 the picture's tiles (in edge runs), d5 the
+// Registers: d1 a pair of masks' offset, d3 the picture's tiles (in edge runs), d5 the
 // run's cells, d6 the edge tiles made, d7 the cell; a0 the map out, a1 the tiles out, a2 the picture's
 // map word of the cell, a3 the picture's pixels, a4 the frame below, a5 the masks, a6 the next mask
 // offset.
@@ -258,10 +259,15 @@ full_run:
     andi.w  #0x07FF,%d2
     lsl.l   #5,%d2
     adda.l  %d2,%a3
-3:  .rept 8
+3:  .rept 4
+    moveq   #0,%d1
     move.b  (%a6)+,%d1
+    lsl.w   #3,%d1                  // the pair's offset in the masks
     move.l  (%a3)+,%d0
     and.l   0(%a5,%d1.w),%d0
+    move.l  %d0,(%a1)+
+    move.l  (%a3)+,%d0
+    and.l   4(%a5,%d1.w),%d0
     move.l  %d0,(%a1)+
     .endr
     addq.w  #1,%d7

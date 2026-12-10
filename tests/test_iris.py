@@ -88,7 +88,8 @@ class IrisTest(unittest.TestCase):
         data = dict(close=[windows(r) for r in radii], open=[windows(r) for r in range(0, 256, 4)])
         at, table, masks = T.table(data)
         self.assertEqual([len(row) for row in at], [T.FRAMES, T.FRAMES])
-        self.assertLessEqual(len(masks), 64)
+        self.assertLessEqual(len(masks), 256)
+        self.assertTrue(all(len(pair) == 2 for pair in masks))
         for own in (False, True):
             words, shown = picture(own)
             for direction, frames in enumerate(T.frames(data)):
@@ -105,7 +106,13 @@ class IrisTest(unittest.TestCase):
         end = at[1][-1]
         self.assertEqual(table[end:end + 2], bytes([0, 28]))
         self.assertEqual(table[end + 2:end + 2 + 4 * 28], bytes([0, 0, 32, 32]) * 28)
-        self.assertEqual(at[1][-1] + 2 + 4 * 28, len(table))
+        # A frame the same as one before shares its bytes: the circles wider than the screen show it whole,
+        # as opening's end does, and the same circle twice is one frame.
+        self.assertIn(end, at[1][:-1])
+        data['close'][-1] = data['close'][-2] = windows(255)
+        shared, _, _ = T.table(data)
+        self.assertEqual(shared[0][-2], shared[0][0])
+        self.assertEqual(shared[0][-3], shared[0][0])
 
     def test_the_table_stops_on_what_the_runtime_cannot_make(self):
         lines = T.lines_of(windows(50))
