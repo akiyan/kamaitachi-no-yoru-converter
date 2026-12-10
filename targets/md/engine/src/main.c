@@ -1084,11 +1084,24 @@ static u16 gRedPal[BG_PAL_COUNT][16];
 #define FADE_PAL(bg) bgPalette(bg)
 #endif
 
-static u16 portGray(u16 color)
+// Picture effect $01 ($03:C2F6): a colour's tone, as on an old photograph. $03:C321 finds its entry
+// in the source's table from the 5-bit components, (5R + 10G + 2B) >> 4, and $5F:E9DC gives the
+// tone: warm browns, not greys (converter/common/luma_tone.py). The MD's levels stand in for the
+// source's components (port_luma_levels: the console's output in 5 bits). A colour near white that
+// its levels put past the table's last tone keeps that tone: the source's black past it is reached by
+// none of the effect's pictures (port_route checks).
+#ifdef PORT_LUMA_TONE
+static u16 portLuma(u16 color)
 {
-    u16 gray = (((color >> 1) & 7) * 77 + ((color >> 5) & 7) * 150 + ((color >> 9) & 7) * 29 + 128) >> 8;
-    return (gray << 1) | (gray << 5) | (gray << 9);
+    u16 entry = (5 * port_luma_levels[(color >> 1) & 7] + 10 * port_luma_levels[(color >> 5) & 7]
+                 + 2 * port_luma_levels[(color >> 9) & 7]) >> 4;
+    return port_luma_colors[entry > PORT_LUMA_LAST ? PORT_LUMA_LAST : entry];
 }
+#else
+#define portLuma(color) (color)     // no page has the effect, so gPortLuma is never set
+#endif
+// The text's colours in PAL0: the effect leaves them, as the source leaves its first eight ($03:C305).
+#define LUMA_TEXT_FIRST 13
 
 // 現在ステップのパレットを適用（VBlank は呼び側）。
 // CRAM 更新はすべて DMA_QUEUE で積み、呼び側の SYS_doVBlankProcess() が VBlank 中に転送する。
@@ -1180,8 +1193,8 @@ static void bgFadeApply(void)
             pal123[(p - 1) * 16 + k] = gSourceFade ? FADE_COLOR(palette[p][k]) : OTHER_COLOR(palette[p][k]);
     if (gPortLuma)
     {
-        for (u16 k = 0; k < 16; k++) pal0[k] = portGray(pal0[k]);
-        for (u16 k = 0; k < 48; k++) pal123[k] = portGray(pal123[k]);
+        for (u16 k = 0; k < LUMA_TEXT_FIRST; k++) pal0[k] = portLuma(pal0[k]);
+        for (u16 k = 0; k < 48; k++) pal123[k] = portLuma(pal123[k]);
     }
     PAL_setColors(0,  pal0,   16, DMA_QUEUE);
     PAL_setColors(16, pal123, 48, DMA_QUEUE);
@@ -3926,7 +3939,8 @@ static void portApplyLuma(void)
     u16 *palette = gPalWork;
     if (gShadowWant) { shadowAbort(); doVBlankFrame(); }   // read back the normal palette
     readBackgroundPalette(palette);
-    for (u16 i = 0; i < 64; i++) palette[i] = portGray(palette[i]);
+    for (u16 i = 0; i < 64; i++)
+        if (i < LUMA_TEXT_FIRST || i >= 16) palette[i] = portLuma(palette[i]);
     PAL_setColors(0, palette, 64, DMA_QUEUE);
     doVBlankFrame();
     gPortLuma = TRUE;
@@ -6797,7 +6811,7 @@ static void portSetSilColor(u16 color)
         u16 at = (p ? 16 : 13) - INK_COUNT;
         if (!p && !(palette[0][at] | palette[0][at + 1] | palette[0][at + 2])) continue;
         for (u16 k = 0; k < INK_COUNT; k++)
-            inks[p][k] = gPortLuma ? portGray(palette[p][at + k]) : palette[p][at + k];
+            inks[p][k] = gPortLuma ? portLuma(palette[p][at + k]) : palette[p][at + k];
         PAL_setColors(p * 16 + at, inks[p], INK_COUNT, DMA_QUEUE);
     }
 }

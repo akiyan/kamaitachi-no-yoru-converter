@@ -1015,7 +1015,19 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         from port_route import morph_lut
         lines += ['#define PORT_MORPHS 1', 'static const unsigned char port_morph_lut[32][8] = {' +
                   ','.join('{' + ','.join(map(str, morph_lut(step))) + '}' for step in range(32)) + '};']
-    if OPS['PORT_NOISE'] in program[::2]:
+    if OPS['PORT_LUMA'] in program[::2]:
+        # Picture effect $01 (converter/md/build_profile.luma): the 5-bit value of each MD level, and
+        # the tone table's colours in MD words. The table's last entry is the black past it, which the
+        # pictures of the effect never reach on the source (port_route checks); the runtime keeps a
+        # colour that its levels put there on the entry before.
+        luma = json.loads(profile.read_text())['luma']
+        if len(luma['levels']) != 8 or len(luma['colors']) < 2:
+            raise ValueError('The tone table of $103A 1 is not whole')
+        lines += ['#define PORT_LUMA_TONE 1',
+                  f"#define PORT_LUMA_LAST {len(luma['colors']) - 2}",
+                  'static const unsigned char port_luma_levels[8] = {' + ','.join(map(str, luma['levels'])) + '};',
+                  'static const unsigned short port_luma_colors[] = {'
+                  + ','.join(f'0x{c:03x}' for c in luma['colors'][:-1]) + '};']
         # Picture effect $1D (noise_tables.py): the people of each scene, as the program lists them.
         import noise_tables
         from port_route import NOISE_DELAY
