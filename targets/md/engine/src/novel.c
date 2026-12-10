@@ -83,6 +83,8 @@ static bool nvlAdvanceBlocked;// SFX 再生中など、送り入力/アイコン
 
 static const char *nvlPos;    // 現在ページ内の読み取り位置
 static const u16 *nvlShortCodes;  // NVL_setShortCodes: 1バイトの字の転送コード
+static const u16 *nvlTokens;      // NVL_setTokens: 字の並びの表（転送の枠ごとの位置、0なら字）
+static u16 nvlTokenFirstCode, nvlTokenFirst, nvlTokenLast;
 static const char *nvlNameReturn; // 名前の展開中なら本文へ戻る位置
 static char nvlNames[NVL_NAMES][NVL_NAME_BYTES + 1];
 static u16  nvlPause;         // 句読点の小休止カウント（>0 の間は描画を進めない）
@@ -434,6 +436,19 @@ static u8 revealOne(void)
             u16 code = size == 1 ? nvlShortCodes[c - NVL_SHORT_FIRST] : ((u16)c << 8) | (u8)nvlPos[1];
             u8 lead = code >> 8, trail = code & 0xFF;
 
+            // A run of glyphs (NVL_setTokens): read its glyphs in the table, then come back after it.
+            if (nvlTokens && code >= nvlTokenFirstCode && !nvlNameReturn)
+            {
+                u16 slot = (u16)(lead - 0x81) * 188 + trail - (trail < 0x80 ? 0x40 : 0x41);
+                u16 at = slot <= nvlTokenLast ? nvlTokens[slot - nvlTokenFirst] : 0;
+                if (at)
+                {
+                    nvlNameReturn = nvlPos + size;
+                    nvlPos = (const char *)nvlTokens + at;
+                    continue;
+                }
+            }
+
 #ifdef PORT_SOURCE_GLYPHS
             (void)lead;
             (void)trail;
@@ -576,6 +591,14 @@ void NVL_setName(u16 which, const char *transport)
 const char *NVL_name(u16 which) { return nvlNames[which < NVL_NAMES ? which : 0]; }
 
 void NVL_setShortCodes(const u16 *codes) { nvlShortCodes = codes; }
+
+void NVL_setTokens(const u16 *table, u16 firstCode, u16 first, u16 last)
+{
+    nvlTokens = table;
+    nvlTokenFirstCode = firstCode;
+    nvlTokenFirst = first;
+    nvlTokenLast = last;
+}
 
 void NVL_init(VDPPlane plane, u16 pal, u16 baseTile)
 {

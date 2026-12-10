@@ -65,10 +65,14 @@ void NVL_setFadeOutHook(void (*hook)(u8));
  *  0=主人公（$101B）、1=ヒロイン（$101C）、2-4=犯人の名前の判定がリスト0-2に残した名前
  *  （$101D-$101F。$04:9629 が判定のたびに slot = リスト + 2 へ書く）。 */
 #define NVL_NAMES 5
-/** 本文の NVL_SHORT_FIRST 以上の1バイトは、表 codes[byte - NVL_SHORT_FIRST] の字（2バイトの転送コード）。
- *  よく出る字を1バイトにして本文を小さくする（scripts/port_font.py short_codes）。NULL なら使わない。 */
+/** 本文の NVL_SHORT_FIRST 以上の1バイトは、表 codes[byte - NVL_SHORT_FIRST] の字か字の並び（2バイトの転送コード）。
+ *  よく出るものを1バイトにして本文を小さくする（scripts/story_tokens.py encode）。NULL なら使わない。 */
 #define NVL_SHORT_FIRST 0xA0
 void NVL_setShortCodes(const u16 *codes);
+/** 本文で繰り返す字の並びは、字のない転送コード1つで書く（scripts/story_tokens.py）。table は転送の枠
+ *  first..last ごとに並びの位置（表の先頭からのバイト数、0なら字）を持ち、その後ろに並びの字（NUL終端）。
+ *  firstCode は first の転送コード。描画はその字を読み、名前と同じくコードの後へ戻る。 */
+void NVL_setTokens(const u16 *table, u16 firstCode, u16 first, u16 last);
 /** 本文の名前を転送コードの字列で設定する。NUL終端。 */
 void NVL_setName(u16 which, const char *transport);
 const char *NVL_name(u16 which);

@@ -13,7 +13,7 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
-from port_font import SHORT_FIRST, SourceFont, render as render_glyph
+from port_font import SHORT_FIRST, SourceFont, render as render_glyph, transport
 # A program counter in the ROM counts instructions, not words (port_route.instruction_of).
 from port_route import by_instruction, instruction_of
 
@@ -499,13 +499,20 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     # part that grows with the story — about 17 bytes of every event — and the fixed part is 2 MB.
     # A page's own text and the text of the choice it carries make one block, so the runtime selects
     # the window once for the page it shows and reads nothing of another page while it is up.
-    # The glyphs it uses most are a byte each there (port_font.SourceFont.short_codes, novel.c
+    # The glyphs and runs of glyphs it uses most are a byte each there (story_tokens.encode, novel.c
     # NVL_setShortCodes), chosen from this build's own text.
     import story_banks
     story_texts = [[page['runs']] + ([page['choice_intro_runs']] + page['choice_options'] if 'choice_options' in page else [])
                    for page in pages]
-    story_short = font.short_codes(runs for block in story_texts for runs in block)
-    story_blocks = [[font.runs_bytes(runs, story_short) for runs in block] for block in story_texts]
+    # The runs of glyphs it repeats are a code each as well, their glyphs kept once in a table at the
+    # start of the window's page (story_tokens.py, novel.c NVL_setTokens); the byte codes go to what
+    # it uses most of both.
+    import story_tokens
+    coded = story_tokens.encode([list(font.codes(runs)) for block in story_texts for runs in block],
+                                font.token_codes(), short_first=SHORT_FIRST)
+    items = iter(coded['items'])
+    story_blocks = [[next(items) for _ in block] for block in story_texts]
+    story_short = coded['short']
     # The link can leave room for the story's last page in the fixed part: converter/md/build_rom.py
     # builds again with it in PORT_FIXED_PAGES, {window: [page, address]}, and that page is read there.
     fixed_pages = json.loads(os.environ.get('PORT_FIXED_PAGES') or '{}')
@@ -520,23 +527,24 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     # text fills what they leave: the last page, which the fixed part can keep, is then only what
     # does not fit (2026-12-10: the 70,656-byte scene table had a page of its own after 20 KB the
     # first one had left).
-    story_pages = [bytearray()]
+    story_head = coded['table'] + bytes(-len(coded['table']) % 4)
+    story_pages = [bytearray(story_head)]
     PORT_RESUME_BYTES, PORT_CHOICE_BYTES, PORT_SCENE_BYTES = 16, 16, 46
     story_options = sum(len(page['choice_options']) for page in pages if 'choice_options' in page)
-    option_bank, option_addr, option_where = story_banks.place(story_pages, 4 * story_options, fixed=story_fixed)
+    option_bank, option_addr, option_where = story_banks.place(story_pages, 4 * story_options, fixed=story_fixed, head=story_head)
     resume_bank, resume_addr, resume_where = story_banks.place(
-        story_pages, PORT_RESUME_BYTES * len(pages), fixed=story_fixed)
+        story_pages, PORT_RESUME_BYTES * len(pages), fixed=story_fixed, head=story_head)
     # Only the pages with a choice have a row, after the list of those pages (u16 each, in order) that
     # the runtime looks the page up in (main.c portChoiceRow): a row for every page left 16 bytes on
     # each of the thousands without one (2026-12-09: 63 KB of the default build, its second story page).
     choice_pages = [i for i, page in enumerate(pages) if 'choice_options' in page]
     choice_bank, choice_addr, choice_where = story_banks.place(
-        story_pages, (2 + PORT_CHOICE_BYTES) * len(choice_pages), fixed=story_fixed)
+        story_pages, (2 + PORT_CHOICE_BYTES) * len(choice_pages), fixed=story_fixed, head=story_head)
     scene_rows = list(dict.fromkeys(scene_row(page) for page in pages))
     scene_at = {row: i for i, row in enumerate(scene_rows)}
     scene_bank, scene_addr, scene_where = story_banks.place(
-        story_pages, PORT_SCENE_BYTES * len(scene_rows), fixed=story_fixed)
-    story_pages, story_places = story_banks.pack(story_blocks, fixed=story_fixed, pages=story_pages)
+        story_pages, PORT_SCENE_BYTES * len(scene_rows), fixed=story_fixed, head=story_head)
+    story_pages, story_places = story_banks.pack(story_blocks, fixed=story_fixed, pages=story_pages, head=story_head)
     lines = ["#ifndef _SCRIPT_H_", "#define _SCRIPT_H_", '#include "savegame.h"',
              "#define NVL_PORT_SAVE 1", f"#define NVL_SKIP_TITLE {int(title_art is None and title_source is None)}",
              "#define NVL_SKIP_INTRO 1",
@@ -827,7 +835,18 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     if story_short:
         lines += [f"#define PORT_SHORT_FIRST 0x{SHORT_FIRST:02X}",
                   "static const unsigned short port_short_codes[] = {"
-                  + ','.join(f'0x{code:04X}' for code, _ in sorted(story_short.items(), key=lambda item: item[1])) + "};"]
+                  + ','.join(f'0x{code:04X}' for code in story_short) + "};"]
+    if coded['runs']:
+        # The runs' table opens every window page of the story (story_banks.pack's head), or the
+        # page the fixed part keeps when that is the only one.
+        _, tokens_at = story_banks.locate(story_pages[:1], fixed=story_fixed)
+        # The window holds the first page while the page the fixed part keeps is read (main.c
+        # storySelect), so its text finds the table there as well.
+        lines += [f"#define PORT_STORY_TOKENS ((const unsigned short *)0x{tokens_at:06X}UL)",
+                  f"#define PORT_STORY_FIRST 0x{story_banks.FIRST_BANK:02X}",
+                  f"#define PORT_TOKEN_FIRST_CODE 0x{transport(coded['first']):04X}",
+                  f"#define PORT_TOKEN_FIRST {coded['first']}",
+                  f"#define PORT_TOKEN_LAST {coded['last']}"]
     if route_mode:
         entries = sorted(json.loads(backgrounds.read_text())['resources'], key=lambda e:e['md_id'])
         lines.append('static const unsigned short PORT_BG_LOAD_FRAMES[] = {' + ','.join(str(e.get('source_load_frames',14)) for e in entries) + '};')
@@ -1204,7 +1223,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     if story_fixed is not None:
         (story_out / 'story_fixed.bin').write_bytes(story_banks.fixed_bytes(story_pages, story_fixed))
     (story_out / 'story_banks.json').write_text(
-        json.dumps(story_banks.report(story_pages, fixed=story_fixed), indent=2) + '\n')
+        json.dumps(story_banks.report(story_pages, fixed=story_fixed, head=story_head), indent=2) + '\n')
     header.write_text('\n'.join(lines) + '\n')
     (header.parent / 'profile_data.h').write_text(profile_text)
     if OPS['PORT_CREDITS'] in program[::2] and credits is None:

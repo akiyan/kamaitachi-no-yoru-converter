@@ -49,22 +49,29 @@ def locate(pages, first_bank=FIRST_BANK, fixed=None):
     return first_bank + index, WINDOW
 
 
-def pack(blocks, first_bank=FIRST_BANK, fixed=None, pages=None):
+def new_page(pages, head, fixed=None):
+    """A page more, starting with ``head`` unless it is the page the fixed part keeps: what every
+    window page of the story holds at its start (the runs' table, compile_port), so the window has it
+    whichever page is selected, and the fixed part's page reads it there too."""
+    pages.append(bytearray(b'' if fixed is not None and len(pages) == fixed[0] else head))
+
+
+def pack(blocks, first_bank=FIRST_BANK, fixed=None, pages=None, head=b''):
     """Place every block in a page and say where each of its items landed.
 
     ``blocks`` is one list of byte strings per story page: its text first, then its choice's
     question and options where it has one. Each item is stored NUL terminated, as the renderer
-    reads it. ``pages`` goes on after what is already in them (the tables ``place`` reserved).
-    Returns ``(pages, places)`` where ``places[i]`` is ``(bank, [address, ...])`` with the
+    reads it. ``pages`` goes on after what is already in them (the tables ``place`` reserved), and
+    each page this adds starts with ``head`` (new_page). Returns ``(pages, places)`` where ``places[i]`` is ``(bank, [address, ...])`` with the
     addresses the runtime reads through the window.
     """
     pages, places = pages if pages is not None else [bytearray()], []
     for block in blocks:
         need = sum(aligned(len(item) + 1) for item in block)
-        if need > PAGE_BYTES:
-            raise ValueError(f'A story page needs {need} bytes, more than one mapper page')
+        if need + len(head) > PAGE_BYTES:
+            raise ValueError(f'A story page needs {need} bytes, more than one mapper page holds')
         if len(pages[-1]) + need > PAGE_BYTES:
-            pages.append(bytearray())
+            new_page(pages, head, fixed)
         page = pages[-1]
         bank, base = locate(pages, first_bank, fixed)
         addresses = []
@@ -99,8 +106,10 @@ def fixed_bytes(pages, fixed=None):
     return b'' if fixed is None else bytes(pages[fixed[0]])
 
 
-def report(pages, first_bank=FIRST_BANK, fixed=None):
-    result = dict(window=f'0x{WINDOW:06X}', register='0xA130F9', first_bank=first_bank,
+def report(pages, first_bank=FIRST_BANK, fixed=None, head=b''):
+    """The pages' sizes. ``head`` says what each page after the first starts with (new_page), which
+    the last one leaves out when the fixed part keeps it (converter/md/build_rom.fixed_page_choices)."""
+    result = dict(window=f'0x{WINDOW:06X}', register='0xA130F9', first_bank=first_bank, head=len(head),
                   pages=[dict(bank=first_bank + i, bytes=len(page))
                          for i, page in enumerate(window_pages(pages, fixed))])
     if fixed is not None:
@@ -108,7 +117,7 @@ def report(pages, first_bank=FIRST_BANK, fixed=None):
     return result
 
 
-def place(pages, size, first_bank=FIRST_BANK, align=4, fixed=None):
+def place(pages, size, first_bank=FIRST_BANK, align=4, fixed=None, head=b''):
     """Reserve ``size`` bytes for a table that is read by index, and say where it went.
 
     A table stays whole in one page, because the runtime adds the index to one address and must
@@ -121,8 +130,8 @@ def place(pages, size, first_bank=FIRST_BANK, align=4, fixed=None):
         raise ValueError(f'A story table of {size} bytes does not fit in one mapper page')
     start = (len(pages[-1]) + align - 1) // align * align
     if start + size > PAGE_BYTES:
-        pages.append(bytearray())
-        start = 0
+        new_page(pages, head, fixed)
+        start = (len(pages[-1]) + align - 1) // align * align
     page = pages[-1]
     page.extend(b'\0' * (start - len(page) + size))
     bank, base = locate(pages, first_bank, fixed)
