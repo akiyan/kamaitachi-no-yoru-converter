@@ -173,10 +173,23 @@ def song_attenuation(song, options):
     return min(15, max(0, steps)), max(0, -steps)
 
 
-def rom_plan(table):
+STARTS = (0x1041, 0x1043, 0x1048)     # the audio tokens that start a song (gg_music.commands)
+
+
+def played(token_lists):
+    """The logical sounds the token lists start as songs may be (STARTS): what rom_plan's `played` takes."""
+    return {token[2][-1] for tokens in token_lists for token in tokens
+            if token[0] == 'audio' and token[1] in STARTS and token[2]}
+
+
+def rom_plan(table, played=None):
     """The songs the MSX2 plays, from the SFC ROM's own sequences: [(key, entry)] in play order, and where
     each of the game's songs is: {'bgm': {logical: index}, 'screens': {name: index},
     'selections': {'logical:control': index}, 'sections': {logical: {...}}}.
+
+    `played` (played() of the ways the build carries) narrows the table's story songs to those: a song of a
+    later play or of a way this port leaves out (route_text.ways) is no song the MSX2 can reach, and takes
+    no room in its ROM. Without it, every song of the table.
 
     The Game Gear's rom_plan, read for this chip (the MSX2 moved to the ROM's sequences on 2026-11-29, the
     last console to): a story logical plays its table entry without a `trace` tag, and the screens' songs,
@@ -204,12 +217,16 @@ def rom_plan(table):
     where = dict(bgm={}, screens={}, selections={}, sections={})
     sounds = {int(logical) for logical in table.get('bgm', {})} | {
         int(logical) for logical in table.get('rom_bgm', {})}
+    if played is not None:
+        sounds &= set(played)
     for logical in sorted(sounds):
         where['bgm'][str(logical)] = take(plain.get(logical), f'sound {logical}')
     for name in table.get('screens', {}):
         where['screens'][name] = take(next((k for k, e in rom.items() if e.get('screen') == name), None),
                                       f'the {name} screen')
     for selection in table.get('selections', []):
+        if played is not None and selection['logical'] not in played:
+            continue
         key = next((k for k, e in rom.items() if e.get('selection') == dict(logical=selection['logical'],
                                                                             control=selection['control'])), None)
         where['selections'][f"{selection['logical']}:{selection['control']}"] = take(
@@ -271,8 +288,9 @@ def _song(job):
     return made[0], made[2]
 
 
-def build(output, rom, cache=None, mml2vgm=None, jobs=1):
-    """Every song of the plan from the ROM's own sequences: write music.bin and music.json.
+def build(output, rom, cache=None, mml2vgm=None, jobs=1, played=None):
+    """Every song of the plan (rom_plan, with `played`) from the ROM's own sequences: write music.bin and
+    music.json.
 
     Each song is traced on the ROM's driver (cached in `cache` by the ROM and the driver model), written
     as MML for the YM2413 and the AY (msx_mml.gwi, the entry's msx_parts) and compiled by mml2vgm's
@@ -281,7 +299,7 @@ def build(output, rom, cache=None, mml2vgm=None, jobs=1):
     import pickle
     table = json.loads(MAPPING.read_text())
     options = json.loads(OPTIONS.read_text())
-    order, where = rom_plan(table)
+    order, where = rom_plan(table, played)
     # The songs' levels are set against one build of the compiler, so its revision is pinned and checked
     # (converter/common/mml2vgm.py); music.json records which build made these songs.
     compiler = mml2vgm_pin.compiler(mml2vgm)
