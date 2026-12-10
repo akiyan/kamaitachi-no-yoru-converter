@@ -288,13 +288,25 @@ def resolve(ir, profile, later_plays=False, states=None):
     branches = []
     _branches(nodes, fallthrough, profile.get('branches', []), None, events, at_choice, None, events,
               route_flags, branches, later_plays=later_plays, states=states)
+    runtime = {flag for branch in branches for flag in branch.get('runtime_working', [])}
+    for branch in branches:
+        condition = branch.get('condition') or {}
+        if condition.get('working') and condition['flag'] not in runtime:
+            # The build takes this condition while playing, which it can only do for a flag it
+            # carries: one a way brings into code it shares (_runtime_working) or one the way itself
+            # writes after the gate (_revisit_flag). Any other side of a working condition is
+            # another path, not another state, and is carried by a way from a choice instead.
+            raise ValueError(
+                f'The other side of the condition on working {condition["flag"]} at '
+                f'{branch["choice"]["node"]} is another path, not another state: the build does not '
+                'carry that flag at runtime, so the way behind it is one from a choice that leaves '
+                'the flag as this side has it (docs/branches.md)')
     return dict(format='kamaitachi-resolved-route', version=1, route=profile['id'],
                 source_sha1=profile['source_sha1'], names=profile['names'], nodes=path,
                 decisions=decisions, events=events, branches=branches, endpoint=profile['endpoint'],
                 # The working flags the build keeps at runtime: those a way brings into code it shares
                 # with the route. Every condition on one is taken while playing (port_route.py).
-                runtime_working=sorted({flag for branch in branches
-                                        for flag in branch.get('runtime_working', [])}),
+                runtime_working=sorted(runtime),
                 boot=boot_events(ir, nodes),
                 final_state=dict(persistent=sorted(persistent), working=sorted(working), route_fields=fields))
 
@@ -329,6 +341,43 @@ def _branches(nodes, fallthrough, specs, parent, parent_events, parent_at_choice
         _branches(nodes, fallthrough, spec.get('branches', []), len(out) - 1, branch['events'], at_choice,
                   branch['choice']['index'] if after is None else after, events, route_flags, out,
                   later or 'condition' in spec, later_plays, states)
+
+
+def _revisit_flag(event, on_working, parent_events, state):
+    """The working flag of a condition whose other side the same way reaches again, which the build
+    has to carry at runtime ({flag}), or nothing.
+
+    A condition on a working flag can part two states of one path or two paths. It parts two states
+    where the way the condition stands in **writes the flag after the gate**: the play comes back to
+    this code with it set and goes the other way, which no compiled state can tell apart - the
+    source's "once only" flags, set right after the condition that reads them ($0D:914C sets working
+    14, two events past the $0D:9146 that reads it). The build then keeps the flag at runtime and
+    asks the condition while playing (port_route.py runtime_working).
+
+    Where the flag is written before the gate, or nowhere on this way, the other side belongs to
+    another path - one that never passed the write - and a condition branch is the wrong shape for
+    it: working 2 is set in one place ($06:D9EC) and read in three, so the side its readers do not
+    take is reached by a way from a choice that never goes there, and the compiled state of such a
+    way already answers the condition (2026-12-10).
+    """
+    if not on_working:
+        return set()
+    flag = event['condition_value']
+    return {flag} if any(index > state['index']
+                         and item['event'].get('token') in (0x1022, 0x1023)
+                         and item['event']['arguments'][0]['value'] == flag
+                         for index, item in enumerate(parent_events)) else set()
+
+
+def _path_difference(walked, reviewed):
+    """Where a walk and the path a spec was reviewed with part, for the error that refuses it."""
+    for n, (got, want) in enumerate(zip(walked, reviewed)):
+        if got != want:
+            return f'node {n} is {got}, not {want}'
+    if len(walked) == len(reviewed):
+        return 'the same nodes in another order'
+    longer, which = ((walked, 'walks on to') if len(walked) > len(reviewed) else (reviewed, 'stops before'))
+    return f'{len(reviewed)} of {len(walked)} nodes: the walk {which} ' + ', '.join(longer[min(len(walked), len(reviewed)):][:4])
 
 
 def _runtime_working(branch, merge, persistent, working, route_flags, later):
@@ -388,7 +437,8 @@ def _condition_branch(nodes, fallthrough, branch, parent_events, at_choice, afte
     if used != set(policies):
         raise ValueError('Unused branch choice policies')
     if branch_path != branch['expected_nodes']:
-        raise ValueError('Resolved branch path differs from reviewed path')
+        raise ValueError('Resolved branch path differs from reviewed path: '
+                         + _path_difference(branch_path, branch['expected_nodes']))
     return dict(choice=dict(node=key[0], cursor=list(key[1]), index=state['index']), option=None,
                 condition=dict(flag=event['condition_value'],
                                persistent=sorted(branch.get('persistent', ())),
@@ -399,7 +449,9 @@ def _condition_branch(nodes, fallthrough, branch, parent_events, at_choice, afte
                                   if on_working else {})),
                 target=start[0], nodes=branch_path, decisions=decisions, events=branch_events,
                 merge=None if merge is None else dict(node=branch['merge'], index=merge),
-                runtime_working=_runtime_working(branch, merge, persistent, working, route_flags, True),
+                runtime_working=sorted(set(_runtime_working(branch, merge, persistent, working,
+                                                            route_flags, True))
+                                       | _revisit_flag(event, on_working, parent_events, state)),
                 endpoint=endpoint), branch_at_choice
 
 
@@ -440,7 +492,8 @@ def _branch(nodes, fallthrough, branch, parent_events, at_choice, after, events,
     if used != set(policies):
         raise ValueError('Unused branch choice policies')
     if branch_path != branch['expected_nodes']:
-        raise ValueError('Resolved branch path differs from reviewed path')
+        raise ValueError('Resolved branch path differs from reviewed path: '
+                         + _path_difference(branch_path, branch['expected_nodes']))
     return dict(choice=dict(node=key[0], cursor=list(key[1]), index=state['index']), option=branch['option'],
                 target=branch['target'], nodes=branch_path, decisions=decisions, events=branch_events,
                 merge=None if merge is None else dict(node=branch['merge'], index=merge),
