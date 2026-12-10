@@ -179,6 +179,9 @@ MD_LEVELS = np.array([round(i * 255 / 7) for i in range(8)], dtype=np.int32)
 # steps are brighter than the even spacing above. levels="dac" remaps the source through the
 # inverse so that a picture's dark tones land between the levels they are shown with.
 DAC_LEVELS = np.array([0, 49, 87, 119, 146, 174, 206, 255], dtype=np.float32)
+# 既定は "dac"。実機が出す段で色を選ばないと、暗部が段ごと明るく出る（全98枚で輝度誤差の
+# 中央値 9.3 → 5.2、明るさの偏り 7.0 → 0.8。docs/backgrounds.md）。
+DEFAULT_LEVELS = "dac"
 
 
 def dac_compensate(arr):
@@ -203,6 +206,13 @@ def snap_md_rgb(rgb):
 LAM_CHROMA, SAT_THR = 2.2, 24.0       # 適応彩度ペナルティ強度 / 低彩度とみなす閾値
 SPAR = 0.16                            # 少数派比率がこの値以下なら乱数寄せ
 DITHER_SEED = 12345                    # 再現ビルドのため固定
+
+
+def ycc_pixels(rgb):
+    """画素とパレット色の誤差を測る空間 (Y, Cb, Cr)。RGB の3軸を等しく測ると、暗部の微妙な色みに対して
+    「1チャンネルだけ1段上げた色」（MDの1段＝色みが大きく飛ぶ）が最も近くなり、原典にない色の斑点になる。
+    輝度と色みを分けて測れば、ディザは輝度を混ぜ、色みは原典どおりに保つ。"""
+    return ycc(rgb)
 
 
 def ycc(rgb):
@@ -659,7 +669,8 @@ def neutralize_pal(pal, cool_only):
 
 
 def process(path, darken, sky=0, sil_colors=None, use_pal0=True, resampling="dither",
-            flatramp=0, flat_thr=7.0, ramp_lam=8.0, ramp_sat=40.0, neutralize="off", variants=None, levels="linear"):
+            flatramp=0, flat_thr=7.0, ramp_lam=8.0, ramp_sat=40.0, neutralize="off", variants=None,
+            levels=DEFAULT_LEVELS):
     """1 画像 → (タイルバイト列, map[768], pals[4][16])。
     sky は旧実装の空ランプ固定用パラメータで、現在は使わない。
     sil_colors: シルエット用 _S 素材では各パレットから予約色数ぶん背景色を減らす。
@@ -745,13 +756,14 @@ def process(path, darken, sky=0, sil_colors=None, use_pal0=True, resampling="dit
                 pal = pals[g].astype(np.float64)
                 ibase = 0
             blk = arrf[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8].reshape(64, 3)
-            d = ((blk[:, None, :] - pal[None, :, :]) ** 2).sum(2)
+            blkF, palF = ycc_pixels(blk), ycc_pixels(pal)        # 誤差は (Y, Cb, Cr) で測る
+            d = ((blkF[:, None, :] - palF[None, :, :]) ** 2).sum(2)
             o2 = np.argsort(d, 1)[:, :2]          # 最近傍2色の index（0始まり）
             i0, i1 = o2[:, 0], o2[:, 1]
-            c0, c1 = pal[i0], pal[i1]
+            c0, c1 = palF[i0], palF[i1]
             v = c1 - c0
             den = (v * v).sum(1) + 1e-6
-            tproj = (((blk - c0) * v).sum(1) / den).clip(0, 1)   # c0→c1 上の射影
+            tproj = (((blkF - c0) * v).sum(1) / den).clip(0, 1)   # c0→c1 上の射影
             base = bthr[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8].reshape(64)
             rnd = rfield[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8].reshape(64)
             spar = np.minimum(tproj, 1 - tproj)   # 0=疎, 0.5=均衡
