@@ -200,17 +200,21 @@ def layout(streams, defines=None):
     return values, banks
 
 
-def assemble(code, banks):
-    """Bank 0 and the data banks, padded to a power of two."""
+def assemble(code, banks, names=None):
+    """Bank 0 and the data banks, padded to a power of two (names: the streams' of the banks, for the
+    error when they do not fit)."""
     rom = bytearray(code)
     for data in banks:
         rom += data
     size = BANK * 2
     while size < len(rom):
         size *= 2
+    if size > MAX_ROM:
+        largest = sorted(zip(names or [], banks), key=lambda item: -len(item[1]))[:6]
+        raise ValueError(f'The ROM takes {len(rom) // BANK} banks, more than the mapper\'s {MAX_ROM // BANK} '
+                         f'({MAX_ROM >> 20} MB); the largest: '
+                         + ', '.join(f'{name} {len(data) // BANK}' for name, data in largest))
     rom += bytes(size - len(rom))
-    if len(rom) > MAX_ROM:
-        raise ValueError(f'The ROM takes {len(rom) >> 20} MB, more than the mapper\'s {MAX_ROM >> 20} MB')
     return bytes(rom)
 
 
@@ -254,7 +258,7 @@ def build(output, streams, defines=None):
         raise ValueError(f'The variables reach the code in RAM (${max(ends):04X})')
     banks[stream_order(streams).index('ramcode')] = ram + bytes(BANK - len(ram))
     banks[stream_order(streams).index('code1')] = code1
-    rom = assemble(code, banks)
+    rom = assemble(code, banks, stream_order(streams))
     (output / ROM_NAME).write_bytes(rom)
     (output / 'symbols.txt').write_text(''.join(f'{a:08x} D {n}\n' for n, a in sorted(names.items(), key=lambda x: x[1])))
     report = dict(format='kamaitachi-msx-build', version=1, rom=ROM_NAME, mapper=MAPPER, rom_bytes=len(rom), rom_mbit=mbit(len(rom)),

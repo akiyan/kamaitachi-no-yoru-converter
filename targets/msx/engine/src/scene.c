@@ -7,9 +7,9 @@
  * written into it (then copied to page 1), a change of the figures over text is made in it over a copy of
  * the shown page's text rows. The text's glyphs go into the shown page only (both during the camera flash).
  *
- * A picture (converter/msx/msx_scene.py: bitmap, 13 levels of 5 bits, their largest) goes
- * to the back page with its palette entries black, the text layer (page 2) is laid over its text rows
- * with LMMM and TIMP, and it shows. Its entries 0-12 then fade like the
+ * A picture (converter/msx/msx_scene.py: a header of 13 levels of 5 bits, their largest..., then the
+ * bitmap as codes that out.s's vdp_unpack writes) goes to the back page with its palette entries black,
+ * the text layer (page 2) is laid over its text rows with LMMM and TIMP, and it shows. Its entries 0-12 then fade like the
  * source's ($01:D2D8 / $D2EC, as gg_boot.fade_color): every frame the loss grows or
  * shrinks by floor(32768 / (1 + 6 x (127 - speed))) in 1/1024 levels, each 5-bit level
  * loses its whole levels (red one more from 2/8 of a level, green from 5/8) and the
@@ -35,17 +35,16 @@
 #include "vdp.h"
 
 #define DATA_WINDOW 0x8000U
-#define BANK_BYTES 0x4000U
-#define PICTURE_BYTES (128U * VDP_LINES)
 #define LEVELS 13
 #define BLACK_LOSS (32U << 10)
 #define FADE_LEAD 1                           /* from the source's first step to the frame the MSX takes it */
-#define BURN_AT (LEVELS * 3 + 1)     /* in the record's second bank, after the levels and their largest (the
+#define BURN_AT (LEVELS * 3 + 1)     /* in the record's header, after the levels and their largest (the
                                         converter's: the changes carry the burned bytes) */
 #define INKS_AT (BURN_AT + 16)       /* the first of the figures' inks (LEVELS: none) */
 #define FITTED_AT (INKS_AT + 1)      /* the largest of the picture's levels */
 #define MASK_INDEX 3U                /* bytes of a change's entry in the index */
 #define CONTINUED 0x40               /* in its address's high byte: the change goes on in the next (msx_figures) */
+#define HIGH_BANK 0x80               /* in its address's high byte: its bank is its byte + 256 */
 #define BLIND_STEP_FRAMES 3
 #define TEXT_PAGE_Y 512
 #define PICTURE_Y 256
@@ -56,6 +55,8 @@ extern const unsigned char start_palette[16 * 3];             /* main.c: the tex
 static unsigned char levels[LEVELS * 3];
 #define CURTAIN_AT (FITTED_AT + 1)   /* the curtains' entries per side (first, count), then per side and cel their levels */
 static unsigned char curtain_table[4 + 2 * 2 * 3 * CURTAIN_MOST];
+#define PICTURE_HEADER (CURTAIN_AT + sizeof curtain_table)   /* msx_scene.HEADER: the bitmap's codes follow */
+#define PICTURE_INDEX 4U             /* bytes of a picture's entry in the index: its bank, its address */
 static unsigned char maximum;                 /* the source palette's largest level: the fades run over it */
 static unsigned int scale = 256;              /* the picture's largest over it (8.8): a fade's loss for the picture */
 unsigned int scene_load_frames;               /* the frames the last picture took to load over the source's */
@@ -176,8 +177,8 @@ static void figures_apply(unsigned int change)
         data_bank(FIGURES_BANK);
         p = (const unsigned char *)(DATA_WINDOW + MASK_INDEX * change++);
         more = p[2] & CONTINUED;
-        fig_bank = FIGURES_BANK + p[0];
-        fig_at = (const unsigned char *)(p[1] | ((p[2] & ~CONTINUED) << 8));
+        fig_bank = FIGURES_BANK + p[0] + ((p[2] & HIGH_BANK) ? 256U : 0U);
+        fig_at = (const unsigned char *)(DATA_WINDOW | p[1] | (unsigned int)(p[2] & 0x3F) << 8);
         fig_apply();
     } while (more);
 }
@@ -373,9 +374,9 @@ static void wait_fade(void)
 
 void scene_picture(unsigned char record, unsigned char speed, unsigned int change)
 {
-    unsigned int bank = PICTURES_BANK + 2U * record;
+    unsigned int bank;
     unsigned char top, bottom;
-    const unsigned char *rest = (const unsigned char *)(DATA_WINDOW + PICTURE_BYTES - BANK_BYTES);
+    const unsigned char *rest;
     unsigned long back;
     unsigned char k;
     wait_fade();
@@ -390,14 +391,18 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
     vdp_wait();                             /* the back page's copy stops: the picture goes there */
     dirty_from = dirty_to = 0;
     back = (unsigned long)(shown_page ^ 3) << 15;
+    data_bank(PICTURES_BANK);               /* the record's place (msx_scene.stream): its header, its bitmap's codes */
+    rest = (const unsigned char *)(DATA_WINDOW + PICTURE_INDEX * record);
+    bank = PICTURES_BANK + (rest[0] | (unsigned int)rest[1] << 8);
+    rest = (const unsigned char *)(rest[2] | (unsigned int)rest[3] << 8);
     data_bank(bank);
-    vdp_fast_write(back, (const unsigned char *)DATA_WINDOW, BANK_BYTES);
-    data_bank(bank + 1);
-    vdp_fast_write(back + BANK_BYTES, (const unsigned char *)DATA_WINDOW, PICTURE_BYTES - BANK_BYTES);
     for (k = 0; k < LEVELS * 3; k++)
         levels[k] = rest[k];
     maximum = rest[LEVELS * 3];
+    inks_from = rest[INKS_AT];
+    memcpy(curtain_table, rest + CURTAIN_AT, sizeof curtain_table);
     k = rest[FITTED_AT];
+    vdp_unpack_write(back, bank, rest + PICTURE_HEADER);
     if (scene_morph) {
         /* $103F: the picture's colours at a step of the source's morph from black (its snow's entry kept) */
         const unsigned char *map = morph_maps[(scene_morph & 0x7F) - 1];
@@ -409,8 +414,6 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
         scene_morph = 0;
     }
     scale = maximum ? ((unsigned int)k << 8) / maximum : 256;
-    inks_from = rest[INKS_AT];
-    memcpy(curtain_table, rest + CURTAIN_AT, sizeof curtain_table);
     shown_record = record;
     fig_phase = 0xFF;
     fig_clean = shown_page ^ 3;
@@ -697,12 +700,12 @@ void scene_curtains_stop(unsigned int after)
 
 /* $06 / $07: the picture stretched down, or closed from the bottom in blinds (stretch.c, in the second code
    bank), then black; the shown page is the picture again behind the black. */
-void stretch_run(unsigned char record, unsigned char shutter) __banked;
+void stretch_run(unsigned char shutter) __banked;
 
 void scene_stretch(unsigned char shutter)
 {
     wait_fade();
-    stretch_run(shown_record, shutter);
+    stretch_run(shutter);
     picture_palette(BLACK_LOSS);
     vdp_hmmm(0, PICTURE_Y, 0, SHOWN_Y, 256, VDP_LINES);  /* page 1 into the shown page behind the black */
     vdp_wait();
