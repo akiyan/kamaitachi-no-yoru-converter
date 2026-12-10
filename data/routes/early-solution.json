@@ -6027,6 +6027,71 @@
                           "expected_nodes": [
                             "n_0b_b33c_0019",
                             "n_0b_e666_36ad"
+                          ],
+                          "branches": [
+                            {
+                              "choice": {
+                                "node": "n_0b_b33c_0019",
+                                "cursor": {
+                                  "bank": 11,
+                                  "address": 46730,
+                                  "bit_buffer": 920
+                                }
+                              },
+                              "option": 0,
+                              "target": "n_0b_b69a_0134",
+                              "endpoint": {
+                                "node": "n_0b_c4ec_0005",
+                                "cursor": {
+                                  "bank": 11,
+                                  "address": 53754,
+                                  "bit_buffer": 994
+                                },
+                                "token": 4120
+                              },
+                              "choices": [
+                                {
+                                  "node": "n_0b_b6e2_0035",
+                                  "cursor": {
+                                    "bank": 11,
+                                    "address": 47670,
+                                    "bit_buffer": 3
+                                  },
+                                  "option": 0,
+                                  "target": "n_0b_ba42_00c5"
+                                },
+                                {
+                                  "node": "n_0b_bab0_00ef",
+                                  "cursor": {
+                                    "bank": 11,
+                                    "address": 48798,
+                                    "bit_buffer": 45
+                                  },
+                                  "option": 0,
+                                  "target": "n_0b_beaa_00fb"
+                                },
+                                {
+                                  "node": "n_0b_beba_0074",
+                                  "cursor": {
+                                    "bank": 11,
+                                    "address": 49972,
+                                    "bit_buffer": 3
+                                  },
+                                  "option": 0,
+                                  "target": "n_0b_c340_0023"
+                                }
+                              ],
+                              "expected_nodes": [
+                                "n_0b_b69a_0134",
+                                "n_0b_b6e2_0035",
+                                "n_0b_ba42_00c5",
+                                "n_0b_bab0_00ef",
+                                "n_0b_beaa_00fb",
+                                "n_0b_beba_0074",
+                                "n_0b_c340_0023",
+                                "n_0b_c4ec_0005"
+                              ]
+                            }
                           ]
                         }
                       ]

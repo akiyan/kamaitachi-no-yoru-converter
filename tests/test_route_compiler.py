@@ -8,6 +8,16 @@ from port_route import extract, background_fade_arg, blind_arg, RED_DELAY
 
 
 class RouteCompiler(unittest.TestCase):
+    def test_a_route_with_no_shake_reads_as_no_shake(self):
+        # build_route_backgrounds writes shake: null when no way of the route shakes the screen
+        # (a build of the first play's ways alone). The compiler took that for a table and broke.
+        events = [dict(node='fixture', event=dict(op='text', source_ready_cursor=dict(bank=6, address=0x8000, bit_buffer=1),
+                                                  text='x', glyph_codes=[1]))]
+        backgrounds = dict(resources=[dict(sfc_id=1, md_id=0)], shake=None, snow_winds=None)
+        pages, *_ = extract(dict(names={}, events=events), backgrounds, compile_port.OPS,
+                            compile_port.PUNCT, compile_port.key)
+        self.assertEqual([0], [page['scene']['shake'] for page in pages])
+
     def test_snow_mode_persists_across_pages_and_clears_on_source_stop(self):
         events = []
         def add(op, address, **kwargs):

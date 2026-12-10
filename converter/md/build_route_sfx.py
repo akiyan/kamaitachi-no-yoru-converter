@@ -58,6 +58,10 @@ def marker_reads(route):
             event = item['event']; token = event.get('token'); arguments = event.get('arguments') or []
             if token in (0x1041, 0x1042, 0x1043, 0x1044) and arguments:
                 selector.pop(arguments[-1]['value'], None)
+            elif token == 0x1048 and len(arguments) == 2:
+                # A play that applies a selector at once ($0B:BC0A starts 162 with selector 3): a
+                # read after it is a read of the sound under that selector, as after a $1047.
+                selector[arguments[1]['value']] = arguments[0]['value']
             elif token == 0x1047 and len(arguments) == 2:
                 selector[arguments[1]['value']] = arguments[0]['value']
             elif token == 0x1046 and arguments:

@@ -12,6 +12,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 from extract_route import picture_ids, route_paths  # noqa: E402
+import snow_wind  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import red_noise  # noqa: E402
 import end_glyph  # noqa: E402
@@ -962,6 +963,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
                     if any(television.used(events) for events in route_paths(route)) else None),
         shake=shake.extract(rom, {effect for events in route_paths(route)
                                   for effect in shake.used(events)}) or None,
+        snow_winds=snow_wind.extract(rom, {effect for events in route_paths(route)
+                                           for effect in snow_wind.used(events)}),
         whiteout=whiteout.extract(rom, {effect for events in route_paths(route)
                                         for effect in whiteout.used(events)}) or None,
         flashes=flashes.extract(rom, {effect for events in route_paths(route)
