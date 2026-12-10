@@ -69,6 +69,9 @@ def music_fade_frames(rate, tempo):
 # A fade whose speed is past the source's table: the step is PORT_FADE_PAST's entry `selector`
 # instead of what the table's formula gives (fade_steps.py, main.c configureSourceFade).
 FADE_PAST_TABLE = 0x2000
+# The working flags a bookmark holds (SAVE_WORK_BYTES, docs/save-format.md), as the source's own
+# save block does.
+WORKING_FLAGS = 32
 
 
 def background_fade_arg(token, selector, maximum, past=None):
@@ -534,7 +537,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # source saves the page at its clear, before the gate, so a resume there has to read the gate
     # again and take the way where the bookmark's flag is set (2026-12-05, the way at $06:9488).
     gate_resume = None
-    gate_cursor = None          # the gate the page being written is to be the resume of
+    # The gates the page being written is to be the resume of: more than one where conditions stand
+    # in a row ($08:B154's working 16 and $08:B15A's persistent 51).
+    gate_cursors = []
     overlay_fade_max = 0
     picture_effect = None
     palette_full = False
@@ -600,7 +605,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             emit('PORT_WIND', after)
 
     def flush():
-        nonlocal text, runs, sources, fresh, fade_resume, gate_resume, gate_cursor
+        nonlocal text, runs, sources, fresh, fade_resume, gate_resume
         if sources and runs:
             if runs:
                 screen_runs.extend(deepcopy(runs))
@@ -617,12 +622,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                     pages.append(dict(key=list(page_key), text=text, runs=runs,
                                       source=sources, scene=deepcopy(scene), continuation=not fresh))
                     emit('TEXT' if fresh else 'TEXTCONT', len(pages)-1)
-                if gate_cursor is not None:
+                for gate_at in gate_cursors:
                     # The page whose text comes after the gate resumes at it, so a run of the way
                     # starts there. Where that text is a page compiled before, it keeps its own
                     # resume and the run starts at the page before the gate (set at the gate).
-                    if shown is None: gate_pages[gate_cursor] = len(pages) - 1
-                    gate_cursor = None
+                    if shown is None: gate_pages[gate_at] = len(pages) - 1
+                gate_cursors.clear()
                 fresh = False
                 fade_resume = gate_resume = None
                 scene["text_y"] = 0xFFFF
@@ -746,13 +751,27 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # state share one and only add their own GOTO arguments to patch (`slots`). Before 2026-12-07
     # the build stopped at the second way through such a choice, which is what a choice inside a
     # way that ends at an ending meets: every other way into the same ending walks it again.
+    def by_state(branch):
+        """Whether this branch is compiled once per state a way reaches its place in.
+
+        An option's branch is. So is a way behind a condition on a working flag the runtime carries:
+        that condition is a gate wherever the code it sits in stands, because a way that converged
+        into that code can be on either side of it, so every copy of the code needs the way's own
+        code from its own state. A way of a later play is compiled once, in the state its gate sits
+        in (branch_jumps): the persistent flags of a play are the same for every way of it."""
+        return not branch.get('condition') or bool(branch['condition'].get('working'))
+
     branch_copies = {(b['choice']['node'], tuple(b['choice']['cursor'])): []
-                     for b in route.get('branches', []) if not b.get('condition')}
+                     for b in route.get('branches', []) if by_state(b)}
     # Conditions with a way of a later play: (node, cursor) -> {None: the GOTO's argument index}.
     branch_jumps = {(b['choice']['node'], tuple(b['choice']['cursor'])): {}
-                    for b in route.get('branches', []) if b.get('condition')}
+                    for b in route.get('branches', []) if b.get('condition') and not by_state(b)}
     # The state right after each condition with a way, where that way starts.
     branch_states = {}
+    # The working flags the build keeps at runtime: a way brings one into code it shares with the
+    # route, so the conditions that read it ($1012/$1013) cannot be taken while compiling - the same
+    # code runs with the flag either way (extract_route.py _runtime_working, docs/branches.md).
+    runtime_working = set(route.get('runtime_working') or [])
     # Which lists' name checks have run on this way since the last page clear. The names stay in RAM
     # for the rest of the play, but a resume starts at a page, so a page that shows one has to be the
     # page its check is on; the slots are not in the bookmark (docs/profile.md).
@@ -921,7 +940,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return raw_id in sections and sections[raw_id][1]['control'] == control
 
     def compile_event(index, item):
-        nonlocal blades_open, iris_open, slit_open, band_open, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, sfx_released, pending_sil, black, fade_resume, gate_resume, gate_cursor, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, skip_echo, glyph_frames, title, people_reset, shaking
+        nonlocal blades_open, iris_open, slit_open, band_open, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, sfx_released, pending_sil, black, fade_resume, gate_resume, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, skip_echo, glyph_frames, title, people_reset, shaking
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -1022,20 +1041,62 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                     copies[at_copy]['slots'].append(slots)
             return
         if op == 'conditional_jump':
-            # A condition with a way of a later play: with the persistent flag set (the bookmark's,
-            # docs/save-format.md) the program goes to that way's code after the route (patched below).
-            # The page's text so far is still to come, on both ways.
+            # A condition with a way behind it: a way of a later play, with the persistent flag set
+            # (the bookmark's, docs/save-format.md), or a way that brings a working flag into this
+            # code, which the runtime carries (runtime_working). The program goes to that way's code
+            # after the route (patched below); the page's text so far is still to come, on both ways.
             cursor = event['source_ready_cursor']
             here = (item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer']))
+            if event['token'] in (0x1012, 0x1013) and event['condition_value'] in runtime_working:
+                # A condition on a working flag the runtime carries: the ways disagree about it
+                # where they share this code, so it is asked while playing, in every copy of the
+                # code. The way behind it is compiled from this copy's state (branch_copies), as an
+                # option's branch is; where two copies stand in the same state they share one.
+                way = [b for b in route.get('branches', []) if b.get('condition')
+                       and (b['choice']['node'], tuple(b['choice']['cursor'])) == here
+                       and b['condition']['flag'] == event['condition_value']]
+                if not way:
+                    raise ValueError(f'The working flag {event["condition_value"]} is carried while '
+                                     f'playing, so the condition on it at {item["node"]} needs the way '
+                                     'behind it: a branch with that condition (docs/branches.md)')
+                if way[0]['condition']['flag'] >= WORKING_FLAGS:
+                    # The bookmark holds 32 of them (docs/save-format.md), as the source's own block
+                    # does, so a greater one would be a misread command.
+                    raise ValueError(f"The working flag {way[0]['condition']['flag']} is past the "
+                                     f'{WORKING_FLAGS} a bookmark holds')
+                copies = branch_copies[here]
+                state = snapshot()
+                at_copy = next((n for n, copy in enumerate(copies) if same(state, copy['state'])), None)
+                # The page whose text comes after the gate resumes at it, so a run from a bookmark
+                # reads the gate again and takes the way when the flag is set - in every copy, since
+                # a resume lands in the copy the way it is on walks.
+                if gate_resume is None: gate_resume = len(program)
+                if not copies:
+                    # Which page a run of the way starts at is the first copy's, the route's own
+                    # walk of this code: that is where a bookmark of the first play resumes
+                    # (ops check_branches.gate_page).
+                    if pages: gate_pages[here[1]] = len(pages) - 1
+                    gate_cursors.append(here[1])
+                emit('PORT_IF_WORK' if way[0]['condition']['set'] else 'PORT_IF_NOT_WORK',
+                     way[0]['condition']['flag'])
+                emit('GOTO', 0)
+                slots = {None: [len(program) - 1]}
+                if at_copy is None:
+                    copies.append(dict(state=state, names=dict(name_slots), slots=[slots]))
+                else:
+                    copies[at_copy]['slots'].append(slots)
+                return
             later = [b for b in route.get('branches', []) if b.get('condition')
                      and (b['choice']['node'], tuple(b['choice']['cursor'])) == here
                      and b.get('parent') == compiling]
             if later and index == later[0]['choice']['index']:
                 jumps = branch_jumps[here]
                 if jumps: raise ValueError('A condition with a later way is compiled twice')
-                gate_resume = len(program)
+                # Two conditions can stand in a row ($08:B154 reads working 16, then $08:B15A
+                # persistent 51): the page resumes at the first, so that a run from it reads both.
+                if gate_resume is None: gate_resume = len(program)
                 if pages: gate_pages[here[1]] = len(pages) - 1   # until a page of its own resumes at it
-                gate_cursor = here[1]
+                gate_cursors.append(here[1])
                 emit('PORT_IF_FLAG', later[0]['condition']['flag'])
                 emit('GOTO', 0)
                 jumps[None] = len(program) - 1
@@ -1080,7 +1141,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             skip_clear_wait = False
             name_slots.clear()
             flush(); hidden = title = False; fresh = True; screen_runs.clear()
-            gate_resume = None          # the next page is saved after the gate, as the source does
+            # The source saves a page at its clear, so a clear after the gate means the next page is
+            # saved past it, on both sides: that page does not resume at the gate, and the page the
+            # build names for the gate stays the one before it (`gate_pages`, set at the gate), which
+            # is where a run of the way has to start (ops check_branches.gate_page). Leaving the
+            # cursor in `gate_cursors` named the page after the clear instead, and a run from it
+            # walked past the gate ($06:98CA, 2026-12-10).
+            gate_resume = None
+            gate_cursors.clear()
             emit('CLEAR', CLEAR_FROM_INPUT | CLEAR_WAIT_FRAMES if waits else 0)
             glyph_frames = 1  # the source restores its normal speed after the page clear ($00:ACE1)
             return
@@ -1794,7 +1862,19 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                     sync_silhouettes()
         elif token == 0x100D:
             chars = wait_chars(index, '\x0b') or None
-        elif token not in (0x1016, 0x1022, 0x1023):
+        elif token in (0x1022, 0x1023):
+            # $1022 n sets and $1023 n clears a working flag. The build takes the conditions on them
+            # while compiling, so they need no code - except for a flag its ways disagree about where
+            # they share code, which the runtime carries (runtime_working). Nothing reads one within a
+            # page, so the write goes where it stands without ending the page; a bookmark holds the
+            # flags, so a resume past it starts with them as this play left them.
+            if event['arguments'][0]['value'] in runtime_working:
+                if event['arguments'][0]['value'] >= WORKING_FLAGS:
+                    raise ValueError(f"The working flag {event['arguments'][0]['value']} is past the "
+                                     f'{WORKING_FLAGS} a bookmark holds')
+                emit('PORT_SET_WORK' if token == 0x1022 else 'PORT_CLEAR_WORK',
+                     event['arguments'][0]['value'])
+        elif token != 0x1016:
             deferred.append(dict(node=item['node'], cursor=event['source_ready_cursor'], token=token,
                                  name=event.get('name'), arguments=event.get('arguments', [])))
         if chars is not None:
@@ -1822,9 +1902,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         nonlocal blades_open, iris_open, slit_open, band_open, morph, current_effects, sfx_released, vignette, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black, \
             active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs, \
             sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, \
-            skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume, gate_resume, people_reset, gate_cursor
+            skip_echo, glyph_frames, title, next_tint, sil_tints, noise_people, fade_resume, gate_resume, people_reset
         state = deepcopy(state)
-        fade_resume = gate_resume = gate_cursor = None
+        fade_resume = gate_resume = None
+        gate_cursors.clear()
         (blades_open, iris_open, slit_open, band_open, morph, current_effects, sfx_released, vignette, fade_runs, active_ambience, active_sound, fading_song, song_marker_reads, pending_sil, black,
          active_controls, overlay_fade_max, picture_effect, palette_full, silhouette_slots, scene, text, runs,
          sources, screen_runs, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait,
@@ -1898,7 +1979,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             for at, branch in enumerate(branches):
                 if (branch['choice']['node'], tuple(branch['choice']['cursor'])) != here:
                     continue
-                if (branch.get('condition') is not None) != (copy is None):
+                if by_state(branch) != (copy is not None):
                     continue
                 if copy is None:
                     state, names = branch_states[here], branch_slots[here]

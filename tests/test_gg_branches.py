@@ -71,6 +71,14 @@ class WayTests(unittest.TestCase):
         self.assertEqual((ways[3].parent, ways[3].start, ways[3].option, ways[3].branch), (2, 4, 1, 2))
         self.assertEqual(ways[3].tokens[4:], [('glyph', 6)])
 
+    def test_a_way_that_brings_its_own_working_flags_back_stops_these_ports(self):
+        # Only the Mega Drive keeps a working flag while playing; here the route's code after the
+        # merge would run as if the way had never set it.
+        route = dict(events=[text(1), choice(0, 3), text(2), text(7)], branches=[
+            dict(branch(1, 1, [text(3)], merge=dict(index=3)), runtime_working=[16])])
+        with self.assertRaisesRegex(ValueError, 'working flags of its own'):
+            route_text.ways(route, PUNCT)
+
     def test_route_without_branches_is_one_way(self):
         self.assertEqual(route_text.ways(dict(events=[text(1)]), PUNCT), [route_text.Way([('glyph', 1)])])
 

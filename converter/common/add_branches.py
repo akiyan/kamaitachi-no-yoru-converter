@@ -20,7 +20,11 @@ from the walk, so a spec it does not accept is dropped and reported; the Mega Dr
 on a command it has no code for (`port_route.LEFT_OUT`); and the branches are played against the
 source afterwards (`docs/branches.md`).
 
-usage: add_branches.py SCENARIO_IR SURVEY_JSON PROFILE [--only NODE[:OPTION]] [--limit N]
+`way_survey.py --conditions` says the same of the ways behind the conditions on a working flag the
+build keeps at runtime (`extract_route._runtime_working`), which have no option of their own: those
+specs name the condition and the flags the way carries instead of a choice and an option.
+
+usage: add_branches.py SCENARIO_IR SURVEY_JSON PROFILE [--only NODE[:OPTION|:FLAG]] [--limit N]
                        [--new-commands] [--new-assets] [--later-plays] [--dry-run]
 """
 import argparse
@@ -73,9 +77,14 @@ def option_target(nodes, node, at, option):
 
 
 def spec_of(nodes, row):
-    """The branch spec for a surveyed option."""
-    spec = dict(choice=dict(node=row['choice'], cursor=cursor(row['cursor'])), option=row['option'],
-                target=row['target'])
+    """The branch spec for a surveyed option, or for the way behind a condition on a working flag
+    the build keeps at runtime (`way_survey.py --conditions`), which has no option of its own."""
+    if row.get('flag') is None:
+        spec = dict(choice=dict(node=row['choice'], cursor=cursor(row['cursor'])), option=row['option'],
+                    target=row['target'])
+    else:
+        spec = dict(condition=dict(node=row['choice'], cursor=cursor(row['cursor'])),
+                    working=list(row['working']))
     if row.get('merge'):
         spec['merge'] = row['merge']
     elif row.get('endpoint'):
@@ -103,14 +112,22 @@ def makes_choice(events, node, at):
                and cursor_key(item['event']['source_ready_cursor']) == tuple(at) for item in events)
 
 
-def host_of(profile, route, specs, row):
-    """The list a spec goes in: the profile's own branches, or those of the branch that walks the choice.
+def reads_condition(events, node, at):
+    """Whether a way's own walk passes that condition, which is where a branch behind it starts."""
+    return any(item['node'] == node and item['event']['op'] == 'conditional_jump'
+               and cursor_key(item['event']['source_ready_cursor']) == tuple(at) for item in events)
 
-    None where no way of the profile reaches the choice yet."""
-    if makes_choice(route['events'], row['choice'], row['cursor']):
+
+def host_of(profile, route, specs, row):
+    """The list a spec goes in: the profile's own branches, or those of the branch that walks the
+    choice (or, for the way behind a condition, that reads the condition).
+
+    None where no way of the profile reaches it yet."""
+    passes = reads_condition if row.get('flag') is not None else makes_choice
+    if passes(route['events'], row['choice'], row['cursor']):
         return profile.setdefault('branches', [])
     for at, branch in enumerate(route['branches']):
-        if makes_choice(branch['events'], row['choice'], row['cursor']):
+        if passes(branch['events'], row['choice'], row['cursor']):
             return specs[at].setdefault('branches', [])
     return None
 
@@ -142,6 +159,8 @@ def asked_for(row, only):
     names = {row['choice'], f"{row['choice']}:{row['option']}"}
     if row['option'] is not None and row['option'] < len(OPTION_NAMES):
         names.add(f"{row['choice']}:{OPTION_NAMES[row['option']]}")
+    if row.get('flag') is not None:
+        names.add(f"{row['choice']}:{row['flag']}")
     return bool(names & set(only))
 
 
@@ -190,8 +209,9 @@ def add(ir, rows, profile, only=(), limit=None, new_commands=False, new_assets=F
 
 
 def label(row):
-    return (f"${row['cursor'][0]:02X}:{row['cursor'][1]:04X} {row['choice']} "
-            f"option {OPTION_NAMES[row['option']]}")
+    what = (f"option {OPTION_NAMES[row['option']]}" if row.get('flag') is None
+            else f"working flag {row['flag']} {'set' if row['set'] else 'clear'}")
+    return f"${row['cursor'][0]:02X}:{row['cursor'][1]:04X} {row['choice']} {what}"
 
 
 def main():

@@ -22,6 +22,10 @@ typedef struct {
 #define SAVE_NAME_MAX 6
 #define SAVE_NAME_END 0xFFFFu
 #define SAVE_FLAG_BYTES 8
+/* The source's working flags (32, as its own save block holds them, docs/sfc-save-format.md): the
+ * flags one play works with. The port carries the ones its ways disagree about at code they share
+ * (port_route.py runtime_working); the rest it resolves while compiling. */
+#define SAVE_WORK_BYTES 4
 
 typedef struct {
     ResumeKey key;
@@ -34,13 +38,15 @@ typedef struct {
      * pending: the flags this play has set ($1020 n, SRAM +$10); an ending adds them to persistent. */
     uint8_t persistent[SAVE_FLAG_BYTES];
     uint8_t pending[SAVE_FLAG_BYTES];
+    /* The working flags this play has set ($1022 n / $1023 n), 0 in a record of format 2 or older. */
+    uint8_t working[SAVE_WORK_BYTES];
 } SaveRecord;
 
 enum SaveStatus { SAVE_EMPTY, SAVE_VALID, SAVE_DAMAGED, SAVE_INCOMPATIBLE, SAVE_WRITE_FAILED, SAVE_DISABLED };
 #define SAVE_BOOKS 3
 #define SAVE_SLOT_SIZE 128
 #define SAVE_BOOK_SIZE (2 * SAVE_SLOT_SIZE)
-#define SAVE_RECORD_SIZE 96
+#define SAVE_RECORD_SIZE 100
 #define SAVE_STORAGE_BYTES (SAVE_BOOKS * SAVE_BOOK_SIZE)
 
 enum SaveStatus save_store_load(const SaveIO *io, uint16_t book, uint32_t title, uint32_t route,

@@ -292,6 +292,11 @@ def ways(route, punctuation):
         parent = branch.get('parent')
         if parent not in numbers:
             continue
+        if branch.get('runtime_working'):
+            # Only the Mega Drive keeps a working flag at runtime (port_route.py runtime_working), so
+            # a way that brings one into the route's code cannot be compiled for these ports.
+            raise ValueError('A branch rejoins the route with working flags of its own: '
+                             f'{branch["choice"]}')
         before = branch_prefix(route, branch)
         head = tokens(dict(events=before), punctuation)
         whole = tokens(dict(events=before + branch['events']), punctuation)

@@ -170,10 +170,11 @@ def _walk(nodes, fallthrough, node_id, persistent, working, fields, choices, sto
                     raise ValueError(f'Unknown condition: {token}')
                 space = persistent if token in (0x1010, 0x1011) else working
                 taken = (flag in space) == (token in (0x1010, 0x1012))
-                if space is persistent:
-                    # a later play may take the other side here (a branch with a 'condition')
-                    at_choice[(node_id, cursor)] = dict(index=len(events) - 1, persistent=set(persistent),
-                                                        working=set(working), fields=dict(fields), taken=taken)
+                # The other side is a way of its own: a later play takes it where the flag is
+                # persistent, and a way that brings a working flag into this code where it is
+                # working (a branch with a 'condition', docs/branches.md).
+                at_choice[(node_id, cursor)] = dict(index=len(events) - 1, persistent=set(persistent),
+                                                    working=set(working), fields=dict(fields), taken=taken)
                 decisions.append(dict(node=node_id, cursor=cursor, kind='condition', flag=flag,
                                       space='persistent' if space is persistent else 'working', taken=taken))
                 if taken:
@@ -290,6 +291,10 @@ def resolve(ir, profile, later_plays=False, states=None):
     return dict(format='kamaitachi-resolved-route', version=1, route=profile['id'],
                 source_sha1=profile['source_sha1'], names=profile['names'], nodes=path,
                 decisions=decisions, events=events, branches=branches, endpoint=profile['endpoint'],
+                # The working flags the build keeps at runtime: those a way brings into code it shares
+                # with the route. Every condition on one is taken while playing (port_route.py).
+                runtime_working=sorted({flag for branch in branches
+                                        for flag in branch.get('runtime_working', [])}),
                 boot=boot_events(ir, nodes),
                 final_state=dict(persistent=sorted(persistent), working=sorted(working), route_fields=fields))
 
@@ -326,19 +331,45 @@ def _branches(nodes, fallthrough, specs, parent, parent_events, parent_at_choice
                   later or 'condition' in spec, later_plays, states)
 
 
+def _runtime_working(branch, merge, persistent, working, route_flags, later):
+    """The working flags a way carries into the route's code that the route does not have there.
+
+    Such a flag cannot be resolved while compiling, because the same code runs with it either way:
+    the build keeps it at runtime and takes the conditions that read it there (port_route.py
+    runtime_working, docs/branches.md). The persistent flags must still be the route's, except for a
+    way of a later play, which carries its own (the route's conditions on them stay the first play's).
+    """
+    if merge is None:
+        return []
+    route_persistent, route_working = (set(flags) for flags in route_flags[merge])
+    if not later and persistent != route_persistent:
+        raise ValueError('Branch reaches its merge with other persistent flags than the route: '
+                         f'{branch["merge"]}')
+    return sorted(working ^ route_working)
+
+
 def _condition_branch(nodes, fallthrough, branch, parent_events, at_choice, after, events, route_flags):
-    """The other side of a condition on a persistent flag, with the flags of a later play ('persistent':
-    the flags such a play has more than its parent). It leaves the parent at the condition; the name
+    """The other side of a condition on a flag, with the flags that take it: 'persistent' names the
+    flags a later play has more than its parent, 'working' those a way brings into this code (one the
+    build keeps at runtime, _runtime_working). It leaves the parent at the condition; the name
     'choice' in the result is that place. It ends at its own ending, or, with a 'merge', walks back
-    into the route like any other branch (a way a later play opens that returns to the story)."""
+    into the route like any other branch (a way that returns to the story)."""
     key = (branch['condition']['node'], cursor_key(branch['condition']['cursor']))
     state = at_choice.get(key)
     if state is None or 'taken' not in state:
         raise ValueError(f'Branch from a condition the route does not pass: {key}')
     item = parent_events[state['index']]
     event = item['event']
-    persistent = set(state['persistent']) | set(branch['persistent'])
-    taken = (event['condition_value'] in persistent) == (event['token'] == 0x1010)
+    on_working = event['token'] in (0x1012, 0x1013)
+    if ('working' in branch) != on_working or ('persistent' in branch) == on_working:
+        raise ValueError('A branch from a condition names the flags of the space the condition reads: '
+                         f'{key}')
+    persistent = set(state['persistent']) | set(branch.get('persistent', ()))
+    working = set(state['working']) ^ set(branch.get('working', ()))
+    space = working if on_working else persistent
+    # What this side holds at the condition, read before the walk below carries the flags on.
+    is_set = event['condition_value'] in space
+    taken = is_set == (event['token'] in (0x1010, 0x1012))
     if taken == state['taken']:
         raise ValueError(f'The flags of the branch do not change the condition: {key}')
     endpoint = branch.get('endpoint')
@@ -348,7 +379,7 @@ def _condition_branch(nodes, fallthrough, branch, parent_events, at_choice, afte
     if endpoint is None:
         merge = _merge_index(events, branch['merge'], state['index'] if after is None else after,
                              'condition')
-    working, fields = set(state['working']), dict(state['fields'])
+    fields = dict(state['fields'])
     policies = _policies(branch.get('choices', []))
     start = (event['true_target']['target_node_id'], 0) if taken else (item['node'], item['event_index'] + 1)
     branch_path, branch_events, decisions, branch_at_choice, used, _ = _walk(
@@ -358,15 +389,17 @@ def _condition_branch(nodes, fallthrough, branch, parent_events, at_choice, afte
         raise ValueError('Unused branch choice policies')
     if branch_path != branch['expected_nodes']:
         raise ValueError('Resolved branch path differs from reviewed path')
-    # A way of a later play carries its own persistent flags past the merge (the route's conditions on
-    # them stay those of the first play, docs/branches.md), so only the working flags must be the
-    # route's there, as they decide what the rest of the route does.
-    if merge is not None and working != set(route_flags[merge][1]):
-        raise ValueError(f'Branch reaches its merge with other working flags than the route: {branch["merge"]}')
     return dict(choice=dict(node=key[0], cursor=list(key[1]), index=state['index']), option=None,
-                condition=dict(flag=event['condition_value'], persistent=sorted(branch['persistent'])),
+                condition=dict(flag=event['condition_value'],
+                               persistent=sorted(branch.get('persistent', ())),
+                               # A condition on a working flag: the flags the way carries, and
+                               # whether its side is the one with this flag set (port_route.py emits
+                               # PORT_IF_WORK for it, PORT_IF_NOT_WORK for the other).
+                               **(dict(working=sorted(branch['working']), set=is_set)
+                                  if on_working else {})),
                 target=start[0], nodes=branch_path, decisions=decisions, events=branch_events,
                 merge=None if merge is None else dict(node=branch['merge'], index=merge),
+                runtime_working=_runtime_working(branch, merge, persistent, working, route_flags, True),
                 endpoint=endpoint), branch_at_choice
 
 
@@ -408,14 +441,11 @@ def _branch(nodes, fallthrough, branch, parent_events, at_choice, after, events,
         raise ValueError('Unused branch choice policies')
     if branch_path != branch['expected_nodes']:
         raise ValueError('Resolved branch path differs from reviewed path')
-    # A way of a later play rejoins the route with its own persistent flags: the route's conditions on
-    # them after the merge stay those of the first play (docs/branches.md).
-    if merge is not None and (working if later else (persistent, working)) != (
-            set(route_flags[merge][1]) if later else tuple(set(f) for f in route_flags[merge])):
-        raise ValueError(f'Branch reaches its merge with other flags than the route: {branch["merge"]}')
     return dict(choice=dict(node=key[0], cursor=list(key[1]), index=state['index']), option=branch['option'],
                 target=branch['target'], nodes=branch_path, decisions=decisions, events=branch_events,
-                merge=None if merge is None else dict(node=branch['merge'], index=merge), endpoint=endpoint), branch_at_choice
+                merge=None if merge is None else dict(node=branch['merge'], index=merge),
+                runtime_working=_runtime_working(branch, merge, persistent, working, route_flags, later),
+                endpoint=endpoint), branch_at_choice
 
 
 def inventory(route):
