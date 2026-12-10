@@ -5,7 +5,9 @@ scroll of BG1 and BG2 - the picture and the people - so the text on BG3 stands s
 earthquake, the one the fifth later-play way uses) is the plainest of them: `$03:8A0A` reads the
 pair at `$03:8D12,X`, puts the first word into BG1's and BG2's horizontal scroll and the second into
 their vertical, waits a frame and steps X by four; a pair whose first word is exactly `$8000` sends
-X back to 0, so the table repeats until `$103A 0` cancels the effect.
+X back to 0, so the table repeats until `$103A 0` cancels the effect. `$34` ($03:8A82) walks that
+same table once and ends at the sentinel instead (`repeats` is false), which is a single tremor of
+41 frames that nothing has to cancel.
 
 The scroll shadows the handler writes are the direct page the VBlank writer reads ($00:82FA, with
 the direct page at $0300): $035D/$035E to BG1HOFS, $035F/$0360 to BG1VOFS, $0361/$0362 to BG2HOFS
@@ -29,6 +31,14 @@ EFFECTS = {
                long_at=(0x03, 0x8B35), passes_at=(0x03, 0x8B1C),
                mask_at=(0x03, 0x8B43), add_at=(0x03, 0x8B46),
                wind_at=(0x03, 0x8B09)),
+    # $34 ($03:8A82) walks the earthquake's own table ($03:8D12), the picture alone and **once**:
+    # its sentinel ends the effect ($03:8AED cleans up) instead of sending X back to 0, so the
+    # source shakes for the table's 41 frames and stops. The handler registers a worker and returns,
+    # so the text goes on while it shakes and no $103A 0 is needed (the lab's observation: 2 frames
+    # of the mailbox, no VRAM or CGRAM of its own; decoder/docs/scenario_presentation_runtime_v000.md).
+    0x34: dict(table_at=(0x03, 0x8AA7), second_at=(0x03, 0x8AB3), sentinel_at=(0x03, 0x8AAB),
+               repeats=False, writes=('BG1_H', 'BG1_V'),
+               shadows=((0x03, 0x8AB0), (0x03, 0x8AB7))),
     0x3F: dict(table_at=(0x03, 0x8A2F), second_at=(0x03, 0x8A45), sentinel_at=(0x03, 0x8A33),
                repeats=True, writes=('BG1_H', 'BG2_H', 'BG1_V', 'BG2_V'),
                shadows=((0x03, 0x8A3F), (0x03, 0x8A42), (0x03, 0x8A49), (0x03, 0x8A4C))),

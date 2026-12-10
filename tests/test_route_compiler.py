@@ -18,6 +18,26 @@ class RouteCompiler(unittest.TestCase):
                             compile_port.PUNCT, compile_port.key)
         self.assertEqual([0], [page['scene']['shake'] for page in pages])
 
+    def test_a_one_shot_shake_runs_but_leaves_no_shake_on_the_page(self):
+        # $103A $34 shakes the picture for its table's own length and ends there, so nothing cancels
+        # it and the page after it is not shaking: a resume of that page must not start it again.
+        events = []
+        def add(op, address, **kwargs):
+            cursor = dict(bank=6, address=address, bit_buffer=1)
+            events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+        add('control', 0x8100, token=0x103A, arguments=[dict(value=0x34)])
+        add('text', 0x8102, text='x', glyph_codes=[1])
+        add('control', 0x8104, token=0x1025, arguments=[])
+        add('text', 0x8106, text='y', glyph_codes=[2])
+        shakes = {'52': dict(address='$03:8D12', repeats=False, steps=[[3, 1], [-1, -3]])}
+        backgrounds = dict(resources=[dict(sfc_id=1, md_id=0)], shake=shakes, snow_winds=None)
+        pages, _, program, *_ = extract(dict(names={}, events=events), backgrounds, compile_port.OPS,
+                                        compile_port.PUNCT, compile_port.key)
+        self.assertEqual([0, 0], [page['scene']['shake'] for page in pages])
+        # The shake is still asked for, as the only kind the route runs.
+        self.assertIn((compile_port.OPS['PORT_SHAKE'], 1),
+                      list(zip(program[::2], program[1::2])))
+
     def test_snow_mode_persists_across_pages_and_clears_on_source_stop(self):
         events = []
         def add(op, address, **kwargs):
@@ -1702,3 +1722,87 @@ class OpHandlers(unittest.TestCase):
         finally:
             compile_port.OPS.clear(); compile_port.OPS.update(ops)
         self.assertIn('PORT_NO_CODE', str(caught.exception))
+
+
+class SlitAndStutter(unittest.TestCase):
+    """The two effects the epilogue's ways brought: $2D's slit and $35's stutter."""
+
+    def route(self, *effects, overlay=None):
+        events = []
+        for i, effect in enumerate(effects):
+            cursor = dict(bank=6, address=0x8100 + 8 * i, bit_buffer=1)
+            events.append(dict(node='fixture', event=dict(op='control', token=0x103A,
+                                                          source_ready_cursor=cursor,
+                                                          arguments=[dict(value=effect)])))
+        cursor = dict(bank=6, address=0x8200, bit_buffer=1)
+        if overlay is not None:
+            events.append(dict(node='fixture', event=dict(op='control', token=0x1037, source_ready_cursor=cursor,
+                                                          arguments=[dict(value=overlay)])))
+        events.append(dict(node='fixture', event=dict(op='control', token=0x1027, source_ready_cursor=cursor,
+                                                      arguments=[dict(value=1), dict(value=1)])))
+        events.append(dict(node='fixture', event=dict(op='text', source_ready_cursor=dict(bank=6, address=0x8210, bit_buffer=1),
+                                                      text='x', glyph_codes=[1])))
+        return dict(names={}, events=events)
+
+    def compile_(self, *effects, overlay=None, overlays=()):
+        backgrounds = dict(resources=[dict(sfc_id=1, md_id=0)], shake=None, snow_winds=None,
+                           overlays=[dict(picture=1, overlay=one, md_id=i) for i, one in enumerate(overlays)])
+        return extract(self.route(*effects, overlay=overlay), backgrounds, compile_port.OPS,
+                       compile_port.PUNCT, compile_port.key)
+
+    def slit(self, program):
+        return [arg for op, arg in zip(program[::2], program[1::2]) if op == compile_port.OPS['PORT_SLIT']]
+
+    def test_the_open_takes_the_dots_the_command_names(self):
+        # $17 opens the next picture eight dots a frame, $2D three ($03:B112 enters the same routine
+        # with its own count), and the runtime reads them from PORT_SLIT's own argument.
+        for effect, dots in ((port_route.SLIT_OPEN, 8), (port_route.SLIT_OPEN_SLOW, 3)):
+            _, _, program, *_ = self.compile_(effect)
+            self.assertEqual([port_route.SLIT_OPENS | dots << 8 | port_route.SLIT_OPEN_DELAY],
+                             self.slit(program))
+
+    def test_the_stutter_runs_its_own_frames_and_ends_with_the_overlay(self):
+        # $35 stutters for 21 frames and its tail leaves BG2 on, so the page carries no blink to
+        # cancel and the overlay is what the resume of that page has to put back.
+        pages, _, program, *_ = self.compile_(port_route.BLINK_ONCE)
+        pairs = list(zip(program[::2], program[1::2]))
+        blinks = [arg for op, arg in pairs if op == compile_port.OPS['PORT_BLINK']]
+        self.assertEqual([port_route.BLINK_ONCE_FRAMES << 8 | port_route.BLINK_ONCE_MASK], blinks)
+        # Its loop waits a frame a pass, so the page is held for them whether or not BG2 holds a pair.
+        self.assertIn((compile_port.OPS['WAIT'], port_route.BLINK_ONCE_FRAMES), pairs)
+        self.assertEqual([0], [page['scene']['blink'] for page in pages])
+        self.assertEqual([1], [page['scene']['overlay'] for page in pages])
+
+
+class FadedSoundWithAMarker(unittest.TestCase):
+    """$1046 on a sound the way has just faded, whose sequence raises a marker of its own."""
+
+    def compile_(self, entry, rate=20):
+        events = []
+        for i, (token, args) in enumerate([(0x1041, [31]), (0x1044, [rate, 31]), (0x1046, [31])]):
+            events.append(dict(node='fixture', event=dict(op='control', token=token,
+                arguments=[dict(value=a) for a in args],
+                source_ready_cursor=dict(bank=1, address=0x8000 + i, bit_buffer=1))))
+        audio = dict(bgm={}, sfx=[dict({'logical_id': 31, 'md_id': 0, 'loop': True, 'tempo': 90,
+                                        'marker_min_frames': 0, 'marker_frames': []}, **entry)])
+        return extract(dict(names={}, events=events), dict(resources=[dict(sfc_id=1, md_id=0)]),
+                       compile_port.OPS, compile_port.PUNCT, compile_port.key, audio=audio)
+
+    def test_the_fade_ends_the_wait_where_no_marker_comes_before_it(self):
+        # The measurement looked 719 frames and the sequence answered nothing, so the fade (171
+        # frames at rate 20, tempo 90) is what the source's read waits for - as for a sequence that
+        # raises no marker at all. The sound loops, so there is no end of its own to wait for.
+        _, deferred, program, *_ = self.compile_(dict(markerless=False, marker_limit=719))
+        pairs = list(zip(program[::2], program[1::2]))
+        self.assertIn((compile_port.OPS['WAIT'], 171), pairs)
+        self.assertEqual([], [d['token'] for d in deferred])
+
+    def test_a_marker_before_the_fade_is_the_end_instead(self):
+        _, _, program, *_ = self.compile_(dict(markerless=False, marker_limit=719, marker_frames=[90]))
+        self.assertIn((compile_port.OPS['WAIT'], 90), list(zip(program[::2], program[1::2])))
+
+    def test_a_marker_the_measurement_did_not_reach_stops_the_build(self):
+        # Looked at for less than the fade lasts: the marker could be the earlier end, and the
+        # entry has to say so rather than the wait being guessed.
+        with self.assertRaisesRegex(ValueError, 'did not reach'):
+            self.compile_(dict(markerless=False, marker_limit=60))

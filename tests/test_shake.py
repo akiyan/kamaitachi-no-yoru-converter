@@ -61,6 +61,43 @@ def car(steps=((2, 0), (3, 8)), long_steps=((-1, 1), (3, 9), (3, -3)),
     return bytes(rom)
 
 
+def tremor(steps=((3, 1), (3, 4), (-1, -3)), table=0x038D12):
+    """A ROM with $34's handler where the reader looks for its instructions: the earthquake's table,
+    the picture's two scrolls, and a sentinel that ends the walk."""
+    rom = bytearray(0x400000)
+    spec = shake.EFFECTS[0x34]
+    write(rom, spec['table_at'], long_read(table))
+    write(rom, spec['second_at'], long_read(table + 2))
+    write(rom, spec['sentinel_at'], immediate(0xC9, shake.SENTINEL))
+    write(rom, spec['shadows'][0], store(shake.BG1_H))
+    write(rom, spec['shadows'][1], store(shake.BG1_V))
+    pairs = bytearray()
+    for across, down in steps:
+        pairs += (across & 0xFFFF).to_bytes(2, 'little') + (down & 0xFFFF).to_bytes(2, 'little')
+    pairs += shake.SENTINEL.to_bytes(2, 'little')
+    write(rom, (table >> 16, table & 0xFFFF), bytes(pairs))
+    return bytes(rom)
+
+
+class OneShot(unittest.TestCase):
+    """$34: the earthquake's table walked once, which ends itself at the sentinel."""
+
+    def test_the_table_comes_out_as_a_shake_that_does_not_repeat(self):
+        out = shake.table(tremor(), 0x34)
+        self.assertEqual([[3, 1], [3, 4], [-1, -3]], out['steps'])
+        self.assertFalse(out['repeats'])
+        self.assertEqual('$03:8D12', out['address'])
+        # One part only, and no wind of its own: the fields the car's table carries stay away.
+        for key in ('long_steps', 'passes', 'interval_mask', 'interval_add', 'wind'):
+            self.assertNotIn(key, out)
+
+    def test_another_scroll_than_the_picture_s_is_refused(self):
+        rom = bytearray(tremor())
+        write(rom, shake.EFFECTS[0x34]['shadows'][1], store(shake.BG2_V))
+        with self.assertRaisesRegex(ValueError, 'writes other scrolls'):
+            shake.table(bytes(rom), 0x34)
+
+
 class Car(unittest.TestCase):
     def test_both_parts_of_the_table_come_out_with_the_counts_of_the_long_runs(self):
         out = shake.table(car(), 0x21)
