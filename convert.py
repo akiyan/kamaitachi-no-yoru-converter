@@ -134,7 +134,9 @@ def convert_gg(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
         # The songs from the SFC ROM's own sequences, through mml2vgm (2026-11-27; the fan-made MIDI before).
         music = gg_music.build_rom(output / 'assets/music', (source / 'original.smc').read_bytes(),
                                    cache=trace_cache, mml2vgm=mml2vgm, jobs=jobs)
-        ways = route_text.load_ways(source, ROOT)
+        left_out = []
+        ways = route_text.load_ways(source, ROOT, left_out)
+        report['left_out_ways'] = left_ways(json.loads((source / 'route/route.json').read_text()), left_out)
         sfx = gg_sfx.build(source, output / 'assets/sfx', ways[0].tokens,
                            others=[way.tokens for way in ways[1:]])
         credits = gg_credits.build(source, output / 'assets/credits')
@@ -174,6 +176,16 @@ def convert_gg(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
     return report
 
 
+def left_ways(route, left_out):
+    """The report's entries for the branches route_text.ways left out, each also printed."""
+    out = []
+    for number, reason in left_out:
+        branch = route['branches'][number]
+        out.append(dict(branch=number, node=branch['choice']['node'], option=branch['option'], reason=reason))
+        print(f"Left out: branch {number} ({branch['choice']['node']}, option {branch['option']}): {reason}")
+    return out
+
+
 def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
     """The MSX2 ROM: the fixed route's text in the source's layout on SCREEN5 over its pictures
     with their fades, the mapped songs on MSX-MUSIC and the PSG, the effects on the PSG and the bookmarks
@@ -181,8 +193,11 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
     try:
         route = json.loads((source / 'route/route.json').read_text())
         punctuation = route_text.punctuation_glyphs(ROOT)
-        # the route and the ways that leave it (route.json's branches), each with the events of its tokens
-        ways = route_text.ways(route, punctuation)
+        # the route and the ways that leave it (route.json's branches), each with the events of its tokens;
+        # the ways this port cannot take yet are named in the report (route_text.ways)
+        left_out = []
+        ways = route_text.ways(route, punctuation, left_out)
+        report['left_out_ways'] = left_ways(route, left_out)
         sources = [route_text.way_origins(route, way, punctuation) for way in ways]
         tokens, (events, origins) = ways[0].tokens, sources[0]
         glyphs = font_source.bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf')
