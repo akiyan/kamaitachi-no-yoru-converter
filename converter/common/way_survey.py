@@ -304,6 +304,138 @@ def coverage(ir, profile, later_plays=True):
     return out
 
 
+def frontier(ir, profile, later_plays=True):
+    """Every step out of what the profile carries: the gate that holds it and what lies behind it.
+
+    `--options` and `--conditions` offer the ways each of their searches can measure, and say
+    nothing where neither sees one: a condition inside a branch is reached with that branch's state,
+    a choice at a node a way only passes through is never put on the heap, and the code after an
+    ending is not walked at all. This reads the scenario's own edges instead, so nothing left can go
+    unreported: every edge from a node the profile carries to one it does not is a row, with the
+    gate (a choice's option, a condition's flag, a jump, or the code a node falls through to) and
+    the nodes, events and endings behind it. On 2026-12-10 the 62 nodes left after the working-flag
+    ways stood behind five such steps, and no mode offered one of them.
+
+    The steps are read from the events the ways themselves walk, not from the nodes they hold: a
+    node is carried in part where a condition takes a way out of the middle of it, and the step is
+    then that condition, not an edge further down the node which no state of the build reaches. The
+    choice at $0A:D86C was reported as the step until this; what holds it is the condition six
+    events above, on persistent flag 52 (2026-12-10).
+
+    What is "behind" a step is walked without passing through the profile's own nodes, so two steps
+    into the same material each report it whole, and only nodes a play can reach from the root count
+    (`coverage`), which leaves the launcher's own paths out.
+    """
+    nodes = {n['id']: n for n in ir['nodes']}
+    have_nodes, _keys, _tokens, _have, _route, _states = carried(ir, profile, later_plays)
+    route = extract_route.resolve(ir, profile, later_plays)
+    walked = {(item['node'], item['event_index']) for events in
+              [route['events']] + [branch['events'] for branch in route['branches']]
+              for item in events}
+    fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
+    endings = ending_nodes(nodes)
+    reach, stack = {profile['root']}, [profile['root']]
+    out_edges = {}
+    for name, node in nodes.items():
+        for event in node['events']:
+            for target in ([event['true_target']] if event['op'] == 'conditional_jump' else
+                           [event['target']] if event['op'] == 'jump' else
+                           [option['target'] for option in event.get('options', ())]):
+                if target.get('target_node_id'):
+                    out_edges.setdefault(name, []).append(target['target_node_id'])
+        if name in fallthrough:
+            out_edges.setdefault(name, []).append(fallthrough[name])
+    while stack:
+        for nxt in out_edges.get(stack.pop(), ()):
+            if nxt not in reach:
+                reach.add(nxt)
+                stack.append(nxt)
+
+    def behind(start):
+        """The material this step opens: the nodes it reaches without going back through the
+        profile's own, which is what a way added here would have to carry."""
+        seen, work = set(), [start]
+        while work:
+            name = work.pop()
+            if name in seen or name in have_nodes or name not in reach:
+                continue
+            seen.add(name)
+            work += out_edges.get(name, ())
+        return seen
+
+    def rest_of(name, at):
+        """The material past an event of a node the ways leave: the rest of its own events, which no
+        state of the build reaches, and everything they lead to."""
+        own, events = set(), nodes[name]['events'][at:]
+        for event in events:
+            for target in ([event['true_target']] if event['op'] == 'conditional_jump' else
+                           [event['target']] if event['op'] == 'jump' else
+                           [option['target'] for option in event.get('options', ())]):
+                if target.get('target_node_id'):
+                    own |= behind(target['target_node_id'])
+        if events[-1]['op'] not in ('jump', 'choice') and name in fallthrough:
+            own |= behind(fallthrough[name])
+        return own, len(events) + sum(len(nodes[one]['events']) for one in own)
+
+    def row(name, event, kind, target, own, events, **fields):
+        token = event.get('token')
+        return dict(node=name, target=target, kind=kind, nodes=len(own), events=events,
+                    cursor=list(cursor_key(event['source_ready_cursor'])), token=token,
+                    endings=sorted((endings[one] if endings[one] is not None else -1)
+                                   for one in own if one in endings),
+                    **dict(dict(option=None, flag=None, space=None, side=None), **fields))
+
+    def steps(name, at, event):
+        """The steps out of one event of a carried node: where it leads that the ways do not go."""
+        if event['op'] == 'choice':
+            for option in event.get('options', ()):
+                target = option['target'].get('target_node_id')
+                if target and target not in have_nodes and target in reach:
+                    own = behind(target)
+                    yield row(name, event, 'option', target, own,
+                              sum(len(nodes[one]['events']) for one in own),
+                              option=option['option_index'])
+            return
+        if event['op'] == 'conditional_jump':
+            token, space = event['token'], 'persistent' if event['token'] in (0x1010, 0x1011) else 'working'
+            target = event['true_target'].get('target_node_id')
+            if target and target not in have_nodes and target in reach:
+                own = behind(target)
+                yield row(name, event, 'condition', target, own,
+                          sum(len(nodes[one]['events']) for one in own),
+                          flag=event['condition_value'], space=space, side='jump')
+            # The side that goes on through the node: a way that jumps away here leaves the rest of
+            # it to the other state of the flag, which is the step, not an edge further down.
+            if at + 1 < len(nodes[name]['events']) and (name, at + 1) not in walked:
+                own, events = rest_of(name, at + 1)
+                yield row(name, event, 'condition', name, own, events,
+                          flag=event['condition_value'], space=space, side='on')
+            return
+        target = (event['target'].get('target_node_id') if event['op'] == 'jump' else None)
+        if target and target not in have_nodes and target in reach:
+            own = behind(target)
+            yield row(name, event, 'jump', target, own,
+                      sum(len(nodes[one]['events']) for one in own))
+
+    rows = []
+    for name in sorted(have_nodes):
+        for at, event in enumerate(nodes[name]['events']):
+            if (name, at) not in walked:
+                continue
+            rows += list(steps(name, at, event))
+        # The node runs off its end into the next one: an ending's node falls through to whatever
+        # the ROM holds after it, which nothing walks.
+        last = len(nodes[name]['events']) - 1
+        target = fallthrough.get(name)
+        if ((name, last) in walked and target and target not in have_nodes and target in reach
+                and nodes[name]['events'][last]['op'] not in ('jump', 'choice')):
+            own = behind(target)
+            rows.append(row(name, nodes[name]['events'][last], 'fallthrough', target, own,
+                            sum(len(nodes[one]['events']) for one in own),
+                            after_ending=name in endings))
+    return sorted(rows, key=lambda step: (-step['nodes'], -step['events'], step['node']))
+
+
 def blank_choices(nodes, fallthrough, own):
     """Choices on these nodes that the Mega Drive cannot draw: options with no text of their own.
 
@@ -499,6 +631,42 @@ def way_to_ending(nodes, fallthrough, have_nodes, route_nodes, what, flags, walk
     return None
 
 
+def condition_states(route):
+    """The state at every condition the profile's ways pass: {(node, cursor): {persistent, working}}.
+
+    `resolve` keeps the state at each *choice* (its `states`), which is what a branch added there
+    starts from. A condition has none, and one inside a branch is reached with that branch's state,
+    so the ways are walked here: the route from its own first state, and each branch from the state
+    its parent's walk has where the branch leaves it, with the flags of its own side (a way of a
+    later play carries that play's persistent flags) and whatever its events write.
+    """
+    out, inside = {}, {}
+    for index, branch in enumerate(route['branches']):
+        inside.setdefault(branch.get('parent'), []).append((branch['choice']['index'], index))
+
+    def walk(events, parent, persistent, working):
+        for at, item in enumerate(events):
+            for index, branch in ((i, route['branches'][i]) for place, i in inside.get(parent, ())
+                                  if place == at):
+                condition = branch.get('condition') or {}
+                flags = set(condition['persistent']) if condition.get('persistent') else set(persistent)
+                holds = set(working)
+                if condition.get('working'):
+                    (holds.add if condition.get('set') else holds.discard)(condition['flag'])
+                walk(branch['events'], index, flags, holds)
+            event = item['event']
+            if event['op'] == 'conditional_jump':
+                out.setdefault((item['node'], cursor_key(event['source_ready_cursor'])),
+                               dict(persistent=sorted(persistent), working=sorted(working)))
+            elif event['op'] == 'control' and event.get('token') in (0x1020, 0x1021, 0x1022, 0x1023):
+                token, value = event['token'], event['arguments'][0]['value']
+                where = persistent if token in (0x1020, 0x1021) else working
+                (where.add if token in (0x1020, 0x1022) else where.discard)(value)
+
+    walk(route['events'], None, set(), set())
+    return out
+
+
 def condition_ways(ir, profile, persistent=()):
     """Per condition on a working flag the build keeps at runtime, the way behind it.
 
@@ -513,16 +681,20 @@ def condition_ways(ir, profile, persistent=()):
     a way that walks on reading a flag they disagree about would need a copy per state, which the
     compiler does not make for a condition, so the walk here would be another way's.
 
-    Only the conditions in the route's own events are offered: those inside a branch are reached
-    with that branch's state, which the resolved route does not carry.
+    The route's own events are walked for the flags the build keeps at runtime, which is where a way
+    that merges straight back (no node of its own) is found - `frontier` cannot see one, since
+    nothing is left behind it. Everything the frontier does see is then offered as well, wherever it
+    stands: a condition inside a branch is walked from the state the profile's own way has there
+    (`resolve`'s `states`), and a condition on a persistent flag is walked as the play that carries
+    it (2026-12-10: the 58 nodes and both missing endings behind flag 53 at $0D:C05C, and the three
+    "once only" working flags at $0D:86DC, $0D:8EA8 and $0D:9146, which are read a second time where
+    a play comes back to the same node).
     """
     nodes = {n['id']: n for n in ir['nodes']}
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
     carries = frozenset(profile['initial_persistent_flags']) | frozenset(with_carried_flags(persistent))
     route = extract_route.resolve(ir, profile, True)
     runtime = set(route['runtime_working'])
-    if not runtime:
-        return []
     have_nodes, have_keys, have_tokens, have, walked_route, states = carried(ir, profile, bool(persistent))
     route_nodes = set(walked_route)
     after = {node: set(walked_route[index + 1:]) for index, node in enumerate(walked_route)}
@@ -530,6 +702,41 @@ def condition_ways(ir, profile, persistent=()):
                           for b in route['branches'] if b.get('condition')}
     # What each way that brings working flags in differs by, to agree on the flags of a shared way.
     brought = [frozenset(b['runtime_working']) for b in route['branches'] if b.get('runtime_working')]
+    def measure(key, event, flags, carries, is_set, jumps, start, brings, play_flags):
+        """The row for the side of a condition the profile's ways do not take, walked from `flags`.
+
+        `brings` is the working flags the way carries that the code it merges into does not (what
+        the build has to keep at runtime), and `play_flags` the persistent flags of the play the way
+        belongs to, which a spec row of a later play names.
+        """
+        what, trail = step(nodes, fallthrough, start[0], start[1], flags, {}, carries)
+        own, path = set(trail), tuple(trail)
+        back_to = after.get(key[0], route_nodes)
+        merge, left = where_back(path, route_nodes, back_to)
+        inner, endpoint = [], None
+        if merge:
+            path = tuple(path[:path.index(merge)])
+            own = set(path)
+        elif not left and what[0] == 'choice':
+            found = (way_back(nodes, fallthrough, have_nodes, route_nodes, back_to, what,
+                              frozenset(flags), own, path, carries)
+                     or way_to_ending(nodes, fallthrough, have_nodes, route_nodes, what,
+                                      frozenset(flags), own, path, carries))
+            if found:
+                merge, inner, own, path = (found['merge'], found['choices'], set(found['nodes']),
+                                           tuple(found['path']))
+                endpoint = found.get('endpoint')
+        elif what[0] == 'ending':
+            endpoint = endpoint_of(nodes[what[2]])
+        return dict(choice=key[0], cursor=list(key[1]), option=None, flag=event['condition_value'],
+                    token=event['token'], working=brings, persistent=play_flags, set=is_set,
+                    jumps=jumps, ends=what[0], ending=what[1] if what[0] == 'ending' else None,
+                    target=start[0] if jumps else key[0],
+                    merge=merge, endpoint=endpoint, trail=list(trail), inner=inner,
+                    path=list(path), choices=len(inner), line=[],
+                    **adds(nodes, sorted(own - have_nodes), have_keys, have_tokens, have,
+                           fallthrough))
+
     rows, working = [], set(profile['initial_working_flags'])
     for index, item in enumerate(route['events']):
         event = item['event']
@@ -554,33 +761,39 @@ def condition_ways(ir, profile, persistent=()):
         jumps = is_set == (event['token'] == 0x1012)
         start = ((event['true_target']['target_node_id'], 0) if jumps
                  else (item['node'], item['event_index'] + 1))
-        what, trail = step(nodes, fallthrough, start[0], start[1], flags, {}, carries)
-        own, path = set(trail), tuple(trail)
-        back_to = after.get(item['node'], route_nodes)
-        merge, left = where_back(path, route_nodes, back_to)
-        inner, endpoint = [], None
-        if merge:
-            path = tuple(path[:path.index(merge)])
-            own = set(path)
-        elif not left and what[0] == 'choice':
-            found = (way_back(nodes, fallthrough, have_nodes, route_nodes, back_to, what,
-                              frozenset(flags), own, path, carries)
-                     or way_to_ending(nodes, fallthrough, have_nodes, route_nodes, what,
-                                      frozenset(flags), own, path, carries))
-            if found:
-                merge, inner, own, path = (found['merge'], found['choices'], set(found['nodes']),
-                                           tuple(found['path']))
-                endpoint = found.get('endpoint')
-        elif what[0] == 'ending':
-            endpoint = endpoint_of(nodes[what[2]])
-        rows.append(dict(choice=key[0], cursor=list(key[1]), option=None, flag=flag,
-                         token=event['token'], working=sorted(difference), set=is_set,
-                         jumps=jumps, ends=what[0], ending=what[1] if what[0] == 'ending' else None,
-                         target=start[0] if jumps else item['node'],
-                         merge=merge, endpoint=endpoint, trail=list(trail), inner=inner,
-                         path=list(path), choices=len(inner), line=[],
-                         **adds(nodes, sorted(own - have_nodes), have_keys, have_tokens, have,
-                                fallthrough)))
+        rows.append(measure(key, event, flags, carries, is_set, jumps, start, sorted(difference), []))
+    offered = {(row['choice'], tuple(row['cursor'])) for row in rows}
+    at_conditions = condition_states(route)
+    for step_out in frontier(ir, profile, True):
+        if step_out['kind'] != 'condition':
+            continue
+        key = (step_out['node'], tuple(step_out['cursor']))
+        if key in carried_conditions or key in offered:
+            continue
+        state = at_conditions.get(key)
+        if state is None:
+            # No way of the profile passes it, so there is no state to walk from: the step is still
+            # in the frontier report, which is what says it is left.
+            continue
+        at, event = next((n, e) for n, e in enumerate(nodes[key[0]]['events'])
+                         if e['op'] == 'conditional_jump'
+                         and cursor_key(e['source_ready_cursor']) == key[1])
+        # Which side the profile's ways leave (the frontier's `side`): the jump, which asks for the
+        # flag set where the token is even and clear where it is odd, or the rest of the node, which
+        # asks for the other state of it.
+        jumps = step_out['side'] == 'jump'
+        is_set = (event['token'] in (0x1010, 0x1012)) == jumps
+        flags = set(state['working'])
+        play = frozenset(state['persistent']) | carries
+        if step_out['space'] == 'working':
+            (flags.add if is_set else flags.discard)(step_out['flag'])
+            brings = sorted({step_out['flag']})
+        else:
+            play = (play | {step_out['flag']}) if is_set else (play - {step_out['flag']})
+            brings = []
+        start = (event['true_target']['target_node_id'], 0) if jumps else (key[0], at + 1)
+        rows.append(measure(key, event, flags, play, is_set, jumps, start, brings,
+                            sorted(play - carries if step_out['space'] == 'persistent' else ())))
     return rows
 
 
@@ -677,10 +890,32 @@ def main():
                         'flags it carries with it are added (LOOP_FLAG_CARRIES)')
     p.add_argument('--coverage', action='store_true',
                    help='how much of the scenario the profile carries, instead of what to add')
+    p.add_argument('--frontier', action='store_true',
+                   help='every step out of what the profile carries, read from the scenario\'s own '
+                        'edges: the gate and the material behind it, whichever mode could offer it')
     p.add_argument('--line', action='store_true', help='also print the way: every choice and option')
     p.add_argument('--json', type=Path)
     a = p.parse_args()
     ir, profile = json.loads(a.ir.read_text()), json.loads(a.profile.read_text())
+    if a.frontier:
+        rows = frontier(ir, profile)
+        for row in rows:
+            jumps = row['token'] in (0x1010, 0x1012)
+            where = (f"option {OPTION_NAMES[row['option']]}" if row['kind'] == 'option' else
+                     f"{row['space']} flag {row['flag']} "
+                     f"{'set' if jumps == (row['side'] == 'jump') else 'clear'}"
+                     if row['kind'] == 'condition' else
+                     'the code after an ending' if row.get('after_ending') else row['kind'])
+            ends = ', '.join('(unnumbered)' if n < 0 else str(n) for n in row['endings'])
+            goes = ('the rest of ' if row['side'] == 'on' else '') + row['target']
+            print(f"${row['cursor'][0]:02X}:{row['cursor'][1]:04X} {row['node']}  {where}  -> "
+                  f"{goes}: {row['nodes']} node(s), {row['events']} event(s)"
+                  + (f', endings {ends}' if ends else ''))
+        if not rows:
+            print('nothing is left outside the profile')
+        if a.json:
+            a.json.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + '\n')
+        return
     if a.coverage:
         got = coverage(ir, profile)
         print(f"nodes {got['nodes']}/{got['reachable_nodes']} reachable ({got['total_nodes']} in all), "
@@ -707,9 +942,11 @@ def main():
     for row in rows:
         if a.conditions:
             ends = f"ending {row['ending']}" if row['ends'] == 'ending' else row['ends']
-            print(f"${row['cursor'][0]:02X}:{row['cursor'][1]:04X} {row['choice']}  working flag "
+            space = 'persistent' if row.get('persistent') else 'working'
+            holds = row['persistent'] if space == 'persistent' else row['working']
+            print(f"${row['cursor'][0]:02X}:{row['cursor'][1]:04X} {row['choice']}  {space} flag "
                   f"{row['flag']} {'set' if row['set'] else 'clear'} (carries "
-                  f"{', '.join(map(str, row['working']))})  -> {ends}"
+                  f"{', '.join(map(str, holds))})  -> {ends}"
                   + (f", merges at {row['merge']}" if row['merge'] else '')
                   + (f", ends at {row['endpoint']['node']}" if row.get('endpoint') else '')
                   + f"  adds {row['own_nodes']} node(s) and {row['own_events']} event(s)")

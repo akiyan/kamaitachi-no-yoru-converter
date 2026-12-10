@@ -82,6 +82,11 @@ def spec_of(nodes, row):
     if row.get('flag') is None:
         spec = dict(choice=dict(node=row['choice'], cursor=cursor(row['cursor'])), option=row['option'],
                     target=row['target'])
+    elif row.get('persistent'):
+        # A way of a later play behind a condition on a persistent flag: the play's own flags, as a
+        # gate's spec names them (`extract_route._condition`), and not a working flag of its own.
+        spec = dict(condition=dict(node=row['choice'], cursor=cursor(row['cursor'])),
+                    persistent=list(row['persistent']))
     else:
         spec = dict(condition=dict(node=row['choice'], cursor=cursor(row['cursor'])),
                     working=list(row['working']))
@@ -210,7 +215,8 @@ def add(ir, rows, profile, only=(), limit=None, new_commands=False, new_assets=F
 
 def label(row):
     what = (f"option {OPTION_NAMES[row['option']]}" if row.get('flag') is None
-            else f"working flag {row['flag']} {'set' if row['set'] else 'clear'}")
+            else f"{'persistent' if row.get('persistent') else 'working'} flag {row['flag']} "
+                 f"{'set' if row['set'] else 'clear'}")
     return f"${row['cursor'][0]:02X}:{row['cursor'][1]:04X} {row['choice']} {what}"
 
 
