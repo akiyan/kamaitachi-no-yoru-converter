@@ -9,6 +9,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/gg')]
+import extract_route  # noqa: E402
 import gg_music  # noqa: E402
 import gg_picture  # noqa: E402
 import gg_scene  # noqa: E402
@@ -94,6 +95,26 @@ class WayTests(unittest.TestCase):
         self.assertEqual([way.branch for way in ways], [None, 2])
         self.assertEqual(left, [(0, "answered by the culprit's name entry"), (1, 'under branch 0, left out')])
         self.assertEqual(route_text.ways(route, PUNCT), ways)
+
+    def test_the_main_scenario_keeps_the_branches_that_come_back(self):
+        # The MSX2's route.json for now (2026-12-10): the route and its detours, no other ending.
+        route = dict(events=[text(1), choice(0), text(2), choice(0), text(3)],
+                     branches=[dict(branch(1, 1, [text(4)], merge=dict(index=2)), choice=dict(index=1, node='a')),
+                               dict(branch(1, 1, [text(5)]), choice=dict(index=1, node='b')),
+                               dict(branch(3, 1, [text(6)], parent=1, merge=dict(index=4)),
+                                    choice=dict(index=3, node='c')),
+                               dict(branch(3, 1, [text(7), choice(0), text(8)], merge=dict(index=4)),
+                                    choice=dict(index=3, node='d')),
+                               dict(branch(1, 1, [text(9)], parent=3, merge=dict(index=4)),
+                                    choice=dict(index=1, node='e'))])
+        main, left = extract_route.main_scenario(route)
+        self.assertEqual([b['choice']['node'] for b in main['branches']], ['a', 'd', 'e'])
+        self.assertEqual([b['parent'] for b in main['branches']], [None, None, 1])     # e under d, renumbered
+        self.assertEqual(main['events'], route['events'])
+        self.assertEqual(left, [dict(branch=1, node='b', option=1, reason="ends away from the route: the main "
+                                     "scenario only"),
+                                dict(branch=2, node='c', option=1, reason='under branch 1, left out')])
+        self.assertEqual(len(route['branches']), 5)                                     # the route given stays
 
     def test_route_without_branches_is_one_way(self):
         self.assertEqual(route_text.ways(dict(events=[text(1)]), PUNCT), [route_text.Way([('glyph', 1)])])
