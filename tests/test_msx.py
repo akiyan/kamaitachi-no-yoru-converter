@@ -659,6 +659,26 @@ def played(data, start, stop=0.0):
 
 
 class MusicTest(unittest.TestCase):
+    def test_the_plan_takes_the_songs_the_ways_play(self):
+        """A song only a later play or a way left out reaches takes no room, and needs no MSX parts; a song
+        the ways start still stops the build without them."""
+        table = dict(bgm={'1': 7, '3': 9}, rom_bgm={'2': 302},
+                     selections=[dict(logical=3, control=4)],
+                     rom_songs={'301': dict(logical=1, title='a', msx_parts={}),
+                                '302': dict(logical=2, title='b', msx_parts={}),
+                                '303': dict(logical=3, title='c'),
+                                '313': dict(logical=3, title='c from 4', selection=dict(logical=3, control=4), msx_parts={})})
+        ways = [[('audio', 0x1041, [1]), ('glyph', 1)], [('audio', 0x1048, [0, 2]), ('audio', 0x1042, [3])]]
+        played = msx_music.played(ways)
+        self.assertEqual(played, {1, 2})
+        order, where = msx_music.rom_plan(table, played)
+        self.assertEqual([key for key, _ in order], ['301', '302'])
+        self.assertEqual((where['bgm'], where['selections']), ({'1': 0, '2': 1}, {}))
+        with self.assertRaisesRegex(ValueError, 'ROM song 303 .* has no msx_parts'):
+            msx_music.rom_plan(table)                     # every song of the table
+        with self.assertRaisesRegex(ValueError, 'ROM song 303 .* has no msx_parts'):
+            msx_music.rom_plan(table, played | {3})
+
     def test_vgm_writes(self):
         data = vgm([0x51, 0x30, 0x13, 0xA0, 0x08, 0x0F, 0x61, 0xDF, 0x02, 0x62, 0x70, 0x51, 0x20, 0x15])
         writes, end = msx_music.vgm_writes(data)
