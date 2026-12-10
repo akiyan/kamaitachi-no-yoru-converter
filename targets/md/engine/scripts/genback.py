@@ -591,11 +591,13 @@ def bg_palette_unique(palrows, nsil, use_pal0):
     return len(set(bgcols)), len(bgcols)
 
 
-def refine_palettes_v3(arr, grp, pals, exclude=None):
+def refine_palettes_v3(arr, grp, pals, exclude=None, extra=None):
     """genback の grp(タイル→パレット割当)を流用し、各パレット色を適応彩度 k-means で精緻化する。
     grp は長さ TH*TW の flat 配列（index = ty*TW + tx）。返り値は各 (ncol,3) の MD-snap RGB。
     exclude: 長さ TH*TW の bool。True のタイルは精緻化に使わない（flatramp の平坦タイルを除外し、
-    detail 色が雪に引っ張られないようにする）。"""
+    detail 色が雪に引っ張られないようにする）。
+    extra: {セル番号: [別状態の画素 (64,3), ...]}。タイルを差し替えるセルは同じパレットで
+    どちらの絵も描くので、その状態の画素も色を選ぶ材料に入れる。"""
     arrF = ycc(arr)
     grp2 = grp.reshape(TH, TW)
     out = []
@@ -607,7 +609,10 @@ def refine_palettes_v3(arr, grp, pals, exclude=None):
             out.append(seed)
             continue
         pf = np.concatenate([arrF[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8].reshape(-1, 3)
-                             for ty, tx in cells])
+                             for ty, tx in cells]
+                            + [ycc(block.astype(np.float64))
+                               for ty, tx in cells
+                               for block in (extra or {}).get(int(ty) * TW + int(tx), [])])
         C = kmeans_adaptive(pf, ycc(seed.astype(np.float64)))
         out.append(ycc_to_rgb_snap(C).astype(np.int32))
     return out
@@ -694,6 +699,24 @@ def process(path, darken, sky=0, sil_colors=None, use_pal0=True, resampling="dit
     tiles = arr.reshape(TH, 8, TW, 8, 3).transpose(0, 2, 1, 3, 4).reshape(TH * TW, 64, 3)
     ntile = tiles.shape[0]
 
+    # 差し替えるセルは、同じパレット（タイルマップの属性は書き換えない）でどちらの絵も描く。
+    # パレットを選ぶ段では、そのセルの画素を「本画像＋各 variant」の束にして、両方の色が
+    # 選に入るようにする。本画像にない色が variant にしかないとき（重ね絵の人物など）に、
+    # 本画像だけで選んだパレットで灰色になるのを防ぐ。
+    variant_rgb = [(load_rgb(source), cells) for source, cells in (variants or [])]
+    extra_pixels = {}
+    for image, cells in variant_rgb:
+        vtiles = image.reshape(TH, 8, TW, 8, 3).transpose(0, 2, 1, 3, 4).reshape(TH * TW, 64, 3)
+        for cell in cells:
+            extra_pixels.setdefault(int(cell), []).append(vtiles[int(cell)])
+    if extra_pixels:
+        states = max(len(blocks) for blocks in extra_pixels.values())
+        stacked = np.tile(tiles, (1, 1 + states, 1))   # 状態のないセルは本画像の繰り返し
+        for cell, blocks in extra_pixels.items():
+            for i, block in enumerate(blocks):
+                stacked[cell, 64 * (i + 1):64 * (i + 2)] = block
+        tiles = stacked
+
     nsil = len(sil_colors or [])
     ncols = palette_caps(nsil) if use_pal0 else palette_caps_no_pal0(nsil)
     pal_offset = 0 if use_pal0 else 1
@@ -732,7 +755,7 @@ def process(path, darken, sky=0, sil_colors=None, use_pal0=True, resampling="dit
             bmap[t] = ((g + pal_offset) << 13) | li
     else:
         # v3-fine: 適応彩度パレットへ精緻化し、最近傍2色を順序ディザ＋疎所ランダムで内分する。
-        pals = refine_palettes_v3(arr, grp, pals, exclude=flat)
+        pals = refine_palettes_v3(arr, grp, pals, exclude=flat, extra=extra_pixels)
         if ramp is not None:
             # 各パレット = detail(cap-K) ＋ 共有ランプ K（全パレット同一の末尾）。
             pals = [np.vstack([pals[g][:caps_detail[g]], ramp]) for g in range(len(pals))]
@@ -784,9 +807,9 @@ def process(path, darken, sky=0, sil_colors=None, use_pal0=True, resampling="dit
     if variants is None:
         return b"".join(order), bmap, palrows
     variant_tiles = []
-    for source, cells in variants:
-        image = prepare(load_rgb(source))
-        variant_tiles.append({int(t): encode(image, int(t)) for t in cells})
+    for image, cells in variant_rgb:
+        prepared = prepare(image)
+        variant_tiles.append({int(t): encode(prepared, int(t)) for t in cells})
     return b"".join(order), bmap, palrows, variant_tiles
 
 
