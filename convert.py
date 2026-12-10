@@ -207,7 +207,7 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
             source, output / 'assets/scene', [way.tokens for way in ways], rom,
             [msx_figures.blinds(way.tokens, o, e, rom) for way, (e, o) in zip(ways, sources)])
         music = msx_music.build(output / 'assets/music', rom, cache=trace_cache, mml2vgm=mml2vgm,
-                                jobs=jobs)
+                                jobs=jobs, played=msx_music.played(way.tokens for way in ways))
         commands = msx_music.commands(tokens, music)
         sfx = msx_sfx.build(source, output / 'assets/sfx', tokens, [way.tokens for way in ways[1:]])
         morphs = gg_text.morph_steps(ways)      # the $103F steps below 30: pictures loaded darker
