@@ -62,6 +62,8 @@ OPTION_NAMES = 'ABCDE'
 # options left instead of none (2026-12-08). So the flags a survey is asked for are closed over this
 # before anything is measured, and the report says which ones that added.
 LOOP_FLAG_CARRIES = {52: (51,), 53: (51, 52), 54: (51, 52)}
+# The flags a later play is opened by: a way the profile holds behind one of them is that play's.
+LOOP_FLAGS = frozenset(LOOP_FLAG_CARRIES) | {flag for one in LOOP_FLAG_CARRIES.values() for flag in one}
 
 
 def with_carried_flags(flags):
@@ -162,19 +164,27 @@ def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None, persiste
     `states`: the state the profile's own ways have at each choice they pass (`extract_route.resolve`).
     At such a choice the search walks on from that state, not from whichever of its own equally cheap
     ways arrived first - a branch added there is resolved from the profile's state, so that is the
-    only one that says what the way really does."""
-    def advance(node_id, first, working, walked, line):
+    only one that says what the way really does.
+
+    At a choice inside a way of a later play (its state carries a LOOP_FLAG), that holds for the
+    persistent flags as well: the way is the play its host models, so it is walked with the host's
+    flags and not with the ones the survey was asked about (2026-12-10; before, `$0A:D7FC`'s A came
+    out as the way a 52-carrying play walks - five more nodes, four silhouettes and seven commands
+    that its 51-only host does not reach - and the spec did not resolve: 'Missing choice policy').
+    Elsewhere the play's own flags stand, since they are what opens the gates the search walks
+    through to reach those ways at all."""
+    def advance(node_id, first, working, walked, line, carries):
         """Walk from here to the next choice or ending, and say what it cost."""
         flags = set(working)
-        what, trail = step(nodes, fallthrough, node_id, first, flags, {}, persistent)
+        what, trail = step(nodes, fallthrough, node_id, first, flags, {}, carries)
         walked = walked | set(trail)
-        return len(walked - have_nodes), (what, frozenset(flags), walked, line), trail
+        return len(walked - have_nodes), (what, frozenset(flags), walked, line, carries), trail
 
-    cost, item, _ = advance(profile['root'], 0, profile['initial_working_flags'], frozenset(), ())
+    cost, item, _ = advance(profile['root'], 0, profile['initial_working_flags'], frozenset(), (), persistent)
     # each_option sees every option as it is put on the heap, cheapest ways first (option_ways).
     queue, settled, best, tie = [(cost, 0, item)], set(), {}, 0
     while queue:
-        _, _, (what, flags, walked, line) = heapq.heappop(queue)
+        _, _, (what, flags, walked, line, carries) = heapq.heappop(queue)
         if what[0] == 'ending':
             best.setdefault(what[1], (walked, line, what[2]))
             continue
@@ -187,14 +197,16 @@ def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None, persiste
         state = states.get((what[1], cursor)) if states is not None and not walked - have_nodes else None
         if state is not None:
             flags = frozenset(state['working'])
-        key = (what[1], what[2], flags)
+            if LOOP_FLAGS & set(state['persistent']):
+                carries = frozenset(state['persistent'])
+        key = (what[1], what[2], flags, carries)
         if key in settled:
             continue
         settled.add(key)
         for option in what[3]['options']:
             tie += 1
             cost, item, trail = advance(option['target']['target_node_id'], 0, flags, walked,
-                                        line + ((what[1], cursor, option['option_index']),))
+                                        line + ((what[1], cursor, option['option_index']),), carries)
             if each_option is not None:
                 each_option(what[1], cursor, option['option_index'], cost, item, trail)
             heapq.heappush(queue, (cost, tie, item))
@@ -524,7 +536,7 @@ def option_ways(ir, profile, back=False, persistent=()):
     # was reported as its merge, which `extract_route` refuses unless it is the route's).
     after = {node: set(route[index + 1:]) for index, node in enumerate(route)}
     rows = []
-    for (node, option), (_, cursor, (what, flags, walked, line), trail) in sorted(
+    for (node, option), (_, cursor, (what, flags, walked, line, way_carries), trail) in sorted(
             best.items(), key=lambda item: (item[1][0], item[0])):
         merge, inner, path = next((n for n in trail if n in have_nodes), None), [], list(trail)
         endpoint = None
@@ -540,10 +552,12 @@ def option_ways(ir, profile, back=False, persistent=()):
             if merge:
                 path = list(trail[:trail.index(merge)])
             elif not left and what[0] == 'choice':
+                # The way's own persistent flags, which are its host's where the profile has a
+                # state at the choice (cheapest), not the whole play's.
                 found = way_back(nodes, fallthrough, have_nodes, route_nodes, back_to, what, flags,
-                                 walked, tuple(trail), carries)
+                                 walked, tuple(trail), way_carries)
                 found = found or way_to_ending(nodes, fallthrough, have_nodes, route_nodes, what,
-                                               flags, walked, tuple(trail), carries)
+                                               flags, walked, tuple(trail), way_carries)
                 if found:
                     merge, inner, walked, path = (found['merge'], found['choices'],
                                                   set(found['nodes']), list(found['path']))

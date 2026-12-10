@@ -171,11 +171,19 @@ class RouteCompiler(unittest.TestCase):
             self.assertEqual(bool(arg & 0x8000), token in (0x1029, 0x102A))
             self.assertEqual(arg & 127, 91 if token == 0x1029 else 90)
             self.assertEqual((arg >> 7) & 31, 27)
-        # $1029 127 sends the source one word past its own step table (16,416 instead of 32,768,
-        # so two frames instead of one): the way takes the table's fastest step, which is that fade
-        # to within a frame (the way to ending 9, $0A:8112).
-        self.assertEqual(background_fade_arg(0x1029, 127, 31) & 127, 127)
-        with self.assertRaises(ValueError): background_fade_arg(0x1027, 128, 31)
+    def test_a_fade_speed_past_the_table_takes_the_step_the_source_reads_there(self):
+        # $1029 127 sends the source one word past its own step table (16,416 instead of the 32,768
+        # of its fastest step, so two frames instead of one) and $1028 227 far past it (6,656, on
+        # the way $0C:F00C B): the conversion carries those words (converter/md/fade_steps.py) and
+        # the command names one by its place among them.
+        past = {128: 0, 227: 1}
+        arg = background_fade_arg(0x1029, 127, 31, past)
+        self.assertEqual(arg & 127, 0)
+        self.assertTrue(arg & port_route.FADE_PAST_TABLE and arg & 0x8000)
+        self.assertEqual(background_fade_arg(0x1028, 227, 30, past) & 127, 1)
+        self.assertEqual(background_fade_arg(0x1028, 99, 30, past) & port_route.FADE_PAST_TABLE, 0)
+        # A speed the conversion has no word for stops the build instead of fading by a guess.
+        with self.assertRaises(ValueError): background_fade_arg(0x1027, 200, 31, past)
         with self.assertRaises(ValueError): background_fade_arg(0x1029, 128, 31)
 
     def test_choice_intro_preserves_the_source_controls_and_clear(self):

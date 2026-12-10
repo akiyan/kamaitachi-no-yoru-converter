@@ -982,6 +982,13 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         import iris_tables
         iris_tables.check_unflipped((Path(backgrounds).parent / 'back_maps.bin').read_bytes())
         lines += iris_tables.header_lines(json.loads(Path(backgrounds).read_text())['iris'])
+    fade_steps = json.loads(Path(backgrounds).read_text()).get('fade_steps') if backgrounds else None
+    if fade_steps:
+        # Fade speeds past the source's own table ($01:8030): the word the source reads there, which
+        # the conversion carries (converter/md/fade_steps.py). port_route names one by its place here.
+        lines += [f'#define PORT_FADE_PAST {len(fade_steps)}',
+                  'static const u16 port_fade_past[PORT_FADE_PAST] = {'
+                  + ','.join(str(step) for _, step in fade_steps) + '};']
     if OPS['PORT_END_GLYPH'] in program[::2]:
         # Picture effect $4B (end_glyph_tables.py): 「終」 as one sprite.
         import end_glyph_tables

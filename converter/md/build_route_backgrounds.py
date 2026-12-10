@@ -19,6 +19,7 @@ import end_glyph  # noqa: E402
 import blood_fall  # noqa: E402
 import iris  # noqa: E402
 import snow_flakes  # noqa: E402
+import fade_steps  # noqa: E402
 import television  # noqa: E402
 import shake  # noqa: E402
 import whiteout  # noqa: E402
@@ -967,6 +968,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
         blood_fall=blood_fall.extract(rom, decode)
         if any(blood_fall.used(events) for events in route_paths(route)) else None,
         iris=iris.extract(rom) if any(iris.used(events) for events in route_paths(route)) else None,
+        fade_steps=fade_steps.extract(rom, {index for events in route_paths(route)
+                                            for index in fade_steps.used(events)}) or None,
         snow_flakes=snow_flakes.extract(rom) if any(snow_flakes.used(events) for events in route_paths(route)) else None,
         television=(dict(television.extract(rom), static_backgrounds=sorted(statics))
                     if any(television.used(events) for events in route_paths(route)) else None),
