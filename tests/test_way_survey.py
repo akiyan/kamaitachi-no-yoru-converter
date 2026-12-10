@@ -405,7 +405,7 @@ class GatedWayTests(unittest.TestCase):
         """Two ways hold `gate2`; only the one with flag 52 makes its choice."""
         ir, profile = gated_fixture()
         rows = option_ways(ir, profile, back=True, persistent=(51, 52))
-        added, left = add(ir, rows, profile, later_plays=True)
+        added, left = add(ir, rows, profile)
         self.assertEqual(([(row['choice'], row['option']) for row in added], left), ([('gate2', 1)], []))
         inner = profile['branches'][0]['branches'][0]
         self.assertEqual([spec['option'] for spec in inner['branches']], [1])
@@ -464,7 +464,7 @@ class HostFlagsTests(unittest.TestCase):
         """What the play's own flags gave did not: the resolver walks a branch with its host's."""
         ir, profile = host_flags_fixture()
         rows = option_ways(ir, profile, back=True, persistent=(52,))
-        added, left = add(ir, rows, profile, later_plays=True)
+        added, left = add(ir, rows, profile)
         self.assertEqual(([(row['choice'], row['option']) for row in added], left), ([('scene', 1)], []))
         self.assertEqual(profile['branches'][0]['branches'][0]['expected_nodes'], ['other', 'plain', 'doom'])
 
@@ -550,7 +550,7 @@ class FrontierTests(unittest.TestCase):
         rows = condition_ways(ir, profile)
         self.assertEqual([(row['choice'], row['flag'], row['persistent'], row['merge']) for row in rows],
                          [('away', 53, [53], 'later')])
-        added, left = add(ir, rows, profile, later_plays=True, new_assets=True)
+        added, left = add(ir, rows, profile, new_assets=True)
         self.assertEqual(([row['choice'] for row in added], left), (['away'], []))
         spec = profile['branches'][0]['branches'][0]
         self.assertEqual((spec['persistent'], spec['merge'], spec['expected_nodes']),
