@@ -710,7 +710,12 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
              'one-shots': ({name: samples[name] for name in banked}, order, together, vq)}, fixed_room)
         ambient -= kept['ambiences']
         banked -= kept['one-shots']
-        vq &= ambient | banked                  # the fixed area keeps plain samples
+        vq &= ambient | banked                  # a sound spare keeps in the fixed area is plain
+        # The layers are laid out at the top of the fixed area (pcm_banks.layers), where those that are
+        # not crowded are kept as codes as well; converter/md/build_rom.py reads out/layers.json.
+        layer_vq = vq_starts(effects, barred - plain)
+        layer_block, layer_at, layer_places = pcm_banks.layers({name: samples[name] for name in barred}, layer_vq)
+        vq |= layer_vq
         amb_pages, amb_places = pcm_banks.pack({name: samples[name] for name in ambient}, amb_order,
                                                window=pcm_banks.AMBIENCE_WINDOW,
                                                first_bank=pcm_banks_first, together=amb_together, vq=vq)
@@ -723,7 +728,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
                                                first_bank=pcm_first, together=together, vq=vq)
         pcm_pages, one_places, one_kept = pcm_banks.keep_fixed(pcm_pages, one_places, pcm_first,
                                                                fixed_pages.get('one-shots'))
-        pcm_places = {**amb_places, **one_places}
+        pcm_places = {**amb_places, **one_places, **layer_places}
         (header.parent.parent / 'res/sfx.res').write_text(''.join(
             f'BIN {symbol} "port_pcm/{name}" 256 256 0 NONE FALSE\n'
             for name, symbol in resources.items() if name not in pcm_places))
@@ -732,6 +737,10 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         (out / 'fixed_sounds.json').write_text(json.dumps(dict(
             room=fixed_room, bytes=fixed_used, offer=fixed_offer,
             sounds={key: sorted(names) for key, names in kept.items()}), indent=2) + '\n')
+        (out / 'layers_fixed.bin').write_bytes(layer_block)
+        (out / 'layers.json').write_text(json.dumps(dict(
+            address=layer_at, bytes=len(layer_block), plain_bytes=sum(len(samples[name]) for name in barred),
+            sounds=sorted(barred), vq_sounds=sorted(layer_vq)), indent=2) + '\n')
         (out / 'amb_banks.bin').write_bytes(pcm_banks.page_bytes(amb_pages))
         (out / 'pcm_banks.bin').write_bytes(pcm_banks.page_bytes(pcm_pages))
         for kept_file, kept_page in (('amb_fixed.bin', amb_kept), ('pcm_fixed.bin', one_kept)):

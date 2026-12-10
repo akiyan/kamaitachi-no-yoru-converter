@@ -78,7 +78,7 @@ def heap_bytes(symbols):
     return MEMORY_HIGH - (start + 2)
 
 
-def fixed_page_choices(room, reports):
+def fixed_page_choices(room, reports, top=FIXED_BYTES):
     """The sets of windows' pages the fixed area's room can keep, best first: [{window: [page, address]}].
 
     The candidates are the story's last page (story_banks.py) and the smallest page of each other
@@ -88,7 +88,8 @@ def fixed_page_choices(room, reports):
     room a page takes is its size rounded up to its own boundary. reports: {window: its report
     (FIXED_PAGE_FILES)} of a build that kept none; a window without one has no candidate. room is
     what that build's link left: the next link only gives the addresses new values, so it should
-    end where this one did, and build() checks that it does."""
+    end where this one did, and build() checks that it does. top: where the sounds played as layers
+    begin (out/layers.json, pcm_banks.layers), which stay at the top of the fixed area."""
     candidates = []
     for name, report in reports.items():
         pages = report['pages']
@@ -103,10 +104,10 @@ def fixed_page_choices(room, reports):
         return sum(-(-size // FIXED_PAGE_ALIGN[name]) * FIXED_PAGE_ALIGN[name] for name, _, size in chosen)
 
     def placed(chosen):
-        top, kept = FIXED_BYTES, {}
+        at, kept = top, {}
         for name, index, size in sorted(chosen, key=lambda c: -FIXED_PAGE_ALIGN[c[0]]):
-            top = (top - size) // FIXED_PAGE_ALIGN[name] * FIXED_PAGE_ALIGN[name]
-            kept[name] = [index, top]
+            at = (at - size) // FIXED_PAGE_ALIGN[name] * FIXED_PAGE_ALIGN[name]
+            kept[name] = [index, at]
         return kept
 
     fits = [c for count in range(len(candidates), 0, -1) for c in combinations(candidates, count) if need(c) <= room]
@@ -163,17 +164,23 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
     # What is left after that can keep whole pages of the windows (fixed_page_choices), with a third
     # link that reads them at the top of the fixed area. Should that link end above them after all,
     # the next choice is linked instead, and without any the build is linked again keeping none.
+    def layers_at():
+        # The sounds played as layers sit at the top of the fixed area (pcm_banks.layers).
+        record = work / 'out/layers.json'
+        return json.loads(record.read_text())['address'] if record.is_file() else FIXED_BYTES
+
     engine(0, 'w')
     fixed = work / 'out/fixed_sounds.json'
     offer = json.loads(fixed.read_text())['offer'] if fixed.is_file() else None
-    room = FIXED_BYTES - content_end(read_symbols(work / 'out/symbol.txt'))
+    top = layers_at()
+    room = top - content_end(read_symbols(work / 'out/symbol.txt'))
     sound_room = room if offer is not None and offer <= room else 0
     if sound_room:
         engine(sound_room, 'a')
-        room = FIXED_BYTES - content_end(read_symbols(work / 'out/symbol.txt'))
+        room = top - content_end(read_symbols(work / 'out/symbol.txt'))
     choices = fixed_page_choices(room, {name: json.loads((work / 'out' / report).read_text())
                                         for name, (report, _) in FIXED_PAGE_FILES.items()
-                                        if (work / 'out' / report).is_file()})
+                                        if (work / 'out' / report).is_file()}, top)
     kept = {}
     for choice in choices:
         engine(sound_room, 'a', choice)
@@ -203,6 +210,11 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
     # read at (fixed_page_choices); the rest of it, to $200000, is filler.
     image = bytearray(linked + b'\xff' * (FIXED_BYTES - len(linked)))
     end = content_end(read_symbols(work / 'out/symbol.txt'))
+    layers = (work / 'out/layers_fixed.bin')
+    layers = layers.read_bytes() if layers.is_file() else b''
+    if layers_at() != top or top < end or top + len(layers) > FIXED_BYTES:
+        raise RuntimeError(f'The sounds played as layers at ${top:06X} overlap the linked image or the end of the fixed area')
+    image[top:top + len(layers)] = layers
     kept_bytes = {}
     for name, (_, file) in FIXED_PAGE_FILES.items():
         if name not in kept:

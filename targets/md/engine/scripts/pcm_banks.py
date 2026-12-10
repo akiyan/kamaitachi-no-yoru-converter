@@ -18,7 +18,7 @@ never ends by itself, and a one-shot that another one interrupts would be cut on
 its channel anyway, while until the Z80 reads the new sample it reads the new
 page at the old address. A sound a way plays as a layer (slot 2, which is the
 music's PCM channel) can sound beside the scene's ambience, so those stay in the
-fixed area.
+fixed area, laid out like a page at its top (layers).
 
 The packing is what keeps that wait rare, not what makes the switch safe. The
 sounds that can follow one another with nothing waiting in between (close_plays)
@@ -440,6 +440,28 @@ def keep_fixed(pages, places, first_bank, fixed, window=WINDOW):
         number = bank - first_bank
         moved[name] = (NO_PAGE, at - window + address) if number == index else (bank - (number > index), at)
     return pages[:index] + pages[index + 1:], moved, kept
+
+
+def layers(samples, vq=frozenset()):
+    """The sounds played as layers as one block at the top of the fixed area: (block, address, places).
+
+    They stay in the fixed area (a layer sounds beside the scene's ambience), and are laid out like a
+    window's page (layout), so that those kept as codes (``vq``) have a codebook at the start of each
+    32 KB bank: the block starts on one (FIXED_ALIGN), as high as it fits. converter/md/build_rom.py
+    puts it there and keeps the linked image and the pages it keeps below it. places: {name: (NO_PAGE,
+    address)}. 2026-12-10: as linked resources they were plain, 168,704 bytes."""
+    if not samples:
+        return b'', FIXED_BYTES, {}
+    size, offsets = layout(sorted(samples), samples, vq)
+    if size > PAGE_BYTES:
+        raise ValueError('The sounds played as layers take more than a page')
+    block = bytearray(size)
+    for name, at in offsets.items():
+        if name not in vq:
+            block[at:at + len(samples[name])] = samples[name]
+    pcm_vq.write(block, {name: (at, samples[name]) for name, at in offsets.items() if name in vq})
+    address = (FIXED_BYTES - size) // FIXED_ALIGN * FIXED_ALIGN
+    return bytes(block), address, {name: (NO_PAGE, address + at) for name, at in offsets.items()}
 
 
 def page_bytes(pages):

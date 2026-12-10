@@ -41,6 +41,13 @@ class FixedPagesTests(unittest.TestCase):
         self.assertEqual(best(0x2C000, {'one-shots': report(0x28001)}), {})
         self.assertEqual(best(0x30000, {'one-shots': report(0x28001)}), {'one-shots': [0, FIXED_BYTES - 0x30000]})
 
+    def test_the_pages_go_below_the_layers(self):
+        top = FIXED_BYTES - 0x18000                           # the sounds played as layers above
+        self.assertEqual(build_rom.fixed_page_choices(0x30000, {'one-shots': report(0x28001)}, top),
+                         [{'one-shots': [0, top - 0x30000]}])
+        self.assertEqual(build_rom.fixed_page_choices(0x30000, dict(story=report(0x2FF00)), top),
+                         [dict(story=[0, top - 0x2FF00])])
+
     def test_nothing_is_kept_where_nothing_fits(self):
         self.assertEqual(build_rom.fixed_page_choices(0x1FFFF, dict(story=report(0x7FF00, 0x30000),
                                                                     backgrounds=report(0x20000))), [])

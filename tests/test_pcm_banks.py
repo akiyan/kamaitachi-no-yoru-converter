@@ -197,5 +197,29 @@ class KeepFixedTests(unittest.TestCase):
             pcm_banks.keep_fixed(pages, {}, FIRST_BANK, (1, 0x1F8000))
 
 
+
+class LayerTests(unittest.TestCase):
+    def test_the_layers_are_a_page_at_the_top_of_the_fixed_area(self):
+        samples = dict(a=bytes(range(256)) * 3, b=bytes([5]) * 512)
+        block, address, places = pcm_banks.layers(samples)
+        self.assertEqual(len(block), 1280)
+        self.assertEqual(address, pcm_banks.FIXED_BYTES - pcm_banks.FIXED_ALIGN)
+        self.assertEqual(places, dict(a=(pcm_banks.NO_PAGE, address), b=(pcm_banks.NO_PAGE, address + 768)))
+        self.assertEqual(block[768:], samples['b'])
+
+    def test_codes_open_their_bank_with_its_codebook(self):
+        samples = dict(a=bytes(range(256)) * 128, b=bytes([5]) * 512)
+        block, address, places = pcm_banks.layers(samples, vq={'a'})
+        self.assertEqual(address % pcm_banks.FIXED_ALIGN, 0)
+        self.assertEqual(places['a'], (pcm_banks.NO_PAGE, address + pcm_banks.pcm_vq.BOOK))
+        self.assertEqual(len(block), pcm_banks.pcm_vq.BOOK + len(samples['a']) // 2 + 512)
+        self.assertLessEqual(address + len(block), pcm_banks.FIXED_BYTES)
+
+    def test_no_layers_take_nothing(self):
+        self.assertEqual(pcm_banks.layers({}), (b'', pcm_banks.FIXED_BYTES, {}))
+        with self.assertRaises(ValueError):
+            pcm_banks.layers(dict(a=bytes(PAGE_BYTES + 256)))
+
+
 if __name__ == '__main__':
     unittest.main()
