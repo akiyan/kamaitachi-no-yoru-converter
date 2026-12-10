@@ -1210,7 +1210,8 @@ class RomTest(unittest.TestCase):
         self.assertEqual(len(rom), report['rom_bytes'])
         self.assertLess(report['code_bytes'], msx_rom.CODE_LIMIT - msx_rom.CODE_START)
         self.assertEqual(set(report['symbols']), {'_frames', '_ready', '_text_waits', '_text_done', '_fm_kind',
-                                                  '_fm_slot', '_save_count', '_text_resumed', '_profile_waits'})
+                                                  '_fm_slot', '_save_count', '_text_resumed', '_profile_waits',
+                                                  '_culprit_called'})
 
 
 if __name__ == '__main__':

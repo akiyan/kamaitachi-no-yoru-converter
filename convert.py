@@ -52,6 +52,8 @@ import msx_scene  # noqa: E402
 import msx_sfx  # noqa: E402
 import msx_front  # noqa: E402
 import msx_profile  # noqa: E402
+import msx_culprit  # noqa: E402
+import profile_source  # noqa: E402
 import msx_text  # noqa: E402
 import msx_rom  # noqa: E402
 import msx_save  # noqa: E402
@@ -270,6 +272,15 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
         defines.update(FRONT_TITLE_READY=press['ready'], FRONT_TITLE_FADE=press['fade'],
                        FRONT_TITLE_FADE_BANK=press['fade_bank'], FRONT_TITLE_FADE_ADDRESS=0x8000 + press['fade_address'])
         streams['profile'], profile_defines, report['profile'] = msx_profile.build(source, glyphs, names)
+        streams['culprit'], culprit_defines, report['culprit'] = msx_culprit.build(rom, glyphs, msx_picture.TEXT_PALETTE)
+        defines.update(culprit_defines)
+        check = profile_source.culprit(rom)
+        report['culprit']['keys'] = {f'{list_index},{branch}': msx_culprit.culprit_keys(msx_culprit.Parts(rom, glyphs), check,
+                                                                                    list_index, branch)
+                                     for list_index, branch in sorted({t[1:] for way in ways for t in way.tokens
+                                                                       if t[0] == 'culprit'})}
+        if not all(report['culprit']['keys'].values()):
+            raise ValueError('No name the hiragana table can type takes a culprit\'s entry to the route\'s branch')
         defines.update(profile_defines, PROFILE=1, MUSIC_PROFILE=music['screens']['profile'],
                        PROFILE_SCRIPT=msx_text.script_start(tokens, gg_text.input_delays(tokens)))
         report['sfx'] = dict(bytes=sfx['bytes'], sounds=len(sfx['sounds']),

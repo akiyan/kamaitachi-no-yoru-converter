@@ -62,7 +62,8 @@
 enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
        MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
        SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
-       SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH, WAVE, MUSIC_WAIT };
+       SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH, WAVE, MUSIC_WAIT,
+       CULPRIT };
 #define SELECTED_BITS 3             /* of CHOICE's second byte: the route's alternative; above them, bits of
                                        the alternatives a BRANCH follows for (msx_text.program) */
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
@@ -728,6 +729,15 @@ void text_run(void)
         case CREDITS:
             credits_start();
             break;
+#if PROFILE
+        case CULPRIT: {             /* the culprit's name entry (profile.c): the story goes on as the source's */
+            unsigned char list = byte();
+            profile_culprit(list, byte());
+            due = now();
+            data_bank(bank);
+            break;
+        }
+#endif
         case CURTAINS_STOP: {
             unsigned int after = byte() << 8;
             after |= byte();
