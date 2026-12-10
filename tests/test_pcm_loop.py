@@ -9,7 +9,7 @@ import numpy as np
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'converter/common'), str(Path(__file__).resolve().parents[1] / 'converter/md')]
 from inspect_pcm_loops import cadence, inspect
-from pcm_loop import ALIGNMENT, NTSC_FULL_RATE, convert_loop, pack_silent_loop, prepare_loop
+from pcm_loop import ALIGNMENT, MIN_SILENCE, NTSC_FULL_RATE, convert_loop, pack_silent_loop, pack_silent_once, prepare_loop
 
 
 class LoopTests(unittest.TestCase):
@@ -30,6 +30,30 @@ class LoopTests(unittest.TestCase):
             start, offset, size = (segment[key] for key in ('start_sample', 'offset_bytes', 'bytes'))
             reconstructed[start:start + size] = packed[offset:offset + size]
         self.assertEqual(reconstructed, data)
+
+    def test_a_sound_played_once_drops_its_silences_and_keeps_its_timeline(self):
+        data = bytearray(40 * ALIGNMENT)
+        data[2 * ALIGNMENT + 5] = 3                  # after a leading silence of two blocks
+        data[4 * ALIGNMENT] = 255                    # a gap of one block stays inside the segment
+        data[12 * ALIGNMENT + 255] = 7               # after a gap of seven blocks: a segment of its own
+        packed, schedule = pack_silent_once(data)    # the trailing 27 blocks go
+        self.assertEqual(schedule, [
+            dict(start_sample=2 * ALIGNMENT, offset_bytes=0, bytes=3 * ALIGNMENT),
+            dict(start_sample=12 * ALIGNMENT, offset_bytes=3 * ALIGNMENT, bytes=ALIGNMENT),
+        ])
+        reconstructed = bytearray(len(data))
+        for segment in schedule:
+            start, offset, size = (segment[key] for key in ('start_sample', 'offset_bytes', 'bytes'))
+            reconstructed[start:start + size] = packed[offset:offset + size]
+        self.assertEqual(reconstructed, data)
+
+    def test_a_sound_played_once_keeps_silences_too_short_to_save(self):
+        data = bytearray(10 * ALIGNMENT)
+        for block in (0, 3, 6):                      # gaps of two blocks, three silent blocks at the end
+            data[block * ALIGNMENT] = 1
+        self.assertLess(3 * ALIGNMENT, MIN_SILENCE)
+        self.assertIsNone(pack_silent_once(data))
+        self.assertIsNone(pack_silent_once(bytes(10 * ALIGNMENT)))
 
     def test_packing_leaves_continuous_intro_seams_and_loop_wraps_to_xgm2(self):
         data = bytearray(32 * ALIGNMENT)

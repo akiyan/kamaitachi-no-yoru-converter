@@ -3387,12 +3387,23 @@ static void portSfxResetTimeline(const PortSfx *effect, u16 slot, u32 offset)
     timeline->next = offset ? firstLoop : 0;
 }
 
+// A sound that plays once (build_route_sfx.pack_silences) ends with its timeline, which keeps the
+// sound's whole length: its phase stays at the end, and a wait for it ends there (portWaitSfx).
+static bool portSfxTimelineOver(const PortSfx *effect, u16 slot)
+{
+    const PortSfxTimeline *timeline = &portSfxTimeline[slot];
+    return !effect->loop &&
+        timeline->phase + (vtimer - timeline->frame) * timeline->step >= effect->timeline_size * SFX_SAMPLE_UNITS;
+}
+
 static void portSfxServiceTimeline(const PortSfx *effect, u16 slot)
 {
     PortSfxTimeline *timeline = &portSfxTimeline[slot];
     u32 now = vtimer;
     u32 phase = timeline->phase + (now - timeline->frame) * timeline->step;
-    if (phase >= effect->timeline_size * SFX_SAMPLE_UNITS) {
+    u32 end = effect->timeline_size * SFX_SAMPLE_UNITS;
+    if (phase >= end && !effect->loop) phase = end;
+    else if (phase >= end) {
         phase = portSfxTimelineWrap(effect, phase);
         timeline->next = timeline->firstLoop;
     }
@@ -3727,8 +3738,10 @@ static void portWaitSfx(u16 id)
         // No PCM to ask: a jingle is waited for as long as its PCM lasts.
         if (portSfxJingleFrames[slot] > least) least = portSfxJingleFrames[slot];
 #endif
+        // A timeline waits for its end (a loop's never comes), then for the PCM still sounding.
         while (portSfxPlaying[slot] == id &&
-               (effect->segment_count || portSfxPcmBusy(mask) || vtimer - portSfxStartedAt[slot] < least)) {
+               ((effect->segment_count && !portSfxTimelineOver(effect, slot)) || portSfxPcmBusy(mask)
+                || vtimer - portSfxStartedAt[slot] < least)) {
             bgFadeTick(); snowTick(FALSE); doVBlankFrame();
         }
         if (portSfxPlaying[slot] == id) portSfxPlaying[slot] = 0xFFFF;

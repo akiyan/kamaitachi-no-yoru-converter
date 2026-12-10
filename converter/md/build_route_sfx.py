@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 from render_route_sfx import marker_timing, render_control, sound_descriptor  # noqa: E402
 from extract_route import route_paths  # noqa: E402
 import numpy as np
-from pcm_loop import ALIGNMENT, convert_loop, pack_silent_loop, quantize_pcm
+from pcm_loop import ALIGNMENT, convert_loop, pack_silent_loop, pack_silent_once, quantize_pcm
 
 ROOT=Path(__file__).resolve().parents[2]
 
@@ -255,24 +255,38 @@ def append_fade_releases(entries, timing, pcm):
             release_phases=phases, release_bytes=len(tails[0])))
 
 
-def pack_loops(entries, pcm):
-    """Drop silent PCM after fade tails have been rendered from the full timeline."""
-    packed_files = {}
+def pack_silences(entries, pcm, keep=()):
+    """Drop silent PCM after fade tails have been rendered from the full timeline.
+
+    A loop leaves out the silences of its intro and cycle (pcm_loop.pack_silent_loop), a sound that
+    plays once those at its start, inside it and at its end (pack_silent_once); both play from a
+    timeline of segments (main.c portSfxServiceTimeline). A file packs only when every sound that
+    plays it is of one kind. Sounds that play their PCM some other way keep it whole: the variants
+    of a fade tail (cut at fixed lengths), an ambience's selector variants (one goes on into the
+    next), and ``keep``, the logical ids of a jingle's sound (a song in place of the PCM) and of
+    the menus' sounds (played outside the story's program)."""
+    users = {}
     for entry in entries:
-        if not entry['loop']:
+        users.setdefault(entry['file'], []).append(entry)
+    for name, group in users.items():
+        loop_offsets = {entry.get('loop_offset_bytes', 0) for entry in group}
+        if all(entry['loop'] for entry in group) and len(loop_offsets) == 1:
+            once = False
+        elif not any(entry['loop'] or entry.get('release_phases') or entry.get('transition')
+                     or entry['logical_id'] in keep for entry in group):
+            once = True
+        else:
             continue
-        name = entry['file']
-        if name not in packed_files:
-            path = pcm / name
-            data = path.read_bytes()
-            packed = pack_silent_loop(data, entry.get('loop_offset_bytes', 0))
-            packed_files[name] = {}
-            if packed is not None:
-                samples, segments = packed
-                path.write_bytes(samples)
-                packed_files[name] = dict(bytes=len(samples), sha256=hashlib.sha256(samples).hexdigest(),
-                                          timeline_bytes=len(data), segments=segments)
-        entry.update(packed_files[name])
+        path = pcm / name
+        data = path.read_bytes()
+        packed = pack_silent_once(data) if once else pack_silent_loop(data, loop_offsets.pop())
+        if packed is None:
+            continue
+        samples, segments = packed
+        path.write_bytes(samples)
+        for entry in group:
+            entry.update(bytes=len(samples), sha256=hashlib.sha256(samples).hexdigest(),
+                         timeline_bytes=len(data), segments=segments)
 
 
 def build(route_path,music_path,decode,output,menu=None):
@@ -462,7 +476,7 @@ def build(route_path,music_path,decode,output,menu=None):
                 marker_min_frames=rule.get('marker_min_frames', 0),marker_frames=[],
                 selector_render=evidence, **selector_timing(rule), **converted_control))
     append_fade_releases(entries, timing, pcm)
-    pack_loops(entries, pcm)
+    pack_silences(entries, pcm, keep={int(logical) for logical in music.get('jingles', {})} | set(menu))
     music['sfx']=entries
     # The menus' sounds by name, for the runtime (compile_port.py: PORT_SFX_<NAME>).
     music['menu_sfx']={menu[e['logical_id']]:e['md_id'] for e in entries if e['logical_id'] in menu}

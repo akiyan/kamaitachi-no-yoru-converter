@@ -49,6 +49,37 @@ def pack_silent_loop(data, loop_offset):
     return bytes(packed), segments
 
 
+def pack_silent_once(data):
+    """Return packed PCM and its sample schedule for a sound that plays once, or None.
+
+    The sound's silences of MIN_SILENCE or more (at its start, inside it and at its end) are left
+    out: what sounds is kept in segments, each started at its sample on the sound's timeline
+    (main.c portSfxServiceTimeline), and the timeline keeps the sound's whole length, so a wait
+    for the sound lasts as long as before. A silence at the start delays the first segment; one
+    shorter than MIN_SILENCE inside the sound stays, as the runtime starts segments on video frames.
+    None when the silences come to less than MIN_SILENCE, or the sound has nothing audible."""
+    audible = [start for start in range(0, len(data), ALIGNMENT) if any(data[start:start + ALIGNMENT])]
+    if not audible:
+        return None
+    ranges = []
+    start = audible[0]
+    end = start + ALIGNMENT
+    for block in audible[1:]:
+        if block - end >= MIN_SILENCE:
+            ranges.append((start, end))
+            start = block
+        end = block + ALIGNMENT
+    ranges.append((start, end))
+    packed = bytearray()
+    segments = []
+    for start, end in ranges:
+        segments.append(dict(start_sample=start, offset_bytes=len(packed), bytes=end - start))
+        packed.extend(data[start:end])
+    if len(data) - len(packed) < MIN_SILENCE:
+        return None
+    return bytes(packed), segments
+
+
 def read_wave_loops(path, frame_count):
     """Read RIFF sampler loop records. Convert their inclusive end to exclusive."""
     with path.open('rb') as source:
