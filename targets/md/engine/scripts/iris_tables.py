@@ -14,10 +14,14 @@ picture's own with the outside cleared.
 
 The table (fixed ROM): port_iris_lines, per frame: u8 the first row of cells the circle crosses, u8 the
 rows n, the n rows' ranges (a, f, g, b: row_ranges), then each edge cell's 8 lines in the frame's order
-(rows down, cells left to right) as the offset of their mask in port_iris_masks (u32: the pixels of a
-tile row inside the circle). A row outside the n is outside. port_iris_at[2][FRAMES]: each frame's
-offset, closing then opening. The last frame (FRAMES - 1) is the end: closing hides the picture (no rows),
-opening shows it whole.
+(rows down, cells left to right) as 4 pairs of lines, a byte each: the pair's index in port_iris_masks
+(u32[2]: the pixels of a tile row inside the circle, for the two lines). A row outside the n is outside.
+port_iris_at[2][FRAMES]: each frame's offset, closing then opening; a frame the same as one before
+(the end frames, and the circles wider than the screen) shares its bytes. The last frame (FRAMES - 1)
+is the end: closing hides the picture (no rows), opening shows it whole.
+
+2026-12-10: a byte per line and no sharing took 44,244 bytes; the circle's lines have 143 pairs of masks
+and 86 frames of their own, which take 22,996 with the pairs (1,144 bytes).
 
 How the runtime makes a frame (make() is the same in Python, for the tests): cells [0, a) and [b, 32) of
 a row are outside, [f, g) inside, the rest edges; an edge cell's tile is the picture's tile with each
@@ -170,9 +174,9 @@ def make(data, at, masks, words, own, shown):
                 continue
             cells[c] = (word & 0xF800) | slot_tile(len(tiles))
             tile = shown(c)
-            tiles.append(b''.join((int.from_bytes(tile[4 * s:4 * s + 4], 'big') & masks[data[stream + s] // 4])
+            tiles.append(b''.join((int.from_bytes(tile[4 * s:4 * s + 4], 'big') & masks[data[stream + s // 2]][s % 2])
                                   .to_bytes(4, 'big') for s in range(8)))
-            stream += 8
+            stream += 4
     return cells, tiles
 
 
@@ -182,27 +186,32 @@ def edge_counts(iris):
 
 
 def table(iris):
-    """(port_iris_at, port_iris_lines, port_iris_masks)."""
-    at, data, masks = [], bytearray(), []
-    def mask(m):
-        if m not in masks: masks.append(m)
-        if len(masks) > 64: raise ValueError('The iris needs more than 64 masks; their offsets are bytes')
-        return 4 * masks.index(m)
+    """(port_iris_at, port_iris_lines, port_iris_masks): port_iris_masks is the pairs of masks."""
+    at, data, pairs, made = [], bytearray(), {}, {}
+    def pair(lines, cy, s, cx):
+        masks = (line_mask(lines[8 * cy + s], cx), line_mask(lines[8 * cy + s + 1], cx))
+        if masks not in pairs:
+            if len(pairs) == 256: raise ValueError('The iris needs more than 256 pairs of masks; their indexes are bytes')
+            pairs[masks] = len(pairs)
+        return pairs[masks]
     for direction in frames(iris):
         row = []
         for lines in direction:
             check_lines(lines)
             first, rows = band(lines)
-            row.append(len(data))
-            data += bytes([first, rows])
-            data += bytes(v for cy in range(first, first + rows) for v in row_ranges(lines, cy))
-            data += bytes(mask(line_mask(lines[8 * cy + s], cx))
-                          for cy in range(first, first + rows) for cx in edges(lines, cy) for s in range(8))
+            frame = bytes([first, rows])
+            frame += bytes(v for cy in range(first, first + rows) for v in row_ranges(lines, cy))
+            frame += bytes(pair(lines, cy, s, cx)
+                           for cy in range(first, first + rows) for cx in edges(lines, cy) for s in range(0, 8, 2))
+            if frame not in made:
+                made[frame] = len(data)
+                data += frame
+            row.append(made[frame])
         at.append(row)
     if len(data) > 0xFFFF: raise ValueError('The iris\'s table exceeds its 16-bit offsets')
     most = max(edge_counts(iris))
     if most > POOL: raise ValueError(f'The iris crosses {most} cells at once; the pool has {POOL}')
-    return at, bytes(data), masks
+    return at, bytes(data), list(pairs)
 
 
 def header_lines(iris):
@@ -218,4 +227,5 @@ def header_lines(iris):
             'static const u16 port_iris_at[2][PORT_IRIS_FRAMES] = {'
             + ','.join('{' + ','.join(map(str, row)) + '}' for row in at) + '};',
             f'static const u8 port_iris_lines[{len(data)}] = {{' + ','.join(map(str, data)) + '};',
-            'static const u32 port_iris_masks[] = {' + ','.join(f'0x{m:08X}' for m in masks) + '};']
+            'static const u32 port_iris_masks[][2] = {'
+            + ','.join(f'{{0x{a:08X},0x{b:08X}}}' for a, b in masks) + '};']

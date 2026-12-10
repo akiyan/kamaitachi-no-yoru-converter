@@ -6144,7 +6144,7 @@ static bool irisScene(bool opening)
     gIris.split = split;
     gIris.slotTile = port_iris_slot;
     gIris.pool = PORT_IRIS_POOL;
-    gIris.masks = port_iris_masks;
+    gIris.masks = port_iris_masks[0];
     gIrisOpening = opening;
     gIrisShown = -1;
     gIrisAhead = gIrisHalf = FALSE;
