@@ -13,6 +13,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 from extract_route import picture_ids, route_paths  # noqa: E402
 import snow_wind  # noqa: E402
+import luma_tone  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import red_noise  # noqa: E402
 import end_glyph  # noqa: E402
@@ -727,16 +728,24 @@ def build(route_path, decode, output, background_art=None, extra=()):
     rom = (decode / 'original.smc').read_bytes()
     if len(rom) % 32768 == 512: rom = rom[512:]
     static_tiles = television.extract_static(rom)['tiles'] if statics else 0
-    def source_fade_max(resource, luma=False):
+    tones = luma_tone.extract(rom)
+
+    def source_colors(resource):
         offset = int(resource['palette_pointer']['file_offset'].replace('$', ''), 16)
         size = resource['palette']['color_count'] * 2
         data = rom[offset + 1:offset + 1 + size]
-        colors = [int.from_bytes(data[i:i+2], 'little') for i in range(0, size, 2)]
+        return [int.from_bytes(data[i:i+2], 'little') for i in range(0, size, 2)]
+
+    def source_fade_max(resource, luma=False):
+        colors = source_colors(resource)
         if luma:
-            # $03:C321 luminance index, then $5F:E9DC output-color lookup.
-            indices = [((5*(c&31) + 10*((c>>5)&31) + 2*((c>>10)&31)) >> 3) & ~1 for c in colors]
-            colors = [int.from_bytes(rom[0x2FE9DC+i:0x2FE9DE+i], 'little') for i in indices]
+            # Picture effect $01 (luma_tone): each colour's tone.
+            colors = [tones[luma_tone.entry(c)] for c in colors]
         return max((c >> shift) & 31 for c in colors for shift in (0, 5, 10))
+
+    def source_luma_black(resource):
+        """Whether a colour of the picture reaches the tone table's last entry, the black past it."""
+        return any(luma_tone.entry(c) == luma_tone.ENTRIES - 1 for c in source_colors(resource))
 
     output.mkdir(parents=True, exist_ok=True)
     previews = output / 'previews'
@@ -900,7 +909,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
                 # build says so (AGENTS.md: a table must not pass over what it does not hold).
                 unmeasured_load.append(raw_id)
                 load_frames = DEFAULT_LOAD_FRAMES
-            entries.append(dict(source_load_frames=load_frames, source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_kind=source_kind, source_file=source.name, sfc_id=raw_id, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, own_tiles=bool(own_tiles), settings=settings))
+            entries.append(dict(source_load_frames=load_frames, source_fade_max=source_fade_max(resources[raw_id]), source_fade_luma_max=source_fade_max(resources[raw_id], True), source_luma_black=source_luma_black(resources[raw_id]), source_kind=source_kind, source_file=source.name, sfc_id=raw_id, md_id=len(entries), source_sha256=source_sha, tiles=tile_count, vram_tiles=vram_tiles, own_tiles=bool(own_tiles), settings=settings))
         print(f'BG {label}: {len(tiles)} bytes', flush=True)
     if unmeasured_load:
         print(f'BG load latency: no measurement for {sorted(unmeasured_load)} ({DEFAULT_LOAD_FRAMES} frames each). Measure them with a run of their way (ops record_sfc.py --no-video --probe scripts/mesen/fade_timing_trace.lua --sram a bookmark of the page before the choice --choose FIELD=OPTION, then measure_fade_timing.py --backgrounds) and put them in data/config/background-transition-timing.json.', flush=True)

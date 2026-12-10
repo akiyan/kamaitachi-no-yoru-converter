@@ -537,6 +537,13 @@ class RouteCompiler(unittest.TestCase):
         self.assertIn((7,30),list(zip(program[::2],program[1::2])))
         self.assertEqual(deferred,[])
 
+    def test_tones_stop_on_a_picture_past_the_table(self):
+        # $103A 1 on a picture with a colour past the tone table's last entry (the source's black there)
+        def e(t,values):return dict(node='test',event=dict(op='control',token=t,arguments=[dict(value=v) for v in values],source_ready_cursor=dict(bank=1,address=0x8000,bit_buffer=1)))
+        events=[e(0x103A,[1]),dict(node='test',event=dict(op='text',text='x',glyph_codes=[1],source_ready_cursor=dict(bank=1,address=0x8001,bit_buffer=1)))]
+        with self.assertRaisesRegex(ValueError,'tone table'):
+            extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0,source_luma_black=True)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
+
     def test_the_white_wash_has_code_of_its_own(self):
         # Picture effect $16: the picture washes out to near white and comes back (PORT_WHITEOUT), so
         # it is not one of the commands the compiler leaves out.

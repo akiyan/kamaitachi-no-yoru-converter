@@ -1,0 +1,37 @@
+"""Picture effect $01 (`$103A 1`, handler `$03:C2F6`): the picture turns to the tones of an old
+photograph, until the next picture is loaded (docs/runtime.md).
+
+The handler walks the palette buffer from colour 8 to 255 - the first eight, the text's colours, it
+leaves alone - and writes each colour's tone to the palette the screen takes next:
+
+- `$03:C321` gives the colour's place in the tone table: `(5R + 10G + 2B) >> 3` on the 5-bit
+  components, made even (it is a byte offset): offsets 0 to 64, entries 0 to 32.
+- `$5F:E9DC` is the table: entry n is `(n, n - 1, about 0.77 n)`, a warm brown, not a grey. Entry 32
+  (offset 64) lies past it and reads as black; only colours near white reach it.
+
+Each port maps the source's colours to its own: the Mega Drive's runtime finds a colour's entry from
+its own levels and takes the table's colour in its levels (converter/md/build_profile.py).
+"""
+
+TABLE = 0x5FE9DC                # the tone table, a 15-bit colour an entry ($03:C310)
+ENTRIES = 33                    # offsets 0 to 64 ($03:C349 makes them even)
+KEPT = 8                        # the colours before this one are the text's and keep their colour ($03:C305)
+
+
+def entry(color):
+    """The tone table's entry of a 15-bit BGR colour ($03:C321)."""
+    r, g, b = color & 31, color >> 5 & 31, color >> 10 & 31
+    return ((5 * r + 10 * g + 2 * b) >> 3) // 2
+
+
+def extract(rom):
+    """The tone table: the 15-bit colour of each entry, from a headerless LoROM image."""
+    at = (TABLE >> 16) * 0x8000 + (TABLE & 0x7FFF)
+    if len(rom) < at + 2 * ENTRIES:
+        raise ValueError('The ROM ends before the tone table')
+    return [rom[at + 2 * n] | rom[at + 2 * n + 1] << 8 for n in range(ENTRIES)]
+
+
+def tone(rom, color):
+    """The colour the effect shows for this 15-bit colour."""
+    return extract(rom)[entry(color)]

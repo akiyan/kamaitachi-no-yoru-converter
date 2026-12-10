@@ -95,6 +95,20 @@ class SourceTables(unittest.TestCase):
         self.assertGreater(word >> 5 & 7, 0)
         self.assertEqual(bp.md_bookmark(0), 0)
 
+    def test_tone_colors_keep_the_tables_hue(self):
+        def levels(word):
+            return word >> 1 & 7, word >> 5 & 7, word >> 9 & 7
+        # A sepia ramp: red a step over green, blue about 0.77 of red (synthetic, the shape of $5F:E9DC).
+        for n in range(1, 32):
+            r, g, b = levels(bp.tone_word((n * 77 // 100) << 10 | (n - 1) << 5 | n))
+            self.assertEqual(r, g, n)
+            self.assertGreaterEqual(g, b, n)
+        self.assertEqual(levels(bp.tone_word(10 << 10 | 12 << 5 | 13)), (3, 3, 2))   # not the pink (3, 2, 2)
+        self.assertEqual(levels(bp.tone_word(8 << 10 | 10 << 5 | 11)), (2, 2, 1))    # warm, not a grey
+        self.assertEqual(bp.tone_word(0), 0)
+        r, g, b = levels(bp.tone_word(4 << 10 | 4 << 5 | 24))                        # components apart: free
+        self.assertGreater(r, g)
+
 
 if __name__ == '__main__':
     unittest.main()

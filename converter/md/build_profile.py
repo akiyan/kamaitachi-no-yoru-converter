@@ -18,6 +18,7 @@ import sys
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
+import luma_tone  # noqa: E402
 import option_rows  # noqa: E402
 import slit_band  # noqa: E402
 from profile_source import (  # noqa: E402,F401
@@ -210,6 +211,29 @@ def pension_image(rom, source, output):
     return path
 
 
+def luma(rom):
+    """Picture effect $01 on the MD (converter/common/luma_tone.py): `levels`, the 5-bit value of each
+    3-bit level as the console puts it out, for the runtime to find a colour's entry as $03:C321 does;
+    `colors`, the table's colours in MD words (tone_word)."""
+    return dict(levels=[round(v * 31 / 255) for v in MD_DAC], colors=[tone_word(c) for c in luma_tone.extract(rom)])
+
+
+def tone_word(color):
+    """MD word for a colour of the tone table. Components the table holds within one source step of each
+    other stay on one MD level (a level spans four to eight steps): the table is one hue with red a step
+    over green, and a level between them is a tint it lacks - entry 13's dark beige went pink, (3, 2, 2).
+    Among those, the nearest by the people's inks' measure (build_route_backgrounds.ycc: the chroma
+    weighed three times). By Lab every entry under 14 went grey, and the flashback with them: the
+    effect turns the whole picture at once, so a tint stays flat and does not scatter as one does in
+    a dithered picture (which is why the pictures lean faint tints to grey)."""
+    from build_route_backgrounds import ycc
+    parts = [color >> shift & 31 for shift in (0, 5, 10)]
+    same = [(i, j) for i in range(3) for j in range(i + 1, 3) if abs(parts[i] - parts[j]) <= 1]
+    fits = [word for word in MD_LAB if all(word >> 1 + 4 * i & 7 == word >> 1 + 4 * j & 7 for i, j in same)]
+    target = ycc([v * 255 / 31 for v in parts])
+    return min(fits, key=lambda word: float(((ycc(md_rgb(word)) - target) ** 2).sum()))
+
+
 def build(source, output):
     rom = (source / 'original.smc').read_bytes()
     if len(rom) % 0x8000 == 512:
@@ -222,7 +246,7 @@ def build(source, output):
                    ui_tiles=rom[file_offset(UI_TILES):file_offset(UI_TILES) + UI_TILE_BYTES].hex(),
                    card_offsets=CARD_OFFSETS, card=card_sprites(rom, source), stack=stack_layer(rom, source),
                    shadow_rows=SHADOW_ROWS, backgrounds=backgrounds, culprit=culprit(rom),
-                   option_rows=option_rows.extract(rom), slit_band=slit_band.extract(rom))
+                   option_rows=option_rows.extract(rom), slit_band=slit_band.extract(rom), luma=luma(rom))
     (output / 'profile.json').write_text(json.dumps(profile, separators=(',', ':')) + '\n')
     return profile
 

@@ -448,6 +448,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     collapses = 0                       # PORT_COLLAPSE people so far
     fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
     fade_luma_max = {e['md_id']: e.get('source_fade_luma_max', fade_max[e['md_id']]) for e in backgrounds['resources']}
+    luma_black = {e['md_id'] for e in backgrounds['resources'] if e.get('source_luma_black')}
     # Load latency of individual commands that differ from the per-background value.
     command_load = backgrounds.get('command_load_frames', {})
     # Frames from the last input to each fade's first step on the source; "#n" for a command's
@@ -1328,6 +1329,12 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x103A and effect == RED_WIPE:
             flush(); emit('PORT_RED_WIPE'); black = True; scene['alone'] = 0; fade_resume = None; scene['lines_black'] = 1
         elif token == 0x103A and event['arguments'][0]['value'] == 1:
+            # Picture effect $01: the picture's colours to their tones (converter/common/luma_tone.py).
+            # The runtime finds an MD colour's entry from its levels, which can put a colour near
+            # white past the table's last tone; the source shows black there, so a picture that has
+            # such a colour would need the source's colours themselves.
+            if scene['bg'] in luma_black:
+                raise ValueError(f"Picture {scene['bg']} has a colour past the tone table of $103A 1")
             flush(); emit('PORT_LUMA'); scene['palette_mode'] = 1
         elif token == 0x103A and effect == 36:
             # $24 ($03:DD97) takes the mode down (STZ $1CF2, TRB $1611 #$80FF). It does NOT end
