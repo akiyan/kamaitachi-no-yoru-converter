@@ -283,37 +283,57 @@ def static_backgrounds(route):
 
 BACK_CELLS = 32 * 28      # the screen in cells (main.c BACK_W * BACK_H)
 BLINK_EFFECT = 44         # picture effect $2C ($03:9051): BG2 off and on again every frame
+# Engine services $12 ($00:909B) and $2D ($00:90D3): BG2 off, and the pictures that load stop
+# coming up with it (port_route.OVERLAY_OFF, OVERLAY_DROP).
+OVERLAY_OFF_SERVICES = (18, 45)
+# Picture effect $35 ($03:8FF0) toggles the same layer for 21 frames of its own, but it asks for no
+# pair: the ways that run it are the endings' last pages, where the picture is faded out and BG2
+# holds nothing, so what is seen is the pause (port_route.BLINK_ONCE). A page that had a pair up
+# would stutter it, which the runtime does with the pair the picture already has.
 
 
 def overlay_pairs(route):
-    """{picture: overlay} for every picture a way puts an overlay on.
+    """{picture: [overlay, ...]} for every picture a way puts an overlay on.
 
     OVERLAY ($1037, source $03:B240) puts a picture on BG2 and the BGTRANS that follows puts the
     page's picture on BG1. The ways show that layer in two ways: picture effect $2C alternates it
     with the picture every frame until $103A $00 (PORT_BLINK), and engine services $11 and $12 turn
     it on and off until the next picture (PORT_OVERLAY, the television of the 弟切草 way). The
     runtime keeps the cells where each pair differs (effect_img.h overlay_tiles), so every blinked
-    picture needs its overlay, and a picture two ways overlay differently stops the build."""
+    picture needs its overlay.
+
+    A picture may take more than one overlay - the epilogue's picture 85 takes eleven, one a way -
+    so each pair is converted and the runtime is told which one the $1037 armed (`overlay_src`,
+    PORT_OVERLAY bits 4 and up).
+
+    Where BG1 is already up, $1037 is not an arming for the next picture but a showing: $00:B318
+    turns BG2 on there and then, over the picture on screen, so that picture is the pair's. The
+    layer stays armed in $0916 as well ($00:AB17 takes it at the next load), unless a service turns
+    BG2 off first ($12, $2D), and then the next picture takes the pair too."""
     pairs, blinked = {}, set()
     for events in route_paths(route):
-        overlay, picture = None, None
+        overlay, picture, up = None, None, False
         for item in events:
             event = item['event']
             token = event.get('token')
             if token == 0x1037:
                 overlay = event['arguments'][0]['value']
+                if up: pairs.setdefault(picture, set()).add(overlay)
             elif token in (0x1027, 0x1029):
                 picture = event['arguments'][1]['value']
+                up = True
                 if overlay is not None:
-                    if pairs.setdefault(picture, overlay) != overlay:
-                        raise ValueError(f'Picture {picture} takes overlay {pairs[picture]} on one way '
-                                         f'and {overlay} on another: the runtime holds one per picture')
+                    pairs.setdefault(picture, set()).add(overlay)
                     overlay = None
+            elif token in (0x1028, 0x102A):
+                up = False                      # the picture fades out; the arming stands
+            elif token == 0x103B and event['arguments'][0]['value'] in OVERLAY_OFF_SERVICES:
+                overlay = None                  # BG2 goes off before the picture that was armed
             elif token == 0x103A and event['arguments'][0]['value'] == BLINK_EFFECT:
                 blinked.add(picture)
     if blinked - set(pairs):
         raise ValueError(f'The ways blink over {sorted(blinked - set(pairs))} with no overlay on it')
-    return pairs
+    return {picture: sorted(overlays) for picture, overlays in sorted(pairs.items())}
 
 
 def overlay_source(decode, rom, picture, overlay, base_path, output):
@@ -572,33 +592,35 @@ def cell_runs(cells):
 
 
 def overlay_tables(overlays):
-    """The two states of the cells each overlay pair covers [(picture, cells, [plain, overlay])].
+    """The two states of the cells each pair covers [(picture, cells, [plain, overlay], overlay id)].
 
     The runtime loads a pair's cells run by run, so each pair says where its runs and its cells
-    start; `overlay_bg` names the picture it belongs to (main.c overlaySelect)."""
+    start; `overlay_bg` names the picture it belongs to and `overlay_src` the overlay itself, which
+    is what the $1037 arms (main.c overlayOf): a picture may take more than one."""
     if not overlays: return ['#define PORT_OVERLAYS 0'], []
-    runs = [cell_runs(cells) for _, cells, _ in overlays]
+    runs = [cell_runs(cells) for _, cells, _, _ in overlays]
     run_at, cell_at, at, cells_at = [], [], 0, 0
-    for pair, (_, cells, _) in zip(runs, overlays):
+    for pair, (_, cells, _, _) in zip(runs, overlays):
         run_at.append(at); cell_at.append(cells_at)
         at += len(pair); cells_at += len(cells)
     run_at.append(at); cell_at.append(cells_at)
     header = [f'#define PORT_OVERLAYS {len(overlays)}',
               f'#define OVERLAY_CELLS {cells_at}', f'#define OVERLAY_RUNS {at}',
-              'extern const u16 overlay_bg[PORT_OVERLAYS];',
+              'extern const u16 overlay_bg[PORT_OVERLAYS], overlay_src[PORT_OVERLAYS];',
               'extern const u16 overlay_run_at[PORT_OVERLAYS + 1], overlay_cell_at[PORT_OVERLAYS + 1];',
               'extern const u16 overlay_run_first[OVERLAY_RUNS], overlay_run_len[OVERLAY_RUNS];',
               'extern const u32 overlay_tiles[2][OVERLAY_CELLS * 8];']
     words = []
     for state in range(2):
         values = []
-        for _, cells, states in overlays:
+        for _, cells, states, _ in overlays:
             for cell in sorted(cells):
                 data = states[state][cell]
                 values += [int.from_bytes(data[i:i + 4], 'big') for i in range(0, 32, 4)]
         words.append('{' + ','.join(str(value) for value in values) + '}')
     flat = [run for pair in runs for run in pair]
-    body = ['const u16 overlay_bg[PORT_OVERLAYS] = {' + ','.join(str(md_id) for md_id, _, _ in overlays) + '};',
+    body = ['const u16 overlay_bg[PORT_OVERLAYS] = {' + ','.join(str(md_id) for md_id, _, _, _ in overlays) + '};',
+            'const u16 overlay_src[PORT_OVERLAYS] = {' + ','.join(str(src) for _, _, _, src in overlays) + '};',
             'const u16 overlay_run_at[PORT_OVERLAYS + 1] = {' + ','.join(map(str, run_at)) + '};',
             'const u16 overlay_cell_at[PORT_OVERLAYS + 1] = {' + ','.join(map(str, cell_at)) + '};',
             'const u16 overlay_run_first[OVERLAY_RUNS] = {' + ','.join(str(run[0]) for run in flat) + '};',
@@ -791,11 +813,14 @@ def build(route_path, decode, output, background_art=None, extra=()):
             source, variants, sides, still, effect_data = curtain_sources(decode, rom, source,
                                                                            output / f'effect-{raw_id:03d}')
         elif raw_id in overlays:
-            # OVERLAY ($1037): quantize the picture with the overlay on it with the same palettes,
+            # OVERLAY ($1037): quantize the picture with each overlay on it with the same palettes,
             # so the runtime can swap the cells where the two differ (PORT_BLINK, PORT_OVERLAY).
-            overlay_png, overlay_cells = overlay_source(decode, rom, raw_id, overlays[raw_id], source,
-                                                        output / f'effect-{raw_id:03d}')
-            variants = [(overlay_png, overlay_cells)]
+            variants, overlay_cells = [], []
+            for one in overlays[raw_id]:
+                overlay_png, cells = overlay_source(decode, rom, raw_id, one, source,
+                                                    output / f'effect-{raw_id:03d}-{one:03d}')
+                variants.append((overlay_png, cells))
+                overlay_cells.append(cells)
         source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
         cache = output / f'cache-{label}.json'
         sil_colors = None
@@ -848,11 +873,16 @@ def build(route_path, decode, output, background_art=None, extra=()):
         tiles, indices = gen.dedup_tiles(tiles, indices)
         tilemap = [(word & ~TILE_INDEX_MASK) | index for word, index in zip(tilemap, indices)]
         if overlay_cells:
-            # The picture's own tiles are the first state, the ones with the overlay on them the second.
-            plain = {cell: tiles[(tilemap[cell] & TILE_INDEX_MASK) * 32:(tilemap[cell] & TILE_INDEX_MASK) * 32 + 32]
-                     for cell in overlay_cells}
-            overlay_data.append((len(entries), overlay_cells, [plain, variant_tiles[0]]))
-            if raw_id in statics: static_room(raw_id, overlay_cells, static_tiles)
+            # The picture's own tiles are the first state, the ones with the overlay on them the
+            # second - one entry per overlay the ways put on this picture, in the order of
+            # `overlays[raw_id]`, which is the order the $1037 names them by (`overlay_src`).
+            for index, cells in enumerate(overlay_cells):
+                plain = {cell: tiles[(tilemap[cell] & TILE_INDEX_MASK) * 32:
+                                     (tilemap[cell] & TILE_INDEX_MASK) * 32 + 32] for cell in cells}
+                overlay_data.append((len(entries), cells, [plain, variant_tiles[index]],
+                                     overlays[raw_id][index]))
+            if raw_id in statics:
+                static_room(raw_id, {cell for cells in overlay_cells for cell in cells}, static_tiles)
         tile_count = len(tiles)//32
         counts.append(tile_count)
         nsils.append(settings['silhouette_colors'])
@@ -913,9 +943,9 @@ def build(route_path, decode, output, background_art=None, extra=()):
         print(f'BG {label}: {len(tiles)} bytes', flush=True)
     if unmeasured_load:
         print(f'BG load latency: no measurement for {sorted(unmeasured_load)} ({DEFAULT_LOAD_FRAMES} frames each). Measure them with a run of their way (ops record_sfc.py --no-video --probe scripts/mesen/fade_timing_trace.lua --sram a bookmark of the page before the choice --choose FIELD=OPTION, then measure_fade_timing.py --backgrounds) and put them in data/config/background-transition-timing.json.', flush=True)
-    if len(overlay_data) != len(overlays):
-        raise ValueError(f'{len(overlays) - len(overlay_data)} of the pictures with an overlay '
-                         f'{sorted(overlays)} were not converted')
+    if len(overlay_data) != sum(len(one) for one in overlays.values()):
+        raise ValueError(f'{sum(len(one) for one in overlays.values()) - len(overlay_data)} of the '
+                         f'picture-overlay pairs {overlays} were not converted')
     if len(blob)//32 > 65535: raise ValueError('Tile offsets exceed u16; change resource ABI first')
     check_one_conversion(entries)
     count = len(entries)
@@ -968,6 +998,9 @@ def build(route_path, decode, output, background_art=None, extra=()):
         tuning=tuning, route=route['route'], tiles_bytes=len(blob), resources=entries, lenses=lens_list, palettes=pals,
         burn_table_count=tables,
         burn_tables=[{f'{c}/{s}': rows for (c, s), rows in b.items()} if b else None for b in burns],
+        overlays=[dict(picture=picture, overlay=src, md_id=md_id)
+                  for md_id, _, _, src in overlay_data
+                  for picture in [next(e['sfc_id'] for e in entries if e['md_id'] == md_id)]],
         unmeasured_load_frames=sorted(unmeasured_load),
         command_load_frames=transition_timing.get('commands', {}),
         from_input_frames=transition_timing.get('from_input', {}),

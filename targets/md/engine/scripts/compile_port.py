@@ -461,7 +461,7 @@ def scene_row(page):
            scene.get('text_y', 65535), scene.get('palette_mode', 0),
            scene.get('bgm_level', 128), scene.get('sil_color', 65535),
            scene.get('lens', 0), scene.get('morph', 0), scene.get('wave', 0),
-           scene.get('noise', 0),
+           scene.get('noise', 0), scene.get('overlay_id', 0xFFFF),
            scene.get('black', 0) | scene.get('overlay', 0) * 2 | scene.get('overlay_later', 0) * 4 | scene.get('red', 0) * 8 | scene.get('alone', 0) * 16 | scene.get('overlay_once', 0) * 32 | scene.get('overlay_next', 0) * 64 | (1 if scene.get('shake', 0) else 0) * 128 | max(scene.get('shake', 0) - 1, 0) * 2048 | scene.get('wind', 0) * 8192 | (scene.get('flashes', 0) == 1) * 256 | scene.get('curtain', 0) * 512 | (scene.get('flashes', 0) == 2) * 1024)
     if any(not 0 <= word <= 0xFFFF for word in row):
         raise ValueError(f'A scene does not fit the resume table: {page["key"]}')
@@ -1117,23 +1117,22 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         across, down, kinds = [], [], []
         for effect in sorted(int(key) for key in shakes):
             spec = shakes[str(effect)]
-            if not spec['repeats']:
-                raise ValueError(f'Picture effect ${effect:02X} does not repeat: '
-                                 'the runtime walks its table in a loop')
             at, long_steps = len(across), spec.get('long_steps', [])
             for step in spec['steps'] + long_steps:
                 across.append(-step[0])
                 down.append(step[1])
+            # `once`: a shake whose sentinel ends it instead of sending it back to the first pair
+            # ($34, a single tremor of the earthquake's table), which the runtime stops there.
             kinds.append((at, len(spec['steps']), at + len(spec['steps']), len(long_steps),
                           spec.get('passes', 0), spec.get('interval_mask', 0),
-                          spec.get('interval_add', 0)))
+                          spec.get('interval_add', 0), 0 if spec['repeats'] else 1))
         lines += [f'#define PORT_SHAKE_KINDS {len(kinds)}',
                   f'#define PORT_SHAKE_STEPS {len(across)}',
                   'static const signed char port_shake_across[PORT_SHAKE_STEPS] = {'
                   + ','.join(map(str, across)) + '};',
                   'static const signed char port_shake_down[PORT_SHAKE_STEPS] = {'
                   + ','.join(map(str, down)) + '};',
-                  'typedef struct { u16 at, len, longAt, longLen, passes, mask, add; } PortShakeKind;',
+                  'typedef struct { u16 at, len, longAt, longLen, passes, mask, add, once; } PortShakeKind;',
                   'static const PortShakeKind port_shake_kinds[PORT_SHAKE_KINDS] = {'
                   + ','.join('{' + ','.join(map(str, kind)) + '}' for kind in kinds) + '};']
     if OPS['PORT_WIND'] in program[::2]:
@@ -1280,7 +1279,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
               # snow, bit10 the strobe of $31 (port_route's flashes: 1 and 2). The
               # fixed ROM area is full (3103 pages), so they share one word (main.c RESUME_BLACK,
               # RESUME_OVERLAY, RESUME_OVERLAY_LATER, RESUME_RED).
-              "typedef struct { unsigned short bg, bgm, snow, sil_count, sil[8], ambience, ambience_layer, text_y, palette_mode, bgm_level, sil_color, lens, morph, wave, noise, screen; } PortResumeScene;",
+              "typedef struct { unsigned short bg, bgm, snow, sil_count, sil[8], ambience, ambience_layer, text_y, palette_mode, bgm_level, sil_color, lens, morph, wave, noise, overlay, screen; } PortResumeScene;",
               # A page holds its own start (the key the save writes) and the scene to come back to.
               # Pages come back to the same scene over and over - a picture stands while the story
               # reads page after page - so the scenes are kept once and a page names one of them.

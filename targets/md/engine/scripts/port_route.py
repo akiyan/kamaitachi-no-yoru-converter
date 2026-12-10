@@ -126,6 +126,11 @@ BLADES_CLOSE, BLADES_OPEN = 30, 20
 # closes in 43 frames instead of 16. PORT_SLIT carries the dots in bits 8-14 (main.c gSlitStep).
 SLIT_CLOSE, SLIT_OPEN, SLIT_CLOSE_SLOW = 24, 23, 46
 SLIT_DOTS = {SLIT_CLOSE: 8, SLIT_CLOSE_SLOW: 3}
+# $2D ($03:B112) is $17's own routine entered three dots a frame instead of eight: it loads #$0003
+# and branches over the #$0008 at $03:B117 ($2E and $18 are the same pair for the close). So the
+# dots of an open come from the command, as the close's do, and PORT_SLIT carries them.
+SLIT_OPEN_SLOW = 45
+SLIT_OPEN_DOTS = {SLIT_OPEN: 8, SLIT_OPEN_SLOW: 3}
 SLIT_OPENS, SLIT_OPEN_DELAY, SLIT_CLOSE_DELAY = 0x8000, 58, 6
 # $1C closes the picture to a horizontal line in the middle and $1B opens the next one from it
 # ($03:AF06 and $03:AF80, converter/common/slit_band.py). The source's window hides the lines of its
@@ -138,6 +143,12 @@ SQUEEZE = 5
 # $2C ($03:9051): the picture and the overlay $1037 put on BG2 alternate every frame until $103A 0
 # (converter/md/build_route_backgrounds.py overlay_pairs; PORT_BLINK 1 / 0).
 BLINK = 44
+# $35 ($03:8FF0): the same two layers, but for a fixed stutter of its own. The handler turns BG2 off,
+# then runs 21 passes (LDX #0 ... CPX #$0015) of "wait a frame, then show the overlay if X & 4" - so
+# four frames of the picture, four of the overlay - and its tail ($03:9044) leaves BG2 on. Nothing
+# cancels it. PORT_BLINK carries the two numbers the ROM's code holds: the frames in bits 8 and up
+# and the mask below them, which is 0 for the blink that runs until $103A 0.
+BLINK_ONCE, BLINK_ONCE_FRAMES, BLINK_ONCE_MASK = 53, 21, 4
 # Engine services $11 ($00:9080) and $12 ($00:909B): BG2 on and off, which shows and hides the
 # overlay $1037 put there, over this picture and the ones that load until $12 (PORT_OVERLAY 1 / 0).
 OVERLAY_ON, OVERLAY_OFF = 17, 18
@@ -195,7 +206,10 @@ SHAKE = 0x3F
 # earthquake both). The car's table holds a short shake and a long one it reaches at no fixed
 # interval (converter/md/shake.py). $33 ($03:8BA3) raises the flag their loops read every pass, so
 # it stops them where no $103A 0 comes.
-SHAKES = (0x21, SHAKE, 0x4F)
+# $34 ($03:8A82) is the earthquake's table walked once: a single tremor beside the text, which ends
+# itself and is over by the next page, so it is no part of the scene a page resumes with.
+ONE_SHOT_SHAKE = 0x34
+SHAKES = (0x21, ONE_SHOT_SHAKE, SHAKE, 0x4F)
 SHAKE_STOP = 0x33
 # $40 ($03:8F9B): the screen flashes white at random intervals until $103A 0. The handler waits
 # (rand & $3F) + 8 frames ($03:BAB1 is the source's random), writes white ($7FFF) over the backdrop
@@ -443,7 +457,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     vignette = None
     blades_open = False                 # $14: the next background opens with the blades
     iris_open = False                   # $0D: the next background opens with the iris
-    slit_open = False                   # $17: the next background opens from a vertical line
+    slit_open = 0                       # $17, $2D: the dots a frame the next background opens at
     band_open = False                   # $1B: and from a horizontal one
     morph = MORPH_FULL                  # $103F: the step the next backgrounds fade in to
     noise_scenes = 0                    # PORT_NOISE scenes so far
@@ -505,6 +519,10 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # Engine services $23/$27 (converter/common/option_rows.py): the rows the source draws by itself
     # and the cursor it wanders over them. The profile carries both, read from the ROM, so the
     # command's argument here is the entry of the runtime's tables (compile_port.py).
+    # The picture-overlay pairs the conversion converted (build_route_backgrounds.overlay_pairs):
+    # the $1037 names its overlay in PORT_OVERLAY's upper bits, and the page's own record carries
+    # it as well (`overlay_id`), so a resume of a picture that holds more than one pair knows which.
+    overlay_pairs = {entry['overlay'] for entry in (backgrounds or {}).get('overlays', ())}
     option_services = [entry['service'] for entry in (profile or {}).get('option_rows', {}).get('services', [])]
     song_markers = {int(k): v for k, v in (audio or {}).get('bgm_markers', {}).items()}
     song_marker_reads = {}
@@ -558,7 +576,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # follows it on that page, the last page before it. The same text can be walked in several
     # states and the gate is compiled once, so this says which copy of the pages leads to the way.
     gate_pages = {}
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, shake=0, wind=0, flashes=0, swirl=0, curtain=0, blink=0, static=0, black=0, red=0, overlay=0, overlay_later=0,
+    scene = dict(overlay_id=0xFFFF, bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, shake=0, wind=0, flashes=0, swirl=0, curtain=0, blink=0, static=0, black=0, red=0, overlay=0, overlay_later=0,
                  overlay_next=0, overlay_once=0, alone=0)
 
     # The hidden $1024 blocks hold the chapter titles that the source shows on
@@ -1241,6 +1259,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if scene['overlay_once']:
                 scene['overlay'] = 0
                 scene['overlay_once'] = 0
+                scene['overlay_id'] = 0xFFFF
             if scene['overlay_next']:
                 scene['overlay'] = 1
                 scene['overlay_once'] = 1
@@ -1253,7 +1272,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if blades_open:
                 emit('PORT_BLADES', blades.OPEN | blades.OPEN_DELAY); blades_open = False
             if slit_open:
-                emit('PORT_SLIT', SLIT_OPENS | SLIT_DOTS[SLIT_CLOSE] << 8 | SLIT_OPEN_DELAY); slit_open = False
+                emit('PORT_SLIT', SLIT_OPENS | slit_open << 8 | SLIT_OPEN_DELAY); slit_open = 0
             if band_open:
                 emit('PORT_BAND', BAND_OPENS | BAND_OPEN_DELAY); band_open = False
             if iris_open:
@@ -1332,6 +1351,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x103A and effect == BLINK:
             # The picture and its overlay alternate every frame; the text goes on.
             flush(); emit('PORT_BLINK', 1); scene['blink'] = 1
+        elif token == 0x103A and effect == BLINK_ONCE:
+            # The stutter ends by itself, so the page keeps no blink of its own - and it ends with
+            # the overlay on, as the handler's tail leaves BG2 ($03:9044). The source's loop holds
+            # the page for its own frames (it waits one a pass, $03:BE7C), and the four ways that
+            # run it have nothing on BG2 at all - they are the endings' last pages, where the
+            # picture is faded out - so there it is those frames and nothing else.
+            flush(); emit('PORT_BLINK', BLINK_ONCE_FRAMES << 8 | BLINK_ONCE_MASK)
+            emit('WAIT', BLINK_ONCE_FRAMES); scene['overlay'] = 1
         elif token == 0x103A and effect == 0 and (scene['blink'] or scene['static']):
             # $00 finishes the effects that run until they are cancelled.
             if scene['blink']: flush(); emit('PORT_BLINK', 0); scene['blink'] = 0
@@ -1342,15 +1369,23 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # the overlay shows over that one picture and the next load drops it. The picture's
             # cells already hold the overlay (build_route_backgrounds.overlay_pairs), so the
             # runtime only needs the arming: PORT_OVERLAY bit3.
-            if not black:
-                # $00:B318: with BG1 already up, $1037 puts BG2 on at once, over the picture on
-                # screen - which would need an overlay of its own in the conversion.
-                raise ValueError(f'${token:04X} puts overlay {event["arguments"][0]["value"]} up while '
-                                 f'a picture is on screen ({event.get("source_ready_cursor", {}).get("lorom")}): $00:B318 shows it '
-                                 'there and then, over the picture that is up, so that picture needs '
-                                 'the pair (build_route_backgrounds.overlay_pairs pairs it with the next)')
-            flush(); emit('PORT_OVERLAY', 8)
+            # Which overlay it is, in bits 4 and up: a picture may take more than one on
+            # different ways (the epilogue's 85 takes eleven), and the runtime picks the pair by
+            # the overlay the arming names (`overlay_src`, build_route_backgrounds.overlay_pairs).
+            overlay = event['arguments'][0]['value']
+            if overlay_pairs and overlay not in overlay_pairs:
+                raise ValueError(f'${token:04X} arms overlay {overlay}, which no pair of the '
+                                 'conversion holds (build_route_backgrounds.overlay_pairs)')
+            flush()
+            # $00:B318: with BG1 already up, the layer goes on there and then, over the picture on
+            # screen (bit0) - the epilogue shows its answers that way. The arming stands for the
+            # next picture either way ($0916 is not cleared), so bit3 goes with it.
+            emit('PORT_OVERLAY', (9 if not black else 8) | overlay << 4)
             scene['overlay_next'] = 1
+            # The page's record carries which overlay is on or armed, so a bookmark here resumes
+            # with that pair and not with the picture's first one (main.c PortResumeScene.overlay).
+            scene['overlay_id'] = overlay
+            if not black: scene['overlay'] = 1
         elif token == 0x103B and event['arguments'][0]['value'] in (OVERLAY_ON, OVERLAY_OFF,
                                                                     OVERLAY_KEEP, OVERLAY_DROP):
             # BG2 on and off. $11 and $12 ($00:9080, $00:909B) set and clear the TM shadow
@@ -1374,6 +1409,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 # off the screen (measured 2026-12-04: the casing goes at the $2D, 6 frames later).
                 scene['overlay'] = 0
                 scene['alone'] = 0
+                scene['overlay_id'] = 0xFFFF
         elif token == 0x103A and effect == TV_OFF:
             # The television goes off: the picture closes to a point and the screen ends black.
             # The source turns BG1 off and leaves BG2 on, so a page here is on the overlay alone.
@@ -1475,9 +1511,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 raise ValueError(f'Picture effect ${effect:02X} shakes the picture but has no table: '
                                  'converter/md/shake.py did not take it from the ROM')
             flush()
-            shaking = effect
-            scene['shake'] = shakes.index(effect) + 1
-            emit('PORT_SHAKE', scene['shake'])
+            if effect == ONE_SHOT_SHAKE:
+                # It ends at its own sentinel, so nothing has to cancel it and the page after it is
+                # not shaking: the scene keeps no shake for a resume to start again.
+                emit('PORT_SHAKE', shakes.index(effect) + 1)
+            else:
+                shaking = effect
+                scene['shake'] = shakes.index(effect) + 1
+                emit('PORT_SHAKE', scene['shake'])
             # The car's shake and the fine tremble turn the snow while they shake ($5D42).
             if 'wind' in shake_data[effect] and scene['wind'] != shake_data[effect]['wind']:
                 scene['wind'] = shake_data[effect]['wind']
@@ -1583,8 +1624,8 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x103A and effect in SLIT_DOTS:
             # The text waits until the picture is closed; it stays hidden until the next one.
             flush(); input_delay(event); emit('PORT_SLIT', SLIT_DOTS[effect] << 8 | SLIT_CLOSE_DELAY)
-        elif token == 0x103A and effect == SLIT_OPEN:
-            slit_open = True
+        elif token == 0x103A and effect in SLIT_OPEN_DOTS:
+            slit_open = SLIT_OPEN_DOTS[effect]
         elif token == 0x103A and effect == BAND_CLOSE:
             # The text waits until the picture is closed, as it does for the vertical slit.
             flush(); input_delay(event); emit('PORT_BAND', BAND_CLOSE_DELAY)
@@ -1789,8 +1830,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             frames = effects_by_id[sound_effects[raw_id]['md_id']]['marker_min_frames']
             sfx_released.pop(raw_id)
             flush(); emit('WAIT', frames)
-        elif (token == 0x1046 and event['arguments'][0]['value'] in fading_sfx
-              and sound_effects[event['arguments'][0]['value']].get('markerless')):
+        elif token == 0x1046 and event['arguments'][0]['value'] in fading_sfx:
             # The source's $1046 ends when the sound stops. A sound whose sequence raises no marker
             # ($E1) stops where the $1044 fade-out before this read reaches zero: the ambiences 32
             # ($0D:C072, the way of $0D:BAEC) and 63 ($0B:B59E, the piano-wire ways) are both faded
@@ -1802,8 +1842,20 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             raw_id = event['arguments'][0]['value']
             effect = effects_by_id[current_effects.get(raw_id, sound_effects[raw_id]['md_id'])]
             frames = music_fade_frames(fading_sfx.pop(raw_id), sound_effects[raw_id]['tempo'])
-            ends = effect['marker_min_frames']
-            flush(); emit('WAIT', min(frames, ends) if ends else frames)
+            # A sound whose sequence does raise a marker is the same read, with one more end to it:
+            # whichever comes first, the fade or that marker, ends the source's wait. Sound 31 of
+            # the epilogue ($0E:D816 fades it at rate 20, $0E:D83A reads it) answered no marker in
+            # the 719 frames the measurement looked, and its fade is 171, so the fade is the end.
+            limits = [frames, *(x for x in (effect['marker_min_frames'],
+                                            effect['marker_frames'][0] if effect['marker_frames'] else 0)
+                                if x)]
+            if (not effect['marker_frames'] and not effect.get('markerless')
+                    and effect.get('marker_limit', 0) < frames):
+                raise ValueError(f'Sound {raw_id} raises a marker its measurement did not reach in '
+                                 f'{effect.get("marker_limit", 0)} frames, and the fade before this '
+                                 f'$1046 lasts {frames}: measure it further or give the entry its '
+                                 'own marker_frames in data/audio/early-solution-sfx.json')
+            flush(); emit('WAIT', min(limits))
         elif token == 0x1046 and event['arguments'][0]['value'] in sound_effects:
             raw_id = event['arguments'][0]['value']
             effect_id = current_effects.get(raw_id, sound_effects[raw_id]['md_id'])

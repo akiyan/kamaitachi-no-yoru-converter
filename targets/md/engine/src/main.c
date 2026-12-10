@@ -373,15 +373,26 @@ static bool gWaveOn;
 // way). A pair differs in runs of cells, and the background is loaded with one VRAM tile per cell
 // (as for the curtain), so loading those cells' tiles shows one or the other.
 static bool gBlinkActive;
+static u16 gBlinkStep;               // $35: the stutter's pass, 0 while the endless blink runs
+static u16 gBlinkFrames;             // its passes in all (21) and which of them show the overlay
+static u16 gBlinkMask;               // (X & 4), both from the ROM's own code (port_route.BLINK_ONCE)
 static u16 gOverlayPair = 0xFFFF;    // the pair of the picture on screen, 0xFFFF for a picture with none
+static u16 gOverlayBg = 0xFFFF;      // and which picture that is, for an arming that shows at once
 static u16 gOverlayState;            // 0: the picture under the overlay, 1: the overlay
 static u16 gOverlayOn;               // service $11 until service $12: the overlay is on, this picture and the next
 static u16 gOverlayLater;            // service $2C until $2D: the pictures that load come up with it
 static u16 gOverlayNext;             // $1037 armed the overlay for the picture to come ($0916)
+static u16 gOverlayArmed = 0xFFFF;   // which overlay that arming names (overlay_src), 0xFFFF for none
 static bool gOverlayOnce;            // the overlay on screen came from that arming: one picture only
 static bool gOverlayAlone;           // the picture is off the screen and the overlay's cells alone are drawn
 static u16 overlayOf(u16 i)
 {
+    // A picture may hold more than one pair (84 takes 96 and 99), and which one it comes up with is
+    // the overlay the $1037 armed. Without an arming - services $11 and $2C show "this picture's
+    // overlay" - the picture's own first pair is the one, as it is its only one.
+    if (gOverlayArmed != 0xFFFF)
+        for (u16 p = 0; p < PORT_OVERLAYS; p++)
+            if (overlay_bg[p] == i && overlay_src[p] == gOverlayArmed) return p;
     for (u16 p = 0; p < PORT_OVERLAYS; p++) if (overlay_bg[p] == i) return p;
     return 0xFFFF;
 }
@@ -405,7 +416,18 @@ static void blinkStop(bool restore)
 }
 static void blinkTick(void)
 {
-    if (gBlinkActive) overlayShow(gOverlayState ^ 1);
+    if (!gBlinkActive) return;
+    if (!gBlinkFrames) { overlayShow(gOverlayState ^ 1); return; }
+    // The one-shot stutter of $35: the overlay is on for the passes whose number has the mask's bit,
+    // and the effect ends with it on, which is what the source's tail leaves behind ($03:9044).
+    overlayShow((gBlinkStep & gBlinkMask) ? 1 : 0);
+    if (++gBlinkStep >= gBlinkFrames)
+    {
+        gBlinkActive = FALSE;
+        gBlinkFrames = 0;
+        gOverlayOn = 1;
+        overlayShow(1);
+    }
 }
 #endif
 #ifdef PORT_NOISES
@@ -1453,6 +1475,8 @@ static void loadBackgroundTilesHidden(u16 i)
 #endif
 #if PORT_OVERLAYS
     gBlinkActive = FALSE;             // the picture that is loading takes the cells over
+    gBlinkFrames = 0;
+    gOverlayBg = i;
     gOverlayPair = overlayOf(i);
     gOverlayState = 0;
     gOverlayAlone = FALSE;            // this load writes the whole map and the palette again
@@ -1548,7 +1572,7 @@ static void loadBackgroundTilesHidden(u16 i)
     // $1037 arms it for one picture only ($0916, taken and cleared at $00:AB17), so the load after
     // that one drops it, as the source's $01:CF54 takes BG2 down at every load.
     if (gOverlayOnce) { gOverlayOn = 0; gOverlayOnce = FALSE; }
-    if (gOverlayNext) { gOverlayOn = 1; gOverlayOnce = TRUE; gOverlayNext = 0; }
+    if (gOverlayNext) { gOverlayOn = 1; gOverlayOnce = TRUE; gOverlayNext = 0; gOverlayArmed = 0xFFFF; }
     if (gOverlayLater) gOverlayOn = 1;
     if (gOverlayOn) overlayShow(1);
 #endif
@@ -3232,7 +3256,11 @@ static u16 gChosen;   // the option taken at the last choice (PORT_ON_CHOICE)
 
 volatile u16 port_sfx_started, port_sfx_failed, port_sfx_last;
 volatile u16 port_sfx_loop_armed, port_sfx_switch_queued, port_sfx_switch_delay;
-volatile u16 port_sfx_armed_count[PORT_SFX_COUNT];
+// One counter a sound, for the checks that watch the loop descriptor being armed (tests/test_sfx_
+// markers.py; no play of the story reads it). A byte each: the count is looked at for being zero or
+// one, so the wrap at 256 carries nothing, and the sounds the epilogue's ways brought would have
+// taken the work RAM past the DMA buffers as words (202 sounds, 2026-12-10).
+volatile u8 port_sfx_armed_count[PORT_SFX_COUNT];
 static const SoundPCMChannel portSfxChannel[] = {SOUND_PCM_CH2, SOUND_PCM_CH3, SOUND_PCM_CH1};
 static volatile u16 portSfxPlaying[3] = {0xFFFF, 0xFFFF, 0xFFFF};
 static u32 portSfxStartedAt[3];
@@ -4104,6 +4132,8 @@ static void portFlash(void)
 #ifdef PORT_SHAKE_STEPS
 // The shakes of the picture: $3F ($03:8A0A) the earthquake, $21 ($03:8AF5) the car and $4F
 // ($03:8BEB) the fine tremble; $33 ($03:8BA3) stops the last two, as $103A 0 stops any of them.
+// $34 ($03:8A82) is the earthquake's table walked once (`once`): a single tremor of its 41 frames
+// which ends itself at the sentinel, as the source's handler does by cleaning up there.
 // Each one walks its own table of pairs one frame apart - each pair into the scroll of the planes
 // its handler writes, the picture and the people, never BG3's text - and starts the table again at
 // its end. The MD scrolls plane B by the same pair (the people are burned into it) and leaves plane
@@ -4156,6 +4186,7 @@ static void shakeTick(void)
     shakeScroll(port_shake_across[at], port_shake_down[at]);
     if (++gShakeAt < (gShakeLong ? kind->longLen : kind->len)) return;
     gShakeAt = 0;
+    if (kind->once) { shakeStop(); return; }          // $34: its sentinel ends the shake
     if (gShakeLong) { gShakeLong = FALSE; return; }   // a long run always goes back to the short shake
     if (!kind->longLen) return;                       // one part only: the table just repeats
     if (gShakePasses) { gShakePasses--; return; }
@@ -6928,7 +6959,17 @@ static void execAsyncOp(u16 op, u16 arg)
 #ifdef NVL_OP_PORT_BLINK
         case NVL_OP_PORT_BLINK:
 #if PORT_OVERLAYS
-            if (arg) { gBlinkActive = TRUE; overlayShow(1); }
+            // The frames in bits 8 and up make it the one-shot stutter ($35), which starts with the
+            // picture - the handler turns BG2 off before its loop - and counts its own passes.
+            if (arg >> 8)
+            {
+                gBlinkActive = TRUE;
+                gBlinkFrames = arg >> 8;
+                gBlinkMask = arg & 0xFF;
+                gBlinkStep = 0;
+                overlayShow(0);
+            }
+            else if (arg) { gBlinkActive = TRUE; gBlinkFrames = 0; overlayShow(1); }
             else blinkStop(TRUE);
 #endif
             break;
@@ -6939,7 +6980,21 @@ static void execAsyncOp(u16 op, u16 arg)
             // Engine services $11/$12 (bit1 clear) show and hide BG2 now; $2C/$2D (bit1 set) only
             // say whether the pictures that load from now on come up with it, and leave what is on
             // screen alone. Bit3 is $1037 itself: it arms the picture to come, and that one only.
-            if (arg & 8) { gOverlayNext = 1; break; }
+            if (arg & 8)
+            {
+                // $1037: the overlay is armed for the picture to come, and where one is already up
+                // the source turns BG2 on over it there and then ($00:B318, bit0) - which is how
+                // the epilogue shows its answers over the one picture.
+                gOverlayNext = 1;
+                gOverlayArmed = arg >> 4;
+                if (arg & 1)
+                {
+                    gOverlayPair = overlayOf(gOverlayBg);
+                    gOverlayOn = 1;
+                    overlayShow(1);
+                }
+                break;
+            }
             if (arg & 2) gOverlayLater = arg & 1;    // $2C/$2D: the pictures that load from now on
             if (arg & 1)
             {
@@ -7815,6 +7870,10 @@ static void portRestoreScene(u16 page)
     gOverlayLater = (resume->screen & RESUME_OVERLAY_LATER) != 0;
     gOverlayOnce = (resume->screen & RESUME_OVERLAY_ONCE) != 0;
     gOverlayNext = (resume->screen & RESUME_OVERLAY_NEXT) != 0;
+    // Which overlay is on or armed is in the record, so a picture that takes more than one pair
+    // (the epilogue's 85 takes eleven) comes back with the one the page had; 0xFFFF leaves the
+    // picture's own first pair, which is its only one.
+    gOverlayArmed = resume->overlay;
     gOverlayAlone = FALSE;
 #endif
 #ifdef NVL_OP_PORT_SIL_COLOR

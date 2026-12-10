@@ -119,27 +119,41 @@ class OverlayAsset(unittest.TestCase):
         def event(token, *values):
             return dict(event=dict(token=token, arguments=[dict(value=v) for v in values]))
         blink = [event(0x1037, 112), event(0x1027, 127, 111), event(0x103A, 44), event(0x103A, 0)]
-        self.assertEqual(overlay_pairs(dict(events=blink)), {111: 112})
+        self.assertEqual(overlay_pairs(dict(events=blink)), {111: [112]})
         self.assertEqual(overlay_pairs(dict(events=[event(0x1027, 127, 111)])), {})
         # An overlay no effect blinks is a pair too: the services show it (the television).
-        self.assertEqual(overlay_pairs(dict(events=blink[:2])), {111: 112})
+        self.assertEqual(overlay_pairs(dict(events=blink[:2])), {111: [112]})
         with self.assertRaises(ValueError):      # a blink over a picture with no overlay
             overlay_pairs(dict(events=blink[1:]))
-        # A second pair is carried as well, each picture with its own overlay.
+        # A second pair is carried as well. The $1037 comes while 111 is on screen, so that picture
+        # takes 113 too ($00:B318 shows it there and then), and 110 takes it as the arming stands.
         more = blink + [event(0x1037, 113), event(0x1027, 127, 110), event(0x103A, 44)]
-        self.assertEqual(overlay_pairs(dict(events=more)), {111: 112, 110: 113})
-        with self.assertRaises(ValueError):      # the same picture with two overlays
-            overlay_pairs(dict(events=blink + [event(0x1037, 113), event(0x1027, 127, 111)]))
+        self.assertEqual(overlay_pairs(dict(events=more)), {110: [113], 111: [112, 113]})
+        # A service that turns BG2 off between the two ($12) drops the arming: 110 comes up without
+        # it, and only the picture the $1037 found on screen holds the pair.
+        off = blink + [event(0x1037, 113), event(0x103B, 18), event(0x1027, 127, 110)]
+        self.assertEqual(overlay_pairs(dict(events=off)), {111: [112, 113]})
+        # Over a picture that has faded out there is nothing to show: the next one takes it alone.
+        later = blink + [event(0x1028, 111), event(0x1037, 113), event(0x1027, 127, 110)]
+        self.assertEqual(overlay_pairs(dict(events=later)), {110: [113], 111: [112]})
+        # A picture another way overlays differently takes both pairs, in their own order: the
+        # runtime picks by the overlay the $1037 arms (`overlay_src`).
+        self.assertEqual(overlay_pairs(dict(events=blink + [event(0x1037, 113),
+                                                            event(0x1027, 127, 111)])),
+                         {111: [112, 113]})
 
     def test_runs_and_tiles(self):
         cells = [3, 4, 9]
         states = [{cell: bytes(32) for cell in cells}, {cell: bytes([255] * 32) for cell in cells}]
-        header, body = effect_files(None, {}, (), None, None, overlays=[(5, cells, states),
-                                                                    (6, [1], [{1: bytes(32)}, {1: bytes(32)}])])
+        header, body = effect_files(None, {}, (), None, None,
+                                    overlays=[(5, cells, states, 112),
+                                              (5, [1], [{1: bytes(32)}, {1: bytes(32)}], 113)])
         self.assertIn('#define PORT_OVERLAYS 2', header)
         self.assertIn('#define OVERLAY_CELLS 4', header)
         self.assertIn('#define OVERLAY_RUNS 3', header)
-        self.assertIn('overlay_bg[PORT_OVERLAYS] = {5,6}', body)
+        # Both pairs are the same picture's, told apart by the overlay each holds.
+        self.assertIn('overlay_bg[PORT_OVERLAYS] = {5,5}', body)
+        self.assertIn('overlay_src[PORT_OVERLAYS] = {112,113}', body)
         self.assertIn('overlay_run_at[PORT_OVERLAYS + 1] = {0,2,3}', body)
         self.assertIn('overlay_cell_at[PORT_OVERLAYS + 1] = {0,3,4}', body)
         self.assertIn('overlay_run_first[OVERLAY_RUNS] = {3,9,1}', body)

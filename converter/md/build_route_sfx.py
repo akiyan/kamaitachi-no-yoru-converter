@@ -389,6 +389,10 @@ def build(route_path,music_path,decode,output,menu=None):
         found = marker_timing(decode/'tools', rom, raw, len(reads[raw]), release=release)
         marker_timings[raw] = dict(about, marker_frames=[round(f) for f in found['markers']],
                                    marker_min_frames=round(found['end'] or 0),
+                                   # How far the measurement looked: a sound that answered nothing
+                                   # in it can still be waited for where the way ends it sooner
+                                   # (a $1044 fade), and the compiler checks the fade against this.
+                                   marker_limit=round(found['limit']),
                                    marker_source=('rom_driver' if release is None else f'rom_driver after selector {release}')
                                    if found['markers'] or found['end']
                                    else f'unanswered in {found["limit"]:.0f} frames')
@@ -418,7 +422,7 @@ def build(route_path,music_path,decode,output,menu=None):
             target=pcm/f'seq-{sid:03d}-control-{control:02d}-{int(half)}-{int(loop)}{suffix}.pcm'
             converted[key]=convert_pcm(source,target,half,duration,loop_window=loop_window)
         derived = marker_timings.get(raw, {})
-        entries.append(dict(logical_id=raw,sequence_id=sid,initial_control_id=control,md_id=len(entries),loop=loop,half=half,marker_min_frames=settings.get('marker_min_frames',derived.get('marker_min_frames',0)),marker_frames=settings.get('marker_frames',derived.get('marker_frames',[])),ambience_layer=settings.get('ambience_layer',False),**{key:derived[key] for key in ('marker_source','markerless','tempo') if key in derived},**converted[key]))
+        entries.append(dict(logical_id=raw,sequence_id=sid,initial_control_id=control,md_id=len(entries),loop=loop,half=half,marker_min_frames=settings.get('marker_min_frames',derived.get('marker_min_frames',0)),marker_frames=settings.get('marker_frames',derived.get('marker_frames',[])),ambience_layer=settings.get('ambience_layer',False),**{key:derived[key] for key in ('marker_source','markerless','tempo','marker_limit') if key in derived},**converted[key]))
     # The selectors the way sends to each sound ($1047 control, sound).
     selectors={}
     scalars=volume_controls(rom)
