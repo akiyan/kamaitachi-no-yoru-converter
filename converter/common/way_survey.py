@@ -213,10 +213,15 @@ def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None, persiste
     return best
 
 
-def carried(ir, profile, later_plays=False):
+def carried(ir, profile, later_plays=True):
     """What the profile's ways already carry: their nodes in order, their commands, assets and states.
 
-    later_plays: count the profile's ways behind a loop flag too, as the Mega Drive build has them."""
+    later_plays: count the profile's ways behind a loop flag too. The Mega Drive's build has them all
+    (`convert.py` resolves the route with later plays for MD, and the first-play-only build went away
+    on 2026-12-09), so every measurement here counts them, whichever play is being surveyed: a
+    command, a picture or a sound another play's way already carries is in the ROM, and reporting it
+    as new sends work after something that is there (`$103B 35`, which the piano wire's way carries,
+    was reported as missing code for the way behind flag 52)."""
     states = {}
     route = extract_route.resolve(ir, profile, later_plays, states)
     have_nodes = set(route['nodes']) | {n for b in route['branches'] for n in b['nodes']}
@@ -483,7 +488,7 @@ def ways(ir, profile, persistent=()):
     nodes = {n['id']: n for n in ir['nodes']}
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
     carries = frozenset(profile['initial_persistent_flags']) | frozenset(with_carried_flags(persistent))
-    have_nodes, have_keys, have_tokens, have, _route, states = carried(ir, profile, bool(persistent))
+    have_nodes, have_keys, have_tokens, have, _route, states = carried(ir, profile)
     rows = []
     for number, (walked, line, node) in sorted(cheapest(nodes, fallthrough, profile, have_nodes,
                                                         persistent=carries, states=states).items(),
@@ -667,7 +672,7 @@ def condition_states(route):
     return out
 
 
-def condition_ways(ir, profile, persistent=()):
+def condition_ways(ir, profile, persistent=(), kinds=('condition',)):
     """Per condition on a working flag the build keeps at runtime, the way behind it.
 
     A way that brings a working flag into code it shares with the route turns every condition on
@@ -695,19 +700,21 @@ def condition_ways(ir, profile, persistent=()):
     carries = frozenset(profile['initial_persistent_flags']) | frozenset(with_carried_flags(persistent))
     route = extract_route.resolve(ir, profile, True)
     runtime = set(route['runtime_working'])
-    have_nodes, have_keys, have_tokens, have, walked_route, states = carried(ir, profile, bool(persistent))
+    have_nodes, have_keys, have_tokens, have, walked_route, states = carried(ir, profile)
     route_nodes = set(walked_route)
     after = {node: set(walked_route[index + 1:]) for index, node in enumerate(walked_route)}
     carried_conditions = {(b['choice']['node'], tuple(b['choice']['cursor']))
                           for b in route['branches'] if b.get('condition')}
     # What each way that brings working flags in differs by, to agree on the flags of a shared way.
     brought = [frozenset(b['runtime_working']) for b in route['branches'] if b.get('runtime_working')]
-    def measure(key, event, flags, carries, is_set, jumps, start, brings, play_flags):
-        """The row for the side of a condition the profile's ways do not take, walked from `flags`.
+    def measure(key, event, flags, carries, is_set, jumps, start, brings, play_flags, option=None):
+        """The row for a step the profile's ways do not take, walked from `flags`.
 
         `brings` is the working flags the way carries that the code it merges into does not (what
         the build has to keep at runtime), and `play_flags` the persistent flags of the play the way
-        belongs to, which a spec row of a later play names.
+        belongs to, which a spec row of a later play names. `option` is the option's index where the
+        step is a choice's option instead of a side of a condition, which makes the row an option's
+        (`add_branches.spec_of` reads the flag to tell them apart).
         """
         what, trail = step(nodes, fallthrough, start[0], start[1], flags, {}, carries)
         own, path = set(trail), tuple(trail)
@@ -728,47 +735,78 @@ def condition_ways(ir, profile, persistent=()):
                 endpoint = found.get('endpoint')
         elif what[0] == 'ending':
             endpoint = endpoint_of(nodes[what[2]])
-        return dict(choice=key[0], cursor=list(key[1]), option=None, flag=event['condition_value'],
+        return dict(choice=key[0], cursor=list(key[1]), option=option,
+                    flag=event.get('condition_value'),
                     token=event['token'], working=brings, persistent=play_flags, set=is_set,
                     jumps=jumps, ends=what[0], ending=what[1] if what[0] == 'ending' else None,
-                    target=start[0] if jumps else key[0],
+                    target=start[0] if (jumps or option is not None) else key[0],
                     merge=merge, endpoint=endpoint, trail=list(trail), inner=inner,
                     path=list(path), choices=len(inner), line=[],
                     **adds(nodes, sorted(own - have_nodes), have_keys, have_tokens, have,
                            fallthrough))
 
-    rows, working = [], set(profile['initial_working_flags'])
-    for index, item in enumerate(route['events']):
-        event = item['event']
-        if event['op'] == 'control' and event.get('token') in (0x1022, 0x1023):
-            (working.add if event['token'] == 0x1022 else working.discard)(event['arguments'][0]['value'])
-            continue
-        if event['op'] != 'conditional_jump' or event['token'] not in (0x1012, 0x1013):
+    rows = []
+    at_conditions = condition_states(route)
+    # Every condition on a flag the build keeps at runtime, wherever the ways pass it: the compiler
+    # turns each of them into a gate and refuses one with nothing behind it, so each needs the way
+    # of its other side even where that way merges straight back and leaves nothing of its own
+    # (2026-12-10: carrying working 2 for $07:C380 made $06:F156's condition on it a gate too, and
+    # nothing offered it - it sits inside a branch, and the frontier sees nothing behind it).
+    for key, state in sorted(at_conditions.items()):
+        at, event = next((n, e) for n, e in enumerate(nodes[key[0]]['events'])
+                         if e['op'] == 'conditional_jump'
+                         and cursor_key(e['source_ready_cursor']) == key[1])
+        if event['token'] not in (0x1012, 0x1013):
             continue
         flag = event['condition_value']
-        key = (item['node'], cursor_key(event['source_ready_cursor']))
         if flag not in runtime or key in carried_conditions:
             continue
         flips = [diff for diff in brought if flag in diff]
         if not flips:
             continue
+        # What the ways that bring the flag here differ by: the way of the other side holds the same
+        # flags, so that it is in the state this code is compiled in.
         difference = frozenset.intersection(*flips)
-        flags = set(working) ^ set(difference)
+        flags = set(state['working']) ^ set(difference)
         # The side the shared code does not follow: the jump where the flag takes it, the events
         # after the condition where it does not. `step` walks the flags on from here, so what this
         # side holds at the condition is read before it.
         is_set = flag in flags
         jumps = is_set == (event['token'] == 0x1012)
-        start = ((event['true_target']['target_node_id'], 0) if jumps
-                 else (item['node'], item['event_index'] + 1))
-        rows.append(measure(key, event, flags, carries, is_set, jumps, start, sorted(difference), []))
-    offered = {(row['choice'], tuple(row['cursor'])) for row in rows}
-    at_conditions = condition_states(route)
+        start = ((event['true_target']['target_node_id'], 0) if jumps else (key[0], at + 1))
+        rows.append(measure(key, event, flags, frozenset(state['persistent']) | carries, is_set,
+                            jumps, start, sorted(difference), []))
+    offered = {(row['choice'], tuple(row['cursor']), row['option']) for row in rows}
+    taken = taken_options(profile)
     for step_out in frontier(ir, profile, True):
-        if step_out['kind'] != 'condition':
+        if step_out['kind'] not in kinds:
             continue
         key = (step_out['node'], tuple(step_out['cursor']))
-        if key in carried_conditions or key in offered:
+        if (key[0], key[1], step_out['option']) in offered:
+            continue
+        if step_out['kind'] == 'option':
+            # A choice's option the cheapest-way search cannot see. That search walks from the root,
+            # and at a choice its ways already carry it takes the profile's state (`cheapest`), the
+            # persistent flags of the host way among them: once it is inside a way of the second
+            # play it holds that play's flags, so a condition further on that asks for a third
+            # play's flag (`$0D:C05C`, persistent 53) sends it the other way and everything behind
+            # that gate stays unseen. The frontier reads the edges themselves, so the step is there;
+            # the way behind it is walked from the state the profile has at the choice, which is the
+            # host branch's own and so carries the flag that opened it.
+            if (key[0], step_out['option']) in taken:
+                continue
+            state = states.get(key)
+            if state is None:
+                continue        # no way of the profile makes the choice: the report says it is left
+            at, event = next((n, e) for n, e in enumerate(nodes[key[0]]['events'])
+                             if e['op'] == 'choice'
+                             and cursor_key(e['source_ready_cursor']) == key[1])
+            play = frozenset(state['persistent']) | carries
+            rows.append(measure(key, event, set(state['working']), play, None, False,
+                                (step_out['target'], 0), [], sorted(play - carries),
+                                option=step_out['option']))
+            continue
+        if key in carried_conditions:
             continue
         state = at_conditions.get(key)
         if state is None:
@@ -814,7 +852,7 @@ def option_ways(ir, profile, back=False, persistent=()):
     nodes = {n['id']: n for n in ir['nodes']}
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
     carries = frozenset(profile['initial_persistent_flags']) | frozenset(with_carried_flags(persistent))
-    have_nodes, have_keys, have_tokens, have, route, states = carried(ir, profile, bool(persistent))
+    have_nodes, have_keys, have_tokens, have, route, states = carried(ir, profile)
     route_nodes = set(route)
     route_options = {(c['node'], cursor_key(c['cursor'])): c['option'] for c in profile['choices']}
     taken, best = taken_options(profile), {}
@@ -934,9 +972,18 @@ def main():
     if set(flags) - set(a.persistent or ()):
         print('a play that carries ' + ', '.join(map(str, a.persistent))
               + ' carries ' + ', '.join(map(str, flags)) + ' (LOOP_FLAG_CARRIES)')
-    rows = (condition_ways(ir, profile, a.persistent or ()) if a.conditions else
-            option_ways(ir, profile, a.back, a.persistent or ())
-            if a.options else ways(ir, profile, a.persistent or ()))
+    if a.conditions:
+        rows = condition_ways(ir, profile, a.persistent or ())
+    elif a.options:
+        rows = option_ways(ir, profile, a.back, a.persistent or ())
+        # The options the search from the root cannot reach are measured from the frontier's own
+        # steps, walked from the state the profile has at the choice (`condition_ways`), so every
+        # step the frontier reports can be written as a branch.
+        taken = {(row['choice'], tuple(row['cursor']), row['option']) for row in rows}
+        rows += [row for row in condition_ways(ir, profile, a.persistent or (), kinds=('option',))
+                 if (row['choice'], tuple(row['cursor']), row['option']) not in taken]
+    else:
+        rows = ways(ir, profile, a.persistent or ())
     if a.ending:
         rows = [row for row in rows if row['ending'] in a.ending]
     for row in rows:
