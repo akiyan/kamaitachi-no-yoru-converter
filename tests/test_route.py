@@ -111,6 +111,46 @@ class RouteTests(unittest.TestCase):
         paths = [[e['event']['source_ready_cursor']['address'] for e in path] for path in route_paths(result)]
         self.assertEqual(paths, [[1, 2, 4, 5, 6], [1, 2, 4, 5, 10, 11, 6]])
 
+    def ending_node(self):
+        """`bad` as an ending: the $1015 that ends an option's preview, the flag that numbers it, the
+        service and the $1018 a branch stops at."""
+        self.ir['nodes'][3]['events'] = [event('text', 20, text='x', glyph_codes=[1]),
+                                         event('control', 21, token=0x1015, arguments=[]),
+                                         event('control', 22, token=0x1020, arguments=[dict(value=7)]),
+                                         event('control', 23, token=0x103B, arguments=[dict(value=36)]),
+                                         event('control', 24, token=0x1018, arguments=[])]
+        return dict(node='bad', cursor=dict(bank=1, address=24, bit_buffer=1), token=0x1018)
+
+    def test_a_working_condition_the_way_itself_sets_is_answered_at_runtime(self):
+        # The way reads the flag and sets it two events on, so coming back here takes the other side
+        # - a state no compiled path can tell apart, which the build has to answer while playing
+        # even though this way merges nowhere ($0D:9146 reads working 14, $0D:914C sets it).
+        endpoint = self.ending_node()
+        self.ir['nodes'][0]['events'] = [
+            event('conditional_jump', 1, token=0x1012, condition_value=4, true_target=dict(target_node_id='bad')),
+            event('control', 2, token=0x1022, arguments=[dict(value=4)]),
+            event('jump', 3, target=dict(target_node_id='choice'))]
+        self.profile['branches'] = [dict(
+            condition=dict(node='start', cursor=dict(bank=1, address=1, bit_buffer=1)),
+            working=[4], expected_nodes=['bad'], endpoint=endpoint)]
+        result = resolve(self.ir, self.profile, later_plays=True)
+        way, = result['branches']
+        self.assertEqual(way['condition'], dict(flag=4, persistent=[], working=[4], set=True))
+        self.assertIsNone(way['merge'])
+        self.assertEqual(([4], [4]), (way['runtime_working'], result['runtime_working']))
+
+    def test_a_working_condition_whose_other_side_is_another_path_is_refused(self):
+        # The flag is set before the gate, so the side the way does not take is reached by a path
+        # that never passed that write - a way from a choice, whose own compiled state answers the
+        # condition. A branch from the condition would ask the build to carry a flag at runtime that
+        # nothing tells it to (working 2 is set in one place and read in three, 2026-12-10).
+        endpoint = self.ending_node()
+        self.profile['branches'] = [dict(
+            condition=dict(node='start', cursor=dict(bank=1, address=2, bit_buffer=1)),
+            working=[4], expected_nodes=['start', 'bad'], endpoint=endpoint)]
+        with self.assertRaisesRegex(ValueError, 'another path, not another state'):
+            resolve(self.ir, self.profile, later_plays=True)
+
     def test_a_branch_that_brings_a_working_flag_into_the_route_keeps_it_at_runtime(self):
         # The same code runs with the flag either way, so the build cannot take the conditions on it
         # while compiling: it says which flag the runtime has to carry (docs/branches.md).
