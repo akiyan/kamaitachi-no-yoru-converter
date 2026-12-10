@@ -418,7 +418,7 @@ static void staticStop(void);
 #endif
 #ifdef PORT_SHAKE_STEPS
 static void shakeTick(void);
-static void shakeStart(void);
+static void shakeStart(u16 kind);
 static void shakeStop(void);
 #endif
 #ifdef PORT_FLASH_MASK
@@ -1856,9 +1856,42 @@ static u16 portSnowShiftX(s16 x)
     return x;
 }
 
+#ifdef PORT_WIND_TABLES
+// The winds the picture effects $47-$4A choose for the snow ($5D42, snow_wind.py): a table of its
+// own, an entry every 64 frames of the counter, where the forest's takes one every 32. The fine
+// grains follow the entry before the flakes', as they do in the forest. 0 is the forest's own wind,
+// which the MD keeps as the velocities measured from the source's clips (portSnowWind).
+static u16 portSnowWindKind;
+static void portSnowWindVariant(u16 number)
+{
+    if (number > PORT_WIND_TABLES) return;
+    portSnowWindKind = number;
+    portSnowWindStep = 0xFFFF;              // the entry is read again, whichever table it comes from
+}
+#endif
+
 static void portSnowAdvanceWind(u32 elapsed)
 {
     portSnowWindAge += elapsed;
+#ifdef PORT_WIND_TABLES
+    if (portSnowWindKind)
+    {
+        u16 at = ((portSnowWindAge * PORT_WIND_STEP) >> 6) & (PORT_WIND_ENTRIES - 1);
+        if (at != portSnowWindStep)
+        {
+            const signed char *x = port_wind_x[portSnowWindKind - 1];
+            const signed char *y = port_wind_y[portSnowWindKind - 1];
+            portSnowWindStep = at;
+            portSnowNearWind = (PortSnowWind){ at, x[at + 1], y[at + 1] };
+            portSnowFarWind = (PortSnowWind){ at, x[at], y[at] };
+        }
+        portSnowNearX = portSnowShiftX(portSnowNearX + portSnowNearWind.x);
+        portSnowNearY = (portSnowNearY + portSnowNearWind.y) & (PORT_SNOW_HEIGHT - 1);
+        portSnowFarX = portSnowShiftX(portSnowFarX + portSnowFarWind.x);
+        portSnowFarY = (portSnowFarY + portSnowFarWind.y) & (PORT_SNOW_HEIGHT - 1);
+        return;
+    }
+#endif
     u32 step = portSnowWindAge >> 5;
     u16 last = portSnowWind[sizeof(portSnowWind) / sizeof(portSnowWind[0]) - 1].phase + 1;
     u16 phase = step < last ? step : last;
@@ -3970,17 +4003,25 @@ static void portFlash(void)
 }
 
 #ifdef PORT_SHAKE_STEPS
-// Picture effect $3F ($03:8A0A): the earthquake. The source walks its table of pairs one frame
-// apart - each pair into BG1's and BG2's scroll, the picture and the people, never BG3's text - and
-// starts the table again at its end, until $103A 0. The MD scrolls plane B by the same pair (the
-// people are burned into it) and leaves plane A, the text, alone; the compiler negates the across of
-// each pair, since the MD's horizontal scroll runs the other way round (as the wave's does).
+// The shakes of the picture: $3F ($03:8A0A) the earthquake, $21 ($03:8AF5) the car and $4F
+// ($03:8BEB) the fine tremble; $33 ($03:8BA3) stops the last two, as $103A 0 stops any of them.
+// Each one walks its own table of pairs one frame apart - each pair into the scroll of the planes
+// its handler writes, the picture and the people, never BG3's text - and starts the table again at
+// its end. The MD scrolls plane B by the same pair (the people are burned into it) and leaves plane
+// A, the text, alone; the compiler negates the across of each pair, since the MD's horizontal
+// scroll runs the other way round (as the wave's does).
+// The car's table holds two shakes: a short one it repeats and a long one it reaches every
+// passes + 1 passes, the count being (random & mask) + add after each long run, which is how the
+// long runs come at no fixed interval ($03:8B35-$03:8B4F, converter/md/shake.py).
 // The source masks the strip the scroll uncovers with a window. The MD has no window to spare (it
 // would take the text's plane), so the strip shows the other edge of the picture, as the wave's
-// does: the table moves 3 to 9 dots across and 10 down at most, and the rows below the picture are
+// does: the tables move 3 to 9 dots across and 15 down at most, and the rows below the picture are
 // blank, which is the black the source's window leaves.
 static bool gShakeOn;
-static u16 gShakeAt;
+static u16 gShakeKind;          // which shake, as PORT_SHAKE's argument names it less one
+static u16 gShakeAt;            // the step inside the part now walking
+static bool gShakeLong;         // the long part of this table, not the short one
+static u16 gShakePasses;        // short passes still to come before the next long run
 #ifdef TFB_SPRITE
 static s16 gShakeHScroll[SNOW_HS_ROWS];
 #endif
@@ -3994,10 +4035,13 @@ static void shakeScroll(s16 across, s16 down)
 #endif
     VDP_setVerticalScroll(BG_B, down);
 }
-static void shakeStart(void)
+static void shakeStart(u16 kind)
 {
-    if (gShakeOn) return;
-    gShakeOn = TRUE; gShakeAt = 0;
+    if (!kind || kind > PORT_SHAKE_KINDS) return;
+    kind--;
+    if (gShakeOn && gShakeKind == kind) return;
+    gShakeOn = TRUE; gShakeKind = kind; gShakeAt = 0; gShakeLong = FALSE;
+    gShakePasses = port_shake_kinds[kind].passes;
 }
 static void shakeStop(void)
 {
@@ -4008,8 +4052,16 @@ static void shakeStop(void)
 static void shakeTick(void)
 {
     if (!gShakeOn) return;
-    shakeScroll(port_shake_across[gShakeAt], port_shake_down[gShakeAt]);
-    if (++gShakeAt >= PORT_SHAKE_STEPS) gShakeAt = 0;
+    const PortShakeKind *kind = &port_shake_kinds[gShakeKind];
+    u16 at = (gShakeLong ? kind->longAt : kind->at) + gShakeAt;
+    shakeScroll(port_shake_across[at], port_shake_down[at]);
+    if (++gShakeAt < (gShakeLong ? kind->longLen : kind->len)) return;
+    gShakeAt = 0;
+    if (gShakeLong) { gShakeLong = FALSE; return; }   // a long run always goes back to the short shake
+    if (!kind->longLen) return;                       // one part only: the table just repeats
+    if (gShakePasses) { gShakePasses--; return; }
+    gShakePasses = (random() & kind->mask) + kind->add;
+    gShakeLong = TRUE;
 }
 #endif
 
@@ -6863,7 +6915,10 @@ static void execAsyncOp(u16 op, u16 arg)
         case NVL_OP_PORT_WAVE: if (arg) waveStart(); else waveStop(); break;
 #endif
 #ifdef PORT_SHAKE_STEPS
-        case NVL_OP_PORT_SHAKE: if (arg) shakeStart(); else shakeStop(); break;
+        case NVL_OP_PORT_SHAKE: if (arg) shakeStart(arg); else shakeStop(); break;
+#endif
+#ifdef PORT_WIND_TABLES
+        case NVL_OP_PORT_WIND: portSnowWindVariant(arg); break;
 #endif
 #ifdef PORT_FLASH_MASK
         case NVL_OP_PORT_FLASHES:
@@ -7582,10 +7637,12 @@ static s16 portFindResume(const ResumeKey *key)
 #define RESUME_ALONE 16         // and on the screen the television leaves: BG1 off, BG2 on
 #define RESUME_OVERLAY_ONCE 32  // BG2 belongs to this picture alone: the next load drops it ($0916)
 #define RESUME_OVERLAY_NEXT 64  // $1037 has armed it for the picture still to come
-#define RESUME_SHAKE 128        // the earthquake is shaking the picture ($3F until $103A 0)
+#define RESUME_SHAKE 128        // a shake is moving the picture ($21, $3F or $4F until $103A 0)
 #define RESUME_FLASHES 256      // the screen is flashing white at random ($40 until $103A 0)
 #define RESUME_CURTAIN 512      // the curtains flap and the snow blows in ($30 until $103A 0)
 #define RESUME_FLASH_TABLE 1024 // the screen strobes to the ROM's own table ($31 until $103A 0)
+#define RESUME_SHAKE_KIND 0x1800 // which shake it is: PORT_SHAKE's argument less one, in bits 11-12
+#define RESUME_WIND 0x6000      // which wind the snow follows ($5D42, PORT_WIND) in bits 13-14
 
 static void portRestoreScene(u16 page)
 {
@@ -7668,7 +7725,12 @@ static void portRestoreScene(u16 page)
     if (resume->noise) noiseStart(resume->noise, TRUE);
 #endif
 #ifdef PORT_SHAKE_STEPS
-    if (resume->screen & RESUME_SHAKE) shakeStart(); else shakeStop();
+    if (resume->screen & RESUME_SHAKE)
+        shakeStart(((resume->screen & RESUME_SHAKE_KIND) >> 11) + 1);
+    else shakeStop();
+#endif
+#ifdef PORT_WIND_TABLES
+    portSnowWindVariant((resume->screen & RESUME_WIND) >> 13);
 #endif
 #ifdef PORT_FLASH_MASK
 #ifdef PORT_FLASH_STEPS

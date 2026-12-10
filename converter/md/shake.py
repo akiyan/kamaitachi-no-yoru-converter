@@ -17,17 +17,39 @@ plane for the picture (the people are burned into it), so it scrolls plane B by 
 leaves plane A - the text - alone (main.c, PORT_SHAKE).
 """
 # The handlers, and where each one reads its pair: the `LDA long,X` that fetches the first word.
+# `writes` names the scroll shadows the handler stores into, in the order its code does: the
+# earthquake moves the picture and the people together, while the car moves only BG1 and the fine
+# shake only BG2. `long_at` marks a table that has a second part (the car's long runs), with the
+# `CPX #offset` that tells the two apart, the first count of short passes before a long run and the
+# mask and addend of the random count after it.
 EFFECTS = {
+    0x21: dict(table_at=(0x03, 0x8B2C), second_at=(0x03, 0x8B5E), sentinel_at=(0x03, 0x8B30),
+               repeats=True, writes=('BG1_H', 'BG1_V'),
+               shadows=((0x03, 0x8B5B), (0x03, 0x8B62)),
+               long_at=(0x03, 0x8B35), passes_at=(0x03, 0x8B1C),
+               mask_at=(0x03, 0x8B43), add_at=(0x03, 0x8B46),
+               wind_at=(0x03, 0x8B09)),
     0x3F: dict(table_at=(0x03, 0x8A2F), second_at=(0x03, 0x8A45), sentinel_at=(0x03, 0x8A33),
-               repeats=True,
+               repeats=True, writes=('BG1_H', 'BG2_H', 'BG1_V', 'BG2_V'),
                shadows=((0x03, 0x8A3F), (0x03, 0x8A42), (0x03, 0x8A49), (0x03, 0x8A4C))),
+    0x4F: dict(table_at=(0x03, 0x8C52), second_at=(0x03, 0x8C68), sentinel_at=(0x03, 0x8C56),
+               repeats=True, writes=('BG2_H', 'BG2_V'),
+               shadows=((0x03, 0x8C65), (0x03, 0x8C6C)),
+               wind_at=(0x03, 0x8BFF), wind_clear_at=(0x03, 0x8CB0)),
 }
+# `wind_at` is the `LDA #number` of a handler that turns the snow while it shakes (the number goes
+# into $5D42, snow_wind), and `wind_clear_at` the `STZ $5D42` of one whose end turns it back.
+# $33 ($03:8BA3) is the tail of the car's own handler: it raises the flag ($24AA) that the loop of
+# $21 and of $4F reads every pass, so the shake stops at the end of its next frame.
+STOP = 0x33
 STRIDE = 4                      # two 16-bit words a frame ($03:8A4F-$03:8A52: four INX)
 SENTINEL = 0x8000               # a first word of exactly this sends the table back to its start
 LIMIT = 256                     # entries to read before the table is taken to be broken
 RANGE = 64                      # a shake this far from the middle is not a shake
 # The scroll shadows, as the VBlank writer at $00:82FA reads them (direct page $0300).
 BG1_H, BG1_V, BG2_H, BG2_V = 0x035D, 0x035F, 0x0361, 0x0363
+WIND = 0x5D42                   # which table the snow's wind follows (converter/common/snow_wind.py)
+SHADOWS = dict(BG1_H=BG1_H, BG1_V=BG1_V, BG2_H=BG2_H, BG2_V=BG2_V)
 
 
 def lorom(bank, address):
@@ -62,29 +84,62 @@ def table(rom, effect):
         raise ValueError(f'Picture effect ${effect:02X} does not take its second word from the pair')
     if word_operand(rom, spec['sentinel_at'], 0xC9) != SENTINEL:  # CMP #$8000
         raise ValueError(f'Picture effect ${effect:02X} does not end its table with ${SENTINEL:04X}')
-    # The four scroll shadows the pair goes to: the picture and the people, across and down.
+    # The scroll shadows the pair goes to, the picture and the people, across and down: which of
+    # them this shake moves is the handler's own, so the names the entry carries are what is checked.
     shadows = tuple(word_operand(rom, at, 0x8D) for at in spec['shadows'])   # STA abs
-    if shadows != (BG1_H, BG2_H, BG1_V, BG2_V):
-        raise ValueError(f'Picture effect ${effect:02X} writes other scrolls than BG1 and BG2: '
+    wanted = tuple(SHADOWS[name] for name in spec['writes'])
+    if shadows != wanted:
+        raise ValueError(f'Picture effect ${effect:02X} writes other scrolls than '
+                         + ', '.join(spec['writes']) + ': '
                          + ', '.join(f'${s:04X}' for s in shadows))
     at = lorom(address >> 16, address & 0xFFFF)
-    pairs = []
-    while True:
-        if len(pairs) == LIMIT:
-            raise ValueError(f'The table of picture effect ${effect:02X} does not end')
-        across = rom[at] | rom[at + 1] << 8
-        if across == SENTINEL:
-            break
-        down = rom[at + 2] | rom[at + 3] << 8
-        across, down = signed(across), signed(down)
-        if not -RANGE <= across <= RANGE or not -RANGE <= down <= RANGE:
-            raise ValueError(f'Picture effect ${effect:02X} shakes by ({across}, {down})')
-        pairs.append((across, down))
-        at += STRIDE
-    if not pairs:
-        raise ValueError(f'Picture effect ${effect:02X} has no step')
-    return dict(address=f'${address >> 16:02X}:{address & 0xFFFF:04X}',
-                repeats=spec['repeats'], steps=[list(pair) for pair in pairs])
+
+    def part(offset):
+        """The pairs from this byte offset up to the word $8000 that ends them."""
+        pairs, cursor = [], at + offset
+        while True:
+            if len(pairs) == LIMIT:
+                raise ValueError(f'The table of picture effect ${effect:02X} does not end')
+            across = rom[cursor] | rom[cursor + 1] << 8
+            if across == SENTINEL:
+                break
+            down = rom[cursor + 2] | rom[cursor + 3] << 8
+            across, down = signed(across), signed(down)
+            if not -RANGE <= across <= RANGE or not -RANGE <= down <= RANGE:
+                raise ValueError(f'Picture effect ${effect:02X} shakes by ({across}, {down})')
+            pairs.append((across, down))
+            cursor += STRIDE
+        if not pairs:
+            raise ValueError(f'Picture effect ${effect:02X} has no step at {offset}')
+        return [list(pair) for pair in pairs]
+
+    steps = part(0)
+    out = dict(address=f'${address >> 16:02X}:{address & 0xFFFF:04X}',
+               repeats=spec['repeats'], steps=steps)
+    if 'wind_at' in spec:
+        # The shake writes the snow's wind too ($5D42, snow_wind.py): the number it chooses while it
+        # shakes, and the one its end leaves, which is the forest's own where its exit clears it.
+        out['wind'] = word_operand(rom, spec['wind_at'], 0xA9)            # LDA #number
+        if 'wind_clear_at' in spec:
+            at = lorom(*spec['wind_clear_at'])
+            if rom[at] != 0x9C or (rom[at + 1] | rom[at + 2] << 8) != WIND:
+                raise ValueError(f'The end of picture effect ${effect:02X} does not clear the wind')
+            out['wind_after'] = 0
+    if 'long_at' in spec:
+        # The car's table holds a short shake and a long one. The sentinel of the short part sends
+        # the handler back to its start, and every `passes + 1`th time to the long part instead
+        # ($03:8B35-$03:8B4F): the count is 4 at the start and (random & mask) + add after each long
+        # run, which is how the long runs come at no fixed interval. The long part's own sentinel
+        # always goes back to the short one, since its offset is past the one the CPX names.
+        offset = word_operand(rom, spec['long_at'], 0xE0)                     # CPX #offset
+        if offset != STRIDE * len(steps) + 2:
+            raise ValueError(f'Picture effect ${effect:02X} does not keep its long shake right after '
+                             f'the short one: {offset} after {STRIDE * len(steps) + 2}')
+        out.update(long_steps=part(offset),
+                   passes=word_operand(rom, spec['passes_at'], 0xA9),         # LDA #passes
+                   interval_mask=word_operand(rom, spec['mask_at'], 0x29),    # AND #mask
+                   interval_add=word_operand(rom, spec['add_at'], 0x69))      # ADC #add
+    return out
 
 
 def used(events):

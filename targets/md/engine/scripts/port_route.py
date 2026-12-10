@@ -186,6 +186,13 @@ RED_WIPE = 58
 # pair after the one whose first word is $8000, so the table repeats until $103A 0. A window masks
 # the strip the scroll uncovers (converter/md/shake.py; PORT_SHAKE 1 / 0).
 SHAKE = 0x3F
+# $21 ($03:8AF5) the car's shake and $4F ($03:8BEB) a fine tremble: the same walk of a table of
+# pairs, each into the scroll of the planes its own handler writes ($21 only BG1, $4F only BG2, the
+# earthquake both). The car's table holds a short shake and a long one it reaches at no fixed
+# interval (converter/md/shake.py). $33 ($03:8BA3) raises the flag their loops read every pass, so
+# it stops them where no $103A 0 comes.
+SHAKES = (0x21, SHAKE, 0x4F)
+SHAKE_STOP = 0x33
 # $40 ($03:8F9B): the screen flashes white at random intervals until $103A 0. The handler waits
 # (rand & $3F) + 8 frames ($03:BAB1 is the source's random), writes white ($7FFF) over the backdrop
 # and over 120 colours from colour 8 ($03:BCB2 fills $F0 bytes from $0110) for a single frame, puts
@@ -346,7 +353,16 @@ LEFT_OUT = {
     # A marker of a song that is not sounding at all needs no entry here: `extract` answers it from the
     # way's own state, since $1046 on a stopped sound returns at once.
     0x1046: {45: 'the marker of a song that is fading out; the source\'s wait ends at the fade',
-             68: 'as 45'},
+             68: 'as 45',
+             # The way of $0B:C4EC starts the ambience 145, sends it selector 9 and reads it at
+             # $0B:C97E. Its sequence (124) raises no marker at all, so the read can only end where
+             # the driver finds no slot playing it, and on the source it ends at once: the engine
+             # enters the handler and returns in the same frame (frame 4215 of a run from the
+             # bookmark of the page before, measured with scripts/mesen/sfc_audio_commands.lua).
+             # The ROM's driver, asked the same thing with the sound alone, keeps answering zero
+             # for 90 s, so the measurement on the driver cannot stand in for this read.
+             145: 'its sequence raises no marker and the source\'s read answers in the frame it '
+                  'enters: the driver has no slot playing it any more'},
     0x104D: 'keeps sound data resident: no sound (docs/branches.md)',
     0x104E: 'keeps sound data resident: no sound (docs/branches.md)',
     0x104F: 'frees resident sound data: no sound (docs/branches.md)',
@@ -395,6 +411,14 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
     # The flashback lens of a picture: its number in the lens data (converter/md/background_lens.py).
     lens_numbers = {(e['sfc_id'], e['variant']): n + 1 for n, e in enumerate(backgrounds.get('lenses', []))}
+    # The shakes of the picture whose tables the data carries, in the order PORT_SHAKE names them
+    # (compile_port sorts the same ids, so a shake's place here is the table the runtime walks).
+    shakes = sorted(int(effect) for effect in (backgrounds.get('shake') or {}))
+    shake_data = {int(effect): spec for effect, spec in (backgrounds.get('shake') or {}).items()}
+    shaking = None                      # the shake running now, for the wind its own end leaves
+    # Which table of the snow's wind each of $103A $47-$4A chooses (converter/common/snow_wind.py).
+    winds = {int(effect): number
+             for effect, number in ((backgrounds.get('snow_winds') or {}).get('effects') or {}).items()}
     vignette = None
     blades_open = False                 # $14: the next background opens with the blades
     iris_open = False                   # $0D: the next background opens with the iris
@@ -510,7 +534,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     # follows it on that page, the last page before it. The same text can be walked in several
     # states and the gate is compiled once, so this says which copy of the pages leads to the way.
     gate_pages = {}
-    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, shake=0, flashes=0, swirl=0, curtain=0, blink=0, static=0, black=0, red=0, overlay=0, overlay_later=0,
+    scene = dict(bg=mapping.get(1, 0), bgm=0xFFFF if audio else 3, snow=0, silhouettes=[], ambience=0xFFFF, ambience_layer=0xFFFF, bgm_level=128, text_y=0xFFFF, palette_mode=0, chapter=0, chapter_number=0, sil_color=NO_TINT, lens=0, morph=0, wave=0, noise=0, shake=0, wind=0, flashes=0, swirl=0, curtain=0, blink=0, static=0, black=0, red=0, overlay=0, overlay_later=0,
                  overlay_next=0, overlay_once=0, alone=0)
 
     # The hidden $1024 blocks hold the chapter titles that the source shows on
@@ -546,6 +570,15 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 raise ValueError(f'A branch shows two pages at the resume key {page_key}')
             page_key = (context, *page_key[1:])
         return page_key, None
+
+    def stop_shake():
+        """What a shake's end leaves of the snow's wind: the forest's again where its exit clears it."""
+        nonlocal shaking
+        after = shake_data.get(shaking, {}).get('wind_after')
+        shaking = None
+        if after is not None and scene['wind'] != after:
+            scene['wind'] = after
+            emit('PORT_WIND', after)
 
     def flush():
         nonlocal text, runs, sources, fresh, fade_resume, gate_resume, gate_cursor
@@ -869,7 +902,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         return raw_id in sections and sections[raw_id][1]['control'] == control
 
     def compile_event(index, item):
-        nonlocal blades_open, iris_open, slit_open, band_open, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, sfx_released, pending_sil, black, fade_resume, gate_resume, gate_cursor, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, skip_echo, glyph_frames, title, people_reset
+        nonlocal blades_open, iris_open, slit_open, band_open, morph, noise_scenes, noise_people, collapses, next_tint, sil_tints, vignette, active_ambience, active_sound, fading_song, sfx_released, pending_sil, black, fade_resume, gate_resume, gate_cursor, overlay_fade_max, picture_effect, palette_full, snow_mode, text, hidden, fresh, quote, suppress, skip_line_feed, skip_clear_wait, skip_echo, glyph_frames, title, people_reset, shaking
         event = item['event']
         op = event['op']
         # After a choice the source shows the chosen option again from its target, unless the
@@ -1333,9 +1366,35 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
         elif token == 0x103A and effect == WAVE:
             # The picture waves sideways ($03:913D) until $103A 0; the text goes on.
             flush(); emit('PORT_WAVE', 1); scene['wave'] = 1
-        elif token == 0x103A and effect == SHAKE:
-            # The earthquake shakes the picture until $103A 0; the text stands still.
-            flush(); emit('PORT_SHAKE', 1); scene['shake'] = 1
+        elif token == 0x103A and effect in SHAKES:
+            # A shake moves the picture until $103A 0 ($21 and $4F until $103A $33 as well); the
+            # text stands still. Which of the tables the runtime walks is this shake's place among
+            # the ones the route runs, which is the order the data keeps them in (compile_port).
+            if effect not in shakes:
+                raise ValueError(f'Picture effect ${effect:02X} shakes the picture but has no table: '
+                                 'converter/md/shake.py did not take it from the ROM')
+            flush()
+            shaking = effect
+            scene['shake'] = shakes.index(effect) + 1
+            emit('PORT_SHAKE', scene['shake'])
+            # The car's shake and the fine tremble turn the snow while they shake ($5D42).
+            if 'wind' in shake_data[effect] and scene['wind'] != shake_data[effect]['wind']:
+                scene['wind'] = shake_data[effect]['wind']
+                emit('PORT_WIND', scene['wind'])
+        elif token == 0x103A and effect == SHAKE_STOP:
+            # $33 only raises the flag, so it ends a shake that runs and does nothing where none does.
+            flush()
+            if scene['shake']:
+                scene['shake'] = 0
+                emit('PORT_SHAKE', 0)
+                stop_shake()
+        elif token == 0x103A and effect in winds:
+            # $47-$4A choose which of the ROM's tables the snow's wind follows and do nothing else,
+            # so the snow of the picture that comes next blows that way (snow_wind.py).
+            flush()
+            if scene['wind'] != winds[effect]:
+                scene['wind'] = winds[effect]
+                emit('PORT_WIND', scene['wind'])
         elif token == 0x103A and effect == FLASHES:
             # The screen flashes white at random intervals until $103A 0; the text stays readable.
             flush(); reveal_people(); emit('PORT_FLASHES', 1); scene['flashes'] = 1
@@ -1372,6 +1431,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if scene['shake']:
                 scene['shake'] = 0
                 emit('PORT_SHAKE', 0)
+                stop_shake()
             if scene['flashes']:
                 scene['flashes'] = 0
                 emit('PORT_FLASHES', 0)
@@ -1530,14 +1590,25 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 current_effects[raw_id]=effect_id
                 scene['ambience']=effect_id if effect['loop'] else 0xFFFF
                 if not effect['loop']:active_ambience=None
-        elif token in (0x1041, 0x1042, 0x1043, 0x1044) and event['arguments'][-1]['value'] in sound_effects:
+        elif token in (0x1041, 0x1042, 0x1043, 0x1044, 0x1048) and event['arguments'][-1]['value'] in sound_effects:
             flush()
             raw_id = event['arguments'][-1]['value']; effect = sound_effects[raw_id]
             cursor = event['source_ready_cursor'].get('lorom', '')
-            if token in (0x1041, 0x1043):
+            # $1048 (SOUND_PLAY_CONTROL) starts the sound with a selector already applied - the way
+            # of $0B:BAB0 starts the ambience 162 with selector 3 at $0B:BC0A - so what the port
+            # plays is the variant that selector's own rule rendered (data/audio's `controls`),
+            # not the sound's plain loop.
+            played = (effect['controls'][str(event['arguments'][0]['value'])] if token == 0x1048
+                      else effect['md_id'])
+            if played is None:
+                raise ValueError(f'Sound {raw_id} is started at {cursor or "an unknown cursor"} with '
+                                 f'selector {event["arguments"][0]["value"]}, which ends it: the '
+                                 'source plays that selector\'s own short phrase, so the rule for it '
+                                 'has to render that phrase instead of saying `stop`')
+            if token in (0x1041, 0x1043, 0x1048):
                 layer_here = effect.get('layer_start_cursor') == cursor
-                emit('PORT_SFX_PLAY', effect['md_id'] | (0x8000 if layer_here else 0))
-                current_effects[raw_id]=effect['md_id'];sfx_released.pop(raw_id, None)
+                emit('PORT_SFX_PLAY', played | (0x8000 if layer_here else 0))
+                current_effects[raw_id]=played;sfx_released.pop(raw_id, None)
                 fading_sfx.pop(raw_id, None)
                 if effect.get('ambience_layer') or layer_here:
                     if scene['bgm'] != 0xFFFF:
@@ -1547,9 +1618,9 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                                              f'sound {raw_id} at {cursor or "an unknown cursor"} while '
                                              f'song {scene["bgm"]} plays, so sample(s) '
                                              f'{", ".join(str(s) for s in lost)} would go unheard')
-                    scene['ambience_layer'] = effect['md_id']
-                elif effect['loop']:
-                    scene['ambience'] = effect['md_id']; active_ambience = raw_id
+                    scene['ambience_layer'] = played
+                elif effects_by_id[played]['loop']:
+                    scene['ambience'] = played; active_ambience = raw_id
             else:
                 release = effect.get('fade_release', {})
                 if token == 0x1044 and cursor == release.get('cursor'):
