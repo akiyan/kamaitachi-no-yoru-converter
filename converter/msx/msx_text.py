@@ -58,6 +58,8 @@ crosses a bank, NEXT_BANK moves to the next):
   BLADES_CLOSE after (2) / BLADES_OPEN  $103A $1E: the blades close the picture from `after` frames after the
                                      last input; $14: the next picture opens with them (msx_blades)
   IRIS_CLOSE after (2) / IRIS_OPEN    $103A $0C / $0D: the same with the round iris (msx_blades' other tables)
+  CULPRIT list, branch                $103B $04 / $21: the culprit's name entry (msx_culprit, profile.c), its check's
+                                     list and the branch the route takes (only a name that takes it goes on)
   SHUTTER                            $103A $07: the picture closed from the bottom in blinds, to black
   MORPH map + 1 | snow << 7           before the PICTURE of a picture loaded under a $103F step below 30: its
                                      colours go through that step's map of the source's morph from black
@@ -107,7 +109,8 @@ BLINK = 15
 (END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, CHOOSE, PICTURE, FADE_OUT, MUSIC,
  MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
  SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
- SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH, WAVE, MUSIC_WAIT) = range(46)
+ SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH, WAVE, MUSIC_WAIT,
+ CULPRIT) = range(47)
 SELECTED_BITS = 3                   # of a CHOICE's second byte; the alternatives with a branch above them
 EFFECT_CURTAINS, EFFECT_STRETCH = 0x30, 0x06
 EFFECT_BLADES_CLOSE, EFFECT_BLADES_OPEN = 0x1E, 0x14
@@ -347,10 +350,22 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
             if arg:
                 emit(MORPH, arg)
 
+        text_on = faded = False              # glyphs on the page; the picture faded out (for CULPRIT)
         for index, token in enumerate(tokens):
             kind = token[0]
             if kind == 'morph':
                 step = token[1]
+            if kind == 'culprit' and index >= start and (text_on or not faded):
+                raise ValueError(f'The culprit\'s name entry at token {index} comes with text on the page or a '
+                                 'picture shown (the MSX draws it over a black screen with no text)')
+            if kind in ('glyph', 'name', 'lf'):
+                text_on = True
+            elif kind in ('clear', 'choice'):
+                text_on = False             # a choice clears the page once it is made
+            elif kind == 'bg_out':
+                faded = True
+            elif kind == 'bg':
+                faded = False
             if index == merge:
                 at = route_at[rejoin]
                 emit(JUMP, at // BANK, at % BANK & 0xFF, 0x80 | at % BANK >> 8)
@@ -481,6 +496,8 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                     emit(WAIT_FRAMES, frames >> 8, frames & 0xFF)
             elif kind == 'credits' and pictures is not None:
                 emit(CREDITS)
+            elif kind == 'culprit':
+                emit(CULPRIT, token[1], token[2])
             elif kind == 'choice':
                 left = leaving.get((number, index), [])
                 emit(CHOICE, len(token[2]), token[1] | sum(1 << SELECTED_BITS + option for option, _ in left))
