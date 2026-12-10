@@ -115,11 +115,10 @@ def morph_steps(route):
 DAC = (0, 49, 87, 119, 146, 174, 206, 255)    # BlastEM's levels of the MD's 3-bit components
 MORPH_FULL = 30                               # port_route.MORPH_FULL
 INKS = 3                                      # reserved at the end of each line (PAL0: before the text's 13)
-BURN_TABLES = 4           # tables every picture keeps room for: (colour, morph step) pairs.
-# How many a picture needs follows from the way: one for each figure colour at each $103F step it
-# burns through. Ending 5 asked picture 13 for 6 (three steps, two colours), so the count is the
-# most any picture on the way needs, and this is only the floor, which keeps the earlier ways' output
-# unchanged. The runtime scans the tables for its colour and step, so a longer table costs it nothing.
+# A picture keeps a table for each figure colour at each $103F step it burns through: (colour, morph
+# step) pairs, as many as its way asks for. The tables follow one another for all the pictures
+# (back_burn_first), so a picture without people costs none: room for the most any picture needed
+# (12) left 63,168 of 75,264 bytes empty (2026-12-10). The runtime scans the picture's own.
 
 
 def burn_tables(samples, palette, darken, levels, keys):
@@ -915,7 +914,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
     for entry, offset in zip(entries, offsets): entry['tile_offset'] = offset
     lens_list, lens_blocks = lens_data(decode, rom, lenses, entries, blob, maps, pals, lens_sources)
     lens_header, lens_body = background_lens.sources([lens['md_id'] for lens in lens_list])
-    tables = max([BURN_TABLES] + [len(burn) for burn in burns if burn])
+    tables = max([0] + [len(burn) for burn in burns if burn])
     # Tiles and maps go to the mapper pages (targets/md/engine/scripts/rom_banks.py),
     # which also declares back_tile_data[] and back_map[]; the small tables stay here.
     (output / 'back_tiles.bin').write_bytes(blob)
@@ -926,12 +925,14 @@ def build(route_path, decode, output, background_art=None, extra=()):
         '#define BACK_PACKED_TILES 1\n'
         'extern const u16 back_pal[BACK_IMAGES][4][16];\n'
         'extern const u16 back_numtiles[BACK_IMAGES], back_nsil[BACK_IMAGES];\n'
-        f'#define BACK_BURN_TABLES {tables}\n'
+        f'#define BACK_BURN_COUNT {max(1, sum(len(burn) for burn in burns if burn))}\n'
         '// Burning people: the table of palette indices of each figure colour at each $103F step\n'
-        '// (build_route_backgrounds.burn_tables; colour 0xFFFF: none).\n'
-        'extern const u16 back_burn_color[BACK_IMAGES][BACK_BURN_TABLES];\n'
-        'extern const u8 back_burn_step[BACK_IMAGES][BACK_BURN_TABLES];\n'
-        'extern const u8 back_burn[BACK_IMAGES][BACK_BURN_TABLES][4][16];\n'
+        '// (build_route_backgrounds.burn_tables). Picture i has back_burn_first[i] up to\n'
+        '// back_burn_first[i + 1]; with none at all, one table of colour 0xFFFF (none) stands alone.\n'
+        'extern const u16 back_burn_first[BACK_IMAGES + 1];\n'
+        'extern const u16 back_burn_color[BACK_BURN_COUNT];\n'
+        'extern const u8 back_burn_step[BACK_BURN_COUNT];\n'
+        'extern const u8 back_burn[BACK_BURN_COUNT][4][16];\n'
         'extern const char *const back_name[BACK_IMAGES];\n' + '\n'.join(lens_header) + '\n#endif\n')
     def numbers(values): return '{'+','.join(str(v) for v in values)+'}'
     lines = ['#include "back_img.h"', f'const u16 back_numtiles[BACK_IMAGES] = {numbers(counts)};',
@@ -939,14 +940,16 @@ def build(route_path, decode, output, background_art=None, extra=()):
              'const char *const back_name[BACK_IMAGES] = {'+','.join(f'"{n}"' for n in names)+'};',
              'const u16 back_pal[BACK_IMAGES][4][16] = {'+','.join('{'+','.join(numbers(r) for r in p)+'}' for p in pals)+'};']
     if len(burns) != len(pals): raise ValueError('A burn table for each picture')
-    def burn_keys(burn):
-        keys = list(burn or {})[:tables]
-        return keys + [(0xFFFF, 0)] * (tables - len(keys))
-    lines += ['const u16 back_burn_color[BACK_IMAGES][BACK_BURN_TABLES] = {' + ','.join(numbers(c for c, _ in burn_keys(b)) for b in burns) + '};',
-              'const u8 back_burn_step[BACK_IMAGES][BACK_BURN_TABLES] = {' + ','.join(numbers(s for _, s in burn_keys(b)) for b in burns) + '};',
-              'const u8 back_burn[BACK_IMAGES][BACK_BURN_TABLES][4][16] = {' + ','.join(
-                  '{' + ','.join('{' + ','.join(numbers(row) for row in (b[k] if b and k in b else [[0] * 16] * 4)) + '}'
-                                 for k in burn_keys(b)) + '}' for b in burns) + '};']
+    keys = [(picture, key) for picture, burn in enumerate(burns) for key in (burn or {})]
+    first = [0]
+    for burn in burns: first.append(first[-1] + len(burn or {}))
+    rows = [burns[picture][key] for picture, key in keys] or [[[0] * 16] * 4]
+    keys = [key for _, key in keys] or [(0xFFFF, 0)]
+    lines += [f'const u16 back_burn_first[BACK_IMAGES + 1] = {numbers(first)};',
+              'const u16 back_burn_color[BACK_BURN_COUNT] = ' + numbers(c for c, _ in keys) + ';',
+              'const u8 back_burn_step[BACK_BURN_COUNT] = ' + numbers(s for _, s in keys) + ';',
+              'const u8 back_burn[BACK_BURN_COUNT][4][16] = {' + ','.join(
+                  '{' + ','.join(numbers(row) for row in table) + '}' for table in rows) + '};']
     (output / 'back_img.c').write_text('\n'.join(lines + lens_body)+'\n')
     effect_h, effect_c = effect_files(curtain_md_id, *(curtain_data or ({}, (), None, None)), overlays=overlay_data)
     (output / 'effect_img.h').write_text(effect_h)
