@@ -243,6 +243,30 @@ def _policies(choices):
     return result
 
 
+def main_scenario(route):
+    """The route with only the branches that come back to it (`merge`), each where the branch it leaves
+    from is kept too: the story to the route's own ending with the detours that return to it, and no other
+    ending. (that route, [dict(branch, node, option, reason)] of the branches it leaves out; `branch` is the
+    number in the route given.) A kept branch's `parent` is renumbered to the branches kept.
+
+    The MSX2 carries this for now (2026-12-10, the user: "MSXはいったんメインシナリオだけでいい"), so its
+    six songs of other endings are not needed yet; prepare_source writes it as route.json, which the build
+    and every check of it read."""
+    kept, left, numbers = [], [], {None: None}
+    for number, branch in enumerate(route.get('branches', [])):
+        parent = branch.get('parent')
+        if parent not in numbers:
+            reason = f'under branch {parent}, left out'
+        elif not branch.get('merge'):
+            reason = "ends away from the route: the main scenario only"
+        else:
+            numbers[number] = len(kept)
+            kept.append(dict(branch, parent=numbers[parent]))
+            continue
+        left.append(dict(branch=number, node=branch['choice']['node'], option=branch['option'], reason=reason))
+    return dict(route, branches=kept), left
+
+
 def resolve(ir, profile, later_plays=False, states=None):
     """later_plays: also resolve the branches with a 'condition' (the other side of a condition on a
     persistent flag, as in a play after some endings). Without it they and the branches inside them

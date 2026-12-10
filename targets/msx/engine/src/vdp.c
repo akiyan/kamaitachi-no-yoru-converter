@@ -101,6 +101,27 @@ void vdp_fast_write(unsigned long address, const unsigned char *src, unsigned in
     vdp_busy = 0;
 }
 
+extern unsigned int unpack_bank;
+void vdp_unpack(void);
+
+void vdp_unpack_write(unsigned long address, unsigned int bank, const unsigned char *src)
+{
+    vdp_busy = 1;
+    __asm__("di");
+    vdp_out_at = address;
+    vdp_resumable = 1;
+    VDP_CTRL = (unsigned char)(address >> 14) & 7;
+    VDP_CTRL = 0x80 | 14;
+    VDP_CTRL = (unsigned char)address;
+    VDP_CTRL = 0x40 | ((unsigned char)(address >> 8) & 0x3F);
+    __asm__("ei");
+    vdp_out_src = src;
+    unpack_bank = bank;
+    vdp_unpack();
+    vdp_resumable = 0;
+    vdp_busy = 0;
+}
+
 void vdp_palette_entry(unsigned char entry, unsigned char rb, unsigned char g)
 {
     __asm__("di");

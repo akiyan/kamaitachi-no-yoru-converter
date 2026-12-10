@@ -79,8 +79,10 @@ def convert(rom, output, target='md', jobs=2, background_art=None, title_art=Non
     # definition has: the Mega Drive takes the ways of later plays too (a way a loop flag opens, as
     # the pink bookmark's cipher story; docs/branches.md), which only its runtime can gate, so the
     # Game Gear and the MSX take the first play's. There is no build of the first play alone for the
-    # Mega Drive any more (2026-12-09): a build carries everything that is done.
-    prepare(rom, source, ROOT / 'decoder', later_plays=target == 'md')
+    # Mega Drive any more (2026-12-09): a build carries everything that is done. The MSX takes the main
+    # scenario alone for now (2026-12-10, the user): the route and the detours that come back to it
+    # (extract_route.main_scenario), not the ways to other endings.
+    prepare(rom, source, ROOT / 'decoder', later_plays=target == 'md', main_only=target == 'msx')
     # Every target waits for the sounds' markers from the same measured frame counts, so the table is
     # checked against the sounds' own sequences before anything is built (rom_song.check_markers).
     rom_song.check_markers((source / 'original.smc').read_bytes(),
@@ -177,12 +179,15 @@ def convert_gg(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
 
 
 def left_ways(route, left_out):
-    """The report's entries for the branches route_text.ways left out, each also printed."""
-    out = []
+    """The report's entries for the branches route.json left out (its `left_out_branches`: prepare's
+    main_only, numbered in the route definition's branches) and those route_text.ways left out (numbered
+    in route.json's), each also printed."""
+    out = list(route.get('left_out_branches', []))
     for number, reason in left_out:
         branch = route['branches'][number]
         out.append(dict(branch=number, node=branch['choice']['node'], option=branch['option'], reason=reason))
-        print(f"Left out: branch {number} ({branch['choice']['node']}, option {branch['option']}): {reason}")
+    for entry in out:
+        print(f"Left out: branch {entry['branch']} ({entry['node']}, option {entry['option']}): {entry['reason']}")
     return out
 
 
