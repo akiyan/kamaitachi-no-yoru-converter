@@ -733,7 +733,7 @@ static u16 silInk(u16 color, u16 k)
 // blood and the like): then the inks stay the picture's.
 static bool inksMadeFor(u16 bg, u16 color)
 {
-    for (u16 k = 0; k < BACK_BURN_TABLES; k++) if (back_burn_color[bg][k] == color) return TRUE;
+    for (u16 k = back_burn_first[bg]; k < back_burn_first[bg + 1]; k++) if (back_burn_color[k] == color) return TRUE;
     return FALSE;
 }
 static const u16 (*bgPaletteInked(u16 bg))[16]
@@ -2650,8 +2650,8 @@ static u8 burnStep(void)
 }
 static const u8 (*burnTableOf(u16 color))[16]
 {
-    for (u16 k = 0; k < BACK_BURN_TABLES; k++)
-        if (back_burn_color[curBg][k] == color && back_burn_step[curBg][k] == burnStep()) return back_burn[curBg][k];
+    for (u16 k = back_burn_first[curBg]; k < back_burn_first[curBg + 1]; k++)
+        if (back_burn_color[k] == color && back_burn_step[k] == burnStep()) return back_burn[k];
     return NULL;
 }
 static void makeBurnTable(u16 color)
