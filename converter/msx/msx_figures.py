@@ -29,8 +29,9 @@ the pictures before and after differ, as the count of its entries (2 bytes), a t
 offset of the entries whose row's y % 8 is that phase from the part's start, their count; 2 bytes each: a
 blind's step makes those only, by_phase) and per row, those of phase 0 first, its runs of 8-pixel columns
 that differ (explicit_record): the row (an MSX row), its first column | EXPLICIT, the columns, and the
-after picture's SCREEN5 bytes of those columns (or | FILL and one byte that fills them). The runtime
-writes them into page 1 straight from the ROM and lets the VDP copy them to the page shown (2026-11-25:
+after picture's SCREEN5 bytes of those columns as codes (msx_runs, since 2026-12-10: 4.18 MB of bytes took
+2.95 as codes) (or | FILL and one byte that fills them). The runtime writes them into page 1 straight from the
+ROM (figure.s's unpack_from_hl) and lets the VDP copy them to the page shown (2026-11-25:
 burning a mask's bits into the picture's bytes at run time took about 280 cycles a byte, and a big cel of
 an animation, such as the cat's leap, about 40 frames where the source takes 4). A change over a bank
 goes in parts by rows. The figures a picture loads with (and a resume finds) are a change from no
@@ -46,6 +47,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/gg')]
 import gg_scene  # noqa: E402
 import msx_picture  # noqa: E402
+import msx_runs  # noqa: E402
 import msx_snow  # noqa: E402
 
 BANK = 0x4000
@@ -53,6 +55,8 @@ NONE = 0xFFFF
 BLIND_STEP_FRAMES = 3                   # the source's blinds: 8 steps, rows y % 8 == step, 3 frames apart
 INDEX_ENTRY = 3
 CONTINUED = 0x4000                      # an index entry's address | CONTINUED: the change goes on in the next
+HIGH_BANK = 0x8000                      # an index entry's address | HIGH_BANK: its bank is its byte + 256
+MAX_BANKS = 512
 JOIN = 6                                # columns between two runs of a row that join them (an entry costs the
                                         # runtime about as much as writing 6 columns more)
 PHASES = 8                              # a blind's steps (rows y % 8)
@@ -222,7 +226,8 @@ def explicit_record(before, after, join=1):
                         if ahead - end_ >= 4:
                             break
                         end_ += 1
-                    entries += bytes([y, (c0 + k) | EXPLICIT, end_ - k]) + bytes(row[4 * k:4 * end_])
+                    entries += bytes([y, (c0 + k) | EXPLICIT, end_ - k]) + b''.join(
+                        msx_runs.runs(bytes(row[4 * k:4 * end_])))
                     k = end_
                 count += 1
     if not count:
@@ -278,12 +283,12 @@ def burned(indices, covered, burn):
 
 
 def entry_bytes(record, at):
-    """The bytes of the entry at `at` of a change: its row, column and count, then its bits, its bytes or
-    its fill."""
+    """The bytes of the entry at `at` of a change: its row, column and count, then its bytes' codes or its
+    fill."""
     column, count = record[at + 1], record[at + 2]
-    if column & EXPLICIT:
-        return 4 if column & FILL else 3 + 4 * count
-    return 3 + count
+    if not column & EXPLICIT:
+        raise ValueError('A change entry without EXPLICIT')
+    return 4 if column & FILL else 3 + msx_runs.read(record, at + 3, 4 * count)[1]
 
 
 def by_phase(record):
@@ -305,43 +310,70 @@ def by_phase(record):
     return bytes(record[:2]) + bytes(table) + bytes(body)
 
 
-def parts(record, limit=BANK):
-    """A change record as records of whole entries (in its order, so by rows) each of which fits `limit`
-    bytes after by_phase."""
+def split(record, room):
+    """A change record (explicit_record's) as (the most of its first entries, in its order, so by rows, that
+    fit `room` bytes after by_phase, the rest): the first None when not even one fits, the rest None when all
+    do."""
     count = int.from_bytes(record[:2], 'little')
-    out, entries, size, at = [], [], 2 + PHASES * PHASE_ENTRY, 2
+    entries, size, at = [], 2 + PHASES * PHASE_ENTRY, 2
     for _ in range(count):
-        entry = bytes(record[at:at + entry_bytes(record, at)])
-        at += len(entry)
-        if entries and size + len(entry) > limit:
-            out.append(len(entries).to_bytes(2, 'little') + b''.join(entries))
-            entries, size = [], 2 + PHASES * PHASE_ENTRY
-        entries.append(entry)
-        size += len(entry)
-    out.append(len(entries).to_bytes(2, 'little') + b''.join(entries))
-    return out
+        length = entry_bytes(record, at)
+        if size + length > room:
+            break
+        entries.append(bytes(record[at:at + length]))
+        size, at = size + length, at + length
+    if not entries:
+        return None, record
+    head = len(entries).to_bytes(2, 'little') + b''.join(entries)
+    return head, None if len(entries) == count else (count - len(entries)).to_bytes(2, 'little') + bytes(record[at:])
 
 
-def stream(records, continued=()):
-    """figures.bin from the change records (by_phase); the records numbered in `continued` go on in the
-    next one (their index entry's address | CONTINUED)."""
-    records = [by_phase(record) for record in records]
-    first = len(records) * INDEX_ENTRY
-    if first > BANK:
-        raise ValueError('The index of the changes does not fit a bank')
-    index, body, at = bytearray(), bytearray(), first
-    for k, record in enumerate(records):
-        if len(record) > BANK:
-            raise ValueError('A change does not fit a bank')
-        if at % BANK + len(record) > BANK:
-            body += bytes(BANK - at % BANK)
-            at += BANK - at % BANK
-        if at // BANK > 255:
-            raise ValueError('The changes take more than 256 banks')
-        index += bytes([at // BANK]) + (0x8000 + at % BANK | (CONTINUED if k in continued else 0)).to_bytes(2, 'little')
-        body += record
-        at += len(record)
-    return bytes(index + body)
+def stream(records):
+    """(figures.bin from the change records (explicit_record's), the number of each one's first index entry).
+
+    The records follow the index one after another. Where a bank ends inside one, it goes on in parts by rows
+    (split(): the part that fills the bank's rest, then the next bank's), each a change of its own (by_phase)
+    whose index entry has CONTINUED but the record's last; a bank's rest stays empty only where not even a
+    row fits it. (Until 2026-12-10 a record started a new bank whenever it did not fit the rest: with the
+    ways of the first play, 1.7 MB of the 6.5 MB was that padding.) An index entry's bank is its byte | 256
+    when its address has HIGH_BANK, which the window's addresses ($8000-$BFFF) leave to spare."""
+    entries = len(records)
+    while True:
+        # the parts depend on where the body starts, and that on how many parts the index names: grow it
+        # until it names them all (an entry it does not use is left zero)
+        at = entries * INDEX_ENTRY
+        if at > BANK:
+            raise ValueError('The index of the changes does not fit a bank')
+        placed = []
+        for record in records:
+            pieces, rest = [], record
+            while rest is not None:
+                head, tail = split(rest, BANK - at % BANK)
+                if head is None:
+                    if at % BANK == 0:
+                        raise ValueError('A row of a change does not fit a bank')
+                    at += BANK - at % BANK
+                    continue
+                phased = by_phase(head)
+                pieces.append((at, phased))
+                at += len(phased)
+                rest = tail
+            placed.append(pieces)
+        if sum(map(len, placed)) <= entries:
+            break
+        entries = sum(map(len, placed))
+    if at > MAX_BANKS * BANK:
+        raise ValueError(f'The changes take more than {MAX_BANKS} banks')
+    data = bytearray(at)
+    index, firsts = bytearray(), []
+    for pieces in placed:
+        firsts.append(len(index) // INDEX_ENTRY)
+        for k, (start, phased) in enumerate(pieces):
+            data[start:start + len(phased)] = phased
+            address = start % BANK | (CONTINUED if k < len(pieces) - 1 else 0) | (HIGH_BANK if start >= 256 * BANK else 0)
+            index += bytes([start // BANK & 0xFF]) + address.to_bytes(2, 'little')
+    data[:len(index)] = index
+    return bytes(data), firsts
 
 
 def joins_blind(indexed, steps_of, blind, place):
@@ -410,15 +442,12 @@ def build(source, rom, ways, pictures_used, blinds=None):
     images.update({n: lensed(source, found, sets, state, rom, *pictures[state[0]][:2])
                    for n, state in enumerate(states) if dict(state[1]).get(gg_scene.LENS) is not None
                    and state[0] in pictures})
-    numbers, records, continued = {}, [], set()
+    numbers, records = {}, []
 
     def add(record):
-        """The record's number (its first part's) after its parts are added."""
-        first = len(records)
-        pieces = parts(record)
-        continued.update(range(first, first + len(pieces) - 1))
-        records.extend(pieces)
-        return first
+        """The record's number (stream() gives each its first index entry)."""
+        records.append(record)
+        return len(records) - 1
 
     def image(n, picture):
         indices = pictures[picture][0]
@@ -464,11 +493,18 @@ def build(source, rom, ways, pictures_used, blinds=None):
                 shown = state
             own.append(dict(entry, steps=steps, state=shown))   # after a fade-out the figures stay with the picture
         out.append(own)
-    data = stream(records, continued)
+    data, firsts = stream(records)
+    # the changes' numbers as the runtime's: their first index entries
+    for own in out:
+        for command in own:
+            command['steps'] = [(step[0] if step[0] == NONE else firsts[step[0]],) + tuple(step[1:])
+                                for step in command['steps']]
+    full = {state: n if n == NONE else firsts[n] for state, n in full.items()}
     script = gg_scene.curtain_effect(source).load(rom)['script'] if curtained else []
     defines = dict(CURTAIN_MOST=max(CURTAIN_SPLIT[1:]), CURTAIN_STEPS=max(1, len(script)),
                    CURTAIN_SCRIPT='{' + ','.join(f'{delay},{CURTAIN_CELS[cel]}' for delay, cel in script or [(0, 0)]) + '}')
     report = dict(states=len(states), figure_states=len(with_figures), changes=len(records), bytes=len(data),
+                  index_entries=max(firsts, default=-1) + 1,
                   pictures_with_figures=sorted({states[n][0] for n in with_figures}))
     return dict(pictures=pictures, data=data, commands=out, full=full, states=states, covered=covered, snowy=snowy,
                 images=images, curtains=curtains, defines=defines, report=report)

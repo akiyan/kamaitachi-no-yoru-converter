@@ -4,6 +4,10 @@
 ;; goes with interrupts off and _vdp_out_at follows the address; between blocks the frame interrupt may
 ;; use the VDP (the sprites, flakes.s) and set that address again (2026-11-25: the sprites stood still
 ;; for the 16-20 frames of a picture's load).
+;; _vdp_unpack writes the codes at _vdp_out_src (in bank _unpack_bank, in the data window) to the VRAM address
+;; already set, until their END (msx_runs and msx_scene.stream: $00-$7F n: n + 1 bytes as they are; $80-$FD n: the
+;; next byte n - $80 + 3 times; $FE: on at the next bank's start; $FF: the end). Each code goes with interrupts
+;; off and _vdp_out_at advanced past it, as vdp_out's blocks; the data window is left on the last bank.
 ;; _front_rows writes _fr_rows rows of _fr_n bytes from _fr_src (left there after them) to SCREEN5
 ;; rows from _fr_y (256 x page + row) at byte _fr_x: VRAM address y x 128 + x, set a row at a time
 ;; with interrupts off.
@@ -17,6 +21,9 @@
         .globl  _vdp_out_src
         .globl  _vdp_out_count
         .globl  _vdp_out_at
+        .globl  _vdp_unpack
+        .globl  _unpack_bank
+        .globl  _data_bank
         .globl  _front_rows
         .globl  _front_copies
         .globl  _fr_y
@@ -34,6 +41,7 @@ COPY = 3
 _vdp_out_src:   .ds 2
 _vdp_out_count: .ds 2
 _vdp_out_at:    .ds 4                   ; the next byte's VRAM address (vdp_fast_write sets it)
+_unpack_bank:   .ds 2                   ; the bank of vdp_unpack's codes
 _fr_y:          .ds 2
 _fr_x:          .ds 1
 _fr_n:          .ds 1
@@ -68,6 +76,61 @@ rest:
         di
         otir
         ei
+        ret
+
+_vdp_unpack::
+        ld      hl, (_unpack_bank)
+        call    _data_bank
+        ld      hl, (_vdp_out_src)
+        ld      c, #VDP_DATA
+unpack_code:
+        ld      a, (hl)
+        inc     hl
+        cp      #0x80
+        jr      c, unpack_literal
+        cp      #0xFE
+        jr      c, unpack_fill
+        ret     nz                      ; $FF: the end
+        ld      hl, (_unpack_bank)      ; $FE: the next bank
+        inc     hl
+        ld      (_unpack_bank), hl
+        call    _data_bank
+        ld      hl, #0x8000
+        jr      unpack_code
+unpack_literal:
+        inc     a
+        ld      b, a
+        ld      e, a
+        di
+        otir
+        call    unpack_at
+        ei
+        jr      unpack_code
+unpack_fill:
+        sub     #0x80 - 3
+        ld      b, a
+        ld      e, a
+        ld      a, (hl)
+        inc     hl
+        di
+1$:     out     (c), a
+        djnz    1$
+        call    unpack_at
+        ei
+        jr      unpack_code
+unpack_at:                              ; _vdp_out_at += E
+        push    hl
+        ld      hl, #_vdp_out_at
+        ld      a, (hl)
+        add     a, e
+        ld      (hl), a
+        jr      nc, 2$
+        inc     hl
+        inc     (hl)
+        jr      nz, 2$
+        inc     hl
+        inc     (hl)
+2$:     pop     hl
         ret
 
 _front_rows::

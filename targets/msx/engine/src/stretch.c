@@ -8,16 +8,16 @@
  * $07 (the source's $03:A6E4, its table $03:A75D, as gg_scene.shutter_rows): for s from 223 down to -128, a
  * frame each from the 6th, the lines above s as they are and below it black, but line s + 1 + k(k + 1)/2
  * shows row s + 1 + k (k = 1, 2...): the rows fall apart downwards. Then the screen is black.
- * The lines whose picture line changed are written from the picture's record into the shown page (clear of
- * text then), as the frame count allows. The source's lines are the MSX's + CROP_TOP. */
+ * The lines whose picture line changed are copied from page 1 (the picture with its figures) into the shown
+ * page (clear of text then) by the VDP, as the frame count allows (2026-12-10: written from the picture's record
+ * before its bitmap went into the ROM as codes, msx_runs). The source's lines are the MSX's + CROP_TOP. */
 #include "layout.h"
 #include "bank.h"
 #include "scene.h"
 #include "text.h"
 #include "vdp.h"
 
-#define DATA_WINDOW 0x8000U
-#define BANK_BYTES 0x4000U
+#define PICTURE_Y 256               /* page 1: the picture with its figures (scene.c) */
 #define LEAD 5                      /* the first table on the source's 6th frame */
 #define STRETCH_FRAMES 151
 #define STRETCH_FIRST 223
@@ -112,8 +112,8 @@ static unsigned int now(void)
     return n;
 }
 
-/* Run the effect on the shown picture (record `record`) to its last frame; shutter: $07, else $06. */
-void stretch_run(unsigned char record, unsigned char shutter) __banked
+/* Run the effect on the shown picture (page 1) to its last frame; shutter: $07, else $06. */
+void stretch_run(unsigned char shutter) __banked
 {
     unsigned int start, total = shutter ? SHUTTER_FRAMES : STRETCH_FRAMES;
     unsigned char y;
@@ -141,15 +141,11 @@ void stretch_run(unsigned char record, unsigned char shutter) __banked
         for (y = 0; y < VDP_LINES; y++)
             if (want[y] != shown[y]) {
                 unsigned char row = want[y];
-                unsigned long line = (shown_page ? 0x18000UL : 0UL) + ((unsigned int)y << 7);
                 shown[y] = row;
                 if (row == BLACK)
-                    vdp_fast_write(line, black, 128);
-                else {
-                    unsigned int at = (unsigned int)row << 7;
-                    data_bank(PICTURES_BANK + 2 * record + (at >= BANK_BYTES));
-                    vdp_fast_write(line, (const unsigned char *)(DATA_WINDOW + (at & (BANK_BYTES - 1))), 128);
-                }
+                    vdp_fast_write((shown_page ? 0x18000UL : 0UL) + ((unsigned int)y << 7), black, 128);
+                else
+                    vdp_hmmm(0, PICTURE_Y + row, 0, SHOWN_Y + y, 256, 1);
             }
         text_frame_far();
     }

@@ -144,7 +144,7 @@ apply_row:
         ld      a, (explicit)
         and     #0x40
         jr      nz, 1$
-        call    out_from_hl             ; HL past the bytes
+        call    unpack_from_hl          ; HL past the bytes' codes
         jr      2$
 1$:     ld      a, (fig_count)          ; a fill
         ld      b, a
@@ -304,24 +304,62 @@ copy_box:
 
 ;; fig_count bytes from HL to the VRAM address set (interrupts off), HL past them: OUTI from the place in
 ;; the unrolled run that leaves fig_count of them (16 cycles a byte, OTIR's 21).
-out_from_hl:
-        ex      de, hl
+;; fig_count bytes from the codes at HL (msx_runs: $00-$7F n: n + 1 bytes as they are; $80-$FD n: the next byte
+;; n - $80 + 3 times) to the VRAM address set, each code by a jump into the chains below (OUTI, 18 cycles a byte
+;; with the M1 waits; OUT (C),A and a NOP, 19); HL past the codes. (Until 2026-12-10 the bytes were there as
+;; they are: outs alone.) The VDP drops a write that comes too soon after the last: OUT (C),A after OUT (C),A,
+;; 14 cycles apart, lost a byte of a few fills in openMSX (2026-12-10: way 20's stairs, rows a byte off).
+unpack_from_hl:
+        push    ix
         ld      a, (fig_count)
-        ld      hl, #outs_end
+        ld      d, a                    ; D: the bytes left
+1$:     ld      a, (hl)
+        inc     hl
+        cp      #0x80
+        jr      nc, 2$
+        inc     a                       ; a literal: A bytes
+        ld      e, a
+        neg
         ld      c, a
-        ld      b, #0
-        or      a
-        sbc     hl, bc
-        sbc     hl, bc                  ; 2 bytes an OUTI
-        push    hl
-        ex      de, hl
+        ld      b, #0xFF                ; BC = -A
+        ld      ix, #outs_end
+        add     ix, bc
+        add     ix, bc                  ; 2 bytes an OUTI
         ld      c, #VDP_DATA
-        ret                             ; into the run
+        call    jp_ix
+        jr      3$
+2$:     sub     #0x80 - 3               ; a fill: the next byte A times
+        ld      e, a
+        neg
+        ld      c, a
+        ld      b, #0xFF
+        ld      ix, #fills_end
+        add     ix, bc
+        add     ix, bc
+        add     ix, bc                  ; 3 bytes an OUT (C),A and its NOP
+        ld      c, #VDP_DATA
+        ld      a, (hl)
+        inc     hl
+        call    jp_ix
+3$:     ld      a, d
+        sub     e
+        ld      d, a
+        jr      nz, 1$
+        pop     ix
+        ret
+jp_ix:  jp      (ix)
 outs:
         .rept   128
         outi
         .endm
 outs_end:
+        ret
+fills:
+        .rept   128
+        out     (c), a
+        nop                             ; the VDP's time between writes, as OUTI's
+        .endm
+fills_end:
         ret
 
 ;; Wait for the VDP's command to end (S#2 bit 0), then start the one at `command` (R#32-R#46).
