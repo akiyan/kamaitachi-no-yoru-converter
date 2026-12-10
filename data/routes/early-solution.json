@@ -12930,6 +12930,33 @@
                     "n_0c_c6d0_fb3a",
                     "n_0c_cd8e_3ead",
                     "n_0c_ce54_0001"
+                  ],
+                  "branches": [
+                    {
+                      "choice": {
+                        "node": "n_0c_c6d0_fb3a",
+                        "cursor": {
+                          "bank": 12,
+                          "address": 52228,
+                          "bit_buffer": 397
+                        }
+                      },
+                      "option": 1,
+                      "target": "n_0c_cc10_0070",
+                      "endpoint": {
+                        "node": "n_0c_ce54_0001",
+                        "cursor": {
+                          "bank": 12,
+                          "address": 58256,
+                          "bit_buffer": 2530
+                        },
+                        "token": 4120
+                      },
+                      "expected_nodes": [
+                        "n_0c_cc10_0070",
+                        "n_0c_ce54_0001"
+                      ]
+                    }
                   ]
                 }
               ]
