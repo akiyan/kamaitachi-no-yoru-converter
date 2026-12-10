@@ -12,6 +12,7 @@ sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/msx')]
 import font_source  # noqa: E402
 import msx_picture  # noqa: E402
 import msx_music  # noqa: E402
+import msx_runs  # noqa: E402
 import msx_rom  # noqa: E402
 import msx_figures  # noqa: E402
 import msx_snow  # noqa: E402
@@ -258,12 +259,38 @@ class SceneTest(unittest.TestCase):
         colors = [(7, 0, 0)] + [(0, 0, 0)] * 15
         data = msx_scene.record(bytes([0x12]) * (128 * 212), colors)
         self.assertEqual(len(data), msx_scene.RECORD)
+        self.assertEqual(data[msx_scene.HEADER:], bytes([0x12]) * (128 * 212))
+        self.assertEqual(msx_scene.HEADER, 98)              # scene.c's PICTURE_HEADER
         at = msx_scene.LEVELS_AT
         self.assertEqual(data[at:at + 3], bytes([31, 0, 0]))
         self.assertEqual(data[at + 39], 31)
         dark = msx_scene.record(bytes(128 * 212), [(1, 1, 1)] * 16, maximum=24)
         self.assertEqual(dark[at + 39], 24)                 # the source palette's largest: the fades' length
         self.assertEqual(dark[msx_scene.FITTED_AT], 4)      # the picture's own largest (3-bit 1)
+
+    def test_pictures_go_into_the_rom_as_codes(self):
+        rng = np.random.default_rng(1)
+        flat = bytes(128 * 212)
+        noisy = bytes(rng.integers(0, 256, 128 * 212, dtype=np.uint8))
+        mixed = bytes(rng.integers(0, 3, 128 * 212, dtype=np.uint8) // 2 * 0x11)   # runs and short bits
+        records = [msx_scene.record(bitmap, [(1, 2, 3)] * 16) for bitmap in (flat, noisy, mixed, noisy)]
+        data = msx_scene.stream(records)
+        bank = msx_scene.BANK
+        starts = []
+        for k, record in enumerate(records):
+            entry = data[k * msx_scene.INDEX_ENTRY:(k + 1) * msx_scene.INDEX_ENTRY]
+            at = int.from_bytes(entry[:2], 'little') * bank + int.from_bytes(entry[2:], 'little') - 0x8000
+            starts.append(at)
+            self.assertEqual(data[at:at + msx_scene.HEADER], record[:msx_scene.HEADER])
+            self.assertLessEqual(at % bank + msx_scene.HEADER, bank)          # the header within one bank
+            self.assertEqual(msx_scene.unpack(data, at + msx_scene.HEADER), record[msx_scene.HEADER:])
+        self.assertEqual(starts[0], 4 * msx_scene.INDEX_ENTRY)
+        self.assertLess(starts[1] - starts[0], msx_scene.HEADER + 450)      # 212 fills of 128 bytes and the END
+        self.assertGreater(starts[3], bank)                                  # the second noisy one after a bank's end
+        # every code within its bank: a literal across a bank's end goes on after NEXT_BANK
+        codes = msx_runs.runs(bytes(range(256)) * 3 + bytes(200))
+        self.assertEqual([c[0] for c in codes], [127] * 6 + [0xFD, 0x80 + 72 - 3])
+        self.assertEqual(sum(len(c) - 1 if c[0] < 0x80 else c[0] - 0x80 + 3 for c in codes), 968)
 
     def test_pictures_in_order_of_first_use(self):
         tokens = [('bg', 5, 122, True), ('bg', 2, 122, True), ('bg', 5, 122, True)]
@@ -581,7 +608,7 @@ class SceneTest(unittest.TestCase):
     def test_changes_list_their_rows_by_blind_step(self):
         before = np.zeros((212, 256), dtype=np.uint8)
         after = before.copy()
-        after[9, 16:24] = 3                     # step 1: column 2
+        after[9, 16:24] = [3, 3, 3, 3, 3, 4, 4, 4]     # step 1: column 2, bytes of no run
         after[16, 40:48] = 5                    # step 0: column 5
         after[17, 24:56] = 1                    # step 1: columns 3-6, one byte
         record = msx_figures.explicit_record(before, after)
@@ -592,11 +619,13 @@ class SceneTest(unittest.TestCase):
         explicit, fill = msx_figures.EXPLICIT, msx_figures.EXPLICIT | msx_figures.FILL
         self.assertEqual(phased[:2], (3).to_bytes(2, 'little'))
         self.assertEqual(table[0], (first, 1))
-        self.assertEqual(phased[first:first + 7], bytes([16, 5 | explicit, 1, 0x55, 0x55, 0x55, 0x55]))
-        self.assertEqual(table[1], (first + 7, 2))
-        self.assertEqual(phased[first + 7:first + 14], bytes([9, 2 | explicit, 1, 0x33, 0x33, 0x33, 0x33]))
-        self.assertEqual(phased[first + 14:], bytes([17, 3 | fill, 4, 0x11]))
+        # an entry's bytes as codes (msx_runs): a fill of 4, a literal of 4
+        self.assertEqual(phased[first:first + 5], bytes([16, 5 | explicit, 1, 0x81, 0x55]))
+        self.assertEqual(table[1], (first + 5, 2))
+        self.assertEqual(phased[first + 5:first + 13], bytes([9, 2 | explicit, 1, 3, 0x33, 0x33, 0x34, 0x44]))
+        self.assertEqual(phased[first + 13:], bytes([17, 3 | fill, 4, 0x11]))
         self.assertEqual(table[2], (len(phased), 0))
+        self.assertEqual([msx_figures.entry_bytes(phased, at) for at in (first, first + 5, first + 13)], [5, 8, 4])
 
     def test_particle_patterns_flip_as_their_attribute(self):
         pixels = [[0] * 8 for _ in range(8)]
@@ -613,16 +642,44 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(int.from_bytes(msx_figures.explicit_record(before, after)[:2], 'little'), 2)
         joined = msx_figures.explicit_record(before, after, join=3)
         self.assertEqual(joined[:5], bytes([1, 0, 0, msx_figures.EXPLICIT, 5]))    # one entry, 5 columns
-        # a whole screen of bytes does not fit a bank: parts by rows, each fitting one
+        # a whole screen of bytes does not fit a bank: it goes on in parts by rows where banks end
         whole = msx_figures.explicit_record(before, (np.arange(256) % 16).astype(np.uint8)[None].repeat(212, 0))
-        pieces = msx_figures.parts(whole)
-        self.assertEqual(len(pieces), 2)
-        self.assertTrue(all(len(msx_figures.by_phase(piece)) <= msx_figures.BANK for piece in pieces))
-        self.assertEqual(sum(int.from_bytes(piece[:2], 'little') for piece in pieces), 212)
-        self.assertEqual(pieces[1][2], int.from_bytes(pieces[0][:2], 'little'))      # rows go on in order
-        data = msx_figures.stream(pieces, {0})
-        self.assertTrue(data[2] << 8 & msx_figures.CONTINUED)
-        self.assertFalse(data[5] << 8 & msx_figures.CONTINUED)
+        small = msx_figures.explicit_record(before, after)
+        data, firsts = msx_figures.stream([small, whole, small])
+        parts = [index_entry(data, n) for n in range(4)]
+        self.assertEqual(firsts, [0, 1, 3])
+        self.assertEqual([p[2] for p in parts], [False, True, False, False])     # the whole's first part goes on
+        bank = msx_figures.BANK
+        starts = [p[0] * bank + p[1] for p in parts]
+        self.assertEqual(starts[0], 4 * msx_figures.INDEX_ENTRY)                  # right after the index
+        self.assertEqual(starts[1], starts[0] + len(msx_figures.by_phase(small)))  # no bank started for it
+        self.assertEqual(starts[2], bank)                                         # its rest in the next bank
+        rows = [int.from_bytes(data[start:start + 2], 'little') for start in starts[1:3]]
+        self.assertEqual(sum(rows), 212)
+        table = starts[2] + 2                   # the second part's phases: where their rows are, how many
+        first_row = min(data[starts[2] + int.from_bytes(data[table + 4 * k:table + 2 + 4 * k], 'little')]
+                        for k in range(msx_figures.PHASES) if data[table + 2 + 4 * k])
+        self.assertEqual(first_row, rows[0])                                      # rows go on in order
+        self.assertLessEqual(starts[1] % bank + len(msx_figures.by_phase(
+            msx_figures.split(whole, bank - starts[1] % bank)[0])), bank)
+
+    def test_changes_past_bank_255_say_so_in_their_address(self):
+        before = np.zeros((212, 256), dtype=np.uint8)
+        whole = msx_figures.explicit_record(before, (np.arange(256) % 16).astype(np.uint8)[None].repeat(212, 0))
+        data, firsts = msx_figures.stream([whole] * 160)                         # about 264 banks
+        bank, offset, _ = index_entry(data, firsts[-1])
+        self.assertGreater(bank, 255)
+        self.assertTrue(data[3 * firsts[-1] + 2] << 8 & msx_figures.HIGH_BANK)
+        self.assertGreater(int.from_bytes(data[bank * msx_figures.BANK + offset:][:2], 'little'), 0)
+        with self.assertRaisesRegex(ValueError, 'more than 512 banks'):
+            msx_figures.stream([whole] * 320)
+
+
+def index_entry(data, n):
+    """figures.bin's index entry n: (its bank in the stream, its offset in the bank, CONTINUED)."""
+    address = int.from_bytes(data[3 * n + 1:3 * n + 3], 'little')
+    return (data[3 * n] + (256 if address & msx_figures.HIGH_BANK else 0), address & 0x3FFF,
+            bool(address & msx_figures.CONTINUED))
 
 
 def vgm(commands):
@@ -1120,8 +1177,8 @@ class RomTest(unittest.TestCase):
         tokens = [('glyph', 1), ('para',)]
         with tempfile.TemporaryDirectory() as folder:
             streams, defines, _ = msx_text.build(Path(folder) / 'text', tokens, TextTest.GLYPHS, TextTest.NAMES)
-            streams['pictures'] = msx_scene.record(bytes(128 * 212), [(0, 0, 0)] * 16)
-            streams['figures'] = msx_figures.stream([])
+            streams['pictures'] = msx_scene.stream([msx_scene.record(bytes(128 * 212), [(0, 0, 0)] * 16)])
+            streams['figures'] = msx_figures.stream([])[0]
             defines.update(CURTAIN_MOST=3, CURTAIN_STEPS=1, CURTAIN_SCRIPT='{0,0}')
             streams['snow'] = msx_snow.build()
             defines.update(msx_snow.defines())

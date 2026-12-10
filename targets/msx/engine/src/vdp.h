@@ -15,6 +15,9 @@ void vdp_palette(const unsigned char *rgb, unsigned char count);
 void vdp_write(unsigned long address, const unsigned char *src, unsigned int count);
 /* Write count bytes from src to VRAM address (17 bits) with OTIR (out.s). */
 void vdp_fast_write(unsigned long address, const unsigned char *src, unsigned int count);
+/* Write the codes at src in data bank `bank` (msx_runs, $FE: on at the next bank's start, $FF: the end;
+   msx_scene.stream) to VRAM address (17 bits); the data window is left on their last bank (out.s's vdp_unpack). */
+void vdp_unpack_write(unsigned long address, unsigned int bank, const unsigned char *src);
 /* One palette entry from its two bytes (0RRR0BBB, 00000GGG). */
 void vdp_palette_entry(unsigned char entry, unsigned char rb, unsigned char g);
 /* Show page 0-3. */
