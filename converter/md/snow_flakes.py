@@ -13,10 +13,17 @@ PORT_FLAKES) and keeps the measured wind; extract gives each list's steps less t
 sixteenths of a pixel), so the flakes keep the measured flow and add the source's wander around it.
 """
 SHAPES = (0x03, 0xE1E1)            # four 8x8 4bpp tiles
-COLORS = (0x03, 0xE1A1)            # OBJ palette (16 BGR15)
+COLORS = (0x03, 0xE1A1)            # OBJ palette (16 BGR15), $03:E058 copies it to $7E:2100
+STORM_COLORS = (0x03, 0xE1C1)      # what the storm ($38) copies to $7E:5804 instead
 CHOICE = (0x03, 0xE161)            # 32 bytes: tile = byte & 3
 LISTS = (0x03, 0xE72A)             # 8 pointers (bank $03)
-SNOW_EFFECTS = (8, 9)
+# Picture effect $38 ($03:DBB4) is the forest's snow ($09) on a black screen with brighter palettes of
+# its own: it copies $03:E191 over the grains' $03:E181 and $03:E1C1 over the flakes' $03:E1A1, fades
+# them up from black over $FFFF/$0600 = 43 frames ($03:C828 with $0600) and holds the page until $39
+# ($03:DBAC) raises $5D40. The port takes the shades' brightness from those two palettes (the engine's
+# snow_flake_tables.py storm_shades); the rise is the engine's PORT_SNOW_RISE.
+STORM = 56
+SNOW_EFFECTS = (8, 9, STORM)
 END = 0x8000
 
 
@@ -91,6 +98,7 @@ def extract(rom):
     pension, pension_mean = wander(raw, True)
     return dict(shapes=shapes(rom), choice=[rom[at + i] & 3 for i in range(32)],
                 colors=[word(rom, COLORS[0], COLORS[1] + 2 * i) for i in range(16)],
+                storm_colors=[word(rom, STORM_COLORS[0], STORM_COLORS[1] + 2 * i) for i in range(16)],
                 forest=forest, pension=pension, forest_mean=forest_mean, pension_mean=pension_mean)
 
 

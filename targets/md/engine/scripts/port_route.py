@@ -231,6 +231,15 @@ SWIRL = 0x3B
 # (build_route_backgrounds.curtain_backgrounds), and loading it is not what runs the effect: the way
 # behind the fifth later-play gate shows that room in the earthquake with its curtains still.
 CURTAIN = 0x30
+# $38 ($03:DBB4) and $39 ($03:DBAC): the storm. $38 runs the forest's snow ($09) on the black screen
+# the fade-out before it made, with brighter palettes of its own ($03:E191 over the grains' $03:E181
+# and $03:E1C1 over the flakes' $03:E1A1) that it fades up from black over $FFFF/$0600 = 43 frames
+# ($03:C828), and holds the page in a loop of its own until $39 raises $5D40. $39 is that one word:
+# the snow's own teardown ($03:DC92) then takes it down and frees the people. Measured on the source
+# (the way at $0C:CC22 taking $0C:CC04's B, from the bookmark of that page): the picture faded out
+# over 20 frames, the screen stood black for 26, the snow came up over 42 and fell for 239, and the
+# $103A 0 after the $39 at $0C:CC72 took it down in a single frame, before the next picture.
+SNOW_STORM, SNOW_STORM_END = 0x38, 0x39
 END_GLYPH = 75             # picture effect $4B: 「終」 (end_glyph_tables.py)
 # Picture effects $50 ($03:85FD) and $51 ($03:8602) are the same routine with a different buffer
 # length: the text layer's WRAM buffer is masked two pixels of every 8x8 tile at a time (32 steps,
@@ -243,7 +252,7 @@ TEXT_DISSOLVE, TEXT_DISSOLVE_ALL = 80, 81
 # stretch, the shutter, the scanline waves and $4C. The source frees them ($00:B0C4, $02:8259) just
 # before the next person's load ($102B-$1033) or background transition ($1027, $1029), not at a
 # fade-out ($1028, $102A). The person loaded after the shutter then finds its graphics blocks free.
-RESET_PEOPLE_EFFECTS = {0x04, 0x05, 0x06, 0x07, 0x13, 0x26, 0x29, 0x2A, 0x2B, 0x4C}
+RESET_PEOPLE_EFFECTS = {0x04, 0x05, 0x06, 0x07, 0x13, 0x26, 0x29, 0x2A, 0x2B, 0x4C, SNOW_STORM}
 
 
 def morph_lut(step):
@@ -1326,13 +1335,21 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             # to end the snow again. Measured on the source: $0C:F988 put the mode back up and
             # the fade-out of the command after it ($0C:F98C) ended the snow three frames later.
             snow_mode = 1 if scene['snow'] else 0
-        elif token == 0x103A and effect in (8, 9):
+        elif token == 0x103A and effect in (8, 9, SNOW_STORM):
             flush()
             cursor = event['source_ready_cursor']
             phase = SNOW_WIND_PHASES.get((cursor['bank'], cursor['address']), 0)
             scene['snow'] = effect | (phase << 8)
             snow_mode = 1
             emit('SNOWSTART', scene['snow'])
+        elif token == 0x103A and effect == SNOW_STORM_END:
+            # The word that ends the storm. The source leaves its own fade-out ($03:C8C4) to the
+            # $103A 0 that follows, which cancels it, so the snow goes in a frame.
+            flush()
+            if scene['snow']:
+                scene['snow'] = 0
+                snow_mode = 0
+                emit('SNOWSTOP')
         elif token == 0x103A and effect == COLLAPSE_PREPARE:
             pass
         elif token == 0x103A and effect == COLLAPSE and active_controls:

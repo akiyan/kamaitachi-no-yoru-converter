@@ -608,23 +608,47 @@ static void doVBlankFrame(void)
 
 #ifdef PORT_SOURCE_GLYPHS
 static u16 portSnowMode;
-enum {
-    PORT_SNOW_DIM = RGB24_TO_VDPCOLOR(0x606060),
-    PORT_SNOW_MID = RGB24_TO_VDPCOLOR(0x808080),
-    PORT_SNOW_BRIGHT = RGB24_TO_VDPCOLOR(0xC0C0C0)
-};
+#ifdef PORT_FLAKES
+// The three shades the port shows the snow in, and the storm's, brighter by what the source's own
+// palettes say (snow_flake_tables.py SHADES / storm_shades).
 static const u16 portSnowColors[] = {
-    PORT_SNOW_DIM, PORT_SNOW_MID, PORT_SNOW_BRIGHT
+    RGB24_TO_VDPCOLOR(PORT_SNOW_SHADE0), RGB24_TO_VDPCOLOR(PORT_SNOW_SHADE1), RGB24_TO_VDPCOLOR(PORT_SNOW_SHADE2)
 };
 static const u16 portSnowHeavyColors[] = {
-    [0] = PORT_SNOW_DIM, [2] = PORT_SNOW_MID, [6] = PORT_SNOW_BRIGHT
+    [0] = RGB24_TO_VDPCOLOR(PORT_SNOW_SHADE0), [2] = RGB24_TO_VDPCOLOR(PORT_SNOW_SHADE1),
+    [6] = RGB24_TO_VDPCOLOR(PORT_SNOW_SHADE2)
 };
+static const u16 portSnowStormColors[] = {
+    [0] = RGB24_TO_VDPCOLOR(PORT_SNOW_STORM_SHADE0), [2] = RGB24_TO_VDPCOLOR(PORT_SNOW_STORM_SHADE1),
+    [6] = RGB24_TO_VDPCOLOR(PORT_SNOW_STORM_SHADE2)
+};
+#endif
 
-static bool portSnowIsHeavy(void) { return (portSnowMode & 0xFF) == 9; }
+// Picture effect $38 ($03:DBB4): the forest's snow on a black screen, with brighter palettes of its
+// own that it fades up from black over PORT_SNOW_RISE frames ($03:C828 with $0600, so $FFFF/$0600),
+// and no picture under it to bring them up. It holds the page until $39 ($03:DBAC) raises $5D40,
+// which the port compiles to SNOWSTOP.
+#define PORT_SNOW_STORM 56
+#define PORT_SNOW_RISE 43
+static u16 gSnowRise;                  // how far the storm's own palettes have come up
+static bool portSnowIsStorm(void) { return (portSnowMode & 0xFF) == PORT_SNOW_STORM; }
+static bool portSnowIsHeavy(void) { u16 kind = portSnowMode & 0xFF; return kind == 9 || kind == PORT_SNOW_STORM; }
 
 static void setSnowReservedColors(void)
 {
+#ifdef PORT_FLAKES
     if (!gSnowActive) return;
+    if (portSnowIsStorm())
+    {
+        // The storm brings its own colours up on the black screen, so nothing else has to. The
+        // buffer is static: DMA_QUEUE keeps the pointer until the VBlank flush reads it.
+        static u16 rising[sizeof(portSnowStormColors) / sizeof(portSnowStormColors[0])];
+        for (u16 k = 0; k < sizeof(rising) / sizeof(rising[0]); k++)
+            rising[k] = fadeColorFromBlack(portSnowStormColors[k], gSnowRise, PORT_SNOW_RISE);
+        PAL_setColors(1, rising, sizeof(rising) / sizeof(rising[0]), DMA_QUEUE);
+        gSnowPalUp = TRUE;
+        return;
+    }
     // Before the snow's colours are up, a black screen has no grains on it: they come up with the
     // picture's transition (gSnowPalUp). Once up, they stay, black screen or not.
     if (gScreenBlack && !gSnowPalUp) return;
@@ -633,6 +657,7 @@ static void setSnowReservedColors(void)
         PAL_setColors(1, portSnowHeavyColors, sizeof(portSnowHeavyColors) / sizeof(portSnowHeavyColors[0]), DMA_QUEUE);
     else
         PAL_setColors(1, portSnowColors, sizeof(portSnowColors) / sizeof(portSnowColors[0]), DMA_QUEUE);
+#endif
 }
 #else
 // 遠景雪の 3 色（PAL0 index1..3, 暗め。最大でも中）。gensnow.py の index1..3 と対応。
@@ -1100,17 +1125,22 @@ static void bgFadeApply(void)
     // 雪（PAL0 index1..5）はフェードの減光段に合わせて上書き（setSnowReservedColors と同色）。
     if (gSnowActive)
     {
-#ifdef PORT_SOURCE_GLYPHS
+#if defined(PORT_SOURCE_GLYPHS) && defined(PORT_FLAKES)
         // Up with the transition that shows the picture under them, and their own from then on:
         // the fade-out after that leaves the grains falling over the black screen (gSnowPalUp).
-        u16 visible = gSnowPalUp ? fr
+        // The storm's colours are its own and come up on their own (gSnowRise), so a fade here
+        // does not hold them down.
+        bool storm = portSnowIsStorm();
+        u16 visible = storm ? (gSnowRise * fr + PORT_SNOW_RISE / 2) / PORT_SNOW_RISE
+            : gSnowPalUp ? fr
             : gFadeFrames ? (gFadeDir > 0 ? step : fr - step) : (gFadeDir > 0 ? fr : 0);
         bool heavy = portSnowIsHeavy();
         for (u16 k = 0; k < sizeof(portSnowColors) / sizeof(portSnowColors[0]); k++) {
             u16 index = heavy ? (1 << (k + 1)) - 1 : k + 1;
-            pal0[index] = fadeColorFromBlack(portSnowColors[k], visible, fr);
+            u16 shade = storm ? portSnowStormColors[(1 << (k + 1)) - 2] : portSnowColors[k];
+            pal0[index] = fadeColorFromBlack(shade, visible, fr);
         }
-#else
+#elif !defined(PORT_SOURCE_GLYPHS)
         pal0[1] = fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL1), gSnowPalStep, SNOW_PAL_FULL);
         pal0[2] = fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL2), gSnowPalStep, SNOW_PAL_FULL);
         pal0[3] = fadeColorFromBlack(RGB24_TO_VDPCOLOR(SNOW_COL3), gSnowPalStep, SNOW_PAL_FULL);
@@ -2054,9 +2084,10 @@ static void hideSnowSprites(void)
 static void snowStart(u16 mode)
 {
     if (gSnowActive && gSnowPlaneValid && portSnowMode == mode) return;
-    bool heavy = (mode & 0xFF) == 9;
     gSnowActive = TRUE;
     portSnowMode = mode;
+    bool heavy = portSnowIsHeavy();            // the storm is the forest's snow with its own colours
+    gSnowRise = 0;
     portSnowFrameCount = heavy ? PORT_SNOW_HEAVY_FRAMES : PORT_SNOW_LIGHT_FRAMES;
     portSnowPattern = 0;
     if (heavy) {
@@ -2084,6 +2115,7 @@ static void snowStop(void)
     if (!gSnowActive) return;
     gSnowActive = gSnowPlaneValid = gSnowPalUp = FALSE;
     portSnowMode = 0;
+    gSnowRise = 0;
     NVL_setFastForwardFrameBudget(4);
     hideSnowSprites();
     TFB_spriteCursorSlot(0);                      // nothing links the far slot on any more
@@ -2096,6 +2128,11 @@ static void portSnowTick(void)
     portSnowFrame = vtimer;
     if (++portSnowPattern == portSnowFrameCount) portSnowPattern = 0;
     if (portSnowIsHeavy()) portSnowAdvanceWind(elapsed);
+    if (portSnowIsStorm() && gSnowRise < PORT_SNOW_RISE)
+    {
+        gSnowRise += elapsed < PORT_SNOW_RISE - gSnowRise ? elapsed : PORT_SNOW_RISE - gSnowRise;
+        setSnowReservedColors();               // the storm's own rise from black ($03:C828)
+    }
 #ifdef PORT_FLAKES
     for (u32 n = elapsed < 8 ? elapsed : 8; n; n--) portFlakesAdvance(portSnowIsHeavy());
 #endif

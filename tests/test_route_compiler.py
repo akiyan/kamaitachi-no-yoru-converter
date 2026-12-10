@@ -44,6 +44,40 @@ class RouteCompiler(unittest.TestCase):
         # $24 ($103A 36) only takes the mode down: the snow of the last page falls on.
         self.assertEqual([e['token'] for e in deferred], [])
 
+    def test_the_storm_starts_the_snow_and_its_own_word_ends_it(self):
+        # $38 ($0C:CC22 on the way to ending 19) runs the forest's snow on the black screen with
+        # palettes of its own, and $39 ($0C:CC72) is the word that ends it.
+        events = []
+        def add(op, address, **kwargs):
+            cursor = dict(bank=12, address=address, bit_buffer=1)
+            events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+
+        for address, effect in [(0xCC22, 56), (0xCC72, 57)]:
+            add('control', address, token=0x103A, arguments=[dict(value=effect)])
+            add('text', address + 1, text='x', glyph_codes=[1])
+            add('control', address + 2, token=0x1025)
+            add('text', address + 3, text='x', glyph_codes=[1])
+
+        pages, _, program, *_ = extract(dict(names={}, events=events),
+            dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
+            compile_port.PUNCT, compile_port.key)
+        self.assertEqual([56, 56, 0, 0], [p['scene']['snow'] for p in pages])
+        start, stop = compile_port.OPS['SNOWSTART'], compile_port.OPS['SNOWSTOP']
+        self.assertEqual([(start, 56), (stop, 0)],
+                         [(op, arg) for op, arg in zip(program[::2], program[1::2]) if op in (start, stop)])
+
+    def test_the_storm_s_word_with_no_snow_running_writes_nothing(self):
+        # $39 is only the word that ends the storm: where none runs, it leaves the program alone.
+        events = [dict(node='fixture', event=dict(op='control', token=0x103A,
+                                                  source_ready_cursor=dict(bank=12, address=0xCC72, bit_buffer=1),
+                                                  arguments=[dict(value=57)])),
+                  dict(node='fixture', event=dict(op='text', source_ready_cursor=dict(bank=12, address=0xCC74, bit_buffer=1),
+                                                  text='x', glyph_codes=[1]))]
+        _, _, program, *_ = extract(dict(names={}, events=events),
+            dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS,
+            compile_port.PUNCT, compile_port.key)
+        self.assertNotIn(compile_port.OPS['SNOWSTOP'], program[::2])
+
     def test_effect_24_leaves_the_snow_falling_until_25_and_a_fade_out(self):
         events = []
         def add(op, address, **kwargs):

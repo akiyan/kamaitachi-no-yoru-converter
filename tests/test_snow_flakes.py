@@ -11,6 +11,28 @@ import snow_flake_tables  # noqa: E402
 import gen_port_snow as snow  # noqa: E402
 
 
+def grey15(level):
+    """A BGR15 grey of that level (0-255), as the source's snow palettes hold them."""
+    v = level // 8
+    return v | v << 5 | v << 10
+
+
+class StormShadesTest(unittest.TestCase):
+    def test_a_shade_is_the_port_s_grey_by_what_the_two_palettes_say(self):
+        # The storm ($103A $38) swaps the snow's palette for a brighter one, and each of the port's
+        # three shades stands for the entries snow_flake_tables.FOREST maps to it.
+        colors, storm = [0] * 16, [0] * 16
+        for entry in (11, 12): colors[entry], storm[entry] = grey15(64), grey15(96)     # half again
+        for entry in (13, 14): colors[entry], storm[entry] = grey15(96), grey15(96)     # unchanged
+        colors[15], storm[15] = grey15(128), grey15(255)                  # past the brightest grey
+        shades = snow_flake_tables.storm_shades(dict(colors=colors, storm_colors=storm))
+        self.assertEqual([0x909090, 0x808080, 0xFFFFFF], shades)
+
+    def test_a_palette_without_the_shade_s_colours_is_refused(self):
+        with self.assertRaises(ValueError):
+            snow_flake_tables.storm_shades(dict(colors=[0] * 16, storm_colors=[grey15(96)] * 16))
+
+
 class SnowFlakesTest(unittest.TestCase):
     def test_a_word_is_a_signed_displacement_of_y_and_x(self):
         self.assertEqual(snow_flakes.displacement(0x01FF), (-1, 2))      # left 1, down 2
@@ -33,7 +55,8 @@ class SnowFlakesTest(unittest.TestCase):
 
     def test_header_maps_colours_to_the_pattern_shades(self):
         flakes = dict(shapes=[[(2, 2, 15), (1, 2, 11)]] * 4, choice=[0] * 32,
-                      forest=[[(1, 2)]] * 8, pension=[[(0, 1)]] * 8)
+                      forest=[[(1, 2)]] * 8, pension=[[(0, 1)]] * 8,
+                      colors=[grey15(64)] * 16, storm_colors=[grey15(96)] * 16)
         lines = '\n'.join(snow_flake_tables.header_lines(flakes))
         # A block: the count, then each pixel's doubled offsets from the centre and its shades.
         self.assertIn('port_flake_forest_px[256] = {2,0,0,0,0,0,112,7,254,0,16,1,0,', lines)
