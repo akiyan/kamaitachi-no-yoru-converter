@@ -66,30 +66,36 @@ def music_fade_frames(rate, tempo):
 
 
 
-def background_fade_arg(token, selector, maximum):
+# A fade whose speed is past the source's table: the step is PORT_FADE_PAST's entry `selector`
+# instead of what the table's formula gives (fade_steps.py, main.c configureSourceFade).
+FADE_PAST_TABLE = 0x2000
+
+
+def background_fade_arg(token, selector, maximum, past=None):
     # Source $01:8030 table equals floor(32768/(1+6*(127-selector))).
     # $1029 increments the selector and returns before completion; $102A
     # keeps the selector and requests the asynchronous fade-out variant.
     if token == 0x1029:
         selector += 1
-        if selector == 128:
-            # $1029 127 (first on the way to ending 9, $0A:8112) takes the source one word past its
-            # own table: it reads 16,416 there instead of the 32,768 of the fastest step it holds, so
-            # the fade takes two frames (one frame at threshold 14) where 32,768 takes one. The
-            # table's fastest step is the same fade to within that frame, so the way takes it. A
-            # selector past the table that the command itself names is still an error.
-            selector = 127
-    if not 0 <= selector <= 127 or not 0 <= maximum <= 31:
+    if not 0 <= selector or not 0 <= maximum <= 31:
         raise ValueError('Invalid source background fade parameter')
+    if selector > 127:
+        # Past its table the source reads the word that lies there and fades by it all the same
+        # ($1029 127 one past it, $1028 227 on the way $0C:F00C B): the conversion carries those
+        # words (fade_steps.py) and the command names one by its place among them.
+        slot = (past or {}).get(selector)
+        if slot is None:
+            raise ValueError(f'No step for the fade speed {selector}, which is past the source table')
+        selector = FADE_PAST_TABLE | slot
     return 0x4000 | (0x8000 if token in (0x1029, 0x102A) else 0) | maximum << 7 | selector
 
 
 # The commands whose own arguments can ask for something the build has no code for, even where the
-# ways already carry the command: the fade speed is the source's table index, and the runtime works
-# it out with the table's formula (main.c's configureSourceFade), which only holds for an index in
-# the table. A way that names one past it asks for a fade the port cannot express yet, and the
-# survey has to say so instead of calling the command carried (2026-12-08: `$1028 227` at $0C:F0A8,
-# on the way `$0C:F00C` B of the cipher story, stopped a build the survey had called ready).
+# ways already carry the command. A fade speed was one until 2026-12-10: the runtime worked the step
+# out with the table's formula, which only holds for an index in the table, so a way that named one
+# past it (`$1028 227` at $0C:F0A8, on the way `$0C:F00C` B of the cipher story) stopped a build the
+# survey had called ready. The conversion now carries the word the source reads there (fade_steps.py),
+# so any index the source can read is one the port shows.
 BACKGROUND_FADES = (0x1026, 0x1028, 0x1029, 0x102A)
 
 
@@ -98,11 +104,6 @@ def argument_refusal(token, args):
 
     `way_survey` asks this of every command a way names, so that what stops a build is reported
     before the build instead of by it."""
-    if token in BACKGROUND_FADES and args:
-        selector = args[0] + (1 if token == 0x1029 else 0)
-        if not 0 <= selector <= 127 and selector != 128:
-            return (f'the fade speed {args[0]} is past the source\'s own table of 128 '
-                    '(the runtime works the step out with the table\'s formula)')
     return None
 
 
@@ -301,6 +302,11 @@ def branch_context(route, branch, copy=0):
     return 0x80000000 | int.from_bytes(hashlib.sha256(text.encode()).digest()[:4], 'big')
 
 
+def fade_past_slots(backgrounds):
+    """{the source table index a way names past the table: its place in PORT_FADE_PAST}."""
+    return {index: slot for slot, (index, _) in enumerate(backgrounds.get('fade_steps') or [])}
+
+
 def boot_program(boot, backgrounds, ops):
     """Ops for the power-on launcher (route['boot']) up to engine service $02, the title.
 
@@ -311,17 +317,19 @@ def boot_program(boot, backgrounds, ops):
     """
     mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
     fade_max = {e['md_id']: e.get('source_fade_max', 31) for e in backgrounds['resources']}
+    past = fade_past_slots(backgrounds)
     program, picture = [], None
     for event in boot['events']:
         token = event.get('token')
         args = [a['value'] for a in event.get('arguments', [])]
         if token == 0x1027:
             picture = mapping[args[1]]
-            program += [ops['BG'], picture, ops['FADEIN'], background_fade_arg(token, args[0], fade_max[picture])]
+            program += [ops['BG'], picture, ops['FADEIN'],
+                        background_fade_arg(token, args[0], fade_max[picture], past)]
         elif token == 0x1028:
             if picture is None:
                 raise ValueError('Launcher fades out before a picture')
-            program += [ops['FADEOUT'], background_fade_arg(token, args[0], max(0, fade_max[picture] - 1))]
+            program += [ops['FADEOUT'], background_fade_arg(token, args[0], max(0, fade_max[picture] - 1), past)]
         elif token == 0x104E:
             program += [ops['WAIT'], args[0]]
         elif token == 0x1000:
@@ -418,6 +426,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
     current_effects = {}
     sfx_released = {}                   # a sound the way ended with a $1047 selector, by its control
     mapping = {e['sfc_id']: e['md_id'] for e in backgrounds['resources'] if 'sfc_id' in e}
+    fade_past = fade_past_slots(backgrounds)
     # The flashback lens of a picture: its number in the lens data (converter/md/background_lens.py).
     lens_numbers = {(e['sfc_id'], e['variant']): n + 1 for n, e in enumerate(backgrounds.get('lenses', []))}
     # The shakes of the picture whose tables the data carries, in the order PORT_SHAKE names them
@@ -1193,7 +1202,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             for raw in pending_sil: active_controls[raw] = sil_map[raw]['steps'][0]['md_id']
             if pending_sil: sync_silhouettes()
             input_delay(event)
-            emit('FADEIN', background_fade_arg(token, event['arguments'][0]['value'], max(fade_max[scene['bg']], overlay_fade_max))); black = False; scene['alone'] = 0; fade_resume = None
+            emit('FADEIN', background_fade_arg(token, event['arguments'][0]['value'], max(fade_max[scene['bg']], overlay_fade_max), fade_past)); black = False; scene['alone'] = 0; fade_resume = None
             for raw in pending_sil:
                 if len(sil_map[raw]['steps']) > 1: show_sil(raw)
             pending_sil = []
@@ -1216,7 +1225,7 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 snow_mode = 0
                 emit('SNOWSTOP')
             at = len(program); input_delay(event)
-            emit('FADEOUT', background_fade_arg(token, event['arguments'][0]['value'], max(0, (fade_luma_max if scene['palette_mode'] else fade_max)[scene['bg']] - (0 if palette_full else 1))))
+            emit('FADEOUT', background_fade_arg(token, event['arguments'][0]['value'], max(0, (fade_luma_max if scene['palette_mode'] else fade_max)[scene['bg']] - (0 if palette_full else 1)), fade_past))
             # The casing the television left stays: the source's fade-out works on the picture's
             # palette rows, not BG2's (measured; the MD skips a fade-out on a black screen).
             fade_resume = at if token == 0x102A and not black else None; black = True

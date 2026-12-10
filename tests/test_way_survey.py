@@ -409,6 +409,65 @@ class GatedWayTests(unittest.TestCase):
         inner = profile['branches'][0]['branches'][0]
         self.assertEqual([spec['option'] for spec in inner['branches']], [1])
         self.assertEqual(inner['branches'][0]['expected_nodes'], ['side', 'other', 'doom'])
+def host_flags_fixture():
+    """A way flag 51 opens, with a choice whose other option goes two ways: one for 51, one for 52.
+
+    `other` jumps past `plain` when the play carries 52, so what the option adds depends on the
+    flags it is walked with - and a branch written there is resolved with its host's, which are the
+    51 way's."""
+    def gate(index, flag, target):
+        return event('conditional_jump', index, token=0x1011, condition_value=flag,
+                     true_target=dict(target_node_id=target))
+    ending = dict(node='doom', cursor=dict(bank=1, address=12, bit_buffer=1), token=0x1018)
+    ir = dict(format='kamaitachi-sfc-scenario-ir', version=0, source=dict(rom_sha1='fixture'),
+              edges=[dict(**{'from': 'start', 'to': 'scene', 'type': 'fallthrough'}),
+                     dict(**{'from': 'other', 'to': 'fifty_two', 'type': 'fallthrough'})],
+              nodes=[
+        dict(id='start', events=[gate(1, 51, 'on')]),
+        dict(id='on', events=[control(2, 0x1025)]),
+        dict(id='scene', events=[event('choice', 3, header_values=[10], options=[
+            dict(option_index=0, target=dict(target_node_id='picked')),
+            dict(option_index=1, target=dict(target_node_id='other'))])]),
+        # A play without 52 jumps to `plain`; one that carries it walks on into `fifty_two`.
+        dict(id='other', events=[gate(4, 52, 'plain')]),
+        dict(id='plain', events=[event('jump', 5, target=dict(target_node_id='doom'))]),
+        dict(id='fifty_two', events=[event('jump', 6, target=dict(target_node_id='doom'))]),
+        dict(id='picked', events=[event('jump', 7, target=dict(target_node_id='doom'))]),
+        dict(id='doom', events=[event('text', 8, text='x', glyph_codes=[1]), control(9, 0x1015),
+                                control(10, 0x1020, 7), control(11, 0x103B, 36), control(12, 0x1018)]),
+        dict(id='launch', events=[control(13, 0x1027, 122, 125)]),
+    ], roots=[dict(role='launcher_path_0', node_id='launch'), dict(role='new_game_story', node_id='start')])
+    profile = dict(format='kamaitachi-fixed-route', version=1, id='test', source_sha1='fixture', root='start',
+        names={}, initial_persistent_flags=[], initial_working_flags=[], choices=[],
+        branches=[dict(condition=dict(node='start', cursor=dict(bank=1, address=1, bit_buffer=1)),
+                       persistent=[51], endpoint=dict(ending),
+                       choices=[dict(node='scene', cursor=dict(bank=1, address=3, bit_buffer=1),
+                                     option=0, target='picked')],
+                       expected_nodes=['start', 'scene', 'picked', 'doom'])],
+        endpoint=dict(node='on', cursor=dict(bank=1, address=2, bit_buffer=1), token=0x1025),
+        expected_nodes=['start', 'on'])
+    return ir, profile
+
+
+class HostFlagsTests(unittest.TestCase):
+    """A choice inside a later play's way is walked with that way's flags (2026-12-10)."""
+
+    def test_the_option_is_the_way_its_host_walks_not_the_play_asked_about(self):
+        ir, profile = host_flags_fixture()
+        rows = option_ways(ir, profile, back=True, persistent=(52,))
+        self.assertEqual([(row['choice'], row['option']) for row in rows], [('scene', 1)])
+        # With the flags of the survey (51 and 52) the way would walk on into `fifty_two`.
+        self.assertEqual(rows[0]['path'], ['other', 'plain', 'doom'])
+
+    def test_the_spec_of_that_option_resolves(self):
+        """What the play's own flags gave did not: the resolver walks a branch with its host's."""
+        ir, profile = host_flags_fixture()
+        rows = option_ways(ir, profile, back=True, persistent=(52,))
+        added, left = add(ir, rows, profile, later_plays=True)
+        self.assertEqual(([(row['choice'], row['option']) for row in added], left), ([('scene', 1)], []))
+        self.assertEqual(profile['branches'][0]['branches'][0]['expected_nodes'], ['other', 'plain', 'doom'])
+
+
 class CarriedFlagsTests(unittest.TestCase):
     """A survey of a loop flag carries the flags that one comes with (2026-12-08)."""
 
@@ -450,17 +509,20 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(got['endings_left'], [7])
 
 class ArgumentRefusalTests(unittest.TestCase):
-    """Arguments the compiler refuses, of a command the ways already carry (2026-12-08)."""
+    """Arguments the compiler refuses, of a command the ways already carry (2026-12-08).
 
-    def test_a_fade_speed_past_the_sources_table_needs_code(self):
-        """`$1028 227` stopped a build the survey had called ready (`$0C:F00C` のB)."""
-        self.assertEqual(verdict(0x1028, (99,), False), 'the build has code for this command')
-        self.assertTrue(verdict(0x1028, (227,), False).startswith('NEEDS CODE'))
+    A fade speed was one until 2026-12-10, when the port took the step from the word the source
+    reads (fade_steps.py) instead of the table's formula: any speed the source can read is one the
+    build has code for, and `$1028 227` (`$0C:F00C` のB) is no longer refused."""
 
-    def test_the_one_step_past_the_table_the_ways_take_is_not_refused(self):
-        """`$1029` looks the speed up one higher, and 127 -> 128 is the step a way already takes."""
+    def test_a_fade_speed_past_the_sources_table_is_carried(self):
+        for args in ((99,), (227,)):
+            self.assertEqual(verdict(0x1028, args, False), 'the build has code for this command')
         self.assertEqual(verdict(0x1029, (127,), False), 'the build has code for this command')
-        self.assertTrue(verdict(0x1029, (227,), False).startswith('NEEDS CODE'))
+
+    def test_a_command_with_no_code_is_still_reported(self):
+        self.assertTrue(verdict(0x10FF, (1,), True).startswith('NEEDS CODE'))
+        self.assertTrue(verdict(0x103A, (99,), False).startswith('NEEDS CODE'))
 
 
 class OnlyNamesTests(unittest.TestCase):

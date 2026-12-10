@@ -942,7 +942,14 @@ static void configureSourceFade(u16 arg)
 #else
     gSourceFadeReadyAt = vtimer;
 #endif
+    // The step the source fades by: its table's own formula, or, for a speed past that table, the
+    // word the source reads there, which the conversion carries (fade_steps.py, PORT_FADE_PAST).
+#ifdef PORT_FADE_PAST
+    gSourceFadeDelta = (arg & 0x2000) ? port_fade_past[arg & 127]
+                                      : 32768UL / (1 + 6 * (127 - (arg & 127)));
+#else
     gSourceFadeDelta = 32768UL / (1 + 6 * (127 - (arg & 127)));
+#endif
     gSourceFadeMaximum = ((arg >> 7) & 31) << 10;
     gFadeMaxComp = fadeMaxComp(gFadeBg);
     // Source applies the first delta immediately. IN ends after crossing zero;
