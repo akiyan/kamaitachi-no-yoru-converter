@@ -211,6 +211,27 @@ HEAD_TILES = (0x08E, 0x08F, 0x09E, 0x09F)   # reading box of the source UI sheet
 UI_COLORS = (0, 1, 2, 15)                    # profile.c UI_MAP
 
 
+TILE_BYTES = 32
+
+
+def packed_rows(data, size):
+    """data as LZ4W blocks of size bytes each (lz4w.py): a big-endian u16 for each, the words from the
+    start to its block, then the blocks. The name entry's kanji rows are drawn a tile row at a time
+    (profile.c gridHalf), so each tile row is a block, unpacked on the stack: 148,480 bytes plain,
+    70,968 packed (2026-12-10). Their colours are few (the glyphs, their outline and the boxes)."""
+    import lz4w
+    blocks = [lz4w.pack(data[k:k + size]) for k in range(0, len(data), size)]
+    if any(len(block) % 2 or lz4w.unpack(block) != data[k * size:(k + 1) * size] for k, block in enumerate(blocks)):
+        raise ValueError('A row of the grid does not pack to whole words that unpack to it')
+    out = bytearray(2 * len(blocks))
+    for k, block in enumerate(blocks):
+        if len(out) // 2 > 0xFFFF:
+            raise ValueError('The packed grid rows exceed the u16 word offsets')
+        out[2 * k:2 * k + 2] = (len(out) // 2).to_bytes(2, 'big')
+        out += block
+    return bytes(out)
+
+
 def grid_strips(font, table, ui, banked):
     """Pre-drawn rows of the name-entry grid: 20x2 MD tiles per row.
 
@@ -255,8 +276,8 @@ def grid_strips(font, table, ui, banked):
         for r in range(rows):
             data += strip(codes[r * GRID_COLUMNS:(r + 1) * GRID_COLUMNS], name == 'KANJI' and r in readings)
         if name == 'KANJI':
-            banked['KANJI_GRID'] = bytes(data)
-            lines.append('#define PRF_GRID_KANJI ((const u32 *)BANK_KANJI_GRID_DATA)')
+            banked['KANJI_GRID'] = packed_rows(bytes(data), GRID_COLUMNS * 2 * TILE_BYTES)
+            lines.append('#define PRF_GRID_KANJI ((const u16 *)BANK_KANJI_GRID_DATA)')
             continue
         lines.append(f'static const unsigned long PRF_GRID_{name}[] = {{' +
                      ','.join(f'0x{int.from_bytes(data[i:i + 4], "big"):08x}' for i in range(0, len(data), 4)) + '};')
