@@ -95,3 +95,18 @@ class OptionalTables(unittest.TestCase):
                     if not any(re.search(rf'\b{op}[A-Z0-9_]*\b', guard) for guard in guards):
                         bad.append(f'{self.MAIN.name}:{number}: {bare}')
             self.assertEqual([], bad, f'{op} reads its tables outside a guard of its own')
+
+
+class KanjiGridRows(unittest.TestCase):
+    """The name entry's kanji rows as an LZ4W block a tile row (compile_port.packed_rows, profile.c
+    gridHalf): the word offsets lead to blocks that unpack to each row."""
+
+    def test_each_row_unpacks_from_its_offset(self):
+        import lz4w
+        size = compiler.GRID_COLUMNS * 2 * compiler.TILE_BYTES
+        rows = [bytes(((k * 7 + i // 32) % 5) * 0x11 for i in range(size)) for k in range(6)]
+        data = compiler.packed_rows(b''.join(rows), size)
+        self.assertLess(len(data), len(rows) * size // 2)
+        for k, row in enumerate(rows):
+            at = 2 * int.from_bytes(data[2 * k:2 * k + 2], 'big')
+            self.assertEqual(lz4w.unpack(data[at:]), row)

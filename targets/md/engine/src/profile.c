@@ -558,14 +558,22 @@ static s16 cursorRow = -1, cursorColumn;   /* cell drawn with the cursor box */
 /* Forget the drawn cursor cell after the grid was drawn again. */
 static void gridRedrawn(void) { cursorRow = -1; }
 
-/* TFB_putTiles copies a strip with the CPU at once, so the window holds it long enough. */
-static const u32 *gridStrip(u16 row)
+/* Tile row half (0 top, 1 bottom) of a grid row. The kanji rows are LZ4W blocks in the window, a
+ * block for each tile row (compile_port.packed_rows: the words from the start to each block, then
+ * the blocks), unpacked into the caller's buffer of PRF_GRID_STRIP_LONGS / 2; the kana rows are
+ * plain. TFB_putTiles copies a strip with the CPU at once, so the buffer is free again after it. */
+static const u32 *gridHalf(u16 row, u16 half, u32 *buffer)
 {
+    if (neMode == 0) {
 #ifdef BANK_KANJI_GRID
-    if (neMode == 0) PRF_selectBank(BANK_KANJI_GRID);
+        PRF_selectBank(BANK_KANJI_GRID);
 #endif
-    const u32 *table = neMode == 0 ? PRF_GRID_KANJI : neMode == 1 ? PRF_GRID_HIRAGANA : PRF_GRID_KATAKANA;
-    return table + (u32)((neMode == 0 ? neTop : 0) + row) * PRF_GRID_STRIP_LONGS;
+        const u16 *blocks = PRF_GRID_KANJI;
+        lz4w_unpack((const u8 *)(blocks + blocks[2 * (neTop + row) + half]), (u8 *)buffer);
+        return buffer;
+    }
+    const u32 *table = neMode == 1 ? PRF_GRID_HIRAGANA : PRF_GRID_KATAKANA;
+    return table + (u32)row * PRF_GRID_STRIP_LONGS + half * (PRF_GRID_STRIP_LONGS / 2);
 }
 
 /* One cell, plain from its pre-drawn row or with the green cursor box. The
@@ -574,9 +582,9 @@ static const u32 *gridStrip(u16 row)
 static void drawCell(u16 row, u16 column, bool cursor)
 {
     if (!cursor) {
-        const u32 *strip = gridStrip(row) + 16 * column;
-        TFB_putTiles(strip, 2, 6 + 2 * column, 7 + 2 * row);
-        TFB_putTiles(strip + PRF_GRID_STRIP_LONGS / 2, 2, 6 + 2 * column, 8 + 2 * row);
+        u32 buffer[PRF_GRID_STRIP_LONGS / 2];
+        TFB_putTiles(gridHalf(row, 0, buffer) + 16 * column, 2, 6 + 2 * column, 7 + 2 * row);
+        TFB_putTiles(gridHalf(row, 1, buffer) + 16 * column, 2, 6 + 2 * column, 8 + 2 * row);
         return;
     }
     TFB_putTiles2bppMap(PRF_UI_TILES + 16 * T_HEAD, 2, 6 + 2 * column, 7 + 2 * row, UI_GREEN_MAP);
@@ -591,10 +599,10 @@ static void drawGrid(void)
     /* The arrows show that only the kanji table scrolls. */
     if (neMode == 0) { uiRun(T_UP, 2, 15, 6); uiRun(T_DOWN, 2, 15, 25); }
     else { uiRun(T_TOP, 1, 15, 6); uiRun(T_TOP, 1, 16, 6); uiRun(T_BOTTOM, 1, 15, 25); uiRun(T_BOTTOM, 1, 16, 25); }
+    u32 buffer[PRF_GRID_STRIP_LONGS / 2];
     for (u16 r = 0; r < GRID_ROWS; r++) {
-        const u32 *strip = gridStrip(r);
-        TFB_putTiles(strip, 2 * GRID_COLUMNS, 6, 7 + 2 * r);
-        TFB_putTiles(strip + PRF_GRID_STRIP_LONGS / 2, 2 * GRID_COLUMNS, 6, 8 + 2 * r);
+        TFB_putTiles(gridHalf(r, 0, buffer), 2 * GRID_COLUMNS, 6, 7 + 2 * r);
+        TFB_putTiles(gridHalf(r, 1, buffer), 2 * GRID_COLUMNS, 6, 8 + 2 * r);
     }
     TFB_endBatch();
     gridRedrawn();
