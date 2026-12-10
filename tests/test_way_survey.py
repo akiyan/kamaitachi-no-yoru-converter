@@ -4,7 +4,8 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'converter/common')]
 import extract_route
 from add_branches import add, asked_for
-from way_survey import coverage, endpoint_of, option_ways, verdict, ways, with_carried_flags
+from way_survey import (condition_ways, coverage, endpoint_of, frontier, option_ways, verdict,
+                        ways, with_carried_flags)
 
 
 def event(op, index, **kwargs):
@@ -486,6 +487,74 @@ class CarriedFlagsTests(unittest.TestCase):
         ir, profile = gated_fixture()
         rows = option_ways(ir, profile, back=True, persistent=(52,))
         self.assertEqual([(row['choice'], row['option']) for row in rows], [('gate2', 1)])
+
+
+def branch_gate_fixture():
+    """A route with one branch, and inside it a condition on a persistent flag a later play carries.
+
+    Neither search offers the way behind it: `--options` has no option to walk and `--conditions`
+    walked only the route's own events, which do not reach a condition inside a branch. It is a step
+    out of what the profile carries, so the frontier reports it (2026-12-10, $0D:C05C's flag 53)."""
+    ir = dict(format='kamaitachi-sfc-scenario-ir', version=0, source=dict(rom_sha1='fixture'), edges=[],
+              nodes=[
+        dict(id='start', events=[
+            event('choice', 1, header_values=[9], options=[dict(option_index=0, target=dict(target_node_id='away')),
+                                                           dict(option_index=1, target=dict(target_node_id='on'))])]),
+        dict(id='away', events=[
+            event('conditional_jump', 2, token=0x1010, condition_value=53,
+                  arguments=[dict(value=53)], true_target=dict(target_node_id='secret')),
+            event('jump', 3, target=dict(target_node_id='later'))]),
+        dict(id='secret', events=[event('text', 5, text='x', glyph_codes=[1]),
+                                  event('jump', 6, target=dict(target_node_id='deeper'))]),
+        dict(id='deeper', events=[event('text', 7, text='y', glyph_codes=[2]),
+                                  event('jump', 8, target=dict(target_node_id='later'))]),
+        dict(id='on', events=[event('jump', 9, target=dict(target_node_id='later'))]),
+        dict(id='later', events=[control(10, 0x1025)]),
+        dict(id='launch', events=[control(11, 0x1027, 122, 125)]),
+    ], roots=[dict(role='launcher_path_0', node_id='launch'), dict(role='new_game_story', node_id='start')])
+    profile = dict(format='kamaitachi-fixed-route', version=1, id='test', source_sha1='fixture', root='start',
+        names={}, initial_persistent_flags=[], initial_working_flags=[],
+        choices=[dict(node='start', cursor=dict(bank=1, address=1, bit_buffer=1), option=1, target='on')],
+        branches=[dict(choice=dict(node='start', cursor=dict(bank=1, address=1, bit_buffer=1)), option=0,
+                       target='away', merge='later', expected_nodes=['away'])],
+        endpoint=dict(node='later', cursor=dict(bank=1, address=10, bit_buffer=1), token=0x1025),
+        expected_nodes=['start', 'on', 'later'])
+    return ir, profile
+
+
+class FrontierTests(unittest.TestCase):
+    """way_survey.frontier: every step out of what the profile carries, read from the IR's edges."""
+
+    def test_an_option_the_profile_does_not_take_is_a_step(self):
+        ir, profile = nested_fixture()
+        rows = [row for row in frontier(ir, profile) if row['target'] == 'side']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]['node'], rows[0]['kind'], rows[0]['option']), ('away', 'option', 1))
+        self.assertEqual(rows[0]['nodes'], 1)
+
+    def test_a_condition_inside_a_branch_is_a_step_with_what_is_behind_it(self):
+        ir, profile = branch_gate_fixture()
+        rows = frontier(ir, profile)
+        self.assertEqual([(row['node'], row['target']) for row in rows], [('away', 'secret')])
+        self.assertEqual((rows[0]['kind'], rows[0]['flag'], rows[0]['space']), ('condition', 53, 'persistent'))
+        # Both nodes behind it and all of their events, which is what a way added here would carry.
+        self.assertEqual((rows[0]['nodes'], rows[0]['events']), (2, 4))
+
+    def test_the_launcher_s_own_paths_are_not_steps(self):
+        # Nothing a play can reach leads to the launcher's node, so it is not material left behind.
+        ir, profile = branch_gate_fixture()
+        self.assertNotIn('launch', [row['target'] for row in frontier(ir, profile)])
+
+    def test_the_way_behind_such_a_condition_is_offered_and_added(self):
+        ir, profile = branch_gate_fixture()
+        rows = condition_ways(ir, profile)
+        self.assertEqual([(row['choice'], row['flag'], row['persistent'], row['merge']) for row in rows],
+                         [('away', 53, [53], 'later')])
+        added, left = add(ir, rows, profile, later_plays=True, new_assets=True)
+        self.assertEqual(([row['choice'] for row in added], left), (['away'], []))
+        spec = profile['branches'][0]['branches'][0]
+        self.assertEqual((spec['persistent'], spec['merge'], spec['expected_nodes']),
+                         ([53], 'later', ['secret', 'deeper']))
 
 
 class CoverageTests(unittest.TestCase):
