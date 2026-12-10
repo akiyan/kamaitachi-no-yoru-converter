@@ -111,12 +111,20 @@ class RouteTests(unittest.TestCase):
         paths = [[e['event']['source_ready_cursor']['address'] for e in path] for path in route_paths(result)]
         self.assertEqual(paths, [[1, 2, 4, 5, 6], [1, 2, 4, 5, 10, 11, 6]])
 
-    def test_branch_must_reach_the_merge_with_the_route_flags(self):
+    def test_a_branch_that_brings_a_working_flag_into_the_route_keeps_it_at_runtime(self):
+        # The same code runs with the flag either way, so the build cannot take the conditions on it
+        # while compiling: it says which flag the runtime has to carry (docs/branches.md).
         self.branch_fixture([event('control', 10, token=0x1022, arguments=[dict(value=7)]),
                              event('jump', 11, target=dict(target_node_id='end'))])
-        with self.assertRaisesRegex(ValueError, 'other flags'):
-            resolve(self.ir, self.profile)
+        result = resolve(self.ir, self.profile)
+        branch, = result['branches']
+        self.assertEqual([7], branch['runtime_working'])
+        self.assertEqual([7], result['runtime_working'])
+        # A way that leaves the route's flags alone needs nothing of the runtime.
         self.ir['nodes'][-1]['events'] = [event('jump', 11, target=dict(target_node_id='end'))]
+        plain = resolve(self.ir, self.profile)
+        self.assertEqual([], plain['branches'][0]['runtime_working'])
+        self.assertEqual([], plain['runtime_working'])
         for mutation in ('option', 'path', 'merge'):
             p = copy.deepcopy(self.profile)
             if mutation == 'option': p['branches'][0]['option'] = 1
@@ -294,12 +302,14 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(way['merge'], dict(node='tail', index=4))          # the route's own entry into it
         self.assertEqual([e['event']['source_ready_cursor']['address'] for e in way['events']], [3, 9, 10])
         self.assertEqual((back['parent'], back['merge']), (0, dict(node='main', index=2)))
-        # The route after the merge must run the same, so the way may not reach it with other working flags.
+        # A working flag the way brings into the route's code is the runtime's to carry.
         p = copy.deepcopy(profile)
         p['branches'][0]['expected_nodes'] = ['a', 'side']
         ir2 = copy.deepcopy(ir)
         ir2['nodes'][2]['events'].insert(0, event('control', 8, token=0x1022, arguments=[dict(value=3)]))
-        with self.assertRaises(ValueError): resolve(ir2, p, later_plays=True)
+        with_flag = resolve(ir2, p, later_plays=True)
+        self.assertEqual([3], with_flag['runtime_working'])
+        self.assertEqual([3], with_flag['branches'][0]['runtime_working'])
         # And it needs one of the two ends, not both and not neither.
         for mutation in ('both', 'neither'):
             q = copy.deepcopy(profile)

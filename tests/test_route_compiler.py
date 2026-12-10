@@ -942,6 +942,78 @@ class RouteCompiler(unittest.TestCase):
         pages, _, _, _, *_ = extract(dict(names={},events=events),dict(resources=[dict(sfc_id=1,md_id=0)]),compile_port.OPS,compile_port.PUNCT,compile_port.key)
         self.assertEqual([p['runs'] for p in pages if p['runs']], [[[1],'。','\x10'], [[2]]])
 
+    def runtime_flag_route(self, with_way=True):
+        """A route that reads a working flag a way of its own brings in: the source's shape at
+        $08:B154, where the flag sends the story past the offer the route makes there."""
+        events = []
+
+        def add(node, index, op, address, **kwargs):
+            cursor = dict(bank=8, address=address, bit_buffer=1)
+            events.append(dict(node=node, event_index=index,
+                               event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+
+        add('here', 0, 'text', 0x9000, text='a', glyph_codes=[1])
+        add('here', 1, 'control', 0x9002, token=0x1022, arguments=[dict(value=16)])
+        add('here', 2, 'control', 0xB150, token=0x1025)
+        add('here', 3, 'conditional_jump', 0xB154, token=0x1012, condition_value=16,
+            true_target=dict(target_node_id='after'))
+        add('here', 4, 'text', 0xB162, text='b', glyph_codes=[2])
+        add('here', 5, 'control', 0xB164, token=0x1025)
+        add('after', 0, 'text', 0xB1C0, text='c', glyph_codes=[3])
+        ways = [dict(choice=dict(node='here', cursor=[8, 0xB154, 1], index=3), option=None,
+                     condition=dict(flag=16, persistent=[], working=[16], set=True),
+                     target='after', nodes=[], decisions=[], events=[],
+                     merge=dict(node='after', index=6), endpoint=None, parent=None,
+                     runtime_working=[16])]
+        return dict(names={}, events=events, runtime_working=[16],
+                    branches=ways if with_way else [])
+
+    def test_a_working_flag_a_way_brings_in_is_set_and_read_while_playing(self):
+        pages, _deferred, program, pcs, *_ = extract(
+            self.runtime_flag_route(), dict(resources=[dict(sfc_id=1, md_id=0)]),
+            compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        self.assertEqual(['a', 'b', 'c'], [page['text'][0] for page in pages])
+        sets = [i for i in range(0, len(program), 2) if program[i] == compile_port.OPS['PORT_SET_WORK']]
+        tests = [i for i in range(0, len(program), 2) if program[i] == compile_port.OPS['PORT_IF_WORK']]
+        self.assertEqual([16], [program[at + 1] for at in sets])
+        self.assertEqual([16], [program[at + 1] for at in tests])
+        # With the flag set the test falls through to the GOTO, into the way's code; the way itself
+        # walks nothing of its own here, so it goes straight on with the route past the offer.
+        self.assertEqual(compile_port.OPS['GOTO'], program[tests[0] + 2])
+        way = program[tests[0] + 3]
+        self.assertEqual(compile_port.OPS['GOTO'], program[way])
+        self.assertEqual(pcs[2], program[way + 1])
+        # The page the test stands in resumes at it, so a bookmark there reads the flag again.
+        self.assertEqual(tests[0], pcs[1])
+
+    def test_a_way_whose_side_has_the_flag_clear_is_read_the_other_way_round(self):
+        # The code the way leaves carries the flag, so its own side is the one without it.
+        route = self.runtime_flag_route()
+        route['branches'][0]['condition'] = dict(flag=16, persistent=[], working=[16], set=False)
+        _pages, _deferred, program, *_ = extract(
+            route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+            compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        tests = [i for i in range(0, len(program), 2)
+                 if program[i] == compile_port.OPS['PORT_IF_NOT_WORK']]
+        self.assertEqual([16], [program[at + 1] for at in tests])
+        self.assertNotIn(compile_port.OPS['PORT_IF_WORK'], program[0::2])
+
+    def test_a_working_flag_a_bookmark_cannot_hold_stops_the_build(self):
+        route = self.runtime_flag_route()
+        route['runtime_working'] = [40]
+        route['events'][1]['event']['arguments'] = [dict(value=40)]
+        route['events'][3]['event']['condition_value'] = 40
+        route['branches'][0]['condition'] = dict(flag=40, persistent=[], working=[40], set=True)
+        with self.assertRaisesRegex(ValueError, 'past the 32'):
+            extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+                    compile_port.OPS, compile_port.PUNCT, compile_port.key)
+
+    def test_a_working_flag_condition_with_no_way_behind_it_stops_the_build(self):
+        # Nothing may be left to the compiler's own reading of a flag the runtime carries.
+        with self.assertRaisesRegex(ValueError, 'needs the way behind it'):
+            extract(self.runtime_flag_route(with_way=False), dict(resources=[dict(sfc_id=1, md_id=0)]),
+                    compile_port.OPS, compile_port.PUNCT, compile_port.key)
+
     def test_a_page_with_a_later_plays_gate_resumes_at_the_gate(self):
         # The source saves a page at its clear, before the gate, so a bookmark of a later play has to
         # read the gate again: the page's resume position is the PORT_IF_FLAG, not its text.
@@ -975,6 +1047,37 @@ class RouteCompiler(unittest.TestCase):
         self.assertNotEqual(pcs[0], gate[0])
         # And the build says that page, so that a run of the way can start there (check_branches.py).
         self.assertEqual(gates, [dict(cursor=[6, 0x9488, 1], page=1)])
+
+    def test_a_gate_with_a_page_clear_after_it_keeps_the_page_before_it(self):
+        # $06:98CA: the clear of the page before, the gate, then another clear and the next page.
+        # The source saves that next page at the second clear, past the condition, so neither side
+        # reads the gate again there - the way's run starts at the page before the gate.
+        events, branch = [], []
+        def add(where, op, address, **kwargs):
+            cursor = dict(bank=6, address=address, bit_buffer=1)
+            where.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+
+        add(events, 'text', 0x9000, text='a', glyph_codes=[1])
+        add(events, 'control', 0x9002, token=0x1025)
+        add(events, 'conditional_jump', 0x98CA, token=0x1012, condition_value=5,
+            true_target=dict(target_node_id='way'))
+        add(events, 'control', 0x98D0, token=0x1025)
+        add(events, 'text', 0x98E2, text='b', glyph_codes=[2])
+        add(branch, 'text', 0xF17A, text='c', glyph_codes=[3])
+        route = dict(names={}, events=events, runtime_working=[5], branches=[dict(
+            choice=dict(node='fixture', cursor=[6, 0x98CA, 1], index=2), option=None,
+            condition=dict(flag=5, persistent=[], working=[5], set=True), target='way',
+            nodes=['way'], decisions=[], events=branch, merge=None, endpoint=None, parent=None)])
+        pages, _deferred, program, pcs, _chapters, _names, gates = extract(
+            route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+            compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        gate = next(i for i in range(0, len(program), 2)
+                    if program[i] == compile_port.OPS['PORT_IF_WORK'])
+        where = {page['text'][0]: n for n, page in enumerate(pages)}
+        self.assertGreater(pcs[where['b']], gate)           # page 'b' is saved past the gate
+        # So the page the build names is one before it, which a run of the way starts at.
+        self.assertEqual([g['cursor'] for g in gates], [[6, 0x98CA, 1]])
+        self.assertLessEqual(pcs[gates[0]['page']], gate)
 
     def test_a_later_plays_gate_inside_a_branch_is_compiled(self):
         # The fourth gate ($08:A724) stands in the room's way, not on the fixed route: the way of a

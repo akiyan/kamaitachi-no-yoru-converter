@@ -1279,6 +1279,9 @@ static void loadYield(bool yield, u16 row)
 static u8 gBankPage = BANK_NONE;     // 起動のたびに忘れるので、最初の選択で必ず書く
 static void bankForgetPage(void) { gBankPage = BANK_NONE; }   // 起動のたびに呼ぶ（pcmForgetPages と同じ理由）
 volatile u16 port_bank_miss;          // 窓にないマスクを焼こうとした回数（検証用。0 のはず）
+// いま解釈している命令の位置（語単位。script.h の NVL_PROG[] の添字）。進まなくなった実行が
+// どこで止まっているかを外から読めるようにするためだけのもの（scripts/play_route.py）。
+volatile u16 port_pc;
 static void bankSelect(u8 bank)
 {
     // A page kept in the fixed area (rom_banks.keep_fixed) is read there, with no window.
@@ -7714,6 +7717,10 @@ static u16 portChapter;
 // The source's persistent flags 0-63 (SRAM +$18: the endings reached, with the bookmark across plays)
 // and the flags this play has set (+$10). An ending adds the latter to the former (portCountEnding).
 static u8 portPersistent[SAVE_FLAG_BYTES], portPending[SAVE_FLAG_BYTES];
+// The source's working flags ($1022 n / $1023 n), kept where the ways of this build disagree about
+// one at code they share, so the condition that reads it ($1012 / $1013) is taken here and not while
+// compiling (port_route.py runtime_working, docs/branches.md). A bookmark carries them.
+static u8 portWorking[SAVE_WORK_BYTES];
 static bool portFlag(const u8 *flags, u16 n) { return (flags[n >> 3] >> (n & 7)) & 1; }
 // $1020 n / $1021 n: flags 64-127 are the persistent flags 0-63 themselves ($04:9D6E writes
 // SRAM $70:0010 + n / 8, and the persistent ones follow at $70:0018).
@@ -7722,6 +7729,18 @@ static void portSetFlag(u16 n, bool on)
     u8 *flags = n < 64 ? portPending : portPersistent;
     n &= 63;
     if (on) flags[n >> 3] |= 1 << (n & 7); else flags[n >> 3] &= ~(1 << (n & 7));
+}
+
+static void portSetWorking(u16 n, bool on)
+{
+    if (n >= 8 * SAVE_WORK_BYTES) return;
+    if (on) portWorking[n >> 3] |= 1 << (n & 7); else portWorking[n >> 3] &= ~(1 << (n & 7));
+}
+
+// A flag the record cannot hold reads as clear; the compiler refuses one (port_route.py).
+static bool portWorkingFlag(u16 n)
+{
+    return n < 8 * SAVE_WORK_BYTES && portFlag(portWorking, n);
 }
 
 // A page's start, as the save writes it. The table holds it as words (compile_port.py): the save's
@@ -8014,6 +8033,8 @@ static u32 portBoot(void)
         portPersistent[i] = chosen.status == SAVE_VALID ? chosen.record.persistent[i] : 0;
         portPending[i] = resume ? chosen.record.pending[i] : 0;
     }
+    // A new story works with every working flag clear, as the source's own start does.
+    for (u16 i = 0; i < SAVE_WORK_BYTES; i++) portWorking[i] = resume ? chosen.record.working[i] : 0;
     port_boot_state = 2;
     portChapter = resume ? chosen.record.chapter : 0;
     if (resume) {
@@ -8048,6 +8069,7 @@ static void portSavePage(u16 page)
     record.clears = portClears;
     memcpy(record.persistent, portPersistent, SAVE_FLAG_BYTES);
     memcpy(record.pending, portPending, SAVE_FLAG_BYTES);
+    memcpy(record.working, portWorking, SAVE_WORK_BYTES);
     record.chapter = portChapter;
     port_save_status = savegame_write(port_book, &record, port_force_new);
     if (port_save_status == SAVE_VALID) port_force_new = FALSE;
@@ -8255,6 +8277,7 @@ int main(bool hardReset)
             while (silBlindBusy()) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
 #endif
             if (pc >= NVL_PROG_LEN) pc = 0;          // 末尾は先頭へ（通常は RESTART で戻る）
+            port_pc = (u16)pc;                       // どの命令にいるか（検証用。play_route が読む）
             u16 op  = NVL_PROG[pc];
             u16 arg = NVL_PROG[pc + 1];
             pc += 2;
@@ -8472,6 +8495,14 @@ int main(bool hardReset)
                 case NVL_OP_PORT_IF_FLAG: if (!portFlag(portPersistent, arg)) pc += 2; break;
                 case NVL_OP_PORT_SET_FLAG: portSetFlag(arg, TRUE); portWroteFlag(arg); break;
                 case NVL_OP_PORT_CLEAR_FLAG: portSetFlag(arg, FALSE); portWroteFlag(arg); break;
+#endif
+#ifdef NVL_OP_PORT_IF_WORK
+                // $1012 n / $1013 n: the jump the source takes on a working flag. The instruction
+                // after it is the GOTO to the code of the side this one does not fall through to.
+                case NVL_OP_PORT_IF_WORK: if (!portWorkingFlag(arg)) pc += 2; break;
+                case NVL_OP_PORT_IF_NOT_WORK: if (portWorkingFlag(arg)) pc += 2; break;
+                case NVL_OP_PORT_SET_WORK: portSetWorking(arg, TRUE); break;
+                case NVL_OP_PORT_CLEAR_WORK: portSetWorking(arg, FALSE); break;
 #endif
 #ifdef NVL_OP_PORT_COUNT_ENDING
                 case NVL_OP_PORT_COUNT_ENDING:

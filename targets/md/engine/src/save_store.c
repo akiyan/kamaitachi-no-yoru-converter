@@ -2,7 +2,7 @@
 
 #define MAGIC 0x4B4D5356UL /* KMSV */
 #define COMMIT 0x434F4D54UL /* COMT */
-#define FORMAT_VERSION 2
+#define FORMAT_VERSION 3
 #define SCENE_VERSION 1
 /* Format 1: 64-byte records of the single save, at the offsets of bookmark 0. */
 #define V1_RECORD_SIZE 64
@@ -10,6 +10,8 @@
 #define COMMIT_AT (SAVE_RECORD_SIZE - 4)
 #define NAMES_AT 44
 #define FLAGS_AT 72   /* persistent flags, then those this play has set */
+#define WORK_AT 88    /* the working flags this play has set (format 3 on) */
+#define V2_RECORD_SIZE 96
 
 static uint32_t read32(const uint8_t *p)
 {
@@ -126,8 +128,10 @@ static enum SaveStatus read_slot(const SaveIO *io, uint16_t book, uint16_t slot,
     if (size > SAVE_RECORD_SIZE)
         io->read(slot_offset(book, slot) + SAVE_RECORD_SIZE, bytes + SAVE_RECORD_SIZE, size - SAVE_RECORD_SIZE);
     if (read32(bytes + size - 4) != COMMIT) return SAVE_DAMAGED;
-    /* Only bookmark 0 can hold a format 1 record. */
+    /* Only bookmark 0 can hold a format 1 record. A format 2 record has no working flags; it
+       resumes with them clear, which is what every way of a build before them had. */
     if (!(version == FORMAT_VERSION && size == SAVE_RECORD_SIZE) &&
+        !(version == 2 && size == V2_RECORD_SIZE) &&
         !(version == 1 && size == V1_RECORD_SIZE && book == 0))
         return SAVE_INCOMPATIBLE;
     if (read32(bytes + size - 8) != checksum(bytes, size - 8)) return SAVE_DAMAGED;
@@ -148,6 +152,8 @@ static enum SaveStatus read_slot(const SaveIO *io, uint16_t book, uint16_t slot,
         record->persistent[i] = version == 1 ? 0 : bytes[FLAGS_AT + i];
         record->pending[i] = version == 1 ? 0 : bytes[FLAGS_AT + SAVE_FLAG_BYTES + i];
     }
+    for (i = 0; i < SAVE_WORK_BYTES; i++)
+        record->working[i] = version < 3 ? 0 : bytes[WORK_AT + i];
     return SAVE_VALID;
 }
 
@@ -216,6 +222,7 @@ enum SaveStatus save_store_write(const SaveIO *io, uint16_t book, uint32_t title
         bytes[FLAGS_AT + i] = record->persistent[i];
         bytes[FLAGS_AT + SAVE_FLAG_BYTES + i] = record->pending[i];
     }
+    for (i = 0; i < SAVE_WORK_BYTES; i++) bytes[WORK_AT + i] = record->working[i];
     write32(bytes + CRC_AT, checksum(bytes, CRC_AT)); write32(bytes + COMMIT_AT, COMMIT);
     offset = slot_offset(book, slot);
     /* A stale format 1 commit marker sits inside the new record; clear both. */
@@ -233,5 +240,7 @@ enum SaveStatus save_store_write(const SaveIO *io, uint16_t book, uint32_t title
     for (i = 0; i < SAVE_FLAG_BYTES; i++)
         if (check.persistent[i] != record->persistent[i] || check.pending[i] != record->pending[i])
             return SAVE_WRITE_FAILED;
+    for (i = 0; i < SAVE_WORK_BYTES; i++)
+        if (check.working[i] != record->working[i]) return SAVE_WRITE_FAILED;
     return SAVE_VALID;
 }

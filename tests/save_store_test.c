@@ -32,6 +32,7 @@ static SaveRecord make(const ResumeKey *key, uint32_t flags, uint16_t glyph) {
     record.chapter = 3;
     record.persistent[6] = 0x18;   /* flags 51 and 52 */
     record.pending[0] = 0x40;      /* flag 6 */
+    record.working[2] = 0x01;      /* working flag 16 */
     return record;
 }
 
@@ -40,6 +41,21 @@ static uint32_t crc(const unsigned char *p, unsigned n) {
     uint32_t c = 0xFFFFFFFFUL;
     while (n--) { c ^= *p++; for (int b = 0; b < 8; b++) c = (c >> 1) ^ ((c & 1) ? 0xEDB88320UL : 0); }
     return ~c;
+}
+
+/* A committed record of format 2, as a build before the working flags wrote it. */
+static void write_v2(unsigned offset, const ResumeKey *key, uint32_t sequence, uint32_t flags) {
+    unsigned char *p = storage + offset;
+    const unsigned size = 96;
+    memset(p, 0, SAVE_SLOT_SIZE);
+    put32(p, 0x4B4D5356UL); p[5] = 2; p[7] = (unsigned char)size;
+    put32(p + 8, title); put32(p + 12, route); put32(p + 16, sequence);
+    put32(p + 20, key->context); put32(p + 24, key->bank); put32(p + 28, key->address); put32(p + 32, key->bit_buffer);
+    put32(p + 36, flags); put32(p + 40, 1);
+    for (int i = 0; i < 2 * SAVE_NAME_MAX; i++) { p[44 + 2 * i] = 0xFF; p[45 + 2 * i] = 0xFF; }
+    p[72 + 6] = 0x18;              /* persistent flags 51 and 52 */
+    p[72 + SAVE_FLAG_BYTES] = 0x40;
+    put32(p + size - 8, crc(p, size - 8)); put32(p + size - 4, 0x434F4D54UL);
 }
 
 /* A committed record of the single-save format 1, as older builds wrote it. */
@@ -52,6 +68,8 @@ static void write_v1(unsigned offset, const ResumeKey *key, uint32_t sequence, u
     put32(p + 36, flags); put32(p + 40, 1);
     put32(p + 56, crc(p, 56)); put32(p + 60, 0x434F4D54UL);
 }
+
+#define FORMAT_AHEAD 9   /* a format later than this build's */
 
 int main(void) {
     SaveRecord loaded;
@@ -67,6 +85,7 @@ int main(void) {
     assert(save_store_load(&io, 1, title, route, &loaded) == SAVE_VALID);
     assert(loaded.names[1][1] == 0x102 && loaded.names[1][2] == SAVE_NAME_END && loaded.chapter == 3);
     assert(loaded.persistent[6] == 0x18 && loaded.persistent[0] == 0 && loaded.pending[0] == 0x40);
+    assert(loaded.working[2] == 0x01 && loaded.working[0] == 0);
     memcpy(checkpoint, storage, sizeof(storage));
     /* Interrupt every individual byte write, including commit marker writes. */
     const unsigned total = 4 + 4 + SAVE_RECORD_SIZE;
@@ -91,7 +110,7 @@ int main(void) {
     assert(!memcmp(storage, checkpoint, sizeof(storage)));
     assert(save_store_load(&io, 1, title, route + 1, &loaded) == SAVE_INCOMPATIBLE);
     /* Unknown committed format is preserved, even with a compatible other slot. */
-    storage[SAVE_BOOK_SIZE + 5] = 3;
+    storage[SAVE_BOOK_SIZE + 5] = FORMAT_AHEAD;
     memcpy(checkpoint, storage, sizeof(storage));
     assert(save_store_write(&io, 1, title, route, &b, 0) == SAVE_INCOMPATIBLE);
     assert(!memcmp(storage, checkpoint, sizeof(storage)));
@@ -99,6 +118,17 @@ int main(void) {
     assert(save_store_write(&io, 1, title, route, &b, 1) == SAVE_VALID);
     assert(save_store_load(&io, 1, title, route, &loaded) == SAVE_VALID);
     assert(loaded.key.address == second.address && loaded.sequence == 1);
+    /* A record of format 2 still resumes; its play had no working flag set. */
+    memset(storage, 0, sizeof(storage));
+    write_v2(SAVE_BOOK_SIZE, &second, 8, 9);
+    assert(save_store_load(&io, 1, title, route, &loaded) == SAVE_VALID);
+    assert(loaded.key.address == second.address && loaded.persistent[6] == 0x18 && loaded.pending[0] == 0x40);
+    for (int i = 0; i < SAVE_WORK_BYTES; i++) assert(loaded.working[i] == 0);
+    /* Writing over it stores this build's format with the working flags. */
+    writable();
+    assert(save_store_write(&io, 1, title, route, &a, 0) == SAVE_VALID);
+    assert(save_store_load(&io, 1, title, route, &loaded) == SAVE_VALID);
+    assert(loaded.sequence == 9 && loaded.working[2] == 0x01);
     /* Format 1 single saves are read as bookmark 0 with default names. */
     memset(storage, 0, sizeof(storage));
     write_v1(0, &first, 4, 7);
