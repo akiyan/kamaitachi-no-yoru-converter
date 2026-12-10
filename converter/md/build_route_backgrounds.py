@@ -29,6 +29,11 @@ import background_lens  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / 'targets/md/engine'
+# The quantizer: the module, so that the level scale and the colours it holds are one and the same
+# for the pictures (process) and for what the people burn onto them (burn_tables).
+_spec = importlib.util.spec_from_file_location('genback', ENGINE / 'scripts/genback.py')
+gen = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gen)
 TILE_INDEX_MASK = 0x07FF
 BACKGROUND_CELLS = 32 * 28
 # Frames the source takes from a background command to its first palette step where the picture
@@ -684,6 +689,9 @@ def effect_files(md_id, sides, still, variant_tiles, effect_data, overlays=()):
 def conversion_settings(profile, raw_id, needs_silhouette):
     settings = dict(profile['defaults'], **profile['backgrounds'].get(str(raw_id), {}))
     settings['darken'] *= settings.pop('gain', 1.0)
+    # The level scale the picture is quantized on: the converter's own default unless the picture
+    # names one. burn_tables works on the same scale, so it is read from here, never defaulted twice.
+    settings.setdefault('levels', gen.DEFAULT_LEVELS)
     settings['silhouette_colors'] = 3 if needs_silhouette else 0
     settings.pop('dedup', None)
     return settings
@@ -714,9 +722,6 @@ def build(route_path, decode, output, background_art=None, extra=()):
     overlays = overlay_pairs(route)
     curtain_md_id, curtain_data, overlay_data = None, None, []
     ids = picture_ids(route)
-    spec = importlib.util.spec_from_file_location('genback', ENGINE / 'scripts/genback.py')
-    gen = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(gen)
     manifest = json.loads((decode / 'out/backgrounds/background_manifest_rom_v000.json').read_text())
     resources = {r['gfx_id']: r for r in manifest['resources']}
     rom = (decode / 'original.smc').read_bytes()
@@ -747,6 +752,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
             source, raw_id = raw_id[1], raw_id[0]
             settings = dict(tuning['defaults'], **EXTRA_SETTINGS, silhouette_colors=0)
             settings['darken'] *= settings.pop('gain', 1.0)
+            settings.setdefault('levels', gen.DEFAULT_LEVELS)
             source_kind = 'profile'
         else:
             names.append(f'SFC_{raw_id:03d}')
@@ -875,7 +881,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
                     if mine.any(): samples[k // 16][k % 16] = original[mine]
             figure = sorted(others_here)[:1]
             keys = [(color, step) for step in sorted(steps.get(raw_id, {0})) for color in [SIL_COLOR_BASE] + figure]
-            burn = burn_tables(samples, palette, settings['darken'], settings.get('levels', 'linear'), keys)
+            burn = burn_tables(samples, palette, settings['darken'], settings['levels'], keys)
         burns.append(burn)
         preview = Image.new('RGB', (256,224));preview.putdata(pixels)
         preview.save(previews / f'background-{label}.png')

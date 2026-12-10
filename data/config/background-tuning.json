@@ -3,8 +3,8 @@
   "defaults": {"darken": 1.0, "resampling": "dither", "palette": "auto"},
   "backgrounds": {
     "1": {"name": "bg_ski", "flatramp": 5, "flat_thr": 7.0},
-    "74": {"name": "bg_ski_cloudy", "levels": "dac", "flatramp": 4, "flat_thr": 12.0},
-    "2": {"name": "bg_pension", "levels": "dac", "palette": "off"},
+    "74": {"name": "bg_ski_cloudy", "flatramp": 4, "flat_thr": 12.0},
+    "2": {"name": "bg_pension", "palette": "off"},
     "3": {"name": "bg_car"},
     "6": {"name": "bg_front_angle"},
     "7": {"name": "bg_front_side"},
@@ -15,6 +15,6 @@
     "17": {"name": "bg_lobby_window"},
     "22": {"name": "bg_dining_table"},
     "23": {"name": "bg_dining_drawing"},
-    "56": {"palette": "off", "darken": 0.75}
+    "56": {"palette": "off"}
   }
 }
