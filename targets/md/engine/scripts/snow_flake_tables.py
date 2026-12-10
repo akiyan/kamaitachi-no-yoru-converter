@@ -18,6 +18,10 @@ from gen_port_snow import WIDTH, HEIGHT, SPRITE_SIZE, TILE_SIZE
 FLAKES = 14
 FOREST = {11: 1, 12: 1, 13: 3, 14: 3, 15: 7}
 PENSION = {11: 1, 12: 1, 13: 2, 14: 2, 15: 3}
+# What the port shows those shades in: three greys of its own, since it draws a handful of flakes
+# where the source moves 128 sprites. The storm ($103A $38) keeps them and takes only how much
+# brighter its palettes are than the snow's ($03:E1C1 against $03:E1A1, storm_shades below).
+SHADES = (0x606060, 0x808080, 0xC0C0C0)
 CENTRE = 2
 MARGIN = 2                  # the farthest pixel from a shape's centre
 BLOCK = 16                  # 4-byte entries per shape block (snow_a.s shifts the shape by 6)
@@ -69,14 +73,43 @@ def steps_lines(name, lists):
             f'static const u16 port_flake_{name}_at[{len(at)}] = {{' + ','.join(map(str, at)) + '};']
 
 
+def grey(color):
+    """A BGR15 grey's level, 0-255: the source's snow palettes hold greys."""
+    return max((color >> shift & 31) * 8 for shift in (0, 5, 10))
+
+
+def storm_shades(flakes):
+    """The storm's three shades: the port's, brighter by as much as the source's own palettes are.
+
+    Picture effect $38 ($03:DBB4) runs the forest's snow on a black screen and copies brighter
+    palettes over the snow's first ($03:E1C1 over $03:E1A1 for the flakes), so each shade comes out
+    as the port's grey times what those two palettes say for the entries that shade stands for
+    (FOREST). The screen under it is black, so a shade can run past the port's brightest grey.
+    """
+    out = []
+    for shade in sorted(set(FOREST.values())):
+        entries = [entry for entry, s in FOREST.items() if s == shade]
+        was = sum(grey(flakes['colors'][e]) for e in entries)
+        now = sum(grey(flakes['storm_colors'][e]) for e in entries)
+        if not was:
+            raise ValueError('The snow palette has no colour for a shade')
+        level = min(0xFF, round((SHADES[len(out)] & 0xFF) * now / was))
+        out.append(level * 0x010101)
+    return out
+
+
 def array(kind, name, values):
     return f'static const {kind} {name}[{len(values)}] = {{' + ','.join(map(str, values)) + '};'
 
 
 def header_lines(flakes):
     shapes = flakes['shapes']
+    storm = storm_shades(flakes)
     return ([f'#define PORT_FLAKES {FLAKES}', f'#define PORT_FLAKE_LISTS {len(flakes["forest"])}',
-             f'#define PORT_FLAKE_MARGIN {MARGIN}', f'#define PORT_FLAKE_BLOCK {BLOCK}',
+             f'#define PORT_FLAKE_MARGIN {MARGIN}', f'#define PORT_FLAKE_BLOCK {BLOCK}']
+            + [f'#define PORT_SNOW_SHADE{i} 0x{c:06X}' for i, c in enumerate(SHADES)]
+            + [f'#define PORT_SNOW_STORM_SHADE{i} 0x{c:06X}' for i, c in enumerate(storm)]
+            + [
              array('u8', 'port_flake_choice', flakes['choice']),
              array('u16', 'port_flake_xtab', xtab()), array('u16', 'port_flake_ytab', ytab()),
              array('u8', 'port_flake_forest_px', list(shape_blocks(shapes, FOREST))),
