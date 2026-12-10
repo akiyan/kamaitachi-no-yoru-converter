@@ -467,6 +467,57 @@ def scene_row(page):
     return row
 
 
+def scene_widths(rows):
+    """The bytes each word of the scene rows takes in the window (main.c portSceneRow): none for a word
+    that is 0 in every row (the silhouettes past the most a scene shows), one for a word whose values
+    are all under 0xFF or 0xFFFF (which the byte 0xFF stands for), else two. 2026-12-10: 46 bytes a
+    scene took 73,140 bytes for 1,590 scenes."""
+    widths = []
+    for column in zip(*rows):
+        if not any(column):
+            widths.append(0)
+        elif all(value < 0xFF or value == 0xFFFF for value in column):
+            widths.append(1)
+        else:
+            widths.append(2)
+    return widths
+
+
+def pack_scene(row, widths):
+    out = bytearray()
+    for value, width in zip(row, widths):
+        if width == 1:
+            out.append(0xFF if value == 0xFFFF else value)
+        elif width == 2:
+            out += value.to_bytes(2, 'big')
+    return bytes(out)
+
+
+def unpack_scene(data, widths):
+    """A scene row's words from pack_scene, as main.c portSceneRow reads them."""
+    row, at = [], 0
+    for width in widths:
+        if width == 1:
+            row.append(0xFFFF if data[at] == 0xFF else data[at])
+        elif width == 2:
+            row.append(int.from_bytes(data[at:at + 2], 'big'))
+        else:
+            row.append(0)
+        at += width
+    return row
+
+
+def resume_row(context, bank, address, bit_buffer, pc, scene):
+    """A page's PortResume row: the index of its key's context in PORT_CONTEXTS, a byte, and words
+    (2026-12-10: the context as two words and a word of padding took 16 bytes a page, 112,896 bytes
+    for 7,056 pages)."""
+    if not 0 <= context < 256 or not 0 <= bank < 256:
+        raise ValueError(f'A page\'s key does not fit the resume table: context {context}, bank {bank}')
+    if any(not 0 <= word <= 0xFFFF for word in (address, bit_buffer, pc, scene)):
+        raise ValueError(f'A page does not fit the resume table: address {address}, pc {pc}, scene {scene}')
+    return struct.pack('>BBHHHH', context, bank, address, bit_buffer, pc, scene)
+
+
 def jingle_cases(effects, jingles):
     """PORT_JINGLE_CASES: the effects that a song plays (audio.json "jingles"), with the frames that
     their PCM lasts, which a marker wait for the sound keeps."""
@@ -540,7 +591,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     # first one had left).
     story_head = coded['table'] + bytes(-len(coded['table']) % 4)
     story_pages = [bytearray(story_head)]
-    PORT_RESUME_BYTES, PORT_CHOICE_BYTES, PORT_SCENE_BYTES = 16, 16, 46
+    PORT_RESUME_BYTES, PORT_CHOICE_BYTES = 10, 16
     story_options = sum(len(page['choice_options']) for page in pages if 'choice_options' in page)
     option_bank, option_addr, option_where = story_banks.place(story_pages, 4 * story_options, fixed=story_fixed, head=story_head)
     resume_bank, resume_addr, resume_where = story_banks.place(
@@ -553,8 +604,9 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         story_pages, (2 + PORT_CHOICE_BYTES) * len(choice_pages), fixed=story_fixed, head=story_head)
     scene_rows = list(dict.fromkeys(scene_row(page) for page in pages))
     scene_at = {row: i for i, row in enumerate(scene_rows)}
+    widths = scene_widths(scene_rows)
     scene_bank, scene_addr, scene_where = story_banks.place(
-        story_pages, PORT_SCENE_BYTES * len(scene_rows), fixed=story_fixed, head=story_head)
+        story_pages, sum(widths) * len(scene_rows), fixed=story_fixed, head=story_head)
     story_pages, story_places = story_banks.pack(story_blocks, fixed=story_fixed, pages=story_pages, head=story_head)
     lines = ["#ifndef _SCRIPT_H_", "#define _SCRIPT_H_", '#include "savegame.h"',
              "#define NVL_PORT_SAVE 1", f"#define NVL_SKIP_TITLE {int(title_art is None and title_source is None)}",
@@ -1223,26 +1275,27 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
               # otherwise hold four longs for every page (main.c portResumeKey): the way of the
               # fifth repeat gate took the fixed area 129,670 bytes over its 3 MiB with a scene and
               # a long key for each of 3817 pages.
-              "typedef struct { unsigned short context_high, context_low, bank, address, bit_buffer, pc, scene, pad; } PortResume;"]
+              # The key's context is the index of one in PORT_CONTEXTS: a way has a few dozen.
+              "typedef struct { unsigned char context, bank; unsigned short address, bit_buffer, pc, scene; } PortResume;"]
     # Both tables are in the window (story_banks.place), so a page costs the fixed part nothing.
-    # A row is 16 bytes, padded, so the runtime reaches it with a shift instead of a multiply.
+    contexts = list(dict.fromkeys(page["key"][0] for page, _ in resumes))
     resume_rows = []
     for page, pc in resumes:
-        row = scene_row(page)
         context, bank, address, bit_buffer = page["key"]
-        words = (context >> 16, context & 0xFFFF, bank, address, bit_buffer,
-                 instruction_of(pc, program), scene_at[row], 0)
-        if any(not 0 <= word <= 0xFFFF for word in words):
-            raise ValueError(f'A page does not fit the resume table: {page["key"]}, pc {pc}')
-        resume_rows.append(struct.pack('>8H', *words))
+        resume_rows.append(resume_row(contexts.index(context), bank, address, bit_buffer,
+                                      instruction_of(pc, program), scene_at[scene_row(page)]))
     story_banks.write_at(story_pages, resume_where, b''.join(resume_rows))
-    story_banks.write_at(story_pages, scene_where,
-                         b''.join(struct.pack('>23H', *row) for row in scene_rows))
+    story_banks.write_at(story_pages, scene_where, b''.join(pack_scene(row, widths) for row in scene_rows))
     lines += [f'#define PORT_RESUME_BANK {resume_bank}',
               '#define PORT_RESUME_AT ((const PortResume *)0x%06XUL)' % resume_addr,
+              f'#define PORT_CONTEXT_COUNT {len(contexts)}',
+              'static const unsigned long PORT_CONTEXTS[] = {' + ','.join(f'0x{c:08X}UL' for c in contexts) + '};',
               f'#define PORT_SCENE_BANK {scene_bank}',
-              '#define PORT_SCENE_AT ((const PortResumeScene *)0x%06XUL)' % scene_addr,
+              '#define PORT_SCENE_AT ((const unsigned char *)0x%06XUL)' % scene_addr,
               f'#define PORT_SCENE_COUNT {len(scene_rows)}',
+              f'#define PORT_SCENE_BYTES {sum(widths)}',
+              f'#define PORT_SCENE_WORDS {len(widths)}',
+              'static const unsigned char port_scene_widths[PORT_SCENE_WORDS] = {' + ','.join(map(str, widths)) + '};',
               "#endif"]
     story_out = header.parent.parent / 'out'
     story_out.mkdir(parents=True, exist_ok=True)

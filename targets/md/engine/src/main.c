@@ -488,10 +488,29 @@ static void portResumeRow(u16 page, PortResume *row)
     *row = PORT_RESUME_AT[page];
     portStoryKeep();
 }
+// A scene's row keeps each word in the bytes the converter gave its column (compile_port.scene_widths):
+// none for a word that is 0 in every scene, one byte (0xFF standing for 0xFFFF), or two.
 static void portSceneRow(u16 scene, PortResumeScene *row)
 {
+    _Static_assert(sizeof(PortResumeScene) == 2 * PORT_SCENE_WORDS, "PortResumeScene is the words of a scene");
+    u16 *out = (u16 *)row;
     storySelect(PORT_SCENE_BANK);
-    *row = PORT_SCENE_AT[scene];
+    const u8 *in = PORT_SCENE_AT + (u32)scene * PORT_SCENE_BYTES;
+    for (u16 k = 0; k < PORT_SCENE_WORDS; k++)
+    {
+        u16 value = 0;
+        if (port_scene_widths[k] == 1)
+        {
+            value = *in++;
+            if (value == 0xFF) value = 0xFFFF;
+        }
+        else if (port_scene_widths[k] == 2)
+        {
+            value = in[0] << 8 | in[1];
+            in += 2;
+        }
+        out[k] = value;
+    }
     portStoryKeep();
 }
 // 選択肢は、行と、その項目の番地の並びを写す。項目の文字そのものはそのページの本文と同じ窓の
@@ -7699,7 +7718,7 @@ static void portResumeKey(u16 page, ResumeKey *key)
     PortResume row;
     portResumeRow(page, &row);
     const PortResume *resume = &row;
-    key->context = ((u32)resume->context_high << 16) | resume->context_low;
+    key->context = PORT_CONTEXTS[resume->context];
     key->bank = resume->bank;
     key->address = resume->address;
     key->bit_buffer = resume->bit_buffer;
@@ -7707,13 +7726,16 @@ static void portResumeKey(u16 page, ResumeKey *key)
 
 static s16 portFindResume(const ResumeKey *key)
 {
-    u16 high = (u16)(key->context >> 16), low = (u16)key->context;
+    // The table names a context by its index in PORT_CONTEXTS: one no page has is no page's.
+    u16 context = 0;
+    while (context < PORT_CONTEXT_COUNT && PORT_CONTEXTS[context] != key->context) context++;
+    if (context == PORT_CONTEXT_COUNT) return -1;
     // The whole table is read here, so the window is borrowed once and given back at the end.
     storySelect(PORT_RESUME_BANK);
     s16 found = -1;
     for (u16 i = 0; i < NVL_PAGE_COUNT; i++) {
         const PortResume *candidate = &PORT_RESUME_AT[i];
-        if (candidate->context_high == high && candidate->context_low == low &&
+        if (candidate->context == context &&
             candidate->bank == key->bank && candidate->address == key->address &&
             candidate->bit_buffer == key->bit_buffer) { found = (s16)i; break; }
     }
