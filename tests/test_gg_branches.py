@@ -79,6 +79,22 @@ class WayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'working flags of its own'):
             route_text.ways(route, PUNCT)
 
+    def test_a_branch_the_culprits_name_entry_answers_is_left_out_with_those_under_it(self):
+        # The name's check picks the alternative (the source draws none): these ports have no entry that
+        # leads anywhere but the route's branch, so such a way is named and left out, not built wrong.
+        answered = dict(event=dict(op='choice', token=0x1054, selected_option=0,
+                                   options=[dict(option_index=k) for k in range(3)]))
+        route = dict(events=[text(1), control(0x103B, 0x04), control(0x103B, 0x20), answered, text(2), choice(0),
+                             text(3)],
+                     branches=[branch(3, 1, [text(4), choice(0), text(5)]),
+                               branch(1, 1, [text(6)], parent=0),
+                               branch(5, 1, [text(7)])])
+        left = []
+        ways = route_text.ways(route, PUNCT, left)
+        self.assertEqual([way.branch for way in ways], [None, 2])
+        self.assertEqual(left, [(0, "answered by the culprit's name entry"), (1, 'under branch 0, left out')])
+        self.assertEqual(route_text.ways(route, PUNCT), ways)
+
     def test_route_without_branches_is_one_way(self):
         self.assertEqual(route_text.ways(dict(events=[text(1)]), PUNCT), [route_text.Way([('glyph', 1)])])
 

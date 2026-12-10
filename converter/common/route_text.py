@@ -284,13 +284,21 @@ class Way(NamedTuple):
     rejoin: Optional[int] = None
 
 
-def ways(route, punctuation):
+def ways(route, punctuation, left_out=None):
     """[Way]: the route, then every branch whose parent is one of them: those with an ending of their
-    own, and those that rejoin the route (route.json's `merge`: the route's event they go on from)."""
+    own, and those that rejoin the route (route.json's `merge`: the route's event they go on from).
+
+    A branch at a choice the culprit's name entry answers (the source draws no alternatives there: the
+    name's check picks one, and may go on to pick the next choices too; docs/branches.md) is left out with
+    the branches under it: these ports have no entry that leads anywhere but the route's own branch (the
+    Game Gear's takes only the names that give it, the MSX2 has none yet). Each is named in `left_out`,
+    when a list is given, as (branch number, reason), so that a build can report what it does not carry."""
     out, numbers = [Way(tokens(route, punctuation))], {None: 0}
     for number, branch in enumerate(route.get('branches', [])):
         parent = branch.get('parent')
         if parent not in numbers:
+            if left_out is not None:
+                left_out.append((number, f'under branch {parent}, left out'))
             continue
         if branch.get('runtime_working'):
             # Only the Mega Drive keeps a working flag at runtime (port_route.py runtime_working), so
@@ -301,6 +309,12 @@ def ways(route, punctuation):
         head = tokens(dict(events=before), punctuation)
         whole = tokens(dict(events=before + branch['events']), punctuation)
         up = out[numbers[parent]]
+        kinds = [token[0] for token in head]
+        drawn = max((k for k, kind in enumerate(kinds) if kind == 'choice'), default=-1)
+        if kinds[-1:] != ['choice'] and 'culprit' in kinds[drawn + 1:]:
+            if left_out is not None:
+                left_out.append((number, "answered by the culprit's name entry"))
+            continue
         if (not head or head[-1][0] != 'choice' or len(head) <= up.start
                 or whole[:len(head)] != head or up.tokens[:len(head)] != head):
             raise ValueError(f'A branch does not start at a text choice of its way: {branch["choice"]}')
@@ -339,9 +353,9 @@ def way_origins(route, way, punctuation):
     return events, origins
 
 
-def load_ways(source, root):
+def load_ways(source, root, left_out=None):
     """ways() of a prepared source directory."""
-    return ways(json.loads((source / 'route/route.json').read_text()), punctuation_glyphs(root))
+    return ways(json.loads((source / 'route/route.json').read_text()), punctuation_glyphs(root), left_out)
 
 
 def load(source, root):
