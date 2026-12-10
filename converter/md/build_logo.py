@@ -237,6 +237,84 @@ def numbers(values):
     return '{' + ','.join(str(v) for v in values) + '}'
 
 
+SCROLL_VALUES = 4       # a scroll table's values (a run's top two bits)
+SCROLL_RUN = 64         # the lines of a run (its low six bits, less one)
+
+
+def scroll_runs(scrolls):
+    """(logo_scroll_values, logo_scroll_runs, logo_scroll_at): each table's few values, and its lines as
+    runs of one value, a byte each (the value's index << 6 | the lines - 1). main.c logoScrollLines
+    unpacks a table. 2026-12-10: the 65 tables took 29,120 bytes whole."""
+    values, runs, at = [], bytearray(), []
+    for table in scrolls:
+        own = sorted(set(table))
+        if len(own) > SCROLL_VALUES:
+            raise ValueError(f'A logo scroll table has {len(own)} values; a run holds {SCROLL_VALUES}')
+        values.append(own + [0] * (SCROLL_VALUES - len(own)))
+        at.append(len(runs))
+        y = 0
+        while y < len(table):
+            n = 1
+            while y + n < len(table) and n < SCROLL_RUN and table[y + n] == table[y]:
+                n += 1
+            runs.append(own.index(table[y]) << 6 | (n - 1))
+            y += n
+    if len(runs) > 0xFFFF:
+        raise ValueError('The logo\'s scroll runs exceed their 16-bit offsets')
+    return values, bytes(runs), at
+
+
+def unpack_scroll(values, runs, at, lines):
+    """A table from scroll_runs, as main.c logoScrollLines makes it."""
+    table, k = [], at
+    while len(table) < lines:
+        table += [values[runs[k] >> 6]] * ((runs[k] & 63) + 1)
+        k += 1
+    return table
+
+
+def mark_changes(cells):
+    """logo_mark_changes: per frame of the mark, u8 the cells that change from the frame before (all of the
+    first), then each change: u8 the cell, with 0x80 when its tile has been shown before and follows
+    (u16, big end first); a tile not shown before is the next one (the tiles are kept in the order they
+    first show). main.c logoPlay reads them. 2026-12-10: the cells of every frame took 17,136 bytes."""
+    out, shown, new = bytearray(), [None] * len(cells[0]), 0
+    for frame in cells:
+        changed = [(k, tile) for k, tile in enumerate(frame) if tile != shown[k]]
+        out.append(len(changed))
+        for k, tile in changed:
+            if k > 0x7F:
+                raise ValueError('The logo mark has more than 128 cells')
+            if tile == new:
+                out.append(k)
+                new += 1
+            elif tile < new:
+                out += bytes([k | 0x80, tile >> 8, tile & 0xFF])
+            else:
+                raise ValueError('The logo mark\'s tiles are not in the order they first show')
+            shown[k] = tile
+    return bytes(out)
+
+
+def unpack_marks(changes, frames, size):
+    """Every frame's cells from mark_changes, as main.c logoPlay reads them."""
+    cells, shown, new, k = [], [None] * size, 0, 0
+    for _ in range(frames):
+        n = changes[k]
+        k += 1
+        for _ in range(n):
+            cell = changes[k]
+            if cell & 0x80:
+                shown[cell & 0x7F] = changes[k + 1] << 8 | changes[k + 2]
+                k += 3
+            else:
+                shown[cell] = new
+                new += 1
+                k += 1
+        cells.append(list(shown))
+    return cells
+
+
 def header(logo):
     max_sprites = max(len(s) for s in logo['sprites'])
     lines = ['#ifndef _LOGO_DATA_H_', '#define _LOGO_DATA_H_',
@@ -258,8 +336,10 @@ def header(logo):
     def tiles(name, rows):
         return f'static const u32 {name}[][8] = {{' + ','.join(numbers(f'0x{v:08X}' for v in t) for t in rows) + '};'
     lines.append(tiles('logo_mark_tiles', logo['mark']['tiles']))
-    lines.append('static const u16 logo_mark_cells[LOGO_SPLIT][LOGO_MARK_W * LOGO_MARK_H] = {'
-                 + ','.join(numbers(c) for c in logo['mark']['cells']) + '};')
+    changes = mark_changes(logo['mark']['cells'])
+    if unpack_marks(changes, len(logo['mark']['cells']), len(logo['mark']['cells'][0])) != logo['mark']['cells']:
+        raise ValueError('The logo mark\'s changes do not make its frames')
+    lines.append(f'static const u8 logo_mark_changes[{len(changes)}] = {numbers(changes)};')
     lines.append(tiles('logo_picture_tiles', logo['picture']['tiles']))
     lines.append('static const u16 logo_picture_map[LOGO_PICTURE_H][LOGO_PICTURE_W] = {'
                  + ','.join(numbers(r) for r in logo['picture']['map']) + '};')
@@ -267,7 +347,12 @@ def header(logo):
         lines.append(f"static const u32 logo_sprite_tile[8] = {numbers(f'0x{v:08X}' for v in logo['sprite_tile'])};")
     lines.append('static const u16 logo_palettes[][64] = {' + ','.join(numbers(p) for p in logo['palettes']) + '};')
     lines.append(f"static const u8 logo_palette_of[LOGO_FRAMES] = {numbers(logo['palette_of'])};")
-    lines.append('static const u16 logo_scrolls[][224] = {' + ','.join(numbers(s) for s in logo['scrolls']) + '};')
+    values, runs, at = scroll_runs(logo['scrolls'])
+    if any(unpack_scroll(v, runs, a, len(t)) != list(t) for v, a, t in zip(values, at, logo['scrolls'])):
+        raise ValueError('The logo\'s scroll runs do not make its tables')
+    lines.append(f'static const u16 logo_scroll_values[][{SCROLL_VALUES}] = {{' + ','.join(numbers(v) for v in values) + '};')
+    lines.append(f'static const u8 logo_scroll_runs[{len(runs)}] = {numbers(runs)};')
+    lines.append(f'static const u16 logo_scroll_at[] = {numbers(at)};')
     lines.append(f"static const u8 logo_scroll_of[LOGO_FRAMES] = {numbers(logo['scroll_of'])};")
     lines.append(f"static const u8 logo_brightness[LOGO_FRAMES] = {numbers(logo['brightness'])};")
     lines.append(f"static const u8 logo_sprite_count[] = {numbers(len(s) for s in logo['sprites'])};")

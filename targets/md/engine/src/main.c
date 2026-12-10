@@ -7340,13 +7340,28 @@ static void logoSetColors(u16 palette, u16 brightness)
     PAL_setColors(0, colors, 64, DMA_QUEUE_COPY);
 }
 
+// A scroll table of the logo from its runs of one value (converter/md/build_logo.py scroll_runs).
+static void logoScrollLines(u16 table, u16 *lines)
+{
+    const u8 *run = logo_scroll_runs + logo_scroll_at[table];
+    const u16 *values = logo_scroll_values[table];
+    for (u16 y = 0; y < 224; run++)
+    {
+        u16 value = values[*run >> 6];
+        for (u16 n = (*run & 63) + 1; n; n--) lines[y++] = value;
+    }
+}
+
 // Returns TRUE when a button ended the last hold (the source then skips the copyright).
 static bool logoPlay(u32 *blackFrame)
 {
     const u16 markBase = TILE_USER_INDEX;
     const u16 spriteTile = markBase + LOGO_MARK_W * LOGO_MARK_H;
     const u16 pictureBase = spriteTile + 1;
-    u16 shown[LOGO_MARK_W * LOGO_MARK_H];
+    u16 shown[LOGO_MARK_W * LOGO_MARK_H], want[LOGO_MARK_W * LOGO_MARK_H];
+    u16 lines[224];
+    const u8 *change = logo_mark_changes;
+    u16 newTile = 0;
     u16 palette = 0xFFFF, brightness = 0xFFFF, scroll = 0xFFFF, sprites = 0xFFFF;
     bool skipped = FALSE;
 
@@ -7359,8 +7374,9 @@ static bool logoPlay(u32 *blackFrame)
     VDP_setScrollingMode(HSCROLL_LINE, VSCROLL_PLANE);
     VDP_clearPlane(BG_A, TRUE);
     VDP_clearPlane(BG_B, TRUE);
-    VDP_setHorizontalScrollLine(BG_A, 0, (s16 *)logo_scrolls[0], 224, CPU);
-    VDP_setHorizontalScrollLine(BG_B, 0, (s16 *)logo_scrolls[0], 224, CPU);
+    logoScrollLines(0, lines);
+    VDP_setHorizontalScrollLine(BG_A, 0, (s16 *)lines, 224, CPU);
+    VDP_setHorizontalScrollLine(BG_B, 0, (s16 *)lines, 224, CPU);
     VDP_setVerticalScroll(BG_A, 0);
     VDP_setVerticalScroll(BG_B, 0);
     VDP_loadTileData((const u32 *)logo_picture_tiles, pictureBase, LOGO_PICTURE_TILES, DMA);
@@ -7384,6 +7400,19 @@ static bool logoPlay(u32 *blackFrame)
         // Queued two frames ahead of its source frame: with one frame the sliding letters
         // showed one frame late in BlastEM screenshots compared with the source's.
         bootWaitFrame(LOGO_FIRST_FRAME + i - 2);
+        // The mark's cells change frame by frame (build_logo.mark_changes): a tile not shown
+        // before is the next one.
+        if (i < LOGO_SPLIT)
+            for (u16 n = *change++; n; n--)
+            {
+                u16 cell = *change++;
+                if (cell & 0x80)
+                {
+                    want[cell & 0x7F] = change[0] << 8 | change[1];
+                    change += 2;
+                }
+                else want[cell] = newTile++;
+            }
         // A frame that is already due is dropped; the next one carries its changes
         // (mark tiles are compared with what is shown, the rest is set per frame).
         if (i != LOGO_SPLIT && i + 1 < LOGO_FRAMES && bootFrame() >= (u32)LOGO_FIRST_FRAME + i - 1)
@@ -7396,7 +7425,7 @@ static bool logoPlay(u32 *blackFrame)
         {
             for (u16 k = 0; k < LOGO_MARK_W * LOGO_MARK_H; k++)
             {
-                u16 tile = logo_mark_cells[i][k];
+                u16 tile = want[k];
                 if (tile == shown[k]) continue;
                 shown[k] = tile;
                 VDP_loadTileData(logo_mark_tiles[tile], markBase + k, 1, DMA_QUEUE);
@@ -7412,7 +7441,8 @@ static bool logoPlay(u32 *blackFrame)
         if (logo_scroll_of[i] != scroll)
         {
             scroll = logo_scroll_of[i];
-            VDP_setHorizontalScrollLine(BG_B, 0, (s16 *)logo_scrolls[scroll], 224, DMA_QUEUE);
+            logoScrollLines(scroll, lines);
+            VDP_setHorizontalScrollLine(BG_B, 0, (s16 *)lines, 224, DMA_QUEUE_COPY);
         }
         if (logo_sprite_of[i] != sprites)
         {
