@@ -77,14 +77,17 @@ LEAVES_PICTURE = frozenset({
     'PORT_TEXT_DISSOLVE', 'PORT_WHITEOUT', 'PORT_BGM_FADE_WAIT', 'PORT_CHAPTER', 'PORT_SQUEEZE',
     'PORT_BLINK', 'PORT_OVERLAY', 'PORT_TV_OFF', 'PORT_STATIC', 'PORT_SHAKE', 'PORT_FLASHES',
     'PORT_SWIRL', 'PORT_OPTION_ROWS', 'PORT_SIL_WAIT', 'PORT_NOISE_SIL', 'PORT_COLLAPSE',
-    'PORT_COLLAPSE_SIL', 'PORT_RED_WIPE', 'PORT_BAND', 'PORT_WIND'})
+    'PORT_COLLAPSE_SIL', 'PORT_RED_WIPE', 'PORT_BAND', 'PORT_WIND', 'PORT_IF_WORK', 'PORT_IF_NOT_WORK',
+    'PORT_SET_WORK', 'PORT_CLEAR_WORK'})
 
 
-def walk(program, ops):
-    """Every (pc, background) the runtime can reach: GOTO jumps, PORT_ON_CHOICE and PORT_IF_FLAG may
-    skip the next command, END stops. background is the picture of the latest BG (None before one)."""
-    seen, work = set(), [(0, None)]
-    skips = {ops.get('PORT_ON_CHOICE'), ops.get('PORT_IF_FLAG')} - {None}
+def walk(program, ops, background=None):
+    """Every (pc, background) the runtime can reach: GOTO jumps, and PORT_ON_CHOICE, PORT_IF_FLAG and
+    the working-flag conditions may skip the next command; END stops. background is the picture of the
+    latest BG (`background`, None by default, before one)."""
+    seen, work = set(), [(0, background)]
+    skips = {ops.get(name) for name in
+             ('PORT_ON_CHOICE', 'PORT_IF_FLAG', 'PORT_IF_WORK', 'PORT_IF_NOT_WORK')} - {None}
     while work:
         pc, background = work.pop()
         while 0 <= pc < len(program) and (pc, background) not in seen:
@@ -142,26 +145,13 @@ def drawn_masks(program, ops, scenes=()):
     The runtime draws a silhouette on the picture of the latest BG command, and
     resumes draw their saved silhouettes on their saved background.
     """
-    # Follow the program like the runtime: GOTO jumps, PORT_ON_CHOICE may skip the next command
-    # (a branch), END stops.
-    result, seen, work = {}, set(), [(0, 0)]
-    while work:
-        pc, background = work.pop()
-        while 0 <= pc < len(program) and (pc, background) not in seen:
-            seen.add((pc, background))
-            op, arg = program[pc], program[pc + 1]
-            if op == ops['BG']:
-                background = arg
-            elif op in (ops['SILHOUETTE'], ops['UNSILHOUETTE']):
-                result.setdefault(background, set()).add(arg & SIL_ID_MASK)
-            elif op == ops['GOTO']:
-                pc = arg
-                continue
-            elif op == ops.get('PORT_ON_CHOICE'):
-                work.append((pc + 4, background))
-            elif op == ops.get('END'):
-                break
-            pc += 2
+    # The runtime's own reach (`walk`): every side of a choice's option and of a gate, which is how
+    # a figure drawn only past one is found. The picture before the first BG is 0, as curBg is.
+    result = {}
+    people = (ops['SILHOUETTE'], ops['UNSILHOUETTE'])
+    for pc, background in walk(program, ops, background=0):
+        if program[pc] in people:
+            result.setdefault(background, set()).add(program[pc + 1] & SIL_ID_MASK)
     for background, masks in scenes:
         if masks:
             result.setdefault(background, set()).update(masks)

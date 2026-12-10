@@ -8,7 +8,8 @@ import pcm_banks
 from pcm_banks import ALIGN, FIRST_BANK, PAGE_BYTES, WINDOW
 
 OPS = dict(PORT_SFX_PLAY=26, GOTO=18, TEXT=8, END=23, PORT_ON_CHOICE=44, WAIT=7,
-           CLEAR=13, KEYWAIT=21, PORT_SFX_WAIT=31, PORT_BGM_WAIT=60, PORT_CHOICE=32, PORT_CULPRIT=41)
+           CLEAR=13, KEYWAIT=21, PORT_SFX_WAIT=31, PORT_BGM_WAIT=60, PORT_CHOICE=32, PORT_CULPRIT=41,
+           PORT_IF_FLAG=63, PORT_IF_WORK=84, PORT_IF_NOT_WORK=85)
 
 
 class PlayOrderTests(unittest.TestCase):
@@ -28,6 +29,16 @@ class PlayOrderTests(unittest.TestCase):
         self.assertEqual(layered, {5})
 
 
+    def test_a_gate_is_a_branch_too(self):
+        # A way's gate skips the next command like a choice's option, so both sides are walked
+        # (2026-12-10: the sounds past a gate were left out of the pages).
+        for gate in ('PORT_IF_FLAG', 'PORT_IF_WORK', 'PORT_IF_NOT_WORK'):
+            program = [OPS[gate], 1, OPS['GOTO'], 8, OPS['PORT_SFX_PLAY'], 4,
+                       OPS['END'], 0, OPS['PORT_SFX_PLAY'], 6, OPS['END'], 0]
+            order, _layered = pcm_banks.plays(program, OPS)
+            self.assertEqual(sorted(order), [4, 6], gate)
+
+
 class ClosePlayTests(unittest.TestCase):
     def test_sounds_with_only_text_between_them_are_a_pair(self):
         program = [OPS['PORT_SFX_PLAY'], 1, OPS['TEXT'], 0, OPS['PORT_SFX_PLAY'], 2,
@@ -44,6 +55,12 @@ class ClosePlayTests(unittest.TestCase):
         program = [OPS['PORT_SFX_PLAY'], 1, OPS['PORT_ON_CHOICE'], 0, OPS['GOTO'], 10,
                    OPS['PORT_SFX_PLAY'], 2, OPS['END'], 0, OPS['PORT_SFX_PLAY'], 3]
         self.assertEqual(pcm_banks.close_plays(program, OPS), {(1, 3), (1, 2)})
+
+    def test_a_gate_opens_both_sides_of_the_pair_walk(self):
+        for gate in ('PORT_IF_FLAG', 'PORT_IF_WORK', 'PORT_IF_NOT_WORK'):
+            program = [OPS['PORT_SFX_PLAY'], 1, OPS[gate], 0, OPS['GOTO'], 10,
+                       OPS['PORT_SFX_PLAY'], 2, OPS['END'], 0, OPS['PORT_SFX_PLAY'], 3]
+            self.assertEqual(pcm_banks.close_plays(program, OPS), {(1, 3), (1, 2)}, gate)
 
     def test_only_the_sounds_of_the_window_count(self):
         program = [OPS['PORT_SFX_PLAY'], 1, OPS['TEXT'], 0, OPS['PORT_SFX_PLAY'], 2]

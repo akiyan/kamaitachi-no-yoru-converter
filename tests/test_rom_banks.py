@@ -9,7 +9,8 @@ sys.path.insert(0, str(ROOT / 'targets/md/engine/scripts'))
 import rom_banks
 from rom_banks import CELL_BYTES, FIRST_BANK, MAP_BYTES, PAGE_BYTES, TILE_BYTES, WINDOW
 
-OPS = dict(BG=0, SILHOUETTE=10, UNSILHOUETTE=11, GOTO=18, TEXT=8, END=23, PORT_ON_CHOICE=44)
+OPS = dict(BG=0, SILHOUETTE=10, UNSILHOUETTE=11, GOTO=18, TEXT=8, END=23, PORT_ON_CHOICE=44,
+           PORT_IF_FLAG=63, PORT_IF_WORK=84, PORT_IF_NOT_WORK=85)
 
 
 def tiles(*counts):
@@ -52,6 +53,16 @@ class MapperPageTests(unittest.TestCase):
                    OPS['SILHOUETTE'], 2, OPS['END'], 0, OPS['BG'], 9,
                    OPS['BG'], 3, OPS['SILHOUETTE'], 7, OPS['GOTO'], 6]
         self.assertEqual(rom_banks.drawn_masks(program, OPS), {1: {2}, 3: {2, 7}})
+
+    def test_masks_past_a_gate_are_found_on_both_sides(self):
+        # A gate (a later play's flag, or a working flag the runtime carries) takes a way that ends
+        # the story, so the code after the gate is only reached by falling through it. Walking one
+        # side left the figures of the other without their page (2026-12-10, the working-flag ways).
+        for gate in ('PORT_IF_FLAG', 'PORT_IF_WORK', 'PORT_IF_NOT_WORK'):
+            program = [OPS['BG'], 1, OPS[gate], 3, OPS['GOTO'], 12,
+                       OPS['SILHOUETTE'], 2, OPS['END'], 0, OPS['BG'], 9,
+                       OPS['BG'], 3, OPS['SILHOUETTE'], 7, OPS['END'], 0]
+            self.assertEqual(rom_banks.drawn_masks(program, OPS), {1: {2}, 3: {7}}, gate)
 
     def test_backgrounds_sharing_a_mask_share_a_page(self):
         groups = rom_banks.groups(4, {0: {2}, 3: {2, 1}, 1: {0}})

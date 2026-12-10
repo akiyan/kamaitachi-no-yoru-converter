@@ -75,12 +75,21 @@ def aligned(size):
     return (size + ALIGN - 1) // ALIGN * ALIGN
 
 
+def skip_ops(ops):
+    """The commands that may skip the next one, so a walk has to follow both sides: a choice's
+    option and the gates of a way (a later play's persistent flag, a working flag the runtime
+    carries). Missing one leaves the code past it unwalked."""
+    return {ops[name] for name in ('PORT_ON_CHOICE', 'PORT_IF_FLAG', 'PORT_IF_WORK', 'PORT_IF_NOT_WORK')
+            if name in ops}
+
+
 def plays(program, ops):
     """(ids in the order the runtime first plays them, ids played as a layer).
 
-    Follows the program like the runtime: GOTO jumps, PORT_ON_CHOICE may skip the next
-    command (a branch), END stops.
+    Follows the program like the runtime: GOTO jumps, a choice's option or a gate may skip the next
+    command (both sides are walked, skip_ops), END stops.
     """
+    skips = skip_ops(ops)
     play, layer = ops['PORT_SFX_PLAY'], set()
     order, seen, work = [], set(), [0]
     while work:
@@ -96,7 +105,7 @@ def plays(program, ops):
             elif op == ops['GOTO']:
                 pc = arg
                 continue
-            elif op == ops.get('PORT_ON_CHOICE'):
+            elif op in skips:
                 work.append(pc + 4)
             elif op == ops.get('END'):
                 break
@@ -114,7 +123,7 @@ def close_plays(program, ops, ids=None):
     fewer frames than a sound lasts (103 and 104 at the ending of the stabbing route are about 35
     frames apart and 103 lasts 37, which cut on the Mega Drive until 2026-12-02).
     """
-    play, goto = ops['PORT_SFX_PLAY'], ops['GOTO']
+    play, goto, skips = ops['PORT_SFX_PLAY'], ops['GOTO'], skip_ops(ops)
     barriers = {ops[name] for name in ('CLEAR', 'KEYWAIT', 'PORT_SFX_WAIT', 'PORT_BGM_WAIT',
                                        'PORT_CHOICE', 'PORT_CULPRIT', 'PORT_CREDITS', 'END')
                 if name in ops}
@@ -141,7 +150,7 @@ def close_plays(program, ops, ids=None):
                 if op == goto:
                     pc = arg
                     continue
-                if op == ops.get('PORT_ON_CHOICE'):
+                if op in skips:
                     work.append(pc + 4)
                 pc += 2
     return pairs
@@ -168,7 +177,7 @@ def crowded(program, ops, slots, loops):
                 if name in ops}
     fades = {ops[name] for name in ('BGMFADE', 'BGMFADEOUT_FRAMES') if name in ops}
     # a choice's option and a flag may skip the next command: both ways are walked
-    skips = {ops[name] for name in ('PORT_ON_CHOICE', 'PORT_IF_FLAG') if name in ops}
+    skips = skip_ops(ops)
     out, seen = set(), set()
     work = [(0, 0, (None, None, None))]     # pc, music (0 off, 1 on, 2 fading), the slots' sounds
     while work:
