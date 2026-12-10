@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import shutil
 
-from build_route_sfx import append_fade_releases, convert_pcm, pack_loops, selector_timing
+from build_route_sfx import append_fade_releases, convert_pcm, pack_silences, selector_timing
 
 
 def retime(assets, source_wavs, settings, output):
@@ -65,6 +65,8 @@ def retime(assets, source_wavs, settings, output):
             target = output / 'pcm' / f"trimmed-{entry['md_id']:03}.pcm"
             converted = convert_pcm(inputs[key], target, entry['half'],
                                     trim_start_samples=rule['trim_start_samples'])
+            entry.pop('timeline_bytes', None)
+            entry.pop('segments', None)
             entry.update(converted, marker_min_frames=rule.get('marker_min_frames', 0),
                          **selector_timing(rule))
             continue
@@ -80,7 +82,10 @@ def retime(assets, source_wavs, settings, output):
         entry.update(converted, ambience_layer=rule.get('ambience_layer', False),
                      **selector_timing(rule))
     append_fade_releases(bank['sfx'], rules, output / 'pcm')
-    pack_loops(bank['sfx'], output / 'pcm')
+    menu = set(bank.get('menu_sfx', {}).values())
+    pack_silences(bank['sfx'], output / 'pcm',
+                  keep={int(logical) for logical in bank.get('jingles', {})}
+                  | {entry['logical_id'] for entry in bank['sfx'] if entry['md_id'] in menu})
     for entry in report:
         entry['after_bytes'] = bank['sfx'][entry['md_id']]['bytes']
     bank['sfx_limitations'] = [

@@ -51,16 +51,24 @@ def vq_starts(effects, vq):
 
 
 def sfx_segments(effect):
+    """The (start sample, offset, size) of each segment of a sound kept as a timeline, or [].
+
+    A loop's segments leave silence across its wrap; a sound that plays once ends with its
+    timeline (build_route_sfx.pack_silences, main.c portSfxServiceTimeline). The starts are video
+    frames apart at least (MIN_PCM_SEGMENT_GAP), and the segments together are the packed file."""
     timeline = effect.get('timeline_bytes', 0)
     segments = effect.get('segments', [])
     if not timeline and not segments:
         return []
+    loop = effect['loop']
     loop_offset = effect.get('loop_offset_bytes', 0)
     limit = 65535 * (32 if effect['half'] else 64)
-    if (not effect['loop'] or not isinstance(timeline, int) or timeline % 256
+    if (not isinstance(timeline, int) or timeline % 256
             or not effect['bytes'] < timeline <= limit or not 0 < len(segments) < 65536
-            or not isinstance(loop_offset, int) or loop_offset % 256 or not 0 <= loop_offset < timeline):
-        raise ValueError('Invalid sparse PCM loop timeline')
+            or not isinstance(loop_offset, int) or loop_offset % 256
+            or not (0 <= loop_offset < timeline if loop else loop_offset == 0)
+            or (not loop and (effect.get('release_phases') or effect.get('transition')))):
+        raise ValueError('Invalid sparse PCM timeline')
     result = []
     packed_end = previous_end = 0
     cycle_start = None
@@ -69,16 +77,18 @@ def sfx_segments(effect):
         if (any(not isinstance(value, int) or value % 256 for value in (start, offset, size))
                 or offset != packed_end or size <= 0 or start < previous_end
                 or (result and start - previous_end < MIN_PCM_SEGMENT_GAP)
-                or start + size > timeline or start < loop_offset < start + size):
-            raise ValueError('Invalid sparse PCM loop segment')
+                or start + size > timeline or (loop and start < loop_offset < start + size)):
+            raise ValueError('Invalid sparse PCM segment')
         if cycle_start is None and start >= loop_offset:
             cycle_start = start
         result.append((start, offset, size))
         packed_end = offset + size
         previous_end = start + size
-    if (packed_end != effect['bytes'] or cycle_start is None
-            or cycle_start - loop_offset + timeline - previous_end < MIN_PCM_SEGMENT_GAP):
-        raise ValueError('Sparse PCM loop segments must cover the packed file and leave silence across the wrap')
+    if packed_end != effect['bytes']:
+        raise ValueError('Sparse PCM segments must cover the packed file')
+    if loop and (cycle_start is None
+                 or cycle_start - loop_offset + timeline - previous_end < MIN_PCM_SEGMENT_GAP):
+        raise ValueError('Sparse PCM loop segments must leave silence across the wrap')
     return result
 
 
@@ -465,7 +475,8 @@ def jingle_cases(effects, jingles):
         entry = jingles.get(str(effect['logical_id']))
         if entry is None:
             continue
-        if effect['loop'] or effect.get('transition') or effect.get('marker_frames') or effect.get('ambience'):
+        if (effect['loop'] or effect.get('transition') or effect.get('marker_frames') or effect.get('ambience')
+                or effect.get('segments')):
             raise ValueError(f'A jingle replaces a plain one-shot only: logical {effect["logical_id"]}')
         frames = int(effect['bytes'] / PCM_RATES[bool(effect['half'])] * FRAME_RATE) + 1
         cases.append(f'case {index}: *frames = {frames}; return {entry["song"]};')
