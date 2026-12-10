@@ -1649,17 +1649,20 @@ static const u32 blindNibbles[256] = { NIB64(0), NIB64(64), NIB64(128), NIB64(19
 
 #if SIL_COUNT > 0
 // A mask in its page (rom_banks.pack_mask) is its cells in ascending order: a word with the cell's
-// number, then its eight rows (four words) - or the word alone, with SIL_CELL_FULL, for a cell the
-// mask fills, which is half of them. A walk takes a pointer to the next word.
+// number, then the number of its eight rows in the table at the start of the page - or the word
+// alone, with SIL_CELL_FULL, for a cell the mask fills, which is half of them. The page is the
+// window's, or the one kept in the fixed area at BANK_FIXED_AT. A walk takes a pointer to the next word.
 static const u32 silFullRows[2] = {0xFFFFFFFFUL, 0xFFFFFFFFUL};   // the rows of a full cell
 static inline u16 silCellOf(const u16 *p) { return *p & ~SIL_CELL_FULL; }
 static inline const u8 *silRowsOf(const u16 *p)
 {
-    return (*p & SIL_CELL_FULL) ? (const u8 *)silFullRows : (const u8 *)(p + 1);
+    if (*p & SIL_CELL_FULL) return (const u8 *)silFullRows;
+    u32 table = (u32)p < BANK_WINDOW ? BANK_FIXED_AT : BANK_WINDOW;
+    return (const u8 *)(table + ((u32)p[1] << 3));
 }
-static inline const u16 *silSkip(const u16 *p) { return p + ((*p & SIL_CELL_FULL) ? 1 : 5); }
-// A cell's rows start on a word, so they are or-ed in two longs (the 68000 reads a long from any
-// even address) instead of eight bytes; `to` is a pair of longs.
+static inline const u16 *silSkip(const u16 *p) { return p + ((*p & SIL_CELL_FULL) ? 1 : 2); }
+// A cell's rows start on a word (eight bytes into the page's table), so they are or-ed in two longs
+// (the 68000 reads a long from any even address) instead of eight bytes; `to` is a pair of longs.
 typedef u32 __attribute__((may_alias)) SilRowsL;
 static inline void silOrRows(u32 *to, const u8 *rows)
 {
@@ -2706,9 +2709,10 @@ static inline __attribute__((always_inline)) void silBlindPhaseWith(u16 p, const
         const u16 *sc = sil_cells[sil];
         for (u16 n = sil_ncells[sil]; n; n--)
         {
-            u16 cell = *sc;
-            if (cell & SIL_CELL_FULL) { cell &= ~SIL_CELL_FULL; sc++; }
-            else { u8 b = ((const u8 *)(sc + 1))[p]; sc += 5; if (!b) continue; }
+            u16 cell = silCellOf(sc);
+            u8 b = silRowsOf(sc)[p];
+            sc = silSkip(sc);
+            if (!b) continue;
             u16 word = BLIND_MAP(map, cell), li = word & 0x07FF;
             u32 plain = rows[(u32)li * 8];
             if (lens && lens[cell]) plain = lensRow(cell, word, p, plain);
@@ -2724,10 +2728,10 @@ static inline __attribute__((always_inline)) void silBlindPhaseWith(u16 p, const
         const u16 *sc = sil_cells[sil];
         for (u16 n = sil_ncells[sil]; n; n--)
         {
-            u16 cell = *sc;
-            u8 b = 0xFF;
-            if (cell & SIL_CELL_FULL) { cell &= ~SIL_CELL_FULL; sc++; }
-            else { b = ((const u8 *)(sc + 1))[p]; sc += 5; if (!b) continue; }
+            u16 cell = silCellOf(sc);
+            u8 b = silRowsOf(sc)[p];
+            sc = silSkip(sc);
+            if (!b) continue;
             bool restored = overlap && blindBit(gBlindRestored, cell);
             if (kept && !restored) continue;
             u16 word = BLIND_MAP(map, cell), li = word & 0x07FF;
@@ -2890,8 +2894,10 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
                 wantHere++;
                 if (sil_burned_on[scan[i]] == curBg)
                 {
-                    // The burned tiles come right before the mask, one for each of its cells.
-                    preTile = (const u32 *)sil_cells[scan[i]] - (u32)(sil_ncells[scan[i]] - ptr[i]) * 8;
+                    // A word for each of the mask's cells, right before it, numbers the cell's tile
+                    // in the picture's burned tiles (rom_banks.pack).
+                    u16 tile = (sil_cells[scan[i]] - sil_ncells[scan[i]])[ptr[i]];
+                    preTile = back_burned[curBg] + (u32)tile * 8;
                     sil_last = scan[i];
                 }
             }
