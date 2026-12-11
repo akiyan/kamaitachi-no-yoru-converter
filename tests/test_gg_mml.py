@@ -54,6 +54,24 @@ class GgMmlTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'square 3 clocks the noise bass'):
             gg_mml.gwi(events, low(gg_parts={'S3N': [0], 'S3': [1]}))
 
+    def test_square_3_can_clock_the_drums_noise_instead_of_playing_a_line(self):
+        """The three fixed noise rates sit at 2493, 1507 and 911 Hz, so a drum whose own band lies under them
+        comes out a hiss (323's 76 Hz pulse, 2026-12-11). `gg_noise_clock` gives the noise square 3's tone
+        instead (w7, white noise), set per hit from the sample's band, and square 3 then has no line."""
+        events = sorted(note(0, R, 0, 1, 1000), key=lambda e: e[0])
+        drum = song(parts={'1': dict(drums={'1000': 40}, name='a drum')}, gg_parts={'S4': [0]},
+                    gg_noise_clock=True)
+        text = gg_mml.gwi(events, drum)
+        self.assertIn('w7', text)                      # not one of the fixed rates
+        self.assertNotIn('w4', text)
+        self.assertIn("'S3 T250 q0 v0", text)          # square 3 silent, only the rate
+        self.assertNotIn("'S3 @", text)                # and no line of its own
+        with self.assertRaisesRegex(ValueError, 'square 3 clocks the noise'):
+            gg_mml.gwi(events, song(parts=drum['parts'], gg_parts={'S3': [1], 'S4': [0]}, gg_noise_clock=True))
+        with self.assertRaisesRegex(ValueError, 'without a noise part'):
+            # A melodic song: a drum voice without "S4" is refused earlier, by the part every drum needs.
+            gg_mml.gwi(events, song(gg_parts={'S1': [0]}, gg_noise_clock=True))
+
     def test_a_sample_that_holds_a_chord_gives_each_square_one_of_its_notes(self):
         """One square cannot sound a chord a single sample holds (212's sample 16), so gg_chord says which
         note each plays - and a chord-holding sample with no member stops the build instead of coming out

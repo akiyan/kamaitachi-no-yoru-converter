@@ -11,6 +11,8 @@ not change it. The table entry's Game Gear keys:
   a bass on the noise clocked by square 3 (16 times lower than square 3's tone: below A2 without a lift);
 - `gg_arrange` (by part): "fold" (each note under A2 into the octave above it), "arpeggio" (notes that sound
   together in turn, ARP_CLOCKS each), joined by '+';
+- `gg_noise_clock`: true where square 3 clocks the noise instead of playing a line, so each drum hit sounds
+  at its own sample's band rather than at one of the three fixed rates (a 76 Hz pulse at 911 Hz is a hiss);
 - `gg_left_out`: {voice: why} for a voice the chip has no channel for (any other voice without a part stops
   the build);
 - `gg_gains`: dB by sample, or by "sample@part"; `gg_drums_on`: by drum sample, the parts it plays on;
@@ -42,6 +44,13 @@ PSG_CLOCK = 3579545
 # The SN76489's lowest tone: a 10-bit period at 3.58 MHz / 32 goes down to 109 Hz, so A2 (110 Hz, period
 # 1017). A line that goes lower plays whole octaves up.
 PSG_LOWEST = 45
+# A drum's noise can take square 3's rate too ("gg_noise_clock"), which is the only way to a band under
+# the lowest fixed rate: 323's pulse is a drum whose own band is 76 Hz, and at 911 Hz it was a hiss over
+# the song (the user, 2026-12-11: the noise stands out badly, at the opening and through the song). White
+# noise at square 3's tone has its band at this share of that tone - 1748 Hz is the lowest fixed rate's own
+# shift clock (the measurement below), and NOISE_CENTRES has its white noise at 911 Hz. Each hit sets the
+# tone itself, so every drum of a song keeps its own band; the cost is square 3, which then has no line.
+NOISE_OVER_SQUARE3 = 911.0 / 1748.0
 # "S3N": periodic noise clocked by square 3, which sounds 16 times lower than square 3's tone (the Game
 # Gear's 16-bit noise register; measured in libvgm 2026-11-26: square 3 at 1748 Hz, the noise at 109.2 Hz).
 # Square 3 plays the line four octaves up without a sound; the line takes square 3 and the noise. Its tone
@@ -372,6 +381,12 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
         raise ValueError(f'Sound {song["logical"]}: the noise cannot play the drums ("S4") and the bass ("S3N") at once')
     if NOISE_BASS in chip_parts and 'S3' in chip_parts:
         raise ValueError(f'Sound {song["logical"]}: square 3 clocks the noise bass ("S3N"): it has no line of its own')
+    clocked = bool(song.get('gg_noise_clock'))
+    if clocked and (NOISE_BASS in chip_parts or 'S3' in chip_parts):
+        raise ValueError(f'Sound {song["logical"]}: square 3 clocks the noise ("gg_noise_clock"): '
+                         'it has no line of its own')
+    if clocked and 'S4' not in chip_parts:
+        raise ValueError(f'Sound {song["logical"]}: gg_noise_clock without a noise part ("S4") to clock')
     # The noise bass is two parts: square 3 four octaves up without a sound, and the noise at its rate.
     plan = []
     for name, group in chip_parts.items():
@@ -395,7 +410,9 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
             line = [note for note in line if peak_of(note) > loudest_hit[note[3]] - SILENT_DB]
             if line:
                 lines += _noise_part(song, line, parts, on_noise, total, rom, curves, peak_of, level_of,
-                                     audible_of, contour, left_out, muted)
+                                     audible_of, contour, left_out, muted, clocked)
+                if clocked:
+                    lines += _clock_part(line, total, rom)
                 continue
             # No hit left: the part is a rest the song long, as any part without notes.
         lines += _tone_part(song, name, role, line, parts, total, loop, curves, level_of, audible_of, lift_of,
@@ -441,10 +458,13 @@ def _rows(name, header, body):
 
 
 def _noise_part(song, struck, parts, on_noise, total, rom, curves, peak_of, level_of, audible_of, contour,
-                left_out, muted):
+                left_out, muted, clocked=False):
     """The noise's rows: drum hits at one of the three fixed rates (w4, w5, w6 in mml2vgm: the highest, half
     and a quarter of it), chosen by the pitch the driver plays the sample at, and the lines of the song's
-    `gg_noise_samples` at the rate closest to the sample's own band."""
+    `gg_noise_samples` at the rate closest to the sample's own band.
+
+    `clocked` (the song's `gg_noise_clock`): square 3 sets the rate instead, hit by hit (w7, white noise at
+    square 3's tone), and _clock_part writes those tones."""
     if on_noise:
         # The driver doubles a line on two voices a moment apart (309's breathy line: the same note 0.12 s
         # later). The chip has one noise, so the pair becomes one note: the later one is left out where it
@@ -472,7 +492,9 @@ def _noise_part(song, struck, parts, on_noise, total, rom, curves, peak_of, leve
         if start > at:
             out.append(_length('r', start - at))
         sustained = str(note[3]) in on_noise and rom is not None
-        if sustained:
+        if clocked:
+            mode = 7                        # white noise at square 3's tone, which _clock_part sets per hit
+        elif sustained:
             mode = noise_mode(rom, note[3], note[4], tuple((note[8] or {}).get('adsr') or ()) or None)
         else:
             mode = 4 + min(2, max(0, round(-math.log2(note[4] / top))))
@@ -519,6 +541,30 @@ def _noise_part(song, struck, parts, on_noise, total, rom, curves, peak_of, leve
     if total > at:
         out.append(_length('r', total - at))
     return _rows('S4', 'T250 q0', ''.join(out).replace('w', ' w').replace('v', ' v'))
+
+
+def _clock_part(line, total, rom):
+    """Square 3's rows where it clocks the noise (`gg_noise_clock`): silent, at the tone that puts each hit's
+    noise on that sample's own band (NOISE_OVER_SQUARE3), so a drum under the lowest fixed rate still sounds
+    where the source has it. Without the ROM (the tests' synthetic traces) the lowest fixed rate stands in."""
+    out, at, octave_now = [], 0, None
+    for index, note in enumerate(line):
+        start = clock(note[0])
+        following = clock(line[index + 1][0]) if index + 1 < len(line) else total
+        if following <= start:
+            continue
+        if start > at:
+            out.append(_length('r', start - at))
+        centre = max(noise_centroid(rom, note[3], note[4], tuple((note[8] or {}).get('adsr') or ()) or None), 1.0) \
+            if rom is not None else NOISE_CENTRES[-1]
+        key = max(PSG_LOWEST, min(119, round(69 + 12 * math.log2(centre / NOISE_OVER_SQUARE3 / 440))))
+        octave = key // 12 - 2
+        out.append(_length((f'o{octave}' if octave != octave_now else '') + NAMES[key % 12], following - start))
+        octave_now = octave
+        at = following
+    if total > at:
+        out.append(_length('r', total - at))
+    return _rows('S3', 'T250 q0 v0', ''.join(out).replace('o', ' o'))
 
 
 def _tone_part(song, name, role, line, parts, total, loop, curves, level_of, audible_of, lift_of, contour,
