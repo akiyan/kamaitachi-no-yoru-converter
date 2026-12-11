@@ -26,17 +26,17 @@ class BurnTableTest(unittest.TestCase):
     def test_most_pixels_decide_and_dark_results_go_black(self):
         # Index 2's pixels: mostly the dark door (black after the subtraction), a few brighter.
         door, wood = (75, 54, 32), (150, 110, 60)
-        table = b.burn_tables(self.samples({2: [door] * 8 + [wood] * 3}), self.palette, 1.0, 'linear', [(1255, 0)])
+        table = b.burn_tables(self.samples({2: [door] * 8 + [wood] * 3}), self.palette, 1.0, [(1255, 0)])
         self.assertEqual(table[(1255, 0)][1][2], 0)
 
     def test_the_step_darkens_the_picture_before_the_subtraction(self):
         wood = (150, 110, 60)
-        full = b.burn_tables(self.samples({2: [wood]}), self.palette, 1.0, 'linear', [(1255, 0), (1255, 15)])
+        full = b.burn_tables(self.samples({2: [wood]}), self.palette, 1.0, [(1255, 0), (1255, 15)])
         self.assertEqual(full[(1255, 0)][1][2], 14)      # (93, 53, 52): the brown ink
         self.assertEqual(full[(1255, 15)][1][2], 0)      # half as bright first: (16, 0, 21), black
 
     def test_a_magenta_figure_keeps_green(self):
-        table = b.burn_tables(self.samples({2: [(120, 120, 120)]}), self.palette, 1.0, 'linear', [(31775, 0)])
+        table = b.burn_tables(self.samples({2: [(120, 120, 120)]}), self.palette, 1.0, [(31775, 0)])
         self.assertEqual(table[(31775, 0)][1][2], 15)
 
     def test_steps_follow_the_103f_commands_to_each_picture(self):
