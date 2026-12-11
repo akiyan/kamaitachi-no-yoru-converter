@@ -353,6 +353,21 @@ def way_origins(route, way, punctuation):
     return events, origins
 
 
+SONG_STARTS = (0x1041, 0x1043, 0x1048)     # the audio tokens that start a song (gg_music.commands)
+
+
+def songs_played(token_lists):
+    """The logical sounds these ways start as songs (SONG_STARTS): the songs a port's build can reach.
+
+    A plan narrowed by this (gg_music.rom_plan, msx_music.rom_plan) leaves out the songs that only a later
+    play, or a way the port does not carry, would play: they would take room in its banks and need parts
+    for its chip without ever sounding. The sounds the source starts as an effect but plays as a song (the
+    table's `rom_bgm`: 12 and 29) are not among these, since nothing here reads the effects, so a plan
+    keeps those whatever the ways play."""
+    return {token[2][-1] for tokens in token_lists for token in tokens
+            if token[0] == 'audio' and token[1] in SONG_STARTS and token[2]}
+
+
 def load_ways(source, root, left_out=None):
     """ways() of a prepared source directory."""
     return ways(json.loads((source / 'route/route.json').read_text()), punctuation_glyphs(root), left_out)

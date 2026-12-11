@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/gg')]
 import gg_music  # noqa: E402
 import gg_text  # noqa: E402
+import route_text  # noqa: E402
 
 
 def vgm(*commands):
@@ -151,6 +152,29 @@ class MusicTest(unittest.TestCase):
         table['rom_songs']['302'].pop('gg_parts')
         with self.assertRaisesRegex(ValueError, 'has no gg_parts'):
             gg_music.rom_plan(table)
+
+    def test_the_plan_takes_the_songs_the_ways_play_and_names_the_rest(self):
+        """A song only a later play, or a way the Game Gear leaves out, reaches takes no room in its banks
+        and needs no parts for the SN76489; the build says which songs those are."""
+        table = dict(bgm={'1': 7, '3': 9}, rom_bgm={'2': 302, '3': 303},
+                     selections=[dict(logical=3, control=4)],
+                     rom_songs={'301': dict(logical=1, title='a', gg_parts={'S1': [0]}),
+                                '302': dict(logical=2, title='b', gg_parts={'S1': [0]}),
+                                '303': dict(logical=3, title='c'),
+                                '313': dict(logical=3, title='c from 4', gg_parts={'S1': [0]},
+                                            selection=dict(logical=3, control=4))})
+        ways = [[('audio', 0x1041, [1]), ('glyph', 1)], [('audio', 0x1048, [0, 2])],
+                [('audio', 0x1042, [3])]]
+        played = route_text.songs_played(ways)
+        self.assertEqual(played, {1, 2})
+        left_out = []
+        order, where = gg_music.rom_plan(table, played, left_out)
+        # Sound 3 is only faded out here, never started, so it and the song started inside it are left out.
+        self.assertEqual([key for key, _ in order], ['301', '302'])
+        self.assertEqual((where['bgm'], where['selections']), ({'1': 0, '2': 1}, {}))
+        self.assertEqual(left_out, [(3, 'c')])
+        with self.assertRaisesRegex(ValueError, 'ROM song 303 .* has no gg_parts'):
+            gg_music.rom_plan(table, played | {3})
 
 
 if __name__ == '__main__':

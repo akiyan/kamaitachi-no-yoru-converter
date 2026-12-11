@@ -726,7 +726,7 @@ class MusicTest(unittest.TestCase):
                                 '303': dict(logical=3, title='c'),
                                 '313': dict(logical=3, title='c from 4', selection=dict(logical=3, control=4), msx_parts={})})
         ways = [[('audio', 0x1041, [1]), ('glyph', 1)], [('audio', 0x1048, [0, 2]), ('audio', 0x1042, [3])]]
-        played = msx_music.played(ways)
+        played = route_text.songs_played(ways)
         self.assertEqual(played, {1, 2})
         order, where = msx_music.rom_plan(table, played)
         self.assertEqual([key for key, _ in order], ['301', '302'])
