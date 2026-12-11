@@ -2092,6 +2092,31 @@
         30,
         31
       ],
+      "gg_parts": {
+        "S1": [
+          2,
+          3
+        ],
+        "S2": [
+          1
+        ],
+        "S3": [
+          7
+        ],
+        "S4": [
+          0,
+          1
+        ]
+      },
+      "gg_gains": {
+        "6": 2.0
+      },
+      "gg_left_out": {
+        "4": "the pad's drone (sample 10, one note held through the song, 220 Hz, 21 dB under the pulse): the three squares carry the melody, the struck tones and the pad's lowest line, and a square held on one note for 107 s would only thicken the band the song is already loudest in",
+        "5": "the pad's middle line (sample 10, 21 notes at 330 Hz in turn with voice 6): no square left, and its notes lie inside the melody's own register",
+        "6": "the pad's middle line (sample 10, 20 notes at 294 Hz in turn with voice 5), as voice 5"
+      },
+      "gg_notes": "Game Gear (2026-12-11): square 1 takes the melody the driver alternates over voices 2 and 3 (sample 12, 125 notes from 18 s on, 294 Hz to 2.5 kHz); square 2 the struck tones of voice 1 (sample 30, 57 near-sine blips, the loudest sample of the song at -19.6 dB, and sample 31, 30 hollow tones), which have a pitch of their own and so are no drums; square 3 the pad's lowest line (voice 7, 41 notes at 185-196 Hz); the noise the pulse (voice 0, sample 28, 326 hits) with the kick (sample 3, 140) and the snare (sample 6, 149, raised 2 dB, all the shared scale has room for). The pad's other three voices are left out (gg_left_out). What the chip cannot follow: the source puts its power at 30-60 Hz (-4.7 and -3.1 dB of its total), where the SN76489 has nothing - its three noise rates sit at 2493, 1507 and 911 Hz, so the 76 Hz pulse plays at 911 Hz. The drums therefore lift the mix less than in the source (kick +2.5 against +3.4, pulse +3.0 against +4.5, snare 0.0 against +6.4) and the 500-1000 Hz band runs 11 dB over the source's share of the power. Raising them is not open: the song's loudest moments already stand 0.5 dB over the scale every Game Gear song shares. Measured: pitch correlation 0.95 at +0 semitones; the source's own level moves only 5 dB, so the 5 s windows are the measure (-5.0, -4.2, -4.0 dB). Song data 13,155 bytes.",
       "md_notes": "Mega Drive (2026-11-30): the two PCM lines carry the beat - FM 6 (the DAC) the low pulse that runs through the song (voice 0, sample 28, 326 notes at 76 Hz, too low for the PSG noise) and FM 7 the kit (voice 1: the kick 3, the snare 6, and the two struck tones 30 and 31, which have a pitch of their own and so go as PCM notes, not drums). FM 1 takes the melody the driver alternates over voices 2 and 3 (sample 12), and FM 2 to 4 the pad its four voices hold (sample 10, voice 7, voices 5 and 6 in turn, and voice 4's drone).",
       "evidence": "2026-11-30: ending 3 (choice $0A:A0FA A) plays it. The driver's trace gives a turn of 106.5335 s from 1.297 s, the first note at 0.835 s. Eight channels in the sequence record, tempo 90; 110 key-ons on six voices in twenty seconds."
     },
