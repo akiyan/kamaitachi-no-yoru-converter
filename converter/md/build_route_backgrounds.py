@@ -123,11 +123,12 @@ INKS = 3                                      # reserved at the end of each line
 # (12) left 63,168 of 75,264 bytes empty (2026-12-10). The runtime scans the picture's own.
 
 
-def burn_tables(samples, palette, darken, levels, keys):
+def burn_tables(samples, palette, darken, keys):
     """{(colour, step): 4 lines of 16 indices}: each palette index -> the index that most of its source
     pixels become. The source shows the picture at the $103F step (colours times step/31) and subtracts
-    the figure's colour; through the picture's own brightness (darken, DAC levels) like its conversion,
-    each pixel takes the nearest candidate as shown at that step (the reserved inks and 0, the black
+    the figure's colour; through the picture's own brightness (darken) like its conversion, each pixel
+    takes the nearest candidate as the console shows it at that step (both sides in the DAC's values, as the
+    picture is quantized) (the reserved inks and 0, the black
     backdrop), by brightness and colour with the colour weighted (CHROMA: by RGB distance, violet
     people went grey). samples[g][i]: the source colours of the pixels of line g
     and index i (those under the figures where it is used there), None for an unused index, which takes
@@ -151,7 +152,6 @@ def burn_tables(samples, palette, darken, levels, keys):
             for i in range(16):
                 source = samples[g][i] if samples[g][i] is not None else (md[i] / max(darken, 1e-6))[None]
                 target = np.clip(np.clip(source * scale - sub, 0, None) * darken, 0, 255)
-                if levels == 'dac': target = gen.dac_compensate(target.reshape(1, -1, 3).astype(np.uint8)).reshape(-1, 3).astype(float)
                 nearest = ((ycc(target)[:, None] - ycc(candidates)[None]) ** 2).sum(2).argmin(1)
                 line.append(choices[int(np.bincount(nearest, minlength=len(candidates)).argmax())])
             lines.append(line)
@@ -845,7 +845,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
             candidates = []
             pal0 = settings['palette']
             for use_pal0 in ((False,) if pal0 == 'off' else (True,) if pal0 == 'on' else (False, True)):
-                kwargs = {k: settings[k] for k in ('resampling', 'flatramp', 'flat_thr', 'ramp_lam', 'ramp_sat', 'neutralize', 'levels') if k in settings}
+                kwargs = {k: settings[k] for k in ('resampling', 'flatramp', 'flat_thr', 'levels', 'dither') if k in settings}
                 if variants:
                     tb, tm, pal, vt = gen.process(str(source), settings['darken'], sil_colors=sil_colors, use_pal0=use_pal0,
                                                   variants=[(str(path), cells) for path, cells in variants], **kwargs)
@@ -890,8 +890,8 @@ def build(route_path, decode, output, background_art=None, extra=()):
         blob.extend(tiles)
         maps.append(tilemap)
         pals.append(palette)
-        # Preview exactly the produced MD tile indices and 3-bit/channel palette; for pictures with
-        # people, the mean source colour of each palette index (burn_tables).
+        # Preview exactly the produced MD tile indices and palette, in the values the console's DAC puts
+        # out (what a capture shows); for pictures with people, the source colours of each index (burn_tables).
         pixels = []
         original = None
         if settings['silhouette_colors']:
@@ -908,7 +908,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
                 pos = (cell & 0x7FF)*32+(y%8)*4+(x%8)//2
                 color = (tiles[pos] >> (0 if x%2 else 4)) & 15
                 word = palette[(cell>>13)&3][color]
-                pixels.append(tuple(((word>>shift)&7)*255//7 for shift in (1,5,9)))
+                pixels.append(tuple(DAC[(word>>shift)&7] for shift in (1,5,9)))
                 where[y, x] = ((cell>>13)&3) * 16 + color
         burn = None
         if settings['silhouette_colors']:
@@ -920,7 +920,7 @@ def build(route_path, decode, output, background_art=None, extra=()):
                     if mine.any(): samples[k // 16][k % 16] = original[mine]
             figure = sorted(others_here)[:1]
             keys = [(color, step) for step in sorted(steps.get(raw_id, {0})) for color in [SIL_COLOR_BASE] + figure]
-            burn = burn_tables(samples, palette, settings['darken'], settings['levels'], keys)
+            burn = burn_tables(samples, palette, settings['darken'], keys)
         burns.append(burn)
         preview = Image.new('RGB', (256,224));preview.putdata(pixels)
         preview.save(previews / f'background-{label}.png')
