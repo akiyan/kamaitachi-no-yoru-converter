@@ -2221,6 +2221,31 @@
         "32": "F6",
         "33": "F6"
       },
+      "gg_parts": {
+        "S1": [
+          3,
+          4
+        ],
+        "S2": [
+          0
+        ],
+        "S4": [
+          5
+        ]
+      },
+      "gg_noise_clock": true,
+      "gg_gains": {
+        "32": 3.0,
+        "33": 4.0
+      },
+      "gg_arrange": {
+        "S2": "fold"
+      },
+      "gg_left_out": {
+        "1": "one of the two plucked lines (sample 2, 127 notes, 3 dB under the melody): square 3 clocks the noise so the beat's toms keep their own bands, and the two squares left carry the melody and the bass",
+        "2": "the other plucked line (sample 2, 79 notes, 5 dB under the melody), as voice 1"
+      },
+      "gg_notes": "Game Gear (2026-12-11): square 1 takes the melody the driver alternates over voices 3 and 4 (sample 2, 130 notes, every one of which moves its pitch), square 2 the bass (voice 0, 84 notes at 49-147 Hz, folded note by note into the octave above A2), and the noise the beat - the same toms 324 plays (sample 32 at 210 and 297 Hz, sample 33 at 534 and 755 Hz, 156 hits), which square 3 clocks onto their own bands (gg_noise_clock) rather than the lowest fixed rate at 911 Hz. They are white noise there, having no pitch of their own. The two plucked lines (voices 1 and 2, 3 to 5 dB under the melody) have no square left and say so. The toms are raised 3 and 4 dB, which puts their lift within 1 to 1.7 dB of the source's (+7.2 against +8.1, +6.5 against +7.9) and still leaves the song inside the shared scale, at -19.2 dB. Measured: pitch correlation 0.98 at +0 semitones, the 5 s windows within 2.5 dB, the bands within 2 dB from 30 to 500 Hz. The loudness curve reads 0.68 because the source's own 64 ms echo, which no port has, fills what lies between the hits. Song data 8,227 bytes.",
       "md_notes": "Mega Drive (2026-12-01): FM 1 the bass (voice 0, sample 1) on bass_deep, which answers its 73 Hz note by 3.6 dB where bass_body is 4.1 and the table's bass_md 8.0; FM 2 and 3 the two plucked lines (voices 1 and 2, sample 2); FM 4 the melody the driver alternates over voices 3 and 4, every note of which moves its pitch (vibrato); and FM 6 the DAC for the beat (voice 5, samples 32 and 33, the same toms 324 plays).",
       "evidence": "2026-11-30: ending 1 (choice $0A:ADCE A) plays it. Six channels in the sequence record, tempo 80; 102 key-ons on six voices in twenty seconds at 40 different (sample, pitch) pairs. The turn is 83.8951 s and repeats from 12.388 s, so the first 11.875 s are an introduction the loop leaves behind."
     },
