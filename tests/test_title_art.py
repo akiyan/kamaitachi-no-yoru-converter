@@ -157,7 +157,8 @@ class SourceTitle(unittest.TestCase):
                 self.assertEqual(pixel_index(tilemap, patterns, x, y), snow[y][x])
                 self.assertEqual(pixel_index(fg_map, fg_patterns, x, y), logo[y][x])
             self.assertTrue(all(cell >> 13 == 1 for cell in tilemap))
-            self.assertTrue(all(cell & 0xE000 == 0xC000 for cell in fg_map))
+            # PAL2, low priority: the brightness fade darkens both planes in shadow mode (title_fade.py)
+            self.assertTrue(all(cell & 0xE000 == 0x4000 for cell in fg_map))
             self.assertEqual(fg_map[0] & 0x7FF, 0)
             self.assertEqual(fg_patterns[:8], [0] * 8)
 

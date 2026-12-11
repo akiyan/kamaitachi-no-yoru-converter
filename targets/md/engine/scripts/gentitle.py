@@ -21,6 +21,7 @@ import re
 import numpy as np
 from PIL import Image
 import genback as G
+import title_fade
 
 W, H = 256, 224
 TW, TH = 32, 28
@@ -209,8 +210,15 @@ idx, snow_steps, fg_idx, logo_steps, kind = from_source() if args.source_dir els
 tiles = []
 tmap = tilemap(idx, 1 << 13, tiles)                 # PAL1 属性を焼き込む（back_map と同形式）
 fg_tiles = [(0,) * 8]                               # local 0 = ブランク（全透過）
-fg_map = tilemap(fg_idx, (1 << 15) | (2 << 13), fg_tiles)   # 優先 ON / PAL2
+# PAL2, low priority like the snow: shadow mode darkens only cells where neither plane has priority,
+# and the brightness fade uses it on both planes (title_fade.py).
+fg_map = tilemap(fg_idx, 2 << 13, fg_tiles)
 ntiles, fg_n = len(tiles), len(fg_tiles)
+# The brightness fade's levels (title_fade.py), weighted by the screen at the end of the blend: how
+# many components of the pixels (the lettering's where it is drawn, else the snow's) are at each level.
+final = np.where(fg_idx > 0, np.asarray(logo_steps[-1])[fg_idx], np.asarray(snow_steps[-1])[idx])
+fade_weights = np.bincount(np.concatenate([(final >> shift & 7).ravel() for shift in (1, 5, 9)]), minlength=8)
+fade_levels, fade_shadow = title_fade.tables(fade_weights)
 
 
 def rows_c(rows, fmt):
@@ -223,12 +231,16 @@ with (args.output_dir / "title_img.h").open("w") as h:
     h.write(f"#ifndef {guard}\n#define {guard}\n#include <genesis.h>\n\n")
     if args.symbol_prefix:
         for symbol in ("title_tiles", "title_map", "title_snow_steps", "title_logo_steps",
-                       "fg_title_tiles", "fg_title_map"):
+                       "fg_title_tiles", "fg_title_map", "title_fade"):
             h.write(f"#define {symbol} {args.symbol_prefix}{symbol}\n")
         h.write("\n")
     h.write(f"#define TITLE_W {TW}\n#define TITLE_H {TH}\n#define TITLE_NUMTILES {ntiles}\n")
     h.write(f"#define TITLE_BLEND_STEPS {BLEND_STEPS}\n#define TITLE_SNOW_STEPS {len(snow_steps)}\n")
     h.write(f"#define TITLE_LOGO_STEPS {len(logo_steps)}\n\n")
+    h.write("// The brightness fade (scripts/title_fade.py): [brightness 0-15][level] -> the CRAM level, in shadow\n"
+            "// mode at the brightnesses of TITLE_FADE_SHADOW (bit b).\n")
+    h.write(f"#define TITLE_FADE_SHADOW 0x{fade_shadow:04X}\n")
+    h.write("extern const u8 title_fade[16][8];\n\n")
     h.write("extern const u32 title_tiles[TITLE_NUMTILES * 8];\n")
     h.write("extern const u16 title_map[TITLE_W * TITLE_H];\n")
     h.write("extern const u16 title_snow_steps[TITLE_SNOW_STEPS][16];   // 隠れた雪/第1飛沫/第2飛沫/補間1..31\n")
@@ -243,6 +255,7 @@ with (args.output_dir / "title_img.c").open("w") as c:
     c.write("// scripts/gentitle.py 生成（タイトル演出: 固定タイルとCRAM差し替え用のパレット段）\n")
     c.write("const u16 title_snow_steps[TITLE_SNOW_STEPS][16] = {\n" + rows_c(snow_steps, "0x%04X") + "};\n\n")
     c.write("const u16 title_logo_steps[TITLE_LOGO_STEPS][16] = {\n" + rows_c(logo_steps, "0x%04X") + "};\n\n")
+    c.write("const u8 title_fade[16][8] = {\n" + rows_c(fade_levels, "%d") + "};\n\n")
     c.write("const u16 title_map[TITLE_W * TITLE_H] = {\n")
     for y in range(TH):
         c.write("    " + ", ".join(str(tmap[y * TW + x]) for x in range(TW)) + ",\n")

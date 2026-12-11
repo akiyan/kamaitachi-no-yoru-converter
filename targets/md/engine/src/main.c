@@ -7230,18 +7230,33 @@ static u32 bootFrame(void)
 }
 #endif
 
-static u16 titleScaleChannel(u16 value, u16 step, u16 steps)
+static u16 titleScaleChannel(u16 value, u16 step, u16 steps)   // the power-on logo's fade
 {
     if (!value || !step) return 0;
     // Preserve the first visible and full-bright frames on the 3-bit DAC.
     return 1 + (value - 1) * (step - 1) / (steps - 1);
 }
 
-static u16 titleScaleColor(u16 color, u16 brightness)
+// The brightness fade (fade-in and the fade-out after a press): each 3-bit level takes the level of
+// the generated table at that brightness (scripts/title_fade.py: the source's floor(c * b / 15),
+// matched by lightness). Both planes are low priority, so the brightnesses of TITLE_FADE_SHADOW
+// use shadow mode, whose levels are twice as fine in the dark half. The register changes right
+// after the VBlank that sends the palette (titleFrame), as the lettering's plane address does. Not
+// through shadowSet: that waits for a blank text area, and the title shows no text plane at all.
+static bool gTitleShadowWant, gTitleShadowOn;
+static void titleFrame(void)
 {
-    return (titleScaleChannel((color >> 1) & 7, brightness, TITLE_BRIGHTNESS) << 1)
-         | (titleScaleChannel((color >> 5) & 7, brightness, TITLE_BRIGHTNESS) << 5)
-         | (titleScaleChannel((color >> 9) & 7, brightness, TITLE_BRIGHTNESS) << 9);
+    doVBlankFrame();
+    if (gTitleShadowOn != gTitleShadowWant)
+    {
+        VDP_setHilightShadow(gTitleShadowWant);
+        gTitleShadowOn = gTitleShadowWant;
+    }
+}
+
+static u16 titleFadeColor(u16 color, const u8 *levels)
+{
+    return (levels[(color >> 1) & 7] << 1) | (levels[(color >> 5) & 7] << 5) | (levels[(color >> 9) & 7] << 9);
 }
 
 static void titleSetColors(u16 snow, u16 logo, u16 brightness)
@@ -7249,15 +7264,16 @@ static void titleSetColors(u16 snow, u16 logo, u16 brightness)
     u16 colors[32];
     for (u16 k = 0; k < 16; k++)
     {
-        colors[k] = titleScaleColor(title_snow_steps[snow][k], brightness);
-        colors[16 + k] = titleScaleColor(title_logo_steps[logo][k], brightness);
+        colors[k] = titleFadeColor(title_snow_steps[snow][k], title_fade[brightness]);
+        colors[16 + k] = titleFadeColor(title_logo_steps[logo][k], title_fade[brightness]);
     }
     PAL_setColors(PAL1 * 16, colors, 32, DMA_QUEUE_COPY);
+    gTitleShadowWant = (TITLE_FADE_SHADOW >> brightness) & 1;
 }
 
 static bool titleStep(void)              // 1 フレーム進め、A/B/C/START の立ち上がりで TRUE（上下左右は無反応）
 {
-    doVBlankFrame();
+    titleFrame();
     u16 joy = JOY_readJoypad(JOY_1);
     bool pressed = ((joy & ~gTitlePrevJoy) & (BUTTON_A | BUTTON_B | BUTTON_C | BUTTON_START)) != 0;
     gTitlePrevJoy = joy;
@@ -7292,6 +7308,7 @@ static void titleSequence(void)
     VDP_setEnable(TRUE);
     gTitlePrevJoy = JOY_readJoypad(JOY_1);
     gTitleMusic = FALSE;
+    gTitleShadowWant = gTitleShadowOn = FALSE;
 
 #ifdef PORT_TITLE_BGM
 #ifdef PORT_BGM_CASES
@@ -7360,8 +7377,8 @@ leave:
     while (brightness)
     {
         titleSetColors(snow, logo, --brightness);
-        doVBlankFrame();                 // visible from this frame
-        if (brightness) for (u16 i = 1; i < TITLE_BRIGHTNESS_FRAMES; i++) doVBlankFrame();
+        titleFrame();                    // visible from this frame
+        if (brightness) for (u16 i = 1; i < TITLE_BRIGHTNESS_FRAMES; i++) titleFrame();
     }
     if (!gTitleMusic) XGM2_stop();
     // The next screen appears while the music is still fading.
