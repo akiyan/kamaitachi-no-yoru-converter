@@ -360,7 +360,10 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
                                               + chord_lift(parts[str(note[3])], voicing) + lift)
                 relative, weight = contour(note, length, key, duty=1 / 16 if name == NOISE_BASS else 0.5,
                                            smooth=0 if drum_part else SMOOTH_CLOCKS)
-                tops.append(peak_of(note) - weight + max(relative))
+                # With the note's own gain (level_of adds it too): a sample raised by gg_gains is what
+                # clips, and a check blind to the gains would call a clipped song clean.
+                tops.append(peak_of(note) + gains.get(f'{note[3]}@{name}', gains.get(str(note[3]), 0.0))
+                            - weight + max(relative))
         loudest = GG_TOP_DB
         if levels is not None:
             levels.update(loudest=max(tops), over=max(0.0, max(tops) - GG_TOP_DB))
