@@ -14,7 +14,8 @@ not change it. The table entry's Game Gear keys:
 - `gg_noise_clock`: true where square 3 clocks the noise instead of playing a line, so each drum hit sounds
   at its own sample's band rather than at one of the three fixed rates (a 76 Hz pulse at 911 Hz is a hiss);
 - `gg_left_out`: {voice: why} for a voice the chip has no channel for (any other voice without a part stops
-  the build);
+  the build); `gg_drums_left_out`: {sample: why} for a drum the chip cannot stand for at all, rather than
+  one it has no channel for;
 - `gg_gains`: dB by sample, or by "sample@part"; `gg_drums_on`: by drum sample, the parts it plays on;
 - `gg_noise_samples`: samples with no pitch of their own that play on the noise as a line, the volume
   following the source's envelope (the rule for every port, 2026-11-27).
@@ -382,6 +383,19 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
                              f'in gg_parts "S4"')
         if missing:
             raise ValueError(f'Sound {song["logical"]}: the driver\'s voices {missing} have no part in gg_parts')
+    # A drum the chip cannot stand for honestly is left out by name, with its reason, and said in the
+    # report (2026-12-11: song 23's pulse, a 68 Hz drum struck every 0.33 s, which the SN76489 can only
+    # make as a rattle or a buzz - the user, after three ways of rendering it: until the drums come in it
+    # sounds like nothing but irritating noise; let us drop such things). A sample that no voice of the
+    # song strikes stops the build, so a typo here is not taken for a decision.
+    drums_out = {str(sample): str(why) for sample, why in song.get('gg_drums_left_out', {}).items()}
+    if any(not why.strip() for why in drums_out.values()):
+        raise ValueError(f'Sound {song["logical"]}: gg_drums_left_out needs a reason for each drum it leaves out')
+    struck_samples = {str(note[3]) for notes in by_voice.values() for note in notes if is_drum(note)}
+    unknown = sorted(set(drums_out) - struck_samples)
+    if unknown:
+        raise ValueError(f'Sound {song["logical"]}: gg_drums_left_out names {unknown}, which no voice '
+                         'of this song strikes')
     drums_on = song.get('gg_drums_on', {})
     for sample, where in drums_on.items():
         nowhere = [part for part in str(where).split('+') if part not in chip_parts]
@@ -491,6 +505,14 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
         line = sorted((note for voice in group for note in by_voice.get(voice, []) if is_drum(note) == drum_part),
                       key=lambda n: n[:5])
         if drum_part:
+            if drums_out:
+                dropped = [note for note in line if str(note[3]) in drums_out]
+                line = [note for note in line if str(note[3]) not in drums_out]
+                if dropped and left_out is not None:
+                    for sample in sorted(drums_out):
+                        hits = sum(1 for note in dropped if str(note[3]) == sample)
+                        if hits:
+                            left_out.append(f'drum {sample} ({hits} hits): {drums_out[sample]}')
             if drums_on:
                 where = {str(sample): str(part) for sample, part in drums_on.items()}
                 line = [note for note in line if name in where.get(str(note[3]), name).split('+')]

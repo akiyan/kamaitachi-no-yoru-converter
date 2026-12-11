@@ -75,6 +75,23 @@ class GgMmlTest(unittest.TestCase):
         self.assertEqual(sum(1 for value in periodic[:16] if value > 0), 1)
         self.assertNotEqual(list(white[:16]), list(white[16:32]))
 
+    def test_a_drum_the_chip_cannot_stand_for_is_left_out_by_name(self):
+        """Song 23's pulse is a 68 Hz drum struck every third of a second, which the chip can only make as
+        a rattle or a buzz; after three ways of rendering it the user asked for such things to be dropped
+        (2026-12-11). `gg_drums_left_out` drops that sample's hits and says so, needs a reason, and refuses
+        a sample no voice of the song strikes, so a typo is not taken for a decision."""
+        events = sorted(note(0, R, 0, 1, 1000), key=lambda e: e[0])
+        drum = song(parts={'1': dict(drums={'1000': 40}, name='a drum')}, gg_parts={'S4': [0]})
+        left_out = []
+        text = gg_mml.gwi(events, dict(drum, gg_drums_left_out={'1': 'the chip has no band for it'}),
+                          left_out=left_out)
+        self.assertIn('drum 1 (1 hits): the chip has no band for it', left_out)
+        self.assertNotIn('v15', text)                  # nothing is struck: the part rests the song long
+        with self.assertRaisesRegex(ValueError, 'needs a reason'):
+            gg_mml.gwi(events, dict(drum, gg_drums_left_out={'1': '  '}))
+        with self.assertRaisesRegex(ValueError, 'no voice of this song strikes'):
+            gg_mml.gwi(events, dict(drum, gg_drums_left_out={'9': 'a sample this song never strikes'}))
+
     def test_the_noise_clock_asks_for_square_3_and_a_noise_part(self):
         events = sorted(note(0, R, 0, 1, 1000), key=lambda e: e[0])
         drum = song(parts={'1': dict(drums={'1000': 40}, name='a drum')}, gg_parts={'S4': [0]},
