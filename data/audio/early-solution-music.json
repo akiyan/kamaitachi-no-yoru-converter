@@ -258,7 +258,27 @@
           5
         ]
       },
-      "md_notes": "Mega Drive (2026-12-02): voices 0 and 1 take turns at the same line (the driver hands it from one to the other), so FM 1 holds both - 5 of their 174 notes shorten, 1 % of their sounding time. FM 2 and 3 are the two bass voices (sample 10 low under AF 80, and sample 45, a 111 Hz tone of its own), FM 4 the busiest line (326 notes of the strings), FM 5 the mallet line (305 notes of sample 15) with the strings and brass it shares its voice with. Every sample here has a pitch (tonality 0.76 to 1.00), so nothing goes to the noise."
+      "md_notes": "Mega Drive (2026-12-02): voices 0 and 1 take turns at the same line (the driver hands it from one to the other), so FM 1 holds both - 5 of their 174 notes shorten, 1 % of their sounding time. FM 2 and 3 are the two bass voices (sample 10 low under AF 80, and sample 45, a 111 Hz tone of its own), FM 4 the busiest line (326 notes of the strings), FM 5 the mallet line (305 notes of sample 15) with the strings and brass it shares its voice with. Every sample here has a pitch (tonality 0.76 to 1.00), so nothing goes to the noise.",
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          2,
+          3
+        ],
+        "S3": [
+          5
+        ]
+      },
+      "gg_arrange": {
+        "S2": "fold"
+      },
+      "gg_left_out": {
+        "4": "the unison double of voice 5 (360 of its 363 key-ons fall with voice 5's, 288 of them on the same note and the rest a third under it, sample 10 where voice 5 has the mallet 15): the three squares go to the melody, the bass and this line, so the double has none"
+      },
+      "gg_notes": "Game Gear (2026-12-11): six voices that are three lines. Voices 0 and 1 take turns at the melody (169 notes, 246-1107 Hz, the strings 10 for 118 of them and the brass 23 for 51) and take square 1; voices 2 and 3 do nearly the same at the bass (176 notes, 73-529 Hz, the strings low under AF 80 for 147, the bass 45 for 20, the brass for 9) and take square 2, folded note by note into the octave above A2 (18 notes) - they sound together only 13 times in 87, an octave or two apart, so one square loses almost nothing; and voices 4 and 5 are one line doubled - 360 of voice 4's 363 key-ons fall with voice 5's, 288 of them on the same note - so square 3 takes voice 5 (364 notes, 210-1166 Hz, the mallet 15 for 300) and voice 4 is left out. No drums and every sample has a pitch, so the noise stays silent. Measured: pitch correlation 0.99 at +0 semitones, loudness over time 0.89, the 5 s windows within 0.6 dB (the closest of any song so far), the bands within 3 dB from 30 to 500 Hz; 1 to 2 kHz comes out 4 to 5 dB under the source, which is the doubled line's strings that no square had room for. The loudest moment is -23.1 dB, inside the scale every Game Gear song shares. Song data 8,419 bytes."
     },
     "354": {
       "title": "結末4の道の第二の曲（ROMの曲データから変換）",
