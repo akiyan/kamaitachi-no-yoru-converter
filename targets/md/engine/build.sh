@@ -112,6 +112,10 @@ case "${PORT_MD_MAPPER:-sega}" in
   everdrive-ssf) EXTRA="${EXTRA} -DPORT_EVERDRIVE_SSF" ;;
   *) echo "error: unknown MD mapper: ${PORT_MD_MAPPER}" >&2; exit 1 ;;
 esac
+# PORT_BG_GALLERY=FRAMES: the check build that shows every background in turn (build_rom.py --gallery).
+if [ -n "${PORT_BG_GALLERY:-}" ]; then
+  EXTRA="${EXTRA} -DPORT_BG_GALLERY=${PORT_BG_GALLERY} -DPORT_BG_GALLERY_START=${PORT_BG_GALLERY_START:-60}"
+fi
 # TFB_SPRITE=1 で textfb をスプライト格子で描画（実験中。既定は BG_A 面描画）。
 if [ "${TFB_SPRITE:-0}" = "1" ]; then
   EXTRA="${EXTRA} -DTFB_SPRITE"

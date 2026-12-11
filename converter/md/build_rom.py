@@ -114,7 +114,7 @@ def fixed_page_choices(room, reports, top=FIXED_BYTES):
     return [placed(c) for c in sorted(fits, key=lambda c: (-len(c), need(c)))]
 
 
-def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega'):
+def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega', gallery=None):
     """Compile the SGDK engine in a fresh workspace below ``run``."""
     if mapper not in MD_MAPPERS:
         raise ValueError(f'Unsupported Mega Drive mapper: {mapper!r}')
@@ -138,8 +138,10 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega')
     path = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get('PATH', '')])
     env = dict(os.environ, PATH=path, TZ='Asia/Tokyo', PORT_IR=str(route.resolve(strict=True)),
                PORT_ASSETS=str(assets.resolve(strict=True)), PORT_TEST_PREFIX='0', PORT_MD_MAPPER=mapper)
-    for key in ('TFB_SPRITE', 'PORT_TITLE_ART', 'PORT_NO_TITLE'):
+    for key in ('TFB_SPRITE', 'PORT_TITLE_ART', 'PORT_NO_TITLE', 'PORT_BG_GALLERY'):
         env.pop(key, None)
+    if gallery:
+        env['PORT_BG_GALLERY'] = str(gallery)
     if title_art is not None:
         env['PORT_TITLE_ART'] = str(title_art.resolve(strict=True))
     if not title:
@@ -276,8 +278,12 @@ if __name__ == '__main__':
     parser.add_argument('--title-art', type=Path)
     parser.add_argument('--no-title', action='store_true')
     parser.add_argument('--md-mapper', choices=MD_MAPPERS, default='sega')
+    parser.add_argument('--gallery', type=int, metavar='FRAMES',
+                        help='a check build: no story, every background in turn for FRAMES frames each '
+                             '(picture i from power-on frame 60 + i * FRAMES)')
     args = parser.parse_args()
     if args.output.exists():
         parser.error('Use a new output directory')
     print(json.dumps(build(args.output, args.route, args.assets, args.jobs,
-                            args.title_art, not args.no_title, mapper=args.md_mapper), indent=2))
+                            args.title_art, not args.no_title, mapper=args.md_mapper,
+                            gallery=args.gallery), indent=2))

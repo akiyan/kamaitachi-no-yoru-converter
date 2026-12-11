@@ -8305,6 +8305,19 @@ int main(bool hardReset)
     // load it again with interrupts off for about ten frames at the title.
     Z80_loadDriver(Z80_DRIVER_XGM2, TRUE);
     XGM2_setLoopNumber(-1);
+#ifdef PORT_BG_GALLERY
+    // A check build (build_rom.py --gallery FRAMES): every background in turn, by the runtime's own
+    // load, each from power-on frame PORT_BG_GALLERY_START + i * PORT_BG_GALLERY on, so a recording
+    // finds picture i by its frame (ops scripts/compose_background_gallery.py). No story runs.
+    for (u16 i = 0; i < BACK_IMAGES; i++)
+    {
+        while (vtimer < PORT_BG_GALLERY_START + (u32)i * PORT_BG_GALLERY) doVBlankFrame();
+        setBackgroundInstant(i);
+        curBg = i;
+        doVBlankFrame();
+    }
+    while (TRUE) doVBlankFrame();
+#endif
 #ifdef PORT_PLAY_TITLE
 #ifdef PORT_LOGO
     if (!bootSequence())     // 起動ロゴと著作権表示。ボタンで飛ばすとタイトルを出さずにしおり選択へ

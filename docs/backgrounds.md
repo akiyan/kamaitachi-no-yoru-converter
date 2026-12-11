@@ -88,6 +88,11 @@ ops の `scripts/compare_backgrounds.py RUN --before RUN --out DIR`：原典・�
 - `block`：誤差がセルの境目で、セルの中より余分に跳ぶ量。パレットの塊があると大きくなる。
 - `grain`：絵の高い周波数の粒のうち、原典にない分。
 
+実機での見え方は、確認用のビルド `converter/md/build_rom.py ROUTE ASSETS OUT --gallery FRAMES` で見ます。
+物語を動かさず、ランタイムの読み込み（`setBackgroundInstant`）で全部の背景を番号順に、電源投入から
+60 + 番号 × FRAMES フレーム目から出します。opsの `scripts/compose_background_gallery.py` がBlastEMの録画から
+各背景の画面を取り出し、プレビューと1画素ずつ照合して、原典と並べた動画にします（2026-12-11は108枚すべて一致）。
+
 12/10版で使った ops の `scripts/measure_background_colors.py`（3×3平均の輝度・色のrmse）は、塊を
 「平均では合っている」と見なしてしまうので、方式の比較には使わない。
 
