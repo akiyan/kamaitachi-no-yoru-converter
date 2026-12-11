@@ -255,16 +255,23 @@ def fade_table():
     return [15] + [min(15, round(-20 * math.log10(level / 128) / 2)) for level in range(1, 129)]
 
 
-def rom_plan(table):
-    """The songs the Game Gear plays, from the SFC ROM's own sequences (2026-11-27, the user: every song the
-    game uses, both scenarios): [(key, entry)] in play order, and where each of the game's songs is:
+def rom_plan(table, played=None, left_out=None):
+    """The songs the Game Gear plays, from the SFC ROM's own sequences: [(key, entry)] in play order, and
+    where each of the game's songs is:
     {'bgm': {logical: index}, 'screens': {name: index}, 'selections': {'logical:control': index},
     'sections': {logical: {'intro', 'theme', 'control', 'first_seconds', 'period_seconds'}},
     'groups': {logical: the fan-made table's song}}.
 
     A story logical plays its table entry without a `trace` tag (rom_songs, `logical`); the screens' songs,
     the songs started inside (`selection`) and a song's next part (`section`) are entries that say so. Every
-    one must have its Game Gear parts (`gg_parts`): a song the game plays without one stops the build."""
+    one must have its Game Gear parts (`gg_parts`): a song this build plays without one stops the build.
+
+    `played` (route_text.songs_played of the ways the build carries) narrows the story's songs to those a
+    way can start, as the MSX2's plan does (2026-12-11): the Game Gear has the first play's ways, so a song
+    only a later play, or a way it leaves out, would play is one it can never sound, and arranging it for
+    the SN76489 would only fill its banks. `left_out`, when a list is given, is filled with the
+    (logical, title) of each song dropped that way, so that the build says which songs it does not carry
+    instead of dropping them quietly. Without `played`, every song of the table."""
     rom = table.get('rom_songs', {})
     plain = {}
     for key, entry in rom.items():
@@ -282,11 +289,22 @@ def rom_plan(table):
             order.append((key, rom[key]))
         return index[key]
     where = dict(bgm={}, screens={}, selections={}, sections={}, groups={})
-    # Every sound the story plays as a song: the table names them in `bgm` and in `rom_bgm` (the sounds the
-    # source starts as an effect that are songs all the same, 12 and 29). Reading `bgm` alone left those two
-    # out of the build without a word, where the Mega Drive's and the MSX2's plans take both (2026-11-29).
+    # Every sound the story plays as a song: the table names them in `bgm` (the fan-made table's own
+    # numbering, kept for `groups`) and in `rom_bgm` (all of them, the sounds the source starts as an
+    # effect included). Reading `bgm` alone left two of those out of the build without a word (2026-11-29).
     sounds = {int(logical) for logical in table.get('bgm', {})} | {
         int(logical) for logical in table.get('rom_bgm', {})}
+    if played is not None:
+        dropped = [(logical, table['rom_songs'].get(plain.get(logical), {}).get('title', ''))
+                   for logical in sorted(sounds - set(played))]
+        # Said here rather than by the caller, so that it is said even when a song this build does play
+        # has no parts and `take` stops below.
+        if dropped:
+            print(f'{len(dropped)} songs no way of this build plays, left out: '
+                  + ', '.join(f'{logical} {title}'.strip() for logical, title in dropped), flush=True)
+        if left_out is not None:
+            left_out.extend(dropped)
+        sounds &= set(played)
     for logical in sorted(sounds):
         where['bgm'][str(logical)] = take(plain.get(logical), f'sound {logical}')
         # `groups` is which sounds are one piece of music, so that a play command on a sound already
@@ -298,11 +316,15 @@ def rom_plan(table):
         where['screens'][name] = take(next((k for k, e in rom.items() if e.get('screen') == name), None),
                                       f'the {name} screen')
     for selection in table.get('selections', []):
+        if selection['logical'] not in sounds:
+            continue
         key = next((k for k, e in rom.items() if e.get('selection') == dict(logical=selection['logical'],
                                                                            control=selection['control'])), None)
         where['selections'][f"{selection['logical']}:{selection['control']}"] = take(
             key, f"sound {selection['logical']} started with control {selection['control']}")
     for section in table.get('sections', []):
+        if section['logical'] not in sounds:
+            continue
         key = next((k for k, e in rom.items() if e.get('section', {}).get('logical') == section['logical']), None)
         theme = rom.get(key, {}).get('section', {})
         where['sections'][str(section['logical'])] = dict(
@@ -332,15 +354,15 @@ def _rom_song_vgm(job):
     gg_mml.compile_vgm(gg_mml.gwi(traced, entry, rom=rom), output, compiler)
 
 
-def build_rom(output, rom, cache=None, mml2vgm=None, jobs=1):
-    """The songs from the ROM's sequences (rom_plan) as the runtime's streams: each traced on the ROM's driver
+def build_rom(output, rom, cache=None, mml2vgm=None, jobs=1, played=None, left_out=None):
+    """The songs from the ROM's sequences (rom_plan, with `played`) as the runtime's streams: each traced on the ROM's driver
     (cached in `cache` by the ROM and the driver model), written as MML for the SN76489 alone
     (gg_mml.gwi, the entry's gg_parts) and compiled by mml2vgm's console compiler (`mml2vgm`, default
     $MML2VGM), then packed with its loop point. Writes music.bin and music.json."""
     import pickle
     import rom_song
     table = json.loads(MAPPING.read_text())
-    order, where = rom_plan(table)
+    order, where = rom_plan(table, played, left_out)
     # The songs' levels are set against one build of the compiler, so its revision is pinned and checked
     # (converter/common/mml2vgm.py); music.json records which build made these songs.
     compiler = mml2vgm_pin.compiler(mml2vgm)

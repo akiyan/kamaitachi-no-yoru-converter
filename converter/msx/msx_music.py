@@ -173,23 +173,14 @@ def song_attenuation(song, options):
     return min(15, max(0, steps)), max(0, -steps)
 
 
-STARTS = (0x1041, 0x1043, 0x1048)     # the audio tokens that start a song (gg_music.commands)
-
-
-def played(token_lists):
-    """The logical sounds the token lists start as songs may be (STARTS): what rom_plan's `played` takes."""
-    return {token[2][-1] for tokens in token_lists for token in tokens
-            if token[0] == 'audio' and token[1] in STARTS and token[2]}
-
-
 def rom_plan(table, played=None):
     """The songs the MSX2 plays, from the SFC ROM's own sequences: [(key, entry)] in play order, and where
     each of the game's songs is: {'bgm': {logical: index}, 'screens': {name: index},
     'selections': {'logical:control': index}, 'sections': {logical: {...}}}.
 
-    `played` (played() of the ways the build carries) narrows the table's story songs to those: a song of a
-    later play or of a way this port leaves out (route_text.ways) is no song the MSX2 can reach, and takes
-    no room in its ROM. Without it, every song of the table.
+    `played` (route_text.songs_played of the ways the build carries) narrows the table's story songs to
+    those: a song of a later play or of a way this port leaves out (route_text.ways) is no song the MSX2
+    can reach, and takes no room in its ROM. Without it, every song of the table.
 
     The Game Gear's rom_plan, read for this chip (the MSX2 moved to the ROM's sequences on 2026-11-29, the
     last console to): a story logical plays its table entry without a `trace` tag, and the screens' songs,

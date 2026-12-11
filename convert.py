@@ -135,12 +135,17 @@ def convert_gg(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
     """The Game Gear ROM: the power-on logo, copyright and title, then the route's text, with
     the songs from the ROM's sequences on the PSG (docs/gg.md)."""
     try:
-        # The songs from the SFC ROM's own sequences, through mml2vgm (2026-11-27; the fan-made MIDI before).
-        music = gg_music.build_rom(output / 'assets/music', (source / 'original.smc').read_bytes(),
-                                   cache=trace_cache, mml2vgm=mml2vgm, jobs=jobs)
         left_out = []
         ways = route_text.load_ways(source, ROOT, left_out)
         report['left_out_ways'] = left_ways(json.loads((source / 'route/route.json').read_text()), left_out)
+        # The songs from the SFC ROM's own sequences, through mml2vgm (2026-11-27; the fan-made MIDI before),
+        # and only those these ways can start (2026-12-11, as the MSX2's build does).
+        left_out_songs = []
+        music = gg_music.build_rom(output / 'assets/music', (source / 'original.smc').read_bytes(),
+                                   cache=trace_cache, mml2vgm=mml2vgm, jobs=jobs,
+                                   played=route_text.songs_played(way.tokens for way in ways),
+                                   left_out=left_out_songs)
+        report['left_out_songs'] = [dict(logical=logical, title=title) for logical, title in left_out_songs]
         sfx = gg_sfx.build(source, output / 'assets/sfx', ways[0].tokens,
                            others=[way.tokens for way in ways[1:]])
         credits = gg_credits.build(source, output / 'assets/credits')
@@ -214,7 +219,7 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
             source, output / 'assets/scene', [way.tokens for way in ways], rom,
             [msx_figures.blinds(way.tokens, o, e, rom) for way, (e, o) in zip(ways, sources)])
         music = msx_music.build(output / 'assets/music', rom, cache=trace_cache, mml2vgm=mml2vgm,
-                                jobs=jobs, played=msx_music.played(way.tokens for way in ways))
+                                jobs=jobs, played=route_text.songs_played(way.tokens for way in ways))
         commands = msx_music.commands(tokens, music)
         sfx = msx_sfx.build(source, output / 'assets/sfx', tokens, [way.tokens for way in ways[1:]])
         morphs = gg_text.morph_steps(ways)      # the $103F steps below 30: pictures loaded darker
