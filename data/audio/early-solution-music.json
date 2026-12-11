@@ -2158,6 +2158,29 @@
         "32": "F6",
         "33": "F6"
       },
+      "gg_parts": {
+        "S1": [
+          0
+        ],
+        "S2": [
+          1,
+          3
+        ],
+        "S4": [
+          7
+        ]
+      },
+      "gg_noise_clock": true,
+      "gg_arrange": {
+        "S1": "fold"
+      },
+      "gg_left_out": {
+        "2": "the pad's quieter pair (sample 34 then 20, 8 dB under voices 1 and 3, which hold the same chord): square 3 clocks the noise so the beat's toms keep their own bands, and the two squares left carry the bass and the pad's louder pair",
+        "4": "the pad's quieter pair, as voice 2 (it takes turns with voice 2 as voice 3 does with voice 1)",
+        "5": "one of the two plucked lines (sample 2, 156 notes, 10 dB under the bass): no square left once the bass and the pad have one each",
+        "6": "the other plucked line (sample 2, 153 notes), as voice 5"
+      },
+      "gg_notes": "Game Gear (2026-12-11): the first song to want the noise clock for what it was made for. The beat is toms - sample 32 at 210 and 297 Hz, sample 33 at 534 and 755 Hz, 216 hits - and the chip's own rates stop at 911 Hz, so until 2026-12-11 the whole beat would have hissed two octaves over itself. Square 3 clocks the noise instead (gg_noise_clock) and each hit sounds on its sample's band, as white noise, since neither tom has a pitch of its own (tonality 0.00). Square 1 takes the bass (voice 0, 165 notes at 43-87 Hz, folded note by note into the octave above A2 rather than lifted as a line), square 2 the pad's louder pair (voices 1 and 3 in turn, 76 notes, sample 34 in the first half and 20 in the second). Left out: the pad's quieter pair (voices 2 and 4, 8 dB under the same chord) and both plucked lines (voices 5 and 6, 10 dB under the bass), since the clock leaves two squares. Measured: pitch correlation 0.97 at +0 semitones, the 5 s windows within 1.4 dB, the bands within 1 dB from 125 to 500 Hz, and the loudest moment -23.9 dB, 5.9 dB under the scale every Game Gear song shares. The toms lift the mix less than the source's (+2.1 against +5.0 and +0.7 against +2.8) though the ear rule hardly touches them (it adds 1 to 2 dB at these bands); the source's own 64 ms echo, which no port has, fills what lies between the hits. Song data 6,623 bytes.",
       "md_notes": "Mega Drive (2026-11-30): FM 1 the bass (voice 0, sample 1), FM 2 and 3 the two plucked lines (voices 5 and 6, sample 2), FM 4 and 5 the pad the driver holds across four voices that take turns in pairs (1 with 3, 2 with 4; samples 20 and 34), and FM 6 the DAC for the beat (voice 7, samples 32 and 33). The beat's four hits sit at 210, 297, 534 and 755 Hz, far under the PSG noise's lowest rate, so they are PCM, not noise.",
       "evidence": "2026-11-30: the song ending 12 fades in at $08:BF6E ($1043 [100, 24]) and fades out at $08:C012. The driver's trace gives a turn of 106.5338 s from 1.864 s, the first note at 1.559 s. Eight voices: 0 the bass (sample 1), 1-4 a chord held on sample 34, 5 and 6 a line each on sample 2, 7 the percussion (samples 32, 33). It was taken for an ambience at first and played as a 1.1 s PCM loop, which the user heard as a sound effect looping."
     },
