@@ -25,16 +25,15 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 import boot_logo  # noqa: E402
-from build_title import MD_LEVELS  # noqa: E402
+from build_title import LEVELS, level_table  # noqa: E402
 
 PLANE_W, PLANE_ROWS = 64, 29        # BG1 rows 0-231 cover screen rows 0-223 shown from BG row 1
 PALETTE_SLOTS = 15
-LEVELS = np.array(MD_LEVELS)
 
 
-def md_words(rgb5):
-    """5-bit RGB rows to Mega Drive color words."""
-    q = LEVELS[np.asarray(rgb5)]
+def md_words(rgb5, levels=LEVELS):
+    """5-bit RGB rows to Mega Drive color words (levels: build_title.level_table)."""
+    q = np.asarray(levels)[np.asarray(rgb5)]
     return (q[..., 2] << 9) | (q[..., 1] << 5) | (q[..., 0] << 1)
 
 
@@ -62,8 +61,22 @@ def split_palettes(cells, slots=PALETTE_SLOTS):
     raise ValueError('The logo colors do not fit two Mega Drive palettes')
 
 
+def logo_levels(frames):
+    """The 3-bit level of each 5-bit value over every picture of the logo (build_title.level_table)."""
+    layers, images = {}, []
+    for f in frames:
+        key = id(f['vram'])
+        if key not in layers:
+            layers[key] = boot_logo.bg1_layers(f['vram'])
+        picture, _ = boot_logo.compose(f, layers[key])
+        colors = boot_logo.colors(f['cgram'])[picture]
+        images += [colors[..., k] for k in range(3)]
+    return level_table(images)
+
+
 def convert(rom):
     frames = boot_logo.display(boot_logo.run(rom))
+    levels = logo_levels(frames)
     final = frames[-1]['vram']
     split = next(i for i, f in enumerate(frames) if f['vram'] is final)
     layers = {}
@@ -78,7 +91,7 @@ def convert(rom):
     pictures = []
     for f in frames[:split]:
         picture, _ = boot_logo.compose(f, layer(f))
-        pictures.append(md_words(boot_logo.colors(f['cgram'])[picture]))
+        pictures.append(md_words(boot_logo.colors(f['cgram'])[picture], levels))
     lit = np.zeros((boot_logo.LINES, 256), dtype=bool)
     for words in pictures:
         lit |= words != 0
@@ -145,7 +158,7 @@ def convert(rom):
     # Per-frame palettes: backdrop, PAL1, PAL2, PAL3 (16 words each, slot 0 unused).
     palettes, palette_of = {}, []
     for i, f in enumerate(frames):
-        words = md_words(boot_logo.colors(f['cgram']))
+        words = md_words(boot_logo.colors(f['cgram']), levels)
         sets = [0] * 64
         if i < split:
             for c, s in slot.items():
@@ -221,13 +234,14 @@ def md_frame(logo, i):
 def check(rom, logo):
     """Every frame of the Mega Drive data equals the source picture in Mega Drive colors."""
     frames = boot_logo.display(boot_logo.run(rom))
+    levels = logo_levels(frames)
     layers = {}
     for i, f in enumerate(frames):
         key = id(f['vram'])
         if key not in layers:
             layers[key] = boot_logo.bg1_layers(f['vram'])
         picture, _ = boot_logo.compose(f, layers[key])
-        expected = md_words(boot_logo.colors(f['cgram'])[picture])
+        expected = md_words(boot_logo.colors(f['cgram'])[picture], levels)
         if not np.array_equal(md_frame(logo, i), expected):
             raise ValueError(f'Logo frame {i} differs from the source')
     return len(frames)

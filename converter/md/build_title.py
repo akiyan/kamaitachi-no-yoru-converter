@@ -35,11 +35,6 @@ _spec.loader.exec_module(genback)
 
 DAC = genback.DAC_LEVELS.astype(float)          # what each 3-bit level puts out (0 49 87 ... 255)
 
-# The power-on logo's levels (build_logo): the nearest of evenly spaced levels, and 16 one lower.
-MD_LEVELS = [round(value * 7 / 31) for value in range(32)]
-MD_LEVELS[16] = 3
-
-
 def source_rgb8(color):
     """The SFC's 15-bit color as the 8-bit values the screen shows (5 bits spread to 8)."""
     return np.array([(color >> shift & 31) << 3 | (color >> shift & 31) >> 2 for shift in (0, 5, 10)])
@@ -49,12 +44,78 @@ def lightness(value):
     return np.cbrt((np.asarray(value, dtype=float) / 255.0) ** genback.GAMMA + genback.FLARE)
 
 
-def nearest(color):
-    """(r, g, b) 3-bit levels: each component's level whose DAC output is nearest by lightness.
+def nearest_level(value):
+    """The 3-bit level whose DAC output is nearest by lightness to the SFC's 5-bit value."""
+    return int(np.abs(lightness(value << 3 | value >> 2) - lightness(DAC)).argmin())
+
+
+# Each 5-bit value's level by itself. Evenly spaced levels (round(v * 7 / 31)) put 3, 7, 8 and
+# 12 a level too bright and 24 and 28 a level too dark.
+LEVELS = [nearest_level(value) for value in range(32)]
+TIE = 0.1          # of the gap between two levels: nearer than this to the middle is a tie
+
+
+def level_table(images):
+    """[3-bit level for each 5-bit value] for a picture: images are arrays of 5-bit components
+    (each component of each picture as its own array).
+
+    Each value takes its nearest level by lightness, except where that is a tie: the source's
+    light gray 28 (231) is as near 206 as 255. There the choice keeps the borders the picture
+    has: a value that would join a value it borders (as 28 would join the white 31 of the power-on
+    logo's lines, and the lines would vanish) takes the other level. The levels keep the values'
+    order; among the ways with the fewest lost borders (counted by the pixels along them and their
+    lightness), the one nearest by lightness."""
+    count, borders = np.zeros(32), np.zeros((32, 32))
+    for image in images:
+        image = np.asarray(image)
+        count += np.bincount(image.ravel(), minlength=32)
+        for a, b in ((image[:, 1:], image[:, :-1]), (image[1:], image[:-1])):
+            apart = a != b
+            np.add.at(borders, (np.minimum(a, b)[apart], np.maximum(a, b)[apart]), 1)
+    value_light = lightness(np.arange(32) << 3 | np.arange(32) >> 2)
+    level_light = lightness(DAC)
+    choices = []
+    for v in range(32):
+        far = np.abs(value_light[v] - level_light)
+        best, second = np.argsort(far)[:2]
+        tie = abs(far[best] - far[second]) < TIE * abs(level_light[best] - level_light[second])
+        choices.append(sorted({int(best), int(second)}) if tie and count[v] else [int(best)])
+    # A shortest path over the values in order: (lost borders, lightness error), the state being
+    # the level and where the run of values on that level starts.
+    used = [v for v in range(32) if count[v]]
+    ways = {(level, 0): ((0.0, count[used[0]] * (value_light[used[0]] - level_light[level]) ** 2), None)
+            for level in choices[used[0]]}
+    history = [ways]
+    for i in range(1, len(used)):
+        v, nxt = used[i], {}
+        for (level, run), ((lost, error), _) in ways.items():
+            for to in choices[v]:
+                if to < level:
+                    continue
+                joined = sum(borders[used[j], v] * (value_light[v] - value_light[used[j]]) ** 2
+                             for j in range(run, i)) if to == level else 0.0
+                key = (to, run if to == level else i)
+                cost = (lost + joined, error + count[v] * (value_light[v] - level_light[to]) ** 2)
+                if key not in nxt or cost < nxt[key][0]:
+                    nxt[key] = (cost, (level, run))
+        if not nxt:
+            raise ValueError('No order-keeping levels for the picture')
+        ways = nxt
+        history.append(ways)
+    table = list(LEVELS)
+    key = min(ways, key=lambda k: ways[k][0])
+    for i in range(len(used) - 1, -1, -1):
+        table[used[i]] = key[0]
+        key = history[i][key][1]
+    return table
+
+
+def nearest(color, levels=LEVELS):
+    """(r, g, b) 3-bit levels of a 15-bit color (levels: a table from level_table).
 
     The 5-bit gray 16 of the snow's darkest step falls to level 3 this way, below the snow's main
     level 4, so the outer outline of the lettering stays apart from the snow."""
-    return tuple(int(np.abs(lightness(v) - lightness(DAC)).argmin()) for v in source_rgb8(color))
+    return tuple(levels[color >> shift & 31] for shift in (0, 5, 10))
 
 
 def word(levels):
@@ -93,7 +154,7 @@ def hue_kept(sequence, states):
     return kept
 
 
-def blend_paths(sequences, pixels, rounds=2):
+def blend_paths(sequences, pixels, rounds=2, levels=LEVELS):
     """[[3-bit levels at each step] for each color] for colors that change along the blend.
 
     sequences: [[15-bit source color at each step]] for each color; pixels: an image of color
@@ -117,9 +178,9 @@ def blend_paths(sequences, pixels, rounds=2):
     source_light = genback.light(np.array([[source_rgb8(c) for c in seq] for seq in sequences], float))
     source_lab = genback.oklab(source_light)                                   # color, step, 3
     target = genback.oklab(np.einsum('kp,ksc->spc', weights, source_light))   # step, pixel, 3
-    ends = [(LATTICE_ID[nearest(seq[0])], LATTICE_ID[nearest(seq[-1])]) for seq in sequences]
+    ends = [(LATTICE_ID[nearest(seq[0], levels)], LATTICE_ID[nearest(seq[-1], levels)]) for seq in sequences]
     # The nearest levels at each step, as the start, and for colors that show nowhere.
-    paths = np.array([[LATTICE_ID[nearest(c)] for c in seq] for seq in sequences])
+    paths = np.array([[LATTICE_ID[nearest(c, levels)] for c in seq] for seq in sequences])
     for k, (a, z) in enumerate(ends):
         lo, hi = np.minimum(LATTICE[a], LATTICE[z]), np.maximum(LATTICE[a], LATTICE[z])
         paths[k] = [LATTICE_ID[tuple(int(v) for v in np.clip(LATTICE[i], lo, hi))] for i in paths[k]]
@@ -163,7 +224,8 @@ def blend_paths(sequences, pixels, rounds=2):
 
 
 def md_steps(snow_source, logo_source, snow, logo):
-    """(snow steps, lettering steps) as MD color words: the still palettes by nearest levels, the
+    """(snow steps, lettering steps) as MD color words: the still palettes by nearest levels
+    (level_table over the pictures the screen holds), the
     blend (the second spray and the 31 steps after it, and the lettering's 32) by blend_paths."""
     snow_source, logo_source = [list(p) for p in snow_source], [list(p) for p in logo_source]
     start = len(snow_source) - len(logo_source)            # the snow step where the blend starts
@@ -174,15 +236,21 @@ def md_steps(snow_source, logo_source, snow, logo):
         for index in range(1, 16):
             numbers[where & (image == index)] = len(sequences)
             sequences.append([palette[index] for palette in palettes])
-    paths = blend_paths(sequences, numbers)
-    snow_steps = [[word(nearest(c)) for c in palette] for palette in snow_source[:start]]
+    # The pictures the screen holds: the hidden snow, the sprayed blood with the red lettering, the
+    # snow back with the lettering.
+    held = [np.asarray(snow_source[0])[snow],
+            np.where(logo > 0, np.asarray(logo_source[0])[logo], np.asarray(snow_source[start])[snow]),
+            np.where(logo > 0, np.asarray(logo_source[-1])[logo], np.asarray(snow_source[-1])[snow])]
+    levels = level_table([picture >> shift & 31 for picture in held for shift in (0, 5, 10)])
+    paths = blend_paths(sequences, numbers, levels=levels)
+    snow_steps = [[word(nearest(c, levels)) for c in palette] for palette in snow_source[:start]]
     snow_steps += [[0] + [word(paths[index - 1][s]) for index in range(1, 16)]
                    for s in range(len(logo_source))]
     logo_steps = [[0] + [word(paths[15 + index - 1][s]) for index in range(1, 16)]
                   for s in range(len(logo_source))]
     for steps, palettes in ((snow_steps, snow_source), (logo_steps, logo_source)):
         for row, palette in zip(steps, palettes):
-            row[0] = word(nearest(palette[0]))
+            row[0] = word(nearest(palette[0], levels))
     return snow_steps, logo_steps
 
 

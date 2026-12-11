@@ -46,5 +46,24 @@ class BlendPaths(unittest.TestCase):
         self.assertGreater((together > 1e-6).sum(), (alone > 1e-6).sum())
 
 
+class LevelTable(unittest.TestCase):
+    def test_each_value_takes_its_nearest_level_by_the_dac(self):
+        # Evenly spaced levels put 3, 7, 8 and 12 a level too bright and 24 a level too dark.
+        table = B.level_table([np.full((4, 4), v) for v in range(32)])
+        self.assertEqual([table[v] for v in (3, 7, 12, 24)], [0, 1, 2, 6])
+        self.assertEqual(table[0], 0)
+        self.assertEqual(table[31], 7)
+        self.assertEqual(table, sorted(table))
+
+    def test_a_tie_keeps_the_border_the_picture_has(self):
+        # The light gray 28 (231) is as near 206 (level 6) as 255 (7). Beside the white 31 it
+        # takes 206, so a white line on it stays; with no white beside it, 255.
+        gray = np.full((8, 8), 28)
+        lined = gray.copy()
+        lined[3] = 31
+        self.assertEqual(B.level_table([lined])[28], 6)
+        self.assertEqual(B.level_table([gray])[28], 7)
+
+
 if __name__ == '__main__':
     unittest.main()
