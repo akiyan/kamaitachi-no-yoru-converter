@@ -3376,7 +3376,22 @@
       "fm_voices": {
         "19": "bell4_md"
       },
-      "notes": "Sound 28 is the other sequence of すてきな宝物 (sound 27): the same 36.13 s turn, the same music box (sample 19) in three registers, each a pair of the driver's voices taking turns. FM 1 = the high register (voices 0 and 1), 2 = the middle one (2 and 3), 3 = the low one (4 and 5, 1.5 s gates). No drums."
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          2,
+          3
+        ],
+        "S3": [
+          4,
+          5
+        ]
+      },
+      "notes": "Sound 28 is the other sequence of すてきな宝物 (sound 27): the same 36.13 s turn, the same music box (sample 19) in three registers, each a pair of the driver's voices taking turns. FM 1 = the high register (voices 0 and 1), 2 = the middle one (2 and 3), 3 = the low one (4 and 5, 1.5 s gates). No drums.",
+      "gg_notes": "Game Gear (2026-12-11): sound 28, the other sequence of すてきな宝物, takes the layout 327 already has - the music box (sample 19) in its three registers, each a pair of voices the driver hands from one to the other, on the three squares. Square 1 is the high register (voices 0 and 1, 68 notes at 519-1851 Hz), square 2 the middle one (voices 2 and 3, 91 notes at 292-519 Hz), square 3 the low one (voices 4 and 5, 23 notes at 231-463 Hz with 1.5 s gates). Nothing is left out and nothing folds: the lowest note is 231 Hz, well over A2, and the song has no drums, so the noise stays silent. Measured: pitch correlation 0.98 at +0 semitones, loudness over time 0.96, the 5 s windows within 2.3 dB, the bands within 2 dB from 60 to 1000 Hz (2 kHz 3 dB under, over 8 kHz the squares' own partials). The loudest moment is -32.6 dB, 14.6 dB under the scale every Game Gear song shares, because the source's music box is this quiet: its voices sit at -34 to -44 dB, and against the source's own level the song is 0.8 dB down. Song data 1,916 bytes."
     },
     "360": {
       "title": "弟切草のテレビの曲（ROMの曲データから変換）",
