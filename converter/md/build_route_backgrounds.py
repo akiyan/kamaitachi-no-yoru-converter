@@ -721,8 +721,10 @@ def conversion_settings(profile, raw_id, needs_silhouette):
 
 
 # Pictures of the screens before the story (build_profile.py): shown with
-# text on the reserved PAL0 colors, so they never use PAL0 themselves.
-EXTRA_SETTINGS = dict(resampling='nearest', palette='off')
+# text on the reserved PAL0 colors, so they never use PAL0 themselves. They are dithered like the
+# story's pictures (until 2026-12-11 they were not: the quantizer of then paired red with green on
+# the night's dark sepia; the light-and-OKLab one halves the pension's error and keeps it warm).
+EXTRA_SETTINGS = dict(palette='off')
 
 
 def build(route_path, decode, output, background_art=None, extra=()):
