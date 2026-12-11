@@ -230,9 +230,19 @@ class TitleConversion(unittest.TestCase):
             self.assertEqual(logo[0][6], 0x000E)
             self.assertEqual(logo[-1][6:11], hidden[1:6])
             self.assertEqual(manifest['music'], 48)
-            # 5-bit gray 16 uses the darker 3-bit level; 20 and 19 keep the nearest levels.
+            # Each component takes the level whose DAC output is nearest by lightness: the gray 16
+            # (132) falls to 119, below the snow's main 146; the red 12 (99) to 87, 8 (66) to 49.
             self.assertEqual(manifest['snow_steps'][0][1:6], [0x0AAA, 0x0888, 0x0888, 0x0888, 0x0666])
-            self.assertEqual(manifest['snow_steps'][1][1:6], [0x0006, 0x0006, 0x0004, 0x0004, 0x0002])
+            self.assertEqual(manifest['snow_steps'][1][1:6], [0x0006, 0x0004, 0x0004, 0x0002, 0x0002])
+            # The blend starts at the sprayed palette and ends at the hidden snow, and no component
+            # turns back on the way.
+            md = manifest['snow_steps']
+            self.assertEqual(md[2][1:6], md[1][1:6])
+            self.assertEqual(md[-1], md[0])
+            for index in range(1, 16):
+                for shift in (1, 5, 9):
+                    levels = [row[index] >> shift & 7 for row in md[2:]]
+                    self.assertTrue(levels == sorted(levels) or levels == sorted(levels, reverse=True), levels)
             snow_image = list(Image.open(root / 'title/snow.png').tobytes())
             logo_image = list(Image.open(root / 'title/logo.png').tobytes())
             self.assertEqual(snow_image[:8], [1 + x % 15 for x in range(8)])
