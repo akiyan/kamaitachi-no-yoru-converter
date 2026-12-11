@@ -54,16 +54,28 @@ class GgMmlTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'square 3 clocks the noise bass'):
             gg_mml.gwi(events, low(gg_parts={'S3N': [0], 'S3': [1]}))
 
-    def test_square_3_can_clock_the_drums_noise_instead_of_playing_a_line(self):
-        """The three fixed noise rates sit at 2493, 1507 and 911 Hz, so a drum whose own band lies under them
-        comes out a hiss (323's 76 Hz pulse, 2026-12-11). `gg_noise_clock` gives the noise square 3's tone
-        instead (w7, white noise), set per hit from the sample's band, and square 3 then has no line."""
+    def test_square_3_clocks_a_drum_that_lies_under_the_fixed_rates(self):
+        """The three fixed noise rates sit at 2493, 1507 and 911 Hz. A drum whose own band lies under them
+        has to be played brighter than it is, and song 23's 76 Hz pulse came out a hiss over the music
+        (2026-12-11). With `gg_noise_clock` square 3 clocks the noise instead, and such a drum plays as
+        periodic noise - a pulse on the sample's own band, a low drum with a pitch - while a snare, whose
+        band a fixed rate reaches, keeps that rate and its white hiss."""
+        self.assertEqual(gg_mml.noise_rate(68.0, True), (3, 68.0 * gg_mml.NOISE_BASS_OVER, False))
+        self.assertEqual(gg_mml.noise_rate(68.0, False)[0], 6)        # without the clock: the lowest rate
+        self.assertEqual(gg_mml.noise_rate(774.0, True)[0], 6)        # near a fixed rate: white, as before
+        self.assertEqual(gg_mml.noise_rate(2400.0, True)[0], 4)
+        step = int(gg_mml.rom_song.DSP_RATE / 1000)                   # samples of one step at 1000 Hz
+        periodic = gg_mml._lfsr(1000.0, 0.05, white=False)[::step]
+        white = gg_mml._lfsr(1000.0, 0.05, white=True)[::step]
+        self.assertEqual(list(periodic[:16]), list(periodic[16:32]))  # repeats: a pulse of 1/16 of the rate
+        self.assertEqual(sum(1 for value in periodic[:16] if value > 0), 1)
+        self.assertNotEqual(list(white[:16]), list(white[16:32]))
+
+    def test_the_noise_clock_asks_for_square_3_and_a_noise_part(self):
         events = sorted(note(0, R, 0, 1, 1000), key=lambda e: e[0])
         drum = song(parts={'1': dict(drums={'1000': 40}, name='a drum')}, gg_parts={'S4': [0]},
                     gg_noise_clock=True)
         text = gg_mml.gwi(events, drum)
-        self.assertIn('w7', text)                      # not one of the fixed rates
-        self.assertNotIn('w4', text)
         self.assertIn("'S3 T250 q0 v0", text)          # square 3 silent, only the rate
         self.assertNotIn("'S3 @", text)                # and no line of its own
         with self.assertRaisesRegex(ValueError, 'square 3 clocks the noise'):
