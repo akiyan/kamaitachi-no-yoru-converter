@@ -230,10 +230,12 @@ class TitleConversion(unittest.TestCase):
             self.assertEqual(logo[0][6], 0x000E)
             self.assertEqual(logo[-1][6:11], hidden[1:6])
             self.assertEqual(manifest['music'], 48)
-            # Each component takes the level whose DAC output is nearest by lightness: the gray 16
-            # (132) falls to 119, below the snow's main 146; the red 12 (99) to 87, 8 (66) to 49.
+            # Each component takes the level whose DAC output is nearest by lightness: the red 12
+            # (99) falls to 87. The gray 16 (132) and the red 8 (66) are ties; the side that keeps
+            # the border with the values beside them wins: 16 goes below the snow's main 146, 8
+            # above the red 6 (49) it borders here.
             self.assertEqual(manifest['snow_steps'][0][1:6], [0x0AAA, 0x0888, 0x0888, 0x0888, 0x0666])
-            self.assertEqual(manifest['snow_steps'][1][1:6], [0x0006, 0x0004, 0x0004, 0x0002, 0x0002])
+            self.assertEqual(manifest['snow_steps'][1][1:6], [0x0006, 0x0004, 0x0004, 0x0004, 0x0002])
             # The blend starts at the sprayed palette and ends at the hidden snow, and no component
             # turns back on the way.
             md = manifest['snow_steps']
