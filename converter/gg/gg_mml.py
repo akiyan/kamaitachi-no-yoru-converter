@@ -191,6 +191,14 @@ def band_of(rom, note, adsr):
     return noise_centroid(rom, note[3], note[4], adsr) if rom is not None else NOISE_CENTRES[-1]
 
 
+def tonal_of(rom, note):
+    """Whether the sample a note plays has a pitch of its own (rom_mml.tonality, the measure every port
+    shares, against TONELESS). Nothing of the Mega Drive's writer is read here but this measurement of
+    the source, as rom_song's own are."""
+    import rom_mml
+    return rom is not None and rom_mml.tonality(rom, note[3], note[4]) >= rom_mml.TONELESS
+
+
 def _lfsr(shift, seconds=0.35, white=True, rate=None):
     """The chip's own noise as a wave: a 16-bit shift register (taps 0 and 3) stepped `shift` times a
     second, held between steps. White noise takes the feedback from both taps; periodic noise shifts a
@@ -230,20 +238,23 @@ def noise_weight(rom, sample, pitch, adsr, shift, white, tools=TOOLS):
     return _WEIGHTS[key]
 
 
-def noise_rate(band, clocked, fixed=None):
+def noise_rate(band, clocked, fixed=None, tonal=False):
     """(mml2vgm's noise mode, its shift clock in Hz, white?) for a hit or a line of the noise whose sample's
-    own band is `band` Hz (noise_centroid).
+    own band is `band` Hz (noise_centroid) and which has a pitch of its own or not (`tonal`, rom_mml.tonality
+    against TONELESS).
 
     Without square 3's clock the chip has three rates, and a drum under the lowest of them (911 Hz) can
-    only be had brighter than it is. With it (`gg_noise_clock`) such a drum plays as PERIODIC noise whose
-    pulse sits on the sample's own band - a low drum with a pitch, which is what the source has - rather
-    than as white noise at a rate so slow that it rattles (the user, 2026-12-11: the run of noise at the
-    opening really feels like noise). A sample whose band a fixed rate reaches keeps that rate and its
-    white hiss, clock or no clock: a snare is noise, not a pitch.
+    only be had brighter than it is. With it (`gg_noise_clock`) such a drum keeps its own band, as white
+    noise at that rate (w7) or, where the sample has a pitch, as PERIODIC noise whose pulse sits on the
+    band (w3). Song 23's two low drums are each kind and the user heard the difference on 2026-12-11: its
+    pulse (sample 28, tonality 0.67) ran through the opening and rattled as white noise, where the periodic
+    pulse gives it the low pitch the source has; its kick (sample 3, tonality 0.00) has no pitch to give and
+    was better as noise. A sample whose band a fixed rate reaches keeps that rate and its white hiss, clock
+    or no clock: a snare is noise, not a pitch.
     `fixed`: the mode the caller would use without a clock (the drums' own choice by pitch)."""
     band = max(band, 1.0)
     if clocked and band < NOISE_CENTRES[-1] / CLOCK_UNDER:
-        return 3, band * NOISE_BASS_OVER, False
+        return (3, band * NOISE_BASS_OVER, False) if tonal else (7, band / NOISE_OVER_SQUARE3, True)
     mode = fixed if fixed is not None else \
         4 + min(range(3), key=lambda index: abs(math.log2(NOISE_CENTRES[index] / band)))
     return mode, FIXED_SHIFTS[max(0, min(2, mode - 4))], True
@@ -450,7 +461,8 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
                     adsr_ = tuple((note[8] or {}).get('adsr') or ()) or None
                     fixed = None if str(note[3]) in on_noise else \
                         4 + min(2, max(0, round(-math.log2(note[4] / top_pitch))))
-                    _mode, shift, white = noise_rate(band_of(rom, note, adsr_), clocked, fixed)
+                    _mode, shift, white = noise_rate(band_of(rom, note, adsr_), clocked, fixed,
+                                                     tonal_of(rom, note))
                     weight = noise_weight(rom, note[3], note[4], adsr_, shift, white)
                 # With the note's own gain (level_of adds it too): a sample raised by gg_gains is what
                 # clips, and a check blind to the gains would call a clipped song clean.
@@ -576,7 +588,7 @@ def _noise_part(song, struck, parts, on_noise, total, rom, curves, peak_of, leve
         sustained = str(note[3]) in on_noise and rom is not None
         adsr_ = tuple((note[8] or {}).get('adsr') or ()) or None
         fixed = None if sustained else 4 + min(2, max(0, round(-math.log2(note[4] / top))))
-        mode, shift, _white = noise_rate(band_of(rom, note, adsr_), clocked, fixed)
+        mode, shift, _white = noise_rate(band_of(rom, note, adsr_), clocked, fixed, tonal_of(rom, note))
         weight = noise_weight(rom, note[3], note[4], adsr_, shift, _white) if rom is not None else 0.0
         if mode != mode_now:
             out.append(f'w{mode}')
@@ -634,8 +646,8 @@ def _clock_part(line, total, rom):
         if following <= start:
             continue
         adsr_ = tuple((note[8] or {}).get('adsr') or ()) or None
-        mode, shift, _white = noise_rate(band_of(rom, note, adsr_), True)
-        if mode != 3:                      # a fixed rate: square 3 has nothing to say for this hit
+        mode, shift, _white = noise_rate(band_of(rom, note, adsr_), True, None, tonal_of(rom, note))
+        if mode not in (3, 7):             # a fixed rate: square 3 has nothing to say for this hit
             continue
         key = max(PSG_LOWEST, min(119, round(69 + 12 * math.log2(max(shift, 1.0) / 440))))
         if key == held:                    # the tone stands until another hit needs another one
