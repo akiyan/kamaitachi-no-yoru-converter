@@ -51,6 +51,15 @@ PSG_LOWEST = 45
 # shift clock (the measurement below), and NOISE_CENTRES has its white noise at 911 Hz. Each hit sets the
 # tone itself, so every drum of a song keeps its own band; the cost is square 3, which then has no line.
 NOISE_OVER_SQUARE3 = 911.0 / 1748.0
+# The shift clock of each fixed rate (the clock divided by 512, 1024 and 2048, halved by the tone's own
+# toggle): 1748 Hz is the measurement below, and the others are its doubles.
+FIXED_SHIFTS = (6992.0, 3496.0, 1748.0)
+# The periodic noise shifts one bit around the register, so it repeats every 16 steps and sounds this
+# far under square 3's tone (the same measurement: square 3 at 1748 Hz, the noise at 109.2 Hz).
+NOISE_BASS_OVER = 16.0
+# A drum whose band lies this far under the lowest fixed rate takes square 3's clock instead, where the
+# song has one to give (gg_noise_clock): nearer than that, the fixed rate is close enough to keep.
+CLOCK_UNDER = 1.4
 # "S3N": periodic noise clocked by square 3, which sounds 16 times lower than square 3's tone (the Game
 # Gear's 16-bit noise register; measured in libvgm 2026-11-26: square 3 at 1748 Hz, the noise at 109.2 Hz).
 # Square 3 plays the line four octaves up without a sound; the line takes square 3 and the noise. Its tone
@@ -77,7 +86,7 @@ NOISE_CENTRES = (2493.0, 1507.0, 911.0)
 # DSP samples between the S-DSP envelope's steps at each rate; a falling envelope loses 1/256 of itself a step.
 SDSP_PERIOD = (0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128, 96, 80, 64, 48, 40, 32, 24,
                20, 16, 12, 10, 8, 6, 5, 4, 3, 2, 1)
-_CURVES, _WEIGHTS, _CENTROID = {}, {}, {}
+_CURVES, _WEIGHTS, _CENTROID, _NOISE = {}, {}, {}, {}
 
 
 def clock(at):
@@ -174,6 +183,70 @@ def noise_mode(rom, sample, pitch, adsr):
     """mml2vgm's noise rate (4 to 6) whose band sits closest to the sample's own."""
     centroid = max(noise_centroid(rom, sample, pitch, adsr), 1.0)
     return 4 + min(range(3), key=lambda index: abs(math.log2(NOISE_CENTRES[index] / centroid)))
+
+
+def band_of(rom, note, adsr):
+    """The band of the sample a note plays, or the lowest fixed rate where there is no ROM to measure
+    (the tests' synthetic traces)."""
+    return noise_centroid(rom, note[3], note[4], adsr) if rom is not None else NOISE_CENTRES[-1]
+
+
+def _lfsr(shift, seconds=0.35, white=True, rate=None):
+    """The chip's own noise as a wave: a 16-bit shift register (taps 0 and 3) stepped `shift` times a
+    second, held between steps. White noise takes the feedback from both taps; periodic noise shifts a
+    single bit around the register, so it repeats every 16 steps and sounds as a pulse of 1/16 of the
+    rate (NOISE_BASS_OVER, which the noise bass has stood on since 2026-11-26)."""
+    import numpy as np
+    rate = rate or rom_song.DSP_RATE
+    key = (round(shift, 1), round(seconds, 3), white, rate)
+    if key not in _NOISE:
+        steps, register, out = max(2, int(seconds * shift)), 0x8000, []
+        for _ in range(steps):
+            bit = (register ^ (register >> 3)) & 1 if white else register & 1
+            register = (register >> 1) | (bit << 15)
+            out.append(1.0 if register & 1 else -1.0)
+        wave_ = np.array(out)
+        index = np.minimum((np.arange(int(seconds * rate)) * shift / rate).astype(int), len(wave_) - 1)
+        _NOISE[key] = wave_[index]
+    return _NOISE[key]
+
+
+def noise_weight(rom, sample, pitch, adsr, shift, white, tools=TOOLS):
+    """dB the chip's noise at this rate sounds louder to the ear (ear_weighting) than the sample it stands
+    for, at the same power: the hit plays that much lower.
+
+    The same rule as square_weight, which the noise went without until 2026-12-11, when the user heard
+    song 23's pulse as a hiss standing over the music: a 68 Hz drum on the lowest fixed rate (911 Hz) is
+    7.3 dB brighter to the ear than the sample, a 51 Hz kick 11.5 dB, and nothing took that off. Periodic
+    noise pitched on the sample's own band is brighter too (3 to 10 dB: its harmonics), so both ways of
+    standing for a drum are weighed the same."""
+    import numpy as np
+    key = (sample, round(12 * math.log2(max(pitch, 1))), adsr, round(shift, 1), white)
+    if key not in _WEIGHTS:
+        wave_ = _render(rom, sample, pitch, adsr, 0.6, tools)
+        body = wave_[len(wave_) // 6:]
+        _WEIGHTS[key] = ear_weighting(_lfsr(shift), rom_song.DSP_RATE) - ear_weighting(body, rom_song.DSP_RATE) \
+            if np.abs(body).max() > 1 else 0.0
+    return _WEIGHTS[key]
+
+
+def noise_rate(band, clocked, fixed=None):
+    """(mml2vgm's noise mode, its shift clock in Hz, white?) for a hit or a line of the noise whose sample's
+    own band is `band` Hz (noise_centroid).
+
+    Without square 3's clock the chip has three rates, and a drum under the lowest of them (911 Hz) can
+    only be had brighter than it is. With it (`gg_noise_clock`) such a drum plays as PERIODIC noise whose
+    pulse sits on the sample's own band - a low drum with a pitch, which is what the source has - rather
+    than as white noise at a rate so slow that it rattles (the user, 2026-12-11: the run of noise at the
+    opening really feels like noise). A sample whose band a fixed rate reaches keeps that rate and its
+    white hiss, clock or no clock: a snare is noise, not a pitch.
+    `fixed`: the mode the caller would use without a clock (the drums' own choice by pitch)."""
+    band = max(band, 1.0)
+    if clocked and band < NOISE_CENTRES[-1] / CLOCK_UNDER:
+        return 3, band * NOISE_BASS_OVER, False
+    mode = fixed if fixed is not None else \
+        4 + min(range(3), key=lambda index: abs(math.log2(NOISE_CENTRES[index] / band)))
+    return mode, FIXED_SHIFTS[max(0, min(2, mode - 4))], True
 
 
 def chord_voicing(song, name, line, parts, role=None):
@@ -275,6 +348,7 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
         return max(note[5], note[7]) if note[7] > -100 else note[5]
     loudest = max(peak_of(note) for note in played)
     on_noise = {str(sample) for sample in song.get('gg_noise_samples', [])}
+    clocked = bool(song.get('gg_noise_clock'))
 
     def is_drum(note):
         return 'drums' in parts[str(note[3])] or str(note[3]) in on_noise
@@ -363,12 +437,21 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
             voicing = chord_voicing(song, name, line, parts,
                                     'bass' if name == NOISE_BASS else ('drum' if drum_part else None))
             lift = 0 if drum_part or name == NOISE_BASS else lift_of(line, voicing)
+            top_pitch = max((note[4] for note in line), default=1)
             for note in line:
                 length = clock(note[1] if drum_part else audible_of(note)) - clock(note[0])
                 key = None if drum_part else (round(rom_song.semitones(parts[str(note[3])], note[4]))
                                               + chord_lift(parts[str(note[3])], voicing) + lift)
                 relative, weight = contour(note, length, key, duty=1 / 16 if name == NOISE_BASS else 0.5,
                                            smooth=0 if drum_part else SMOOTH_CLOCKS)
+                if drum_part:
+                    # The noise is weighed by ear as a square is (noise_weight), so the scale reads the hit
+                    # at the level it will play, not at the sample's own power.
+                    adsr_ = tuple((note[8] or {}).get('adsr') or ()) or None
+                    fixed = None if str(note[3]) in on_noise else \
+                        4 + min(2, max(0, round(-math.log2(note[4] / top_pitch))))
+                    _mode, shift, white = noise_rate(band_of(rom, note, adsr_), clocked, fixed)
+                    weight = noise_weight(rom, note[3], note[4], adsr_, shift, white)
                 # With the note's own gain (level_of adds it too): a sample raised by gg_gains is what
                 # clips, and a check blind to the gains would call a clipped song clean.
                 tops.append(peak_of(note) + gains.get(f'{note[3]}@{name}', gains.get(str(note[3]), 0.0))
@@ -381,7 +464,6 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
         raise ValueError(f'Sound {song["logical"]}: the noise cannot play the drums ("S4") and the bass ("S3N") at once')
     if NOISE_BASS in chip_parts and 'S3' in chip_parts:
         raise ValueError(f'Sound {song["logical"]}: square 3 clocks the noise bass ("S3N"): it has no line of its own')
-    clocked = bool(song.get('gg_noise_clock'))
     if clocked and (NOISE_BASS in chip_parts or 'S3' in chip_parts):
         raise ValueError(f'Sound {song["logical"]}: square 3 clocks the noise ("gg_noise_clock"): '
                          'it has no line of its own')
@@ -492,12 +574,10 @@ def _noise_part(song, struck, parts, on_noise, total, rom, curves, peak_of, leve
         if start > at:
             out.append(_length('r', start - at))
         sustained = str(note[3]) in on_noise and rom is not None
-        if clocked:
-            mode = 7                        # white noise at square 3's tone, which _clock_part sets per hit
-        elif sustained:
-            mode = noise_mode(rom, note[3], note[4], tuple((note[8] or {}).get('adsr') or ()) or None)
-        else:
-            mode = 4 + min(2, max(0, round(-math.log2(note[4] / top))))
+        adsr_ = tuple((note[8] or {}).get('adsr') or ()) or None
+        fixed = None if sustained else 4 + min(2, max(0, round(-math.log2(note[4] / top))))
+        mode, shift, _white = noise_rate(band_of(rom, note, adsr_), clocked, fixed)
+        weight = noise_weight(rom, note[3], note[4], adsr_, shift, _white) if rom is not None else 0.0
         if mode != mode_now:
             out.append(f'w{mode}')
             mode_now = mode
@@ -507,7 +587,7 @@ def _noise_part(song, struck, parts, on_noise, total, rom, curves, peak_of, leve
             # and a line can rise from silence first (the breathy sample's slow attack), so the note ends at
             # the first silence after its loudest step and begins at the last silence before it.
             relative, _ = contour(note, length, toneless=sustained)
-            base = 15 + level_of(note, parts[str(note[3])]) / STEP_DB
+            base = 15 + (level_of(note, parts[str(note[3])]) - weight) / STEP_DB
             raw = _reach([base + r / STEP_DB for r in relative], 1, 'S4', muted, rounded=True)
             steps = _steps([max(0, min(15, round(x))) for x in raw])
             peak = max(range(len(steps)), key=lambda index: steps[index][1])
@@ -532,7 +612,7 @@ def _noise_part(song, struck, parts, on_noise, total, rom, curves, peak_of, leve
             out.append('&'.join(pieces))
             at = start + length
             continue
-        volume = max(1, min(15, round(15 + level_of(note, parts[str(note[3])]) / STEP_DB)))
+        volume = max(1, min(15, round(15 + (level_of(note, parts[str(note[3])]) - weight) / STEP_DB)))
         if volume != volume_now:
             out.append(f'v{volume}')
             volume_now = volume
@@ -544,24 +624,27 @@ def _noise_part(song, struck, parts, on_noise, total, rom, curves, peak_of, leve
 
 
 def _clock_part(line, total, rom):
-    """Square 3's rows where it clocks the noise (`gg_noise_clock`): silent, at the tone that puts each hit's
-    noise on that sample's own band (NOISE_OVER_SQUARE3), so a drum under the lowest fixed rate still sounds
-    where the source has it. Without the ROM (the tests' synthetic traces) the lowest fixed rate stands in."""
-    out, at, octave_now = [], 0, None
+    """Square 3's rows where it clocks the noise (`gg_noise_clock`): silent, at the tone each hit that takes
+    the clock needs (noise_rate: a drum under the fixed rates, as periodic noise on the sample's own band).
+    A hit that keeps a fixed rate leaves the tone where it was, so only the clocked hits write one."""
+    out, at, octave_now, held = [], 0, None, None
     for index, note in enumerate(line):
         start = clock(note[0])
         following = clock(line[index + 1][0]) if index + 1 < len(line) else total
         if following <= start:
             continue
+        adsr_ = tuple((note[8] or {}).get('adsr') or ()) or None
+        mode, shift, _white = noise_rate(band_of(rom, note, adsr_), True)
+        if mode != 3:                      # a fixed rate: square 3 has nothing to say for this hit
+            continue
+        key = max(PSG_LOWEST, min(119, round(69 + 12 * math.log2(max(shift, 1.0) / 440))))
+        if key == held:                    # the tone stands until another hit needs another one
+            continue
         if start > at:
             out.append(_length('r', start - at))
-        centre = max(noise_centroid(rom, note[3], note[4], tuple((note[8] or {}).get('adsr') or ()) or None), 1.0) \
-            if rom is not None else NOISE_CENTRES[-1]
-        key = max(PSG_LOWEST, min(119, round(69 + 12 * math.log2(centre / NOISE_OVER_SQUARE3 / 440))))
         octave = key // 12 - 2
         out.append(_length((f'o{octave}' if octave != octave_now else '') + NAMES[key % 12], following - start))
-        octave_now = octave
-        at = following
+        octave_now, held, at = octave, key, following
     if total > at:
         out.append(_length('r', total - at))
     return _rows('S3', 'T250 q0 v0', ''.join(out).replace('o', ' o'))
