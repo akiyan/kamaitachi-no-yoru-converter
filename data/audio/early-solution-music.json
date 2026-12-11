@@ -3255,7 +3255,26 @@
       "msx_voices": {
         "2": 2,
         "9": 4
-      }
+      },
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          4,
+          5,
+          6
+        ],
+        "S3N": [
+          2,
+          3
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio"
+      },
+      "gg_notes": "Game Gear (2026-12-11): square 1 takes the recorder-like lead (sample 9; voices 0 and 1 in turn as one line, 91 notes at 415-1047 Hz, every one with the source's pitch moves). The three middle lines of the plucked guitar (sample 2; voices 4, 5 and 6, which sound together) share square 2 as an arpeggio, 28 chords as 75 notes of 20 ms. The same guitar's bass (voices 2 and 3 in turn, 69-139 Hz, half of it under the square's A2) plays on the noise at square 3's rate, in its own octave (S3N, as 370's low strings), which the song can afford because it has no percussion. Measured: pitch correlation 0.95 at +0 semitones, the loudness curve 0.84, the furthest 5 s window +2.0 dB, the loudest moment -28.0 dB of the -18.0 dB scale (a quiet song: the source's lines sit at -29 to -42 dB). From 250 Hz up the bands are within 1.4 dB of the source; the source's 60 Hz band stays 16 dB over the song's and its 125 Hz 9 dB, which is what a 1/16 pulse carries of a 69 Hz string. Song data 8,166 bytes."
     },
     "328": {
       "title": "結末9の道の曲（ROMの曲データから変換）",
