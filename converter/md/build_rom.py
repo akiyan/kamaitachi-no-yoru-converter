@@ -36,6 +36,48 @@ EXCLUDES = ['.git', '/vendor', '/out/', '/build/', '/assets/', '/res/*.bin', '/r
             '/src/script.h', '/src/profile_data.h', '/src/credits_data.h', '/src/title_img.*', '/src/bank_img.*', '/src/logo_data.h']
 
 
+SETUP_SGDK = 'targets/md/engine/scripts/setup-sgdk-linux.sh'
+
+
+def sgdk_problems(sgdk=ENGINE / 'vendor/sgdk'):
+    """What is wrong with the SGDK setup-sgdk-linux.sh leaves in vendor/sgdk (empty when nothing is)."""
+    if not (sgdk / 'makefile.gen').is_file():
+        return [f'SGDK is missing; run {SETUP_SGDK} first']
+    problems = []
+    # The sound effects kept as codes need the fork's packed PCM (akiyan/SGDK 50e2db3, pcm_vq.py),
+    # started on 64-byte boundaries (akiyan/SGDK 77a495b, XGM2_PCM_START_ALIGN).
+    xgm2 = (sgdk / 'inc/snd/xgm2.h').read_text(errors='replace')
+    if 'XGM2_playPackedPCMEx' not in xgm2 or 'XGM2_PCM_START_ALIGN' not in xgm2:
+        problems.append(f'SGDK predates the packed PCM of the sound effects; run {SETUP_SGDK} again to update it')
+    if not (sgdk / 'lib/libmd.a').is_file() or not all((sgdk / 'bin' / t).is_file() for t in SGDK_TOOLS):
+        problems.append(f"SGDK's library or host tools are not built; run {SETUP_SGDK} again")
+    return problems
+
+
+# The host tools setup-sgdk-linux.sh builds into vendor/sgdk/bin.
+SGDK_TOOLS = ('bintos', 'convsym', 'sjasm', 'xgmtool')
+
+
+def missing_tools(env=None):
+    """The programs the engine build runs that this machine lacks, each with what to do (empty when none).
+
+    Checked before a conversion starts (convert.py), since the build is its last stage: without this a
+    missing compiler or Java was found half an hour in. The compiler is looked for as build.sh looks:
+    $MARSDEV/m68k-elf/bin (default $HOME/toolchains/mars), then PATH."""
+    env = os.environ if env is None else env
+    mars = Path(env.get('MARSDEV') or Path(env.get('HOME') or Path.home()) / 'toolchains/mars')
+    prefix = env.get('PREFIX', 'm68k-elf-')
+    path = env.get('PATH', '')
+    missing = []
+    if not shutil.which(f'{prefix}gcc', path=os.pathsep.join([str(mars / 'm68k-elf/bin'), path])):
+        missing.append(f'{prefix}gcc is missing: unpack the marsdev toolchain into $HOME/toolchains/mars '
+                       'or point MARSDEV at it (README)')
+    for tool, use in (('java', "SGDK's rescomp"), ('make', 'the engine build'), ('ffmpeg', 'the sound effects')):
+        if not shutil.which(tool, path=path):
+            missing.append(f'{tool} is missing ({use}; README)')
+    return missing
+
+
 def excluded(rel, is_dir):
     """Whether EXCLUDES leaves out the engine path rel (POSIX, relative), read as rsync reads them: a pattern
     with a leading '/' matches the whole path from the engine's root, one without matches the last name,
@@ -155,14 +197,9 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega',
     if mapper not in MD_MAPPERS:
         raise ValueError(f'Unsupported Mega Drive mapper: {mapper!r}')
     sgdk = ENGINE / 'vendor/sgdk'
-    if not (sgdk / 'makefile.gen').is_file():
-        raise ValueError('SGDK is missing; run targets/md/engine/scripts/setup-sgdk-linux.sh first')
-    # The sound effects kept as codes need the fork's packed PCM (akiyan/SGDK 50e2db3, pcm_vq.py),
-    # started on 64-byte boundaries (akiyan/SGDK 77a495b, XGM2_PCM_START_ALIGN).
-    xgm2 = (sgdk / 'inc/snd/xgm2.h').read_text(errors='replace')
-    if 'XGM2_playPackedPCMEx' not in xgm2 or 'XGM2_PCM_START_ALIGN' not in xgm2:
-        raise ValueError('SGDK predates the packed PCM of the sound effects; '
-                         'run targets/md/engine/scripts/setup-sgdk-linux.sh again to update it')
+    problems = sgdk_problems(sgdk) + missing_tools()
+    if problems:
+        raise ValueError('; '.join(problems))
     for name in ('font/ui-glyphs.json', 'audio.json', 'manifest.json', 'silhouettes.json', 'profile/profile.json',
                  'credits/staff-roll.json'):
         if not (assets / name).is_file():

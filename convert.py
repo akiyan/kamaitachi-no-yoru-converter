@@ -33,7 +33,8 @@ from build_route_silhouettes import build as silhouettes  # noqa: E402
 from build_route_sfx import build as sound_effects  # noqa: E402
 from link_route_music import link  # noqa: E402
 from md_music import build as md_songs  # noqa: E402
-from build_rom import MD_MAPPERS, build as build_md, source_state  # noqa: E402
+from build_rom import MD_MAPPERS, build as build_md, missing_tools, sgdk_problems, source_state  # noqa: E402
+import mml2vgm as mml2vgm_pin  # noqa: E402
 import gg_boot  # noqa: E402
 import gg_credits  # noqa: E402
 import gg_music  # noqa: E402
@@ -77,6 +78,13 @@ def convert(rom, output, target='md', jobs=2, background_art=None, title_art=Non
     source = output / 'source'
     if md_mapper not in MD_MAPPERS or (md_mapper != 'sega' and target != 'md'):
         raise ValueError(f'Unsupported Mega Drive mapper {md_mapper!r} for {target}')
+    # The machine's tools are checked first: the Mega Drive's engine build is the last stage, half an
+    # hour in, and every target compiles its songs with the pinned mml2vgm.
+    mml2vgm_pin.compiler(mml2vgm)
+    if target == 'md':
+        problems = sgdk_problems() + missing_tools()
+        if problems:
+            raise ValueError('; '.join(problems))
     # prepare validates the ROM before creating directories. The route is every way the route
     # definition has: the Mega Drive takes the ways of later plays too (a way a loop flag opens, as
     # the pink bookmark's cipher story; docs/branches.md), which only its runtime can gate, so the
