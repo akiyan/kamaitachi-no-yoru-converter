@@ -312,7 +312,27 @@
         "44": "bass_md",
         "12": "pad_md"
       },
-      "md_notes": "Mega Drive (2026-12-02): seven voices for five FM channels. Voices 0 and 1 take turns at the melody (sample 12), so FM 1 holds both; voices 2, 3 and 6 all hold the low tone (sample 44) and sound together, so they take FM 2, 3 and 4; voice 4 is the electric piano (sample 8) on FM 5 and voice 5, its partner, is the PSG's first square - put together on one channel they lost 4 of their 19 notes. Two samples take another voice than the songs before chose for them, measured against the source: 44 on bass_md, not the flute of 344, because here it is a bass line (-31 to -3 semitones) and the held flute flattened the song to 3 dB of range where the source has 11 (correlation 0.01 against 0.76); and 12 on pad_md, not strings_md, which took the loudness from 0.76 to 0.90 and took away 13 dB of excess at 1-2 kHz."
+      "md_notes": "Mega Drive (2026-12-02): seven voices for five FM channels. Voices 0 and 1 take turns at the melody (sample 12), so FM 1 holds both; voices 2, 3 and 6 all hold the low tone (sample 44) and sound together, so they take FM 2, 3 and 4; voice 4 is the electric piano (sample 8) on FM 5 and voice 5, its partner, is the PSG's first square - put together on one channel they lost 4 of their 19 notes. Two samples take another voice than the songs before chose for them, measured against the source: 44 on bass_md, not the flute of 344, because here it is a bass line (-31 to -3 semitones) and the held flute flattened the song to 3 dB of range where the source has 11 (correlation 0.01 against 0.76); and 12 on pad_md, not strings_md, which took the loudness from 0.76 to 0.90 and took away 13 dB of excess at 1-2 kHz.",
+      "gg_parts": {
+        "S1": [
+          0,
+          1
+        ],
+        "S2": [
+          2,
+          3,
+          6
+        ],
+        "S3": [
+          4,
+          5
+        ]
+      },
+      "gg_arrange": {
+        "S2": "arpeggio+fold",
+        "S3": "arpeggio"
+      },
+      "gg_notes": "Game Gear (2026-12-12): seven voices that are three groups, told apart by how long they sound together rather than by their key-ons. Voices 0 and 1 take turns at the melody (63 notes, 332-940 Hz, the slow strings 12) and take square 1. Voices 2, 3 and 6 hold the tone 44 to the key-off and all three sound at once 83 % of the time (85 notes, 87-467 Hz), so square 2 plays that chord as an arpeggio, 20 ms a member, with 5 notes folded into the octave above A2. Voices 4 and 5 are the electric piano 8 that comes in at 21.6 s, together 98 % of the time (19 notes, 260-617 Hz), and square 3 arpeggiates those 8 chords. Nothing is left out; no drums and every sample has a pitch, so the noise stays silent. Measured: pitch correlation 0.98 at +0 semitones, loudness over time 0.96, the 5 s windows within 0.5 dB, the bands within 1.2 dB from 60 to 500 Hz. Over 1 kHz the song is 7 to 13 dB brighter than the source, which is what the squares' odd partials do to a song the source plays all in sustained tones (the source itself is -19 dB at 1 kHz and -25.7 at 2 kHz): a property of the chip's voice, not of the layout. The loudest moment is -22.2 dB, inside the scale every Game Gear song shares. Song data 10,134 bytes, the arpeggios' 20 ms writes being most of its 4,549 writes."
     },
     "212": {
       "title": "12（ROMの曲から変換）",
