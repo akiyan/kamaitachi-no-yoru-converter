@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build the Mega Drive ROM from a resolved route and converted assets."""
 import argparse
+from fnmatch import fnmatchcase
 import hashlib
 from itertools import combinations
 import json
@@ -33,6 +34,41 @@ MEMORY_HIGH = 0x1000000 - 0x0A00
 EXCLUDES = ['.git', '/vendor', '/out/', '/build/', '/assets/', '/res/*.bin', '/res/port_bgm/',
             '/res/sfx.res', '/src/port_title/', '/src/back_img.*', '/src/effect_img.*', '/src/silhouette_img.*',
             '/src/script.h', '/src/profile_data.h', '/src/credits_data.h', '/src/title_img.*', '/src/bank_img.*', '/src/logo_data.h']
+
+
+def excluded(rel, is_dir):
+    """Whether EXCLUDES leaves out the engine path rel (POSIX, relative), read as rsync reads them: a pattern
+    with a leading '/' matches the whole path from the engine's root, one without matches the last name,
+    one with a trailing '/' matches directories only, and '*' stays within one name."""
+    parts = rel.split('/')
+    for pattern in EXCLUDES:
+        if pattern.endswith('/') and not is_dir:
+            continue
+        pattern = pattern.rstrip('/')
+        if pattern.startswith('/'):
+            names = pattern[1:].split('/')
+            if len(names) == len(parts) and all(fnmatchcase(p, n) for p, n in zip(parts, names)):
+                return True
+        elif fnmatchcase(parts[-1], pattern):
+            return True
+    return False
+
+
+def copy_engine(source, target):
+    """Copy the engine into a build workspace without EXCLUDES, keeping links and modes (rsync -a's job,
+    done here so the build needs no rsync)."""
+    for top, dirs, files in os.walk(source):
+        rel = Path(top).relative_to(source)
+        (target / rel).mkdir(parents=True, exist_ok=True)
+        for name in sorted(dirs):
+            path = Path(top) / name
+            if excluded((rel / name).as_posix(), True) or path.is_symlink():
+                dirs.remove(name)
+                if path.is_symlink() and not excluded((rel / name).as_posix(), False):
+                    os.symlink(os.readlink(path), target / rel / name)
+        for name in files:
+            if not excluded((rel / name).as_posix(), False):
+                shutil.copy2(Path(top) / name, target / rel / name, follow_symlinks=False)
 
 
 def source_state():
@@ -151,7 +187,7 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega',
         if work.exists():
             shutil.rmtree(work)
         work.mkdir(parents=True)
-        subprocess.run(['rsync', '-a', *[f'--exclude={p}' for p in EXCLUDES], f'{ENGINE}/', f'{work}/'], check=True)
+        copy_engine(ENGINE, work)
         (work / 'vendor').symlink_to(sgdk.parent.resolve())
         with (run / 'md-build.log').open(mode) as log:
             log.write(f'== engine build, {room} bytes of the fixed area for sounds, pages kept there: {kept or {}} ==\n')
