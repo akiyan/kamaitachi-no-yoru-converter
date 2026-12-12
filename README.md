@@ -23,23 +23,36 @@ FM音源（YM2612）へ変換したもので、ドラムはSFC ROMの打楽器�
 
 - SFC版ROM（3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333`）。
   512 byteのコピーヘッダ付きも受け付けます。
-- Python 3.10以上と `numpy`、`Pillow`
-- `ffmpeg`（効果音のリサンプリング）
+- Linux（x86_64）。何も入っていないUbuntu 26.04で、下の手順だけで作り直せることを確かめています
+  （[docs/verification.md](docs/verification.md#クリーンな環境から作り直す)）
+- Python 3.10以上（`venv` を含む）と `numpy`、`Pillow`
+- `git`、`curl`、`xz-utils`、`ffmpeg`（効果音のリサンプリング）
 - [mml2vgm](https://github.com/kuma4649/mml2vgm) のコンソール版 `mvcx64`（曲のコンパイル）。対応表で固定した
-  revisionを `./setup-mml2vgm-linux.sh` がビルドして `vendor/mml2vgm-bin` に置く（.NET SDKが必要）。
+  revisionを `./setup-mml2vgm-linux.sh` がビルドして `vendor/mml2vgm-bin` に置く（.NET 10 SDKが必要。
+  Ubuntuでは `dotnet-sdk-10.0`）。
   別の場所のものを使うときは `--mml2vgm` か `$MML2VGM` で渡す（[docs/music.md](docs/music.md#mml2vgm)）
-- メガドライブのビルド環境: m68k-elf toolchain（marsdev）、Java（SGDKのrescomp）、
-  SGDK 2.11（`targets/md/engine/scripts/setup-sgdk-linux.sh` が `targets/md/engine/vendor/sgdk` へ用意）
+- メガドライブのビルド環境:
+  - m68k-elf toolchain：[marsdev](https://github.com/andwn/marsdev) の Linux x86_64 プレビルト v1.0.0-rc1（GCC 13.1.0）。
+    既定で `$HOME/toolchains/mars` を見る（`MARSDEV` で変えられる）。
+  - Java（SGDKのrescomp）と `make`・Cコンパイラ：無ければ `setup-sgdk-linux.sh` が `sudo apt-get` で
+    `default-jre-headless` と `build-essential` を入れる。
+  - SGDK 2.11のフォーク（`targets/md/engine/scripts/setup-sgdk-linux.sh` が `targets/md/engine/vendor/sgdk` へ用意）
 
 エミュレーター、録音・録画、FluidSynth、SoundFontは変換に使いません。
 
 ## 使い方
 
 ```sh
+mkdir -p $HOME/toolchains
+curl -sSfL https://github.com/andwn/marsdev/releases/download/v1.0.0-rc1/marsdev-v1.0.0-rc1-linux-x86_64.tar.xz | tar xJ -C $HOME/toolchains
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+./setup-mml2vgm-linux.sh
 MARSDEV=$HOME/toolchains/mars targets/md/engine/scripts/setup-sgdk-linux.sh
 MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc out/conversion-001
 ```
+
+セットアップはネットワークから取得します（marsdev、mml2vgm、SGDKのフォーク、pipのパッケージ）。
+変換（`convert.py`）は何も取得しません。
 
 出力ディレクトリは新規である必要があります。主な生成物は次のとおりです。
 
