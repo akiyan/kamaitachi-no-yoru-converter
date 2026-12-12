@@ -116,6 +116,39 @@ class WayTests(unittest.TestCase):
                                 dict(branch=2, node='c', option=1, reason='under branch 1, left out')])
         self.assertEqual(len(route['branches']), 5)                                     # the route given stays
 
+    def test_ways_that_end_alike_share_the_tail_of_their_code(self):
+        """A way carries the story only until it meets a way compiled before it (2026-12-12): the Game
+        Gear held 83 copies of it because only a declared `merge` brought a way back."""
+        route = dict(events=[text(1), choice(0, 3), text(2), text(7)], branches=[
+            branch(1, 1, [text(3), text(7)]),               # its own text, then the route's ending
+            branch(1, 2, [text(4), text(7)])])
+        ways = route_text.ways(route, PUNCT)
+        shares = route_text.shared_tails(route, ways, PUNCT)
+        # Both branches reach ('glyph', 7) and jump into the route's code for it, each after its own text.
+        self.assertEqual(shares, [None, (0, 3, 3), (0, 3, 3)])
+
+    def test_a_way_shares_no_tail_before_a_choice_its_own_branches_leave_from(self):
+        """A branch's BRANCH is in its parent's code, so the parent must still carry that choice."""
+        route = dict(events=[text(1), choice(0, 3), text(2), choice(0), text(7)], branches=[
+            branch(1, 1, [text(3), choice(0), text(7)]),        # the same ending and the same choice
+            branch(1, 1, [text(8)], parent=0)])                 # leaves from the branch's own choice
+        ways = route_text.ways(route, PUNCT)
+        shares = route_text.shared_tails(route, ways, PUNCT)
+        # Way 1 could jump at its choice (token 3), but way 2 leaves from it, so it goes on to the ending.
+        self.assertEqual([s[2] if s else None for s in shares], [None, 4, None])
+        self.assertEqual(shares[1][:2], (0, 4))
+
+    def test_a_way_jumps_into_a_way_that_jumps_on_itself(self):
+        """Sharing chains: way 2 takes way 1's own text, which ends by jumping into the route's."""
+        route = dict(events=[text(1), choice(0, 3), text(2), text(7)], branches=[
+            branch(1, 1, [text(3), text(7)]),
+            branch(1, 2, [text(3), text(7)])])                  # the same text as branch 0
+        ways = route_text.ways(route, PUNCT)
+        shares = route_text.shared_tails(route, ways, PUNCT)
+        self.assertEqual([shares[1], shares[2]], [(0, 3, 3), (1, 2, 2)])
+        # A jump lands only where the partner carries code: way 1 carries its token 2, not its token 3.
+        self.assertEqual(route_text.shared_tails(route, ways[:2], PUNCT)[1], (0, 3, 3))
+
     def test_route_without_branches_is_one_way(self):
         self.assertEqual(route_text.ways(dict(events=[text(1)]), PUNCT), [route_text.Way([('glyph', 1)])])
 
@@ -192,6 +225,21 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(run(data, [0])[:5], [g(1), ('choice', 3, 0), g(2), g(4), g(6)])
         self.assertEqual(run(data, [1])[:4], [g(1), ('choice', 3, 1), g(3), g(6)])
         self.assertEqual(len(run(data, [1])), 4 + len(long))
+
+    def test_a_way_jumps_into_a_sibling_that_shares_its_tail(self):
+        """`shares` is not only the route (route_text.shared_tails): a way's code ends by jumping into
+        any way compiled before it, and the story goes on in the partner's code."""
+        route = self.route + [('glyph', 6)]
+        one = route_text.Way(route[:2] + [('glyph', 3), ('glyph', 6)], 0, 2, 2)
+        two = route_text.Way(route[:2] + [('glyph', 4), ('glyph', 3), ('glyph', 6)], 0, 2, 1)
+        data = gg_text.program(route, self.font, branches=[(one, [], []), (two, [], [])],
+                               shares=[None, (0, 3, 3), (1, 2, 3)])
+        g = self.glyph
+        self.assertEqual(run(data, [0]), [g(1), ('choice', 3, 0), g(2), g(6)])
+        self.assertEqual(run(data, [2]), [g(1), ('choice', 3, 2), g(3), g(6)])
+        self.assertEqual(run(data, [1]), [g(1), ('choice', 3, 1), g(4), g(3), g(6)])
+        # Each way carries only its own: one glyph for way 2, and the shared ending once.
+        self.assertEqual(data.count(bytes([gg_text.GLYPH | g(6) >> 8, g(6) & 0xFF])), 2)
 
     def test_choice_names_the_alternatives_that_leave(self):
         data = gg_text.program(self.route, self.font, branches=[(self.one, [], [])])

@@ -37,6 +37,7 @@ PROFILE_LINK = PROFILE_CODE_BANK << 16 | BANK        # the linker's address of b
 SHARED_SOURCES = ROOT / 'targets/md/engine/src'  # culprit.c and culprit.h, shared with the Mega Drive runtime
 BANKED_LIMIT = HEADER
 FIRST_DATA_BANK = 3
+BANKS = 256                     # the mapper's bank register is one byte ($FFFE, $FFFF): 4 MiB of ROM
 # Power-on frames that pass before the runtime counts its first VBlank (setting
 # up the VDP and clearing VRAM with interrupts off), measured in MesenCE: in the
 # VBlank of power-on frame n the runtime has counted n - 16. Measure again when
@@ -132,6 +133,17 @@ def boot_defines(boot):
                 BOOT_TITLE_FADE_BANK=bank, BOOT_TITLE_FADE_ADDRESS=0x8000 + offset)
 
 
+def check_banks(banks):
+    """Stops a ROM whose data passes the banks the mapper reaches (2026-12-12).
+
+    The bank registers ($FFFE, $FFFF) take a byte, so bank 256 is read as bank 0: a ROM past them builds
+    and runs, its last banks' data read from the first ones. The Game Gear grew to 267 banks as the ways
+    were added, and the bookmark's own two (265 and 266) were read as the font's, with nothing to say so."""
+    if banks > BANKS:
+        raise ValueError(f'The data ends at bank {banks - 1}, past the {BANKS} banks the mapper reaches '
+                         f'({(banks - BANKS) * BANK // 1024} KiB too much): the streams must give up that much')
+
+
 def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
     """streams: {name: (bytes, {define: value})}, each from a new bank with NAME_BANK defined;
     defines: further layout.h values. Returns the build report."""
@@ -182,6 +194,7 @@ def build(output, streams, boot_frame_offset=BOOT_FRAME_OFFSET, defines=None):
         raise ValueError(f'The banked runtime ends at ${banked_end:04X}, past ${BANKED_LIMIT:04X}')
     if profile_end > PROFILE_LINK + BANK:
         raise ValueError(f'The profile screens end at ${profile_end:05X}, past bank {PROFILE_CODE_BANK}')
+    check_banks(bank)
     rom = code + bytes(FIRST_DATA_BANK * BANK - len(code))
     header(rom)
     for data in banks:

@@ -178,7 +178,7 @@ def input_delays(tokens, measured=None):
 
 
 def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs=(), snowy=(), roll_pages=None,
-            forest_starts=(), positions=None, saves=None):
+            forest_starts=(), positions=None, saves=None, shares=()):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
     FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
@@ -200,9 +200,11 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
     their whole tokens), in ways()' order. Their own tokens follow the route's END, each to an END. A
     choice they leave from has its alternatives with a branch as bits from SELECTED_BITS of CHOICE's
     second byte, and after CHOOSE, for each, BRANCH alternative, bank from TEXT_BANK, address (2
-    bytes): the runtime goes on there when the cursor took that alternative. A way that rejoins the route
-    (route_text.Way.merge) ends its own tokens with JUMP bank from TEXT_BANK, address (2 bytes): the
-    route's code from the token it rejoins at. TOP line: the page starts at that line (a 'top' token as
+    bytes): the runtime goes on there when the cursor took that alternative. shares:
+    route_text.shared_tails() a way (the route first), where a way's code ends with JUMP bank from
+    TEXT_BANK, address (2 bytes) into the code of a way compiled before it, from the token where the two
+    carry the same story (2026-12-12; without it a way only rejoins the route at route_text.Way.merge,
+    and the story was compiled once a way). TOP line: the page starts at that line (a 'top' token as
     with_tops() gives it). STRETCH n: $06 stretches the picture shown, the n-th of
     gg_scene.stretch_states() (its lines from STRETCH_BANK + n), then the screen is black; n | SHUTTER:
     $07 closes it from the bottom. WAVE: $2A sways the screen until STILL (gg_scene.EFFECT_WAVE). INPUT_DELAY frames
@@ -229,7 +231,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
             raise ValueError('An alternative does not fit the choice\'s byte')
         leaving.setdefault((way.parent, way.start - 1), []).append((way.option, number))
     jumps = {}                          # way: where its BRANCH has the bank and the address
-    route_at = {}                       # the route's token: where its code starts (for JUMP)
+    at_of = [{} for _ in range(len(branches) + 1)]      # way: its token -> where its code starts (JUMP)
+    route_at = at_of[0]                 # the route's, which a bookmark's prologue jumps into
 
     def emit(*values):
         if len(out) % BANK + len(values) + 1 > BANK:
@@ -237,9 +240,9 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
             out.extend(bytes(-len(out) % BANK))
         out.extend(values)
 
-    def lower(number, tokens, start, scene, music, merge=None, rejoin=None):
-        """Way `number`'s own tokens; scene and music are its whole tokens' commands. One that rejoins
-        the route stops at tokens[merge] and jumps to the route's token `rejoin`."""
+    def lower(number, tokens, start, scene, music, share=None):
+        """Way `number`'s own tokens; scene and music are its whole tokens' commands. One that shares a
+        tail (partner, the partner's token, its own) stops there and jumps into the partner's code."""
         scene, music = iter(scene), iter(music or ())
         delays = input_delays(tokens)
         moved = roll if number == 0 and roll else {}
@@ -248,12 +251,12 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
         paging = False                  # Layout.paging
         morph = MORPH_FULL
         for index, token in enumerate(tokens):
-            if index == merge:
-                at = route_at[rejoin]
+            if share is not None and index == share[2]:
+                at = at_of[share[0]][share[1]]
                 emit(JUMP, at // BANK, (0x8000 + at % BANK) >> 8, at & 0xFF)
                 return
-            if number == 0:
-                route_at[index] = len(out)
+            if index >= start:
+                at_of[number][index] = len(out)
             kind = token[0]
             if kind == 'bg':
                 paging = False
@@ -398,7 +401,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
         at, bank = jumps.pop(number), len(out) // BANK
         address = 0x8000 + len(out) % BANK
         out[at:at + 3] = bytes((bank, address >> 8, address & 0xFF))
-        lower(number, way.tokens, way.start, scenes_, sounds, way.merge, way.rejoin)
+        share = shares[number] if shares else None if way.merge is None else (0, way.rejoin, way.merge)
+        lower(number, way.tokens, way.start, scenes_, sounds, share)
     return bytes(out)
 
 
@@ -802,7 +806,12 @@ def build(source, output, rom, music=None, sfx=None):
             lines[picture] = (y, min(lines.get(picture, (y, LINES))[1], line))
     for picture, (y, line) in lines.items():            # the same y on every way: the same line
         lines[picture] = (y, min(other for z, other in lines.values() if z == y))
-    ways = [way._replace(tokens=with_tops(way.tokens, lines)) for way in ways]
+    carried = [with_tops(way.tokens, lines) for way in ways]
+    # Where each way's code can jump into a way compiled before it instead of carrying the rest of the
+    # story again (route_text.shared_tails): on the ways' own tokens, which with_tops only rewrote.
+    shares = route_text.shared_tails(json.loads((source / 'route/route.json').read_text()), ways,
+                                     route_text.punctuation_glyphs(ROOT), carried)
+    ways = [way._replace(tokens=own) for way, own in zip(ways, carried)]
     tokens = ways[0].tokens
     sounds = []
     for way in ways:
@@ -829,7 +838,7 @@ def build(source, output, rom, music=None, sfx=None):
     saves = {index: n for n, (index, _) in enumerate(gg_save.pages(tokens, origins, route['events']))}
     text = program(tokens, font, shown[0], sounds[0], places,
                    list(zip(ways[1:], shown[1:], sounds[1:])), morphs, snowy,
-                   gg_credits.page_frames(rom), forest, positions, saves)
+                   gg_credits.page_frames(rom), forest, positions, saves, shares)
     prologues, save_table, save_pages = gg_save.build(tokens, origins, route['events'], shown[0], sounds[0], morphs,
                                                       snowy, forest, positions, len(text))
     text += prologues
