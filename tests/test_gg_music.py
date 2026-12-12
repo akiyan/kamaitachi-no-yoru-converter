@@ -176,6 +176,19 @@ class MusicTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'ROM song 303 .* has no gg_parts'):
             gg_music.rom_plan(table, played | {3})
 
+    def test_a_screens_song_is_not_among_the_songs_left_out(self):
+        """The name screen plays its song itself, so no way of the story starts it; the plan takes it all
+        the same, and saying it was left out told the build its banks lacked a song they hold (2026-12-12)."""
+        table = dict(bgm={'1': 7}, rom_bgm={'18': 318}, screens={'profile': 1},
+                     rom_songs={'301': dict(logical=1, title='a', gg_parts={'S1': [0]}),
+                                '318': dict(logical=18, title='the name screen', screen='profile',
+                                            gg_parts={'S1': [0]})})
+        left_out = []
+        order, where = gg_music.rom_plan(table, {1}, left_out)
+        self.assertEqual(left_out, [])
+        self.assertEqual([key for key, _ in order], ['301', '318'])
+        self.assertEqual((where['bgm'], where['screens']), ({'1': 0}, {'profile': 1}))
+
 
 if __name__ == '__main__':
     unittest.main()

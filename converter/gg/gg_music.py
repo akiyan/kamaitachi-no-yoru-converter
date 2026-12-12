@@ -295,8 +295,12 @@ def rom_plan(table, played=None, left_out=None):
     sounds = {int(logical) for logical in table.get('bgm', {})} | {
         int(logical) for logical in table.get('rom_bgm', {})}
     if played is not None:
+        # A song a screen plays (the name screen's 18) is taken below whatever the ways do, so it is not
+        # one the build leaves out: naming it among them told the GG build it had dropped a song that is
+        # in its banks (2026-12-12).
+        screened = {key for key, entry in rom.items() if 'screen' in entry}
         dropped = [(logical, table['rom_songs'].get(plain.get(logical), {}).get('title', ''))
-                   for logical in sorted(sounds - set(played))]
+                   for logical in sorted(sounds - set(played)) if plain.get(logical) not in screened]
         # Said here rather than by the caller, so that it is said even when a song this build does play
         # has no parts and `take` stops below.
         if dropped:
