@@ -20,9 +20,19 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GDK="${ROOT}/vendor/sgdk"
 # SGDK 2.11 のフォーク（akiyan/SGDK の akiyan ブランチ）を使う。上流の xgm2tool は、他のツールが書いた
 # XGM ファイルのループ点を読み落とす（VGM から変換したときしかループ開始印を作らない）ため、mml2vgm の
-# XGM2 で作った曲が1回で止まる。その1点だけを直したフォーク（akiyan/SGDK-ops に記録）。
-SGDK_REPO="${SGDK_REPO:-https://github.com/akiyan/SGDK.git}"
-SGDK_TAG="${SGDK_TAG:-akiyan}"
+# XGM2 で作った曲が1回で止まる。その点と、効果音の符号化 PCM を足したフォーク（akiyan/SGDK-ops に記録）。
+# ブランチの先端ではなく、engine/sgdk.json に固定した revision を取り出す（2026-12-12。ブランチが進むと
+# 同じ converter でも ROM が変わるため）。converter の build_rom.py は vendor/sgdk がその revision でなければ止まる。
+# 固定を動かすときは sgdk.json の revision を書き換えて、このスクリプトを再び実行する。
+read -r PIN_REPO PIN_REVISION <<EOF
+$(python3 -c "
+import json, sys
+entry = json.load(open(sys.argv[1]))
+print(entry['repository'], entry['revision'])
+" "${ROOT}/sgdk.json")
+EOF
+SGDK_REPO="${SGDK_REPO:-${PIN_REPO}}"
+SGDK_REVISION="${SGDK_REVISION:-${PIN_REVISION}}"
 MARSDEV="${MARSDEV:-$HOME/toolchains/mars}"
 PREFIX="${PREFIX:-m68k-elf-}"
 TC_BIN="${MARSDEV}/m68k-elf/bin"
@@ -53,22 +63,26 @@ else
   echo "    OK（java / make / git は導入済み）"
 fi
 
-echo "==> 3/5 SGDK ${SGDK_TAG}（${SGDK_REPO}）を ${GDK} に用意"
+echo "==> 3/5 SGDK ${SGDK_REVISION:0:7}（${SGDK_REPO}）を ${GDK} に用意"
 if [ ! -f "${GDK}/makefile.gen" ]; then
-  git clone --depth 1 --branch "${SGDK_TAG}" "${SGDK_REPO}" "${GDK}"
-else
-  # 既にある clone もフォークの新しいコミットへ進める（2026-12-09 から効果音の符号化 PCM を
-  # XGM2 ドライバに足したので、古い clone では build_rom.py が止まる）。libmd.a は下の 5/5 で作り直す。
-  # 浅い clone は pull で先へ進めないので、先端を取り出して切り替える（手元で作り直した lib/libmd.a のように
-  # そのコミットが触れないファイルの変更は残る。触れるファイルに手元の変更があれば git が止める）。
-  echo "    既に存在：${SGDK_TAG} の先端を取り込みます"
-  if ! git -C "${GDK}" fetch --depth 1 "${SGDK_REPO}" "${SGDK_TAG}" \
-      || ! git -C "${GDK}" checkout --detach FETCH_HEAD; then
-    echo "error: ${GDK} を ${SGDK_TAG} の先端へ進められません。手元の変更を確かめるか、消してから再実行してください。" >&2
+  git init -q "${GDK}"
+  git -C "${GDK}" remote add origin "${SGDK_REPO}"
+fi
+# 既にある clone も、固定した revision へ切り替える（手元で作り直した lib/libmd.a のように、
+# そのコミットが触れないファイルの変更は残る。触れるファイルに手元の変更があれば git が止める）。
+# libmd.a は下の 5/5 で作り直す。
+if [ "$(git -C "${GDK}" rev-parse -q --verify HEAD 2>/dev/null || true)" != "${SGDK_REVISION}" ]; then
+  if ! git -C "${GDK}" fetch -q --depth 1 "${SGDK_REPO}" "${SGDK_REVISION}" \
+      || ! git -C "${GDK}" checkout -q --detach FETCH_HEAD; then
+    echo "error: ${GDK} を ${SGDK_REVISION:0:7} にできません。手元の変更を確かめるか、消してから再実行してください。" >&2
     exit 1
   fi
-  echo "    OK: $(git -C "${GDK}" log --oneline -1)"
 fi
+test "$(git -C "${GDK}" rev-parse HEAD)" = "${SGDK_REVISION}" || {
+  echo "error: ${GDK} が ${SGDK_REVISION:0:7} になっていません。" >&2
+  exit 1
+}
+echo "    OK: $(git -C "${GDK}" log --oneline -1)"
 
 echo "==> 4/5 ホストツール（bintos / convsym / sjasm）をネイティブビルド + xgmtool 配置"
 cc -O2 -o "${GDK}/bin/bintos" "${GDK}/tools/bintos/src/bintos.c"

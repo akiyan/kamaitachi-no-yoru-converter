@@ -66,9 +66,10 @@ curl xz-utils sudo dotnet-sdk-10.0`）、READMEの「使い方」をそのまま
   出力ディレクトリを作る前に止まる（`build_rom.missing_tools`・`sgdk_problems`、a9a5712）。
 - READMEに無かった、marsdevの入手先と版、`./setup-mml2vgm-linux.sh` の手順、.NET 10 SDK、`git`・`curl`・`xz-utils` を書いた。
 
+同日、残っていた2つの固定を入れた：SGDKのフォークは `targets/md/engine/sgdk.json` のcommitを取り出し
+（それまでは `akiyan` ブランチの先端）、ビルドはそのcommitでなければ止まる。numpyとPillowは `requirements.txt` で版を固定した。
+
 残っていること：
 
-- SGDKのフォークは `akiyan` ブランチの先端を取るので、ブランチが進むと同じcommitのconverterでもROMが変わり得る。
-  numpyとPillowの版も `requirements.txt` で固定していない。
 - mml2vgmは、`~/.config` の無い環境では出力の `songs/KumaApp/` に自分のログ（12 KB）を置く。
 - ゲームギア版とMSX版（SDCC）は、この確認に入れていない。

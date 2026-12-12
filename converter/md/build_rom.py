@@ -39,16 +39,30 @@ EXCLUDES = ['.git', '/vendor', '/out/', '/build/', '/assets/', '/res/*.bin', '/r
 SETUP_SGDK = 'targets/md/engine/scripts/setup-sgdk-linux.sh'
 
 
-def sgdk_problems(sgdk=ENGINE / 'vendor/sgdk'):
+# The SGDK fork's one revision the engine is built with (2026-12-12): its branch moves, and a build from
+# its tip could give another ROM from the same converter. setup-sgdk-linux.sh checks this revision out.
+SGDK_PIN = ENGINE / 'sgdk.json'
+
+
+def sgdk_revision(sgdk):
+    """The commit vendor/sgdk has checked out, or None where git cannot say."""
+    done = subprocess.run(['git', '-C', str(sgdk), 'rev-parse', 'HEAD'], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 and (sgdk / '.git').exists() else None
+
+
+def sgdk_problems(sgdk=ENGINE / 'vendor/sgdk', pin=SGDK_PIN):
     """What is wrong with the SGDK setup-sgdk-linux.sh leaves in vendor/sgdk (empty when nothing is)."""
     if not (sgdk / 'makefile.gen').is_file():
         return [f'SGDK is missing; run {SETUP_SGDK} first']
     problems = []
-    # The sound effects kept as codes need the fork's packed PCM (akiyan/SGDK 50e2db3, pcm_vq.py),
-    # started on 64-byte boundaries (akiyan/SGDK 77a495b, XGM2_PCM_START_ALIGN).
-    xgm2 = (sgdk / 'inc/snd/xgm2.h').read_text(errors='replace')
-    if 'XGM2_playPackedPCMEx' not in xgm2 or 'XGM2_PCM_START_ALIGN' not in xgm2:
-        problems.append(f'SGDK predates the packed PCM of the sound effects; run {SETUP_SGDK} again to update it')
+    # The fork's own pieces (the loop point of xgm2tool, the packed PCM of the sound effects; pcm_vq.py)
+    # come with the pinned revision, so it is the revision that is checked.
+    revision = json.loads(Path(pin).read_text())['revision']
+    found = sgdk_revision(sgdk)
+    if found != revision:
+        problems.append(f"SGDK in {sgdk} is {found[:7] if found else 'not a git checkout'}, and the engine is "
+                        f'built with {revision[:7]} ({Path(pin).relative_to(ROOT) if Path(pin).is_relative_to(ROOT) else pin}); '
+                        f'run {SETUP_SGDK} again')
     if not (sgdk / 'lib/libmd.a').is_file() or not all((sgdk / 'bin' / t).is_file() for t in SGDK_TOOLS):
         problems.append(f"SGDK's library or host tools are not built; run {SETUP_SGDK} again")
     return problems

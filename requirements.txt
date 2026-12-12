@@ -1,2 +1,2 @@
-numpy
-pillow
+numpy==2.5.5
+pillow==13.0.0
