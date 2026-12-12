@@ -37,5 +37,14 @@ class ReadIhxTest(unittest.TestCase):
                 gg_rom.read_ihx(path)
 
 
+class BankLimitTest(unittest.TestCase):
+    def test_a_rom_past_the_mappers_banks_stops_the_build(self):
+        """The bank registers take a byte: bank 256 is read as bank 0, so a ROM that needs more cannot
+        reach its last banks (the bookmark's were read as the font's, 2026-12-12)."""
+        gg_rom.check_banks(gg_rom.BANKS)
+        with self.assertRaisesRegex(ValueError, '176 KiB too much'):
+            gg_rom.check_banks(gg_rom.BANKS + 11)
+
+
 if __name__ == '__main__':
     unittest.main()

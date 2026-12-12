@@ -61,6 +61,8 @@ that token from waiting.
 ways() gives the route's tokens and those of each way that leaves it for an ending of its own
 (route.json's branches with an endpoint), from power-on.
 """
+import bisect
+import hashlib
 import json
 from pathlib import Path
 from typing import NamedTuple, Optional
@@ -377,3 +379,73 @@ def load(source, root):
     """tokens() of a prepared source directory."""
     route = json.loads((source / 'route/route.json').read_text())
     return tokens(route, punctuation_glyphs(root))
+
+
+def shared_tails(route, ways, punctuation, token_lists=None):
+    """[None or (partner, the partner's token, this way's token)] a way: where its code can jump into a
+    way compiled before it instead of carrying the rest of the story again. From those two tokens on,
+    both ways' tokens and the events they come from are the same, so the partner's code is the code this
+    way needs; before them it keeps its own.
+
+    The ports compiled the story once a way (2026-12-12): the Game Gear's text held 83 near-identical
+    copies of it (1,272 KB), because only route.json's `merge` brought a way back into the route's code
+    and 44 of its 82 ways have none - a way with an ending of its own still shares everything from where
+    it meets a way that ends there too. The tails are the same whenever the events are, and the events
+    give the pictures, the songs and the effects as well as the text, so what the partner carries from
+    its token on is right for both.
+
+    A way jumps no earlier than its own beginning, no earlier than the choices its own branches leave
+    from (their BRANCH is in its code) and only into the part of the partner that the partner itself
+    carries, so that the jump lands on compiled code. token_lists: the tokens to compare instead of the
+    ways' own, for a caller that changed them after ways() (the Game Gear's with_tops); their origins
+    are the ways' all the same, so each must be as long as its way's."""
+    hashes, origins, spans, floor = [], [], [], {}
+    carried = token_lists or [way.tokens for way in ways]
+    if len(carried) != len(ways) or any(len(t) != len(w.tokens) for t, w in zip(carried, ways)):
+        raise ValueError('The tokens to compare are not the ways\' own tokens, one for one')
+    for way in ways:
+        events, where = way_origins(route, way, punctuation)
+        hashes.append([hashlib.blake2b(json.dumps(event, sort_keys=True).encode(),
+                                       digest_size=8).digest() for event in events])
+        origins.append(where)
+    for number, way in enumerate(ways):
+        if way.parent is not None:
+            floor[way.parent] = max(floor.get(way.parent, 0), way.start)
+
+    def token_of(number, event):
+        """The way's first token of event `event` (its tokens' origins rise), or all of them."""
+        where = origins[number]
+        index = bisect.bisect_left(where, event)
+        return index if index < len(where) else len(ways[number].tokens)
+
+    out = []
+    for number, way in enumerate(ways):
+        end = way.merge if way.merge is not None else len(way.tokens)
+        least = max(way.start, floor.get(number, 0))
+        candidates = []
+        if way.merge is not None:
+            candidates.append((way.merge, 0, way.rejoin))
+        for partner in range(number):
+            mine, theirs = hashes[number], hashes[partner]
+            shared = 0
+            while (shared < min(len(mine), len(theirs))
+                   and mine[len(mine) - 1 - shared] == theirs[len(theirs) - 1 - shared]):
+                shared += 1
+            # The first event of the shared tail that both ways can jump at: a later one when this way
+            # must still carry the choice a branch of its own leaves from, or when the partner does not
+            # carry that far itself.
+            for event in range(len(mine) - shared, len(mine)):
+                at, theirs_at = token_of(number, event), token_of(partner, event + len(theirs) - len(mine))
+                if at >= end:
+                    break
+                if at >= least and spans[partner][0] <= theirs_at < spans[partner][1]:
+                    candidates.append((at, partner, theirs_at))
+                    break
+        pick = None
+        for at, partner, theirs_at in sorted(candidates):
+            if carried[number][at:] == carried[partner][theirs_at:]:
+                pick = (partner, theirs_at, at)
+                break
+        spans.append((way.start, pick[2] if pick else end))
+        out.append(pick)
+    return out
