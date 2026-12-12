@@ -25,7 +25,7 @@ FM音源（YM2612）へ変換したもので、ドラムはSFC ROMの打楽器�
   512 byteのコピーヘッダ付きも受け付けます。
 - Linux（x86_64）。何も入っていないUbuntu 26.04で、下の手順だけで作り直せることを確かめています
   （[docs/verification.md](docs/verification.md#クリーンな環境から作り直す)）
-- Python 3.10以上（`venv` を含む）と `numpy`、`Pillow`
+- Python 3.12以上（`venv` を含む）と、`requirements.txt` で版を固定した `numpy`、`Pillow`（numpy 2.5.5が3.12以上を要る）
 - `git`、`curl`、`xz-utils`、`ffmpeg`（効果音のリサンプリング）
 - [mml2vgm](https://github.com/kuma4649/mml2vgm) のコンソール版 `mvcx64`（曲のコンパイル）。対応表で固定した
   revisionを `./setup-mml2vgm-linux.sh` がビルドして `vendor/mml2vgm-bin` に置く（.NET 10 SDKが必要。
@@ -36,7 +36,8 @@ FM音源（YM2612）へ変換したもので、ドラムはSFC ROMの打楽器�
     既定で `$HOME/toolchains/mars` を見る（`MARSDEV` で変えられる）。
   - Java（SGDKのrescomp）と `make`・Cコンパイラ：無ければ `setup-sgdk-linux.sh` が `sudo apt-get` で
     `default-jre-headless` と `build-essential` を入れる。
-  - SGDK 2.11のフォーク（`targets/md/engine/scripts/setup-sgdk-linux.sh` が `targets/md/engine/vendor/sgdk` へ用意）
+  - SGDK 2.11のフォーク：`targets/md/engine/scripts/setup-sgdk-linux.sh` が、`targets/md/engine/sgdk.json` に固定した
+    commitを `targets/md/engine/vendor/sgdk` へ取り出してビルドする。違うcommitのときはビルドが止まる
 
 エミュレーター、録音・録画、FluidSynth、SoundFontは変換に使いません。
 

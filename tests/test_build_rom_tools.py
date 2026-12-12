@@ -1,7 +1,9 @@
 """build_rom.missing_tools and sgdk_problems: the engine build's tools are checked before a conversion starts."""
+import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -41,18 +43,45 @@ class MissingToolsTests(unittest.TestCase):
         shutil.rmtree(self.tmp / 'home')
         self.assertEqual(build_rom.missing_tools(self.env(MARSDEV=str(self.tmp / 'mars'))), [])
 
+    def sgdk(self):
+        """A git checkout with SGDK's makefile, pinned (by a table of its own) to its one commit."""
+        sgdk = self.tmp / 'sgdk'
+        sgdk.mkdir()
+        (sgdk / 'makefile.gen').write_text('')
+        git = lambda *a: subprocess.run(['git', '-C', str(sgdk), *a], check=True, capture_output=True, text=True)
+        git('init', '-q')
+        git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'pin')
+        pin = self.tmp / 'sgdk.json'
+        pin.write_text(json.dumps(dict(revision=git('rev-parse', 'HEAD').stdout.strip())))
+        return sgdk, pin, git
+
     def test_sgdk_not_set_up(self):
         self.assertIn('setup-sgdk-linux.sh', build_rom.sgdk_problems(self.tmp / 'sgdk')[0])
-        sgdk = self.tmp / 'sgdk'
-        (sgdk / 'inc/snd').mkdir(parents=True)
-        (sgdk / 'makefile.gen').write_text('')
-        (sgdk / 'inc/snd/xgm2.h').write_text('XGM2_playPackedPCMEx XGM2_PCM_START_ALIGN')
-        self.assertEqual(len(build_rom.sgdk_problems(sgdk)), 1)            # library and tools not built
+        sgdk, pin, _git = self.sgdk()
+        self.assertEqual(len(build_rom.sgdk_problems(sgdk, pin)), 1)       # library and tools not built
         (sgdk / 'lib').mkdir()
         (sgdk / 'lib/libmd.a').write_text('')
         for tool in build_rom.SGDK_TOOLS:
             program(sgdk / 'bin' / tool)
-        self.assertEqual(build_rom.sgdk_problems(sgdk), [])
+        self.assertEqual(build_rom.sgdk_problems(sgdk, pin), [])
+
+    def test_sgdk_at_another_revision(self):
+        sgdk, pin, git = self.sgdk()
+        (sgdk / 'lib').mkdir()
+        (sgdk / 'lib/libmd.a').write_text('')
+        for tool in build_rom.SGDK_TOOLS:
+            program(sgdk / 'bin' / tool)
+        git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'moved on')
+        problems = build_rom.sgdk_problems(sgdk, pin)
+        self.assertEqual(len(problems), 1)
+        self.assertIn(git('rev-parse', '--short=7', 'HEAD').stdout.strip(), problems[0])
+        shutil.rmtree(sgdk / '.git')
+        self.assertIn('not a git checkout', build_rom.sgdk_problems(sgdk, pin)[0])
+
+    def test_the_pin_is_a_whole_commit(self):
+        pin = json.loads(build_rom.SGDK_PIN.read_text())
+        self.assertRegex(pin['revision'], '^[0-9a-f]{40}$')
+        self.assertTrue(pin['repository'].startswith('https://'))
 
 
 if __name__ == '__main__':
