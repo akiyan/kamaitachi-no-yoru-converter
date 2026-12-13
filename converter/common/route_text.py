@@ -33,8 +33,12 @@ docs/runtime.md):
 - ('figure', number, load): load or free figure (silhouette) `number`
   ($102B-$1036; number = argument + 256 x bank, as the Mega Drive's
   build_route_silhouettes.control).
-- ('tint', bgr15): the next figure loaded is subtracted in this color ($103C blue, $103D green, $103E red
-  set the override $1613; given at $103E, the last of the three everywhere).
+- ('tint', bgr15, given): the next figure loaded is subtracted in its own color with the components
+  in `given` (a BGR15 mask) taken from bgr15 ($103C blue, $103D green, $103E red set the override
+  $1613, as the Mega Drive's build_route_backgrounds.figures_on reads them). It comes just before that
+  figure's load, as the three come in any order: the bathroom's blood on the stabbing way is red 6, then
+  blue and green 10, and taken at the red it kept the blue 31 and green 0 of the stock before it, so
+  that a red stain came out green (2026-12-13).
 - ('effect', n): picture effect n ($103A; decoder docs/scenario_presentation_runtime_v000.md).
 - ('morph', n): the pictures loaded after it fade in to step n of 31 of their colors ($103F, the
   source's morph $01:D1A5 from black; 30 from the start of the story).
@@ -161,7 +165,7 @@ def tokens(route, punctuation, origins=None):
     """The route's text tokens in order (see the module docstring). origins: a list that gets, per
     token, the index in route['events'] of the event it came from."""
     out, quote, suppress, hidden, echo, delay = _Traced(), 0, False, False, False, 0
-    tint, skip_line_feed, skip_clear_wait = 0, False, False
+    tint, skip_line_feed, skip_clear_wait = {}, False, False
     events = route['events']
 
     def wait(index):
@@ -245,10 +249,7 @@ def tokens(route, punctuation, origins=None):
             out.append(('bg_out', event['arguments'][0]['value'], token == BG_OUT,
                         event['source_ready_cursor']['lorom']))
         elif token in TINTS:
-            shift = TINTS[token]
-            tint = tint & ~(31 << shift) | min(event['arguments'][0]['value'], 31) << shift
-            if not shift:
-                out.append(('tint', tint))
+            tint[TINTS[token]] = min(event['arguments'][0]['value'], 31)
         elif token == EFFECT:
             out.append(('effect', event['arguments'][0]['value']))
         elif token == MORPH:
@@ -263,6 +264,9 @@ def tokens(route, punctuation, origins=None):
             out.append(culprit(route['events'][index + 1:]))
         elif FIGURE_FIRST <= token <= FIGURE_LAST:
             args = [a['value'] for a in event['arguments']]
+            if tint and (token <= 0x1033 if token >= 0x1031 else token % 2 == 1):
+                out.append(('tint', sum(v << k for k, v in tint.items()), sum(31 << k for k in tint)))
+                tint = {}
             if token >= 0x1031:
                 out.append(('figure', args[0] + (token - 0x1031) % 3 * 256, token <= 0x1033))
             else:
