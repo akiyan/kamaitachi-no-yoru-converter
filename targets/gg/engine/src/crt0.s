@@ -15,6 +15,7 @@
 	.globl	_line_scroll
 	.globl	_sound_frame
 	.globl	_snow_vblank
+	.globl	_pad_now, _pad_pressed
 
 	.area	_HEADER (ABS)
 	.org	0x0000
@@ -54,6 +55,8 @@
 	.area	_GSINIT
 	.area	_GSFINAL
 	.area	_DATA
+_pad_now::	.ds	1		; the buttons the frame interrupt last read
+_pad_pressed::	.ds	1		; those newly pressed since the program cleared this
 	.area	_INITIALIZED
 	.area	_BSEG
 	.area	_BSS
@@ -98,6 +101,26 @@ vblank:
 	push	bc
 	push	de
 	push	hl
+	; The pad every frame, and the buttons newly pressed kept until the program looks
+	; (2026-12-13): a frame() of a busy stretch can span several frames of the console, and a press
+	; shorter than that was lost, which left the Game Gear a wait behind the source.
+	in	a, (0xDC)
+	cpl
+	and	#0x3F
+	ld	c, a
+	in	a, (0x00)
+	cpl
+	and	#0x80
+	or	c
+	ld	c, a
+	ld	a, (_pad_now)
+	cpl
+	and	c
+	ld	hl, #_pad_pressed
+	or	(hl)
+	ld	(hl), a
+	ld	a, c
+	ld	(_pad_now), a
 	call	_sound_frame
 	call	_snow_vblank
 	pop	hl
