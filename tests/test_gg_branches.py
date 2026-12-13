@@ -339,10 +339,18 @@ class SceneTests(unittest.TestCase):
             self.assertTrue((after | ~before).all())
 
     def test_tint_colors_the_next_figure(self):
-        tint = 31 << 10 | 31
-        self.assertEqual(route_text.tokens(dict(events=[control(0x103C, 31), control(0x103D, 0), control(0x103E, 31)]),
-                                           PUNCT), [('tint', tint)])
-        tokens = [('bg', 1), ('bg_out',), ('tint', tint), ('figure', 4, True), ('bg', 2), ('figure', 5, True),
+        tint = (31 << 10 | 31, 0x7FFF)
+        self.assertEqual(route_text.tokens(dict(events=[control(0x103C, 31), control(0x103D, 0), control(0x103E, 31),
+                                                        control(0x1033, 21), control(0x1033, 22)]), PUNCT),
+                         [('tint', *tint), ('figure', 533, True), ('figure', 534, True)])   # the next figure only
+        # the stabbing way's bathroom: red first, then blue and green (2026-12-13; taken at the red it kept the
+        # blue and green of the tint before and the red stain came out green)
+        self.assertEqual(route_text.tokens(dict(events=[control(0x103E, 6), control(0x103C, 10), control(0x103D, 10),
+                                                        control(0x1031, 162)]), PUNCT),
+                         [('tint', 10 << 10 | 10 << 5 | 6, 0x7FFF), ('figure', 162, True)])
+        self.assertEqual(route_text.tokens(dict(events=[control(0x103C, 3), control(0x1031, 1)]), PUNCT),
+                         [('tint', 3 << 10, 31 << 10), ('figure', 1, True)])                # one component
+        tokens = [('bg', 1), ('bg_out',), ('tint', *tint), ('figure', 4, True), ('bg', 2), ('figure', 5, True),
                   ('figure', 4, False)]
         states, _, _ = gg_scene.scenes(tokens, {4: [(9, 1)], 5: [(3, 1)]}, {4: 1, 5: 1})
         self.assertEqual(states[1][1], ((4, 9), (gg_scene.TINT | 4, tint)))

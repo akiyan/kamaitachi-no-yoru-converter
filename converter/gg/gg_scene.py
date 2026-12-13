@@ -129,7 +129,7 @@ EFFECT_COLLAPSE, COLLAPSE = 0x4E, 0x10000 | 0x4E       # COLLAPSE: in a state's 
 COLLAPSE_FRAMES, COLLAPSE_STAY = 112, 8
 COLLAPSE_STEPS = list(range(COLLAPSE_STAY, COLLAPSE_FRAMES, COLLAPSE_STAY))
 # $103C-$103E give the next figure another color to subtract (route_text 'tint').
-TINT = 0x20000                                          # in a state's figures: (TINT | figure, bgr15)
+TINT = 0x20000                                          # in a state's figures: (TINT | figure, (bgr15, given))
 # $0C closes a round iris on the picture and $0D opens the next one with it (the source's window of a
 # circle around (128, 112) whose radius goes from 255 down by 4 a frame, or from 0 up; converter/md/iris.py
 # runs the source's routine for the lines). The text stays. Here the cells go to black (close) or to the
@@ -446,7 +446,7 @@ def scenes(tokens, animations, blocks, states=None):
         elif kind == 'bg_out':
             black, slots = True, [None] * 4
         elif kind == 'tint':
-            tint = token[1]
+            tint = token[1:]
         elif kind == 'figure':
             figure, load, steps = token[1], token[2], []
             if load and background is not None:
@@ -658,7 +658,10 @@ def render(source, found, sets, state, rom=None):
         if COLLAPSE in marks:
             rows = collapse_rows(marks[COLLAPSE])
             mask = np.array([mask[r] if r < 224 else np.zeros(256, dtype=bool) for r in rows])
-        color = marks.get(TINT | figure, sets[figure]['silhouette_color_bgr15'])
+        color = sets[figure]['silhouette_color_bgr15']
+        if TINT | figure in marks:      # the components $103C-$103E gave, over its own (route_text 'tint')
+            value, given = marks[TINT | figure]
+            color = color & ~given | value
         new = mask & ~covered               # overlapping figures: the first one's color
         five[new] = np.maximum(five[new] - [color & 31, color >> 5 & 31, color >> 10 & 31], 0)
         covered |= mask
