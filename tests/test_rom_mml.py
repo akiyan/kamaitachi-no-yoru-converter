@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'converter/common'))
@@ -77,6 +78,27 @@ class RomMmlTest(unittest.TestCase):
         self.assertNotIn("'F7", text)
         self.assertEqual(len(left_out), 1)
         self.assertIn('F7', left_out[0])
+
+    def test_xgm2_drums_say_their_speed_before_each_instrument(self):
+        # mml2vgm sets the XGM2 play command's half-speed bit from the part's noise value, not from the
+        # sample's rate (akiyan/kamaitachi-ops#90): w1 before a sample stored at the half rate, w0 before one
+        # at full rate. Other formats take no `w` on the drums.
+        events = sorted(note(0, R // 2, 0, 1, 1000) + note(R // 2, R, 0, 2, 1000))
+        parts = {'1': dict(drums={'1000': 42}), '2': dict(drums={'1000': 42})}
+        entry = song(parts=parts, md_parts={'F6': [0]})
+        highs = lambda rom, sample, pitch, band: -60.0 if sample == 1 else 0.0      # sample 1 has no highs
+        with unittest.mock.patch.object(rom_mml, 'sample_highs', highs):
+            drums = []
+            text = rom_mml.gwi(events, entry, VOICES, output='XGM2', drums=drums, rom=b'')
+            plain = rom_mml.gwi(events, entry, VOICES, output='XGM', drums=[], rom=b'')
+        rates = {number: rate for number, _, _, _, _, _, rate, _ in drums}
+        line = ''.join(l for l in text.splitlines() if l.startswith("'E06 ") and 'T250' not in l)
+        half = next(n for n, rate in rates.items() if rate == 6650)
+        full = next(n for n, rate in rates.items() if rate == 13300)
+        self.assertIn(f'w1@{half}', line)
+        self.assertIn(f'w0@{full}', line)
+        self.assertNotIn('w1@', ''.join(l for l in plain.splitlines() if l.startswith("'E06 ")))
+        self.assertNotIn('w0@', ''.join(l for l in plain.splitlines() if l.startswith("'E06 ")))
 
     def test_a_melodic_line_on_a_pcm_part_stops_the_build(self):
         # As for F6: a line named only in a PCM part has no part of its own to play on.

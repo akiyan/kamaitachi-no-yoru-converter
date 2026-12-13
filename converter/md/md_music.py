@@ -121,7 +121,58 @@ def _song(job):
     text = rom_mml.gwi(events, entry, output='XGM2', drums=drums, rom=rom, left_out=left_out)
     rom_mml.compile_vgm(text, output, compiler, rom, drums,
                         rate=rom_mml.FORMATS['XGM2']['rate'], echo=echo)
+    check_pcm(Path(output).with_suffix('.xgm').read_bytes(), drums, rom_mml.FORMATS['XGM2']['rate'], Path(output).stem)
     return left_out
+
+
+# The XGM2 FM stream's commands by their high nibble, and their sizes (SGDK bin/xgm2.txt); $E, $F and $0F vary.
+FM_COMMAND_BYTES = {0x0: 1, 0x1: 2, 0x2: 31, 0x3: 3, 0x4: 1, 0x5: 1, 0x6: 1, 0x7: 1, 0x8: 3, 0x9: 2, 0xA: 2, 0xB: 2,
+                    0xC: 2, 0xD: 2}
+
+
+def pcm_plays(data):
+    """The PCM commands of an XGM2 file's FM stream (unpacked, one track) as (channel, half speed, sample id); id 0
+    stops the channel."""
+    if data[:4] != b'XGM2' or data[5] & 0x0A:
+        raise ValueError('Not a one-track unpacked XGM2 file')
+    samples = int.from_bytes(data[6:8], 'little') * 256
+    fm_bytes = int.from_bytes(data[8:10], 'little') * 256
+    fm = data[12 + 248 + samples:12 + 248 + samples + fm_bytes]
+    plays, at = [], 0
+    while at < len(fm):
+        command = fm[at]
+        kind = command >> 4
+        if command == 0x0F or command in (0xF8, 0xF9):
+            at += 2
+        elif command == 0xFF:
+            break
+        elif kind == 0xF:
+            at += 1
+        elif kind == 0xE:
+            at += 1 + 2 * ((command & 7) + 1)          # b3 is the port
+        else:
+            if kind == 0x1:
+                plays.append((command & 3, bool(command & 4), fm[at + 1]))
+            at += FM_COMMAND_BYTES[kind]
+    return plays
+
+
+def check_pcm(data, drums, rate, name):
+    """Stop where a song's drums do not play as written: no PCM command although it has PCM instruments (the
+    XGM2 export dropped them: akiyan/kamaitachi-ops#90, a compiler without mml2vgm.PATCH), a sample id that is no
+    instrument of the song, or a play whose speed is not its sample's (stored at the half rate, played at half)."""
+    halves = {number: own != rate for number, _, _, _, _, _, own, _ in drums}
+    plays = [play for play in pcm_plays(data) if play[2]]
+    if halves and not plays:
+        raise ValueError(f'Song {name}: {len(halves)} PCM instruments and no PCM play command in its XGM2 file '
+                         '(mml2vgm dropped them; build it with ./setup-mml2vgm-linux.sh)')
+    for channel, half, sample in plays:
+        if sample not in halves:
+            raise ValueError(f'Song {name}: a PCM play of sample {sample}, which is none of its instruments')
+        if half != halves[sample]:
+            raise ValueError(f'Song {name}: sample {sample} stored at {"half" if halves[sample] else "full"} rate '
+                             f'and played at {"half" if half else "full"} speed')
+    return plays
 
 
 def build(output, rom, cache=None, mml2vgm=None, jobs=1, mapping=MAPPING):
