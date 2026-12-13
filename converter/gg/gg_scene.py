@@ -21,6 +21,7 @@ range of the source's fades, as the Mega Drive's source_fade_max) and the frames
 the source takes to load a background (data/config/background-transition-timing.json).
 """
 import argparse
+import collections
 from concurrent.futures import ProcessPoolExecutor
 import json
 import os
@@ -41,6 +42,9 @@ TEXT_COLORS = {SLOT_SELECTED: (27, 15, 19), SLOT_SHADOW: (0, 0, 0), SLOT_TEXT: (
 CELLS = 360
 RECORD = 896                    # CRAM 64, fade levels 96, cells 720, the tile pool's bank, padding
 POOL = 880                      # in a record: the pool's first bank from TILES_BANK
+SHARED = 882                    # ... and the SHARED_TILES values its cells share most, 0xFFFF for none
+SHARED_TILES = 4                # tiles a picture may share (the runtime's VRAM tiles CELLS + 1 on)
+SHARED_LEAST = 4                # cells that must share a tile before the runtime draws them by name
 POOL_TILES = 0x8000             # a cell's index is 15 bits
 PER_BANK = 0x4000 // RECORD
 TILES_PER_BANK = 0x4000 // 32
@@ -742,9 +746,17 @@ def pack(fitted, backgrounds=None):
         number, indices = where[k]
         record = b''.join(int(w).to_bytes(2, 'little') for w in cram)
         record += bytes(int(v) for v in levels.reshape(-1))
-        record += b''.join((index | int(high) << 15).to_bytes(2, 'little')
-                           for index, high in zip(indices, palette.reshape(-1)))
+        cells = [index | int(high) << 15 for index, high in zip(indices, palette.reshape(-1))]
+        record += b''.join(value.to_bytes(2, 'little') for value in cells)
         record += bytes((banks[number],))
+        # The value the most cells share, for the runtime to put in one VRAM tile and point their name
+        # table entries at, instead of writing the same 32 bytes into each cell's own tile (2026-12-13,
+        # the user: the red ending filled the screen a pattern at a time). A flat screen is one tile and
+        # 360 entries; a picture with a wide band saves that band's cells.
+        shared = [value for value, count in collections.Counter(cells).most_common(SHARED_TILES)
+                  if count >= SHARED_LEAST]
+        record += bytes(1) + b''.join(value.to_bytes(2, 'little')
+                                      for value in (shared + [0xFFFF] * SHARED_TILES)[:SHARED_TILES])
         records += record + bytes(RECORD - len(record))
         if len(records) % 0x4000 == PER_BANK * RECORD:      # the next record starts a bank
             records += bytes(-len(records) % 0x4000)
@@ -843,7 +855,7 @@ def defines(report):
                    SCENE_STRETCH_FIRST=STRETCH_FIRST, SCENE_STRETCH_STEP=STRETCH_STEP,
                    SCENE_STRETCH_TABLES=len(stretch_boundaries()), SCENE_STRETCH_LEAD=STRETCH_LEAD,
                    SCENE_STRETCH_END=STRETCH_END)
-    return dict(**stretch, SCENE_RECORD=report['record'], SCENE_POOL=POOL, SCENE_PER_BANK=report['per_bank'], SCENE_CELL_ROWS=rows,
+    return dict(**stretch, SCENE_RECORD=report['record'], SCENE_POOL=POOL, SCENE_SHARED=SHARED, SCENE_SHARED_TILES=SHARED_TILES, SCENE_PER_BANK=report['per_bank'], SCENE_CELL_ROWS=rows,
                 SCENE_NT_ADDRESSES=names, SCENE_SHADOW_CELL=SHADOW_CELL,
                 SCENE_BLADES='{' + ','.join(map(str, blades())) + '}', SCENE_BLADE_CLOSE_LEAD=BLADE_LEADS[0],
                 SCENE_IRIS_LEAD=IRIS_LEAD, SCENE_WAVE_TABLES=len(WAVE_AMPLITUDES),

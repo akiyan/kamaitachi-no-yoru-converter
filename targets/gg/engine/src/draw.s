@@ -527,6 +527,45 @@ name_of:
 	ei
 	ret
 
+; void name_shared(unsigned int cell): HL = cell. The cell's name table entry pointing at the tile
+; the picture's shared cells all show (_shared_tile, text.c), with the picture's palette bit: a cell
+; whose tile is that one is drawn by this alone, with no pattern written (2026-12-13, the user: the
+; red ending filled the screen a pattern at a time though every cell held the same tile).
+_name_shared::
+	di
+	add	hl, hl
+	push	hl
+	ld	de, #_pic_cells + 1
+	add	hl, de
+	ld	a, (hl)			; palette << 7
+	rlca
+	rlca
+	rlca
+	rlca
+	and	#0x08
+	ld	b, a
+	pop	hl
+	ld	de, #_nt_address
+	add	hl, de
+	ld	e, (hl)
+	inc	hl
+	ld	d, (hl)			; de: the entry's address
+	ld	hl, (_shared_tile)
+	ld	a, e
+	out	(0xBF), a
+	ld	a, d
+	or	#0x40
+	out	(0xBF), a
+	ld	a, l
+	out	(0xBE), a
+	ex	(sp), hl		; 38 cycles for the VDP to take the first byte
+	ex	(sp), hl
+	ld	a, h
+	or	b
+	out	(0xBE), a
+	ei
+	ret
+
 ; void clear_stale(void): writes every stale cell from the picture, back to back,
 ; and leaves none stale. For a page clear (none of them inked, write_names 0: only
 ; the tiles): about 1,100 cycles a cell, so a page's cells change within a few

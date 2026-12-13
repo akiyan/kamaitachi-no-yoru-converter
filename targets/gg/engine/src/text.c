@@ -82,6 +82,8 @@ void write_cell(unsigned int cell, const unsigned char *tile);
 void write_picture_cell(unsigned int cell);
 void refresh_cell(unsigned int cell);           /* draw.s: compose() and write_cell() in one, faster */
 void mark_changes(const unsigned int *cells);
+void name_shared(unsigned int cell);            /* draw.s: the cell's name entry pointing at shared_tile */
+void upload_tile(const unsigned char *tile);    /* upload.s: 32 bytes at the VDP's pace */
 void stretch_run(unsigned char index);          /* stretch.c (bank 1: map it into slot 1 first) */
 extern unsigned char wave_on;                   /* wave.c (bank 1 too): $2A */
 void wave_start(void);
@@ -139,6 +141,13 @@ static unsigned char taken_presses(void)
 
 unsigned int pic_cells[CELLS];                  /* tile | palette << 15 of the picture's cells (0: none) */
 unsigned char tiles_bank = TILES_BANK;          /* the picture's pool (gg_scene POOL); also for draw.s */
+/* The cells of a picture that all show one tile (a flat colour, a wide band: gg_scene's SHARED) are
+ * drawn by the name table alone - the tile goes into shared_tile once and their entries point at it -
+ * instead of writing those same 32 bytes into each cell's own tile (2026-12-13, the user: the red
+ * ending of the stabbing route filled the screen a pattern at a time). A cell that takes ink writes
+ * its own tile again, so the shared one is never composed over. */
+unsigned int shared_tile = CELLS + 1;           /* the VRAM tile the next name_shared() points at */
+static unsigned int pic_shared[SCENE_SHARED_TILES];     /* the values VRAM tiles CELLS + 1 on hold */
 const unsigned int nt_address[CELLS] = SCENE_NT_ADDRESSES;      /* name table address of every cell */
 unsigned char pic_cram[64];                     /* the picture's colors */
 unsigned char pic_levels[96];                   /* their 5-bit levels (r, g, b), where the fades start */
@@ -251,6 +260,21 @@ static void compose(unsigned int cell, unsigned char *out)
     compose_cell();
 }
 
+/* Does the picture share a VRAM tile for this cell's value? Sets shared_tile to it for name_shared(). */
+static unsigned char shared_of(unsigned int value)
+{
+    unsigned char k;
+    for (k = 0; k < SCENE_SHARED_TILES; k++) {
+        if (pic_shared[k] == 0xFFFF)
+            return 0;
+        if (pic_shared[k] == value) {
+            shared_tile = CELLS + 1 + k;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Write stale cells (during the display: upload_tile keeps the VDP's pace), all of them or until the
  * display nears its end. */
 static void refresh(unsigned char all)
@@ -268,6 +292,8 @@ static void refresh(unsigned char all)
         stale_next = cell;
         if (IS_SET(inked, cell)) {
             refresh_cell(cell);
+        } else if (shared_of(pic_cells[cell])) {
+            name_shared(cell);                  /* a tile the picture shares: the name entry alone */
         } else {
             write_picture_cell(cell);
         }
@@ -668,6 +694,25 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
     memcpy(pic_levels, record + 64, sizeof(pic_levels));
     memcpy(pic_cells, record + 160, sizeof(pic_cells));
     tiles_bank = TILES_BANK + record[SCENE_POOL];
+    for (k = 0; k < SCENE_SHARED_TILES; k++) {
+        /* The tiles this picture's cells share, each into its own place in VRAM once, so that those
+         * cells are drawn by their name table entry alone. Slot 1 goes back to the record's bank,
+         * which the rest of this reads. */
+        unsigned int value = record[SCENE_SHARED + 2 * k] | record[SCENE_SHARED + 2 * k + 1] << 8;
+        pic_shared[k] = value;
+        if (value != 0xFFFF) {
+            unsigned int address = (CELLS + 1 + k) << 5;
+            const unsigned char *tile;
+            SLOT1 = tiles_bank + ((value & 0x7FFF) >> 9);
+            tile = (const unsigned char *)(0x4000 + ((value & 511) << 5));
+            __asm__("di");
+            vdp_control = address & 0xFF;
+            vdp_control = 0x40 | (address >> 8);
+            __asm__("ei");
+            upload_tile(tile);
+            SLOT1 = SCENE_BANK + index / SCENE_PER_BANK;
+        }
+    }
     if (morph_next) {
         SLOT1 = 1;                              /* text_bank.c; the record stays in reach */
         morph_colors(morph_next);
