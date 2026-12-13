@@ -116,6 +116,28 @@ class WayTests(unittest.TestCase):
                                 dict(branch=2, node='c', option=1, reason='under branch 1, left out')])
         self.assertEqual(len(route['branches']), 5)                                     # the route given stays
 
+    def test_the_main_scenario_keeps_the_ways_to_the_endings_asked_for(self):
+        # The MSX2 since 2026-12-13: the main scenario and the ways to the ending where Toru is stabbed.
+        end = dict(node='x', cursor=dict(bank=0, address=0, bit_buffer=0), token=0)
+        other = dict(end, node='y')
+        route = dict(events=[text(1), choice(0), text(2), choice(0), text(3)],
+                     branches=[dict(branch(1, 1, [text(4)]), choice=dict(index=1, node='a'), endpoint=end),
+                               dict(branch(1, 2, [text(5)]), choice=dict(index=1, node='b'), endpoint=other),
+                               dict(branch(1, 1, [text(6)], parent=0), choice=dict(index=1, node='c'),
+                                    endpoint=end),
+                               dict(branch(1, 1, [text(7)], parent=1), choice=dict(index=1, node='d'),
+                                    endpoint=end),
+                               dict(branch(1, 2, [text(8)], parent=0), choice=dict(index=1, node='e'),
+                                    endpoint=other)])
+        main, left = extract_route.main_scenario(route, ['x'])
+        self.assertEqual([b['choice']['node'] for b in main['branches']], ['a', 'c'])
+        self.assertEqual([b['parent'] for b in main['branches']], [None, 0])
+        self.assertEqual([(e['node'], e['reason']) for e in left],
+                         [('b', 'ends away from the route: the main scenario only'),
+                          ('d', 'under branch 1, left out'),
+                          ('e', 'ends away from the route: the main scenario only')])
+        self.assertEqual(extract_route.main_scenario(route)[0]['branches'], [])         # none asked for
+
     def test_ways_that_end_alike_share_the_tail_of_their_code(self):
         """A way carries the story only until it meets a way compiled before it (2026-12-12): the Game
         Gear held 83 copies of it because only a declared `merge` brought a way back."""

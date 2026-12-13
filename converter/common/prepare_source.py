@@ -13,9 +13,9 @@ ROOT=Path(__file__).resolve().parents[2]
 SUPPORTED_SHA1='4c8f357bd86f9ed909d6a89afb0dbe74913fb333'
 
 
-def prepare(rom_path,output,decode,later_plays=False,main_only=False):
-    """main_only: the route.json of the main scenario alone (extract_route.main_scenario), the branches
-    it leaves out under `left_out_branches`."""
+def prepare(rom_path,output,decode,later_plays=False,main_only=False,endings=()):
+    """main_only: the route.json of the main scenario alone with the ways to `endings` (end nodes;
+    extract_route.main_scenario), the branches it leaves out under `left_out_branches`."""
     raw=rom_path.read_bytes()
     data=raw[512:] if len(raw)==0x300200 else raw
     if len(data)!=0x300000 or hashlib.sha1(data).hexdigest()!=SUPPORTED_SHA1:
@@ -43,7 +43,7 @@ def prepare(rom_path,output,decode,later_plays=False,main_only=False):
         ir=json.loads((output/'docs/scenario/scenario_ir_v000.json').read_text())
         route=resolve(ir,json.loads((ROOT/'data/routes/early-solution.json').read_text()),later_plays)
         if main_only:
-            route,left=main_scenario(route);route['left_out_branches']=left
+            route,left=main_scenario(route,endings);route['left_out_branches']=left
         route_dir=output/'route';route_dir.mkdir()
         (route_dir/'route.json').write_text(json.dumps(route,ensure_ascii=False,indent=2)+'\n')
         (route_dir/'inventory.json').write_text(json.dumps(inventory(route),indent=2)+'\n')
