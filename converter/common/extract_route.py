@@ -243,21 +243,23 @@ def _policies(choices):
     return result
 
 
-def main_scenario(route):
-    """The route with only the branches that come back to it (`merge`), each where the branch it leaves
-    from is kept too: the story to the route's own ending with the detours that return to it, and no other
-    ending. (that route, [dict(branch, node, option, reason)] of the branches it leaves out; `branch` is the
-    number in the route given.) A kept branch's `parent` is renumbered to the branches kept.
+def main_scenario(route, endings=()):
+    """The route with only the branches that come back to it (`merge`) or end at one of `endings` (end
+    nodes), each where the branch it leaves from is kept too: the story to the route's own ending with
+    the detours that return to it and the ways to the endings asked for, and no other ending. (that
+    route, [dict(branch, node, option, reason)] of the branches it leaves out; `branch` is the number in
+    the route given.) A kept branch's `parent` is renumbered to the branches kept.
 
-    The MSX2 carries this for now (2026-12-10, the user: "MSXはいったんメインシナリオだけでいい"), so its
-    six songs of other endings are not needed yet; prepare_source writes it as route.json, which the build
-    and every check of it read."""
+    The MSX2 carries this for now (2026-12-10, the user: "MSXはいったんメインシナリオだけでいい"), with
+    the ways to the ending where Toru is stabbed back in since 2026-12-13 (the user: "刺されるルート再開");
+    prepare_source writes it as route.json, which the build and every check of it read."""
+    endings = set(endings)
     kept, left, numbers = [], [], {None: None}
     for number, branch in enumerate(route.get('branches', [])):
         parent = branch.get('parent')
         if parent not in numbers:
             reason = f'under branch {parent}, left out'
-        elif not branch.get('merge'):
+        elif not branch.get('merge') and (branch.get('endpoint') or {}).get('node') not in endings:
             reason = "ends away from the route: the main scenario only"
         else:
             numbers[number] = len(kept)

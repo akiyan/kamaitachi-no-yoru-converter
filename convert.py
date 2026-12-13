@@ -67,6 +67,10 @@ import msx_credits  # noqa: E402
 import msx_shutter  # noqa: E402
 
 TARGETS = ('md', 'gg', 'msx')
+# The endings the MSX2 carries besides the main scenario (extract_route.main_scenario): the one where
+# Toru is stabbed (2026-12-13, the user: "刺されるルート再開"), by its end node. Every way that ends
+# there is kept, from the choice on the route and from the later choices alike.
+MSX_ENDINGS = ('n_08_8cce_0001',)
 
 
 def convert(rom, output, target='md', jobs=2, background_art=None, title_art=None, title=True,
@@ -91,8 +95,9 @@ def convert(rom, output, target='md', jobs=2, background_art=None, title_art=Non
     # Game Gear and the MSX take the first play's. There is no build of the first play alone for the
     # Mega Drive any more (2026-12-09): a build carries everything that is done. The MSX takes the main
     # scenario alone for now (2026-12-10, the user): the route and the detours that come back to it
-    # (extract_route.main_scenario), not the ways to other endings.
-    prepare(rom, source, ROOT / 'decoder', later_plays=target == 'md', main_only=target == 'msx')
+    # (extract_route.main_scenario), and the ways to the endings in MSX_ENDINGS, not the ways to others.
+    prepare(rom, source, ROOT / 'decoder', later_plays=target == 'md', main_only=target == 'msx',
+            endings=MSX_ENDINGS if target == 'msx' else ())
     # Every target waits for the sounds' markers from the same measured frame counts, so the table is
     # checked against the sounds' own sequences before anything is built (rom_song.check_markers).
     rom_song.check_markers((source / 'original.smc').read_bytes(),
