@@ -1,6 +1,7 @@
 """build_rom.missing_tools and sgdk_problems: the engine build's tools are checked before a conversion starts."""
 import json
 import os
+import random
 from pathlib import Path
 import shutil
 import subprocess
@@ -83,6 +84,30 @@ class MissingToolsTests(unittest.TestCase):
         self.assertRegex(pin['revision'], '^[0-9a-f]{40}$')
         self.assertTrue(pin['repository'].startswith('https://'))
 
+
+
+class SongSamplesTests(unittest.TestCase):
+    """build_rom.check_song_samples: a song's PCM samples go into the ROM as its XGM2 file has them
+    (rescomp's xgm2tool flipped their sign before akiyan/SGDK 6e2b0c5)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        (self.tmp / 'bgm').mkdir()
+        self.samples = random.Random(1).randbytes(256)          # no stretch of it equals its own sign flip
+        head = b'XGM2' + bytes([0x10, 0]) + (1).to_bytes(2, 'little') + (1).to_bytes(2, 'little') + bytes(2)
+        (self.tmp / 'bgm/300.xgm').write_bytes(head + b'\xff' * 248 + self.samples + b'\xff' * 256)
+        (self.tmp / 'audio.json').write_text(json.dumps({'bgm_files': {'0': {'file': '300.xgm'}}}))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_samples_as_written_pass(self):
+        build_rom.check_song_samples(b'\x00' * 100 + self.samples + b'\x00' * 100, self.tmp)
+
+    def test_sign_flipped_samples_stop_the_build_and_say_so(self):
+        flipped = bytes(b ^ 0x80 for b in self.samples)
+        with self.assertRaisesRegex(ValueError, 'sign-flipped'):
+            build_rom.check_song_samples(b'\x00' * 100 + flipped, self.tmp)
 
 if __name__ == '__main__':
     unittest.main()
