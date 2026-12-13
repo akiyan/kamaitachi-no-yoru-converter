@@ -121,6 +121,21 @@ static unsigned int queue_cell[QUEUE];
 static unsigned char queue_tile[QUEUE][32];
 static unsigned char clear_rows;                /* name table rows still to blank (2 frames) */
 static unsigned char buttons;
+extern volatile unsigned char pad_now;          /* crt0.s: the buttons the frame interrupt last read */
+extern volatile unsigned char pad_pressed;      /* ... and those newly pressed since this was cleared */
+
+/* The buttons newly pressed since the last look, taken from the frame interrupt's latch. A press can be
+ * shorter than a frame() of a busy stretch (a picture's cells, the snow), and reading the pad only in
+ * frame() lost it: the Game Gear then stood at a wait the source had already left (2026-12-13). */
+static unsigned char taken_presses(void)
+{
+    unsigned char pressed;
+    __asm__("di");
+    pressed = pad_pressed;
+    pad_pressed = 0;
+    __asm__("ei");
+    return pressed;
+}
 
 unsigned int pic_cells[CELLS];                  /* tile | palette << 15 of the picture's cells (0: none) */
 unsigned char tiles_bank = TILES_BANK;          /* the picture's pool (gg_scene POOL); also for draw.s */
@@ -510,8 +525,7 @@ static void frame(void)
         wave_tick();
     }
     text_cursor = cursor;
-    now = (~pad_port & 0x3F) | (~start_port & 0x80);
-    buttons = now;
+    buttons = now = pad_now;            /* the frame interrupt reads the pad every frame (crt0.s) */
 }
 
 static void draw_at(unsigned int index, unsigned char x, unsigned char row);
@@ -549,7 +563,7 @@ static void cursor_hide(void)
  * for 15 each, as the source's. The caller hides it (cursor_hide). */
 static void wait_button(unsigned int glyph, unsigned char x, unsigned char row)
 {
-    unsigned char before = 0xFF, blink = 16;
+    unsigned char blink = 16;
     cursor_glyph = glyph;
     cursor_x = x;
     cursor_line = row;
@@ -557,6 +571,7 @@ static void wait_button(unsigned int glyph, unsigned char x, unsigned char row)
     frame();
     text_waits++;
     text_waiting = 1;
+    taken_presses();                    /* a button still held from the last wait does not count */
     for (;;) {
         if (!--blink) {
             if (cursor_on) cursor_hide();
@@ -564,8 +579,7 @@ static void wait_button(unsigned int glyph, unsigned char x, unsigned char row)
             blink = 15;
         }
         frame();
-        if (buttons & ~before & GO) break;
-        before = buttons;
+        if (taken_presses() & GO) break;
     }
     text_input_at = vblank_count;
     text_waiting = 0;
@@ -1304,7 +1318,7 @@ static void move_cursor(unsigned char to)
  * cursor, and 1, 2 or Start go on from the fixed route's alternative or one with a branch. */
 static void choose(unsigned char selected)
 {
-    unsigned char blink = 16, before = 0xFF;
+    unsigned char blink = 16;
     cursor_glyph = TEXT_CURSOR_ARROW;
     cursor_x = CURSOR_X;
     cursor_line = option_line(choice_cursor);
@@ -1327,8 +1341,7 @@ static void choose(unsigned char selected)
         }
         frame();
         {
-            unsigned char pressed = buttons & ~before;
-            before = buttons;
+            unsigned char pressed = taken_presses();
             if ((pressed & GO) && (choice_cursor == selected || (choice_ways & bit_of[choice_cursor]))) break;
             if ((pressed & UP) && choice_cursor > 0) {
                 move_cursor(choice_cursor - 1);
