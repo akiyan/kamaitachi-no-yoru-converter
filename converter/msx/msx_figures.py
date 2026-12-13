@@ -20,7 +20,8 @@ the route (route_text.ways) have more: a figure in another colour ($103C-$103E, 
 squashed out of the screen ($4E) and the end's glyph ($4B) are states drawn as the source does
 (gg_scene.render) and matched to their picture's entries, as the lens's (matched()); a tinted figure's
 pixels count for the picture's inks. The red noise ($1D) and the blood ($0E) are pictures of their own
-(gg_scene.RED_NOISE, BLOOD): their states fitted together (PSEUDO).
+(gg_scene.RED_NOISE, BLOOD; PSEUDO): the noise is the source's texture with its colour numbers (msx_noise),
+the blood's states are fitted together.
 
 figures.bin: per part of a change 3 bytes of index (its bank from the stream's first, its address in the
 window, | CONTINUED when the change goes on in the next part), then the parts, none across a bank. The
@@ -46,6 +47,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/gg')]
 import gg_scene  # noqa: E402
+import msx_noise  # noqa: E402
 import msx_picture  # noqa: E402
 import msx_runs  # noqa: E402
 import msx_snow  # noqa: E402
@@ -244,11 +246,7 @@ def lensed(source, found, sets, state, rom, indices, colors):
     overlay = gg_scene.lens_overlay(source, rom, dict(state[1])[gg_scene.LENS])[
         msx_picture.CROP_TOP:msx_picture.CROP_TOP + msx_picture.HEIGHT]
     touched = (np.asarray(overlay) > 0).any(axis=2)
-    candidates = list(range(msx_picture.PICTURE_COLORS)) + [BLACK]
-    palette = np.array([eight_bit(c) for c in colors] + [eight_bit((0, 0, 0))])
-    out = indices.copy()
-    out[touched] = np.asarray(candidates, dtype=np.uint8)[nearest(crop[touched], palette)]
-    return out
+    return redrawn(indices, crop, touched, colors)
 
 
 def matched(source, found, sets, state, rom, indices, colors):
@@ -259,11 +257,17 @@ def matched(source, found, sets, state, rom, indices, colors):
             msx_picture.CROP_TOP:msx_picture.CROP_TOP + msx_picture.HEIGHT]
     shown = crop(state)
     touched = (shown != crop((state[0], (), None))).any(axis=2)
-    candidates = list(range(msx_picture.PICTURE_COLORS)) + [BLACK]
-    palette = np.array([eight_bit(c) for c in colors] + [eight_bit((0, 0, 0))])
+    return redrawn(indices, shown, touched, colors)
+
+
+def redrawn(indices, rgb, touched, colors):
+    """The picture's indices with the pixels `touched` drawn from `rgb` with its entries and black (14), as
+    the picture is (msx_picture.render: pairs and the Bayer matrix)."""
+    candidates = np.asarray(list(range(msx_picture.PICTURE_COLORS)) + [BLACK], dtype=np.uint8)
     out = indices.copy()
     if touched.any():
-        out[touched] = np.asarray(candidates, dtype=np.uint8)[nearest(shown[touched], palette)]
+        drawn_ = msx_picture.render(rgb, list(colors[:msx_picture.PICTURE_COLORS]) + [(0, 0, 0)], touched)
+        out[touched] = candidates[drawn_[touched]]
     return out
 
 
@@ -412,6 +416,14 @@ def build(source, rom, ways, pictures_used, blinds=None):
     pictures, images, curtains = {}, {}, {}
     curtained = [n for n, state in enumerate(states) if state[2] is not None]
     for picture in pictures_used:
+        if picture == gg_scene.RED_NOISE:
+            # $1D: the source's texture by its own walk, its colours turned by the runtime (msx_noise); the
+            # figures on it the text's black
+            own = [n for n, state in enumerate(states) if state[0] == picture]
+            base = msx_noise.indices(rom)
+            pictures[picture] = (base, msx_noise.entries(rom), list(range(16)), msx_picture.PICTURE_COLORS)
+            images.update({n: msx_noise.with_figures(base, mask(source, sets, states[n])) for n in own})
+            continue
         if picture in PSEUDO:
             own = [n for n, state in enumerate(states) if state[0] == picture]
             fitted, colors = fit_together([pseudo_base(source, found, sets, picture, rom)]
@@ -516,20 +528,12 @@ CURTAIN_CELS = {0: 0x01, 1: 0x02, 3: 0x11, 4: 0x12}
 
 
 def fit_together(images, count=msx_picture.PICTURE_COLORS):
-    """256 x 224 pictures fitted together to `count` picture entries (median cut, no dither): (indices of
-    each (212, 256), the entries as 3-bit levels)."""
-    from PIL import Image
-    crops = [image.convert('RGB').crop((0, msx_picture.CROP_TOP, msx_picture.WIDTH,
-                                        msx_picture.CROP_TOP + msx_picture.HEIGHT)) for image in images]
-    joined = Image.new('RGB', (msx_picture.WIDTH, msx_picture.HEIGHT * len(crops)))
-    for k, crop in enumerate(crops):
-        joined.paste(crop, (0, k * msx_picture.HEIGHT))
-    fitted = joined.quantize(colors=count, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-    raw = fitted.getpalette()[:3 * count]
-    colors = [tuple(msx_picture.level(v) for v in raw[k:k + 3]) for k in range(0, len(raw) - 2, 3)]
+    """256 x 224 pictures fitted together to `count` picture entries (msx_picture.palette over all their pixels,
+    each drawn by msx_picture.render): (indices of each (212, 256), the entries as 3-bit levels)."""
+    crops = [msx_picture.crop(image) for image in images]
+    colors = msx_picture.palette(crops, count)
     colors += [(0, 0, 0)] * (count - len(colors))
-    pixels = np.asarray(fitted, dtype=np.uint8).reshape(len(crops), msx_picture.HEIGHT, msx_picture.WIDTH)
-    return list(pixels), colors
+    return [msx_picture.render(c, colors) for c in crops], colors
 
 
 # The guest room's curtains ($30) as a palette animation: entries for the room, the left curtain and the right
@@ -546,7 +550,8 @@ def curtain_fit(images, split=CURTAIN_SPLIT, seed=0):
     is fitted by weighted k-means in weighted() space (pairs of colours for a side) and each entry snapped to
     the 3-bit colour nearest its pixels. images: the 9 state pictures (RGB, 256 x 224; 3 x left cel + right
     cel, cels blank, 1, 2). Returns (indices (212, 256), the entries' 3-bit colours with both sides at cel 1,
-    [(first entry, [colours at cel 1, colours at cel 2]) for the left side and the right])."""
+    [(first entry, [colours at cel 1, colours at cel 2]) for the left side and the right]). The room is fitted as
+    every other picture since 2026-12-13 (msx_picture.palette and render); the sides keep the k-means of their pairs."""
     crop = slice(msx_picture.CROP_TOP, msx_picture.CROP_TOP + msx_picture.HEIGHT)
     rgb = np.stack([np.asarray(image.convert('RGB'))[crop] for image in images]).astype(np.int64)
     cels = rgb.reshape(3, 3, msx_picture.HEIGHT, msx_picture.WIDTH, 3)[1:, 1:]      # cels 1-2 x 1-2
@@ -575,7 +580,14 @@ def curtain_fit(images, split=CURTAIN_SPLIT, seed=0):
             members = labels == c
             colours.append([snap3(unique[members, 3 * j:3 * j + 3], counts[members]) if members.any()
                             else (0, 0, 0) for j in range(len(states))])
-        indices[where] = first + labels[inverse.ravel()]
+        if len(states) == 1:
+            # the room: its entries and pixels as every other picture's (msx_picture.palette, render; 2026-12-13)
+            room_colours = msx_picture.palette([states[0][where]], k)
+            room_colours += [(0, 0, 0)] * (k - len(room_colours))
+            colours = [[c] for c in room_colours]
+            indices[where] = first + msx_picture.render(states[0], room_colours, where)[where]
+        else:
+            indices[where] = first + labels[inverse.ravel()]
         fitted.append((first, colours))
         first += k
     room_colours = [c[0] for c in fitted[0][1]]

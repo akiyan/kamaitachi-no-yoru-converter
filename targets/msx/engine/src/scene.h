@@ -27,7 +27,7 @@ extern unsigned char scene_morph;
 extern unsigned char scene_fade_held;
 /* The frames the last picture took to load over the source's (its own loading: SOURCE_LOAD_FRAMES). */
 extern unsigned int scene_load_frames;
-/* $11: a camera flash; $01: the picture in gray until the next one; $22 / $45: the screen, text too,
+/* $11: a camera flash; $01: the picture in the source's sepia tones until the next one; $22 / $45: the screen, text too,
    to black over `frames`, from `after` frames after the last input, until the next picture. */
 void scene_flash(void);
 void scene_gray(void);

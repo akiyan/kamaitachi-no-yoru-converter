@@ -35,3 +35,10 @@ def extract(rom):
 def tone(rom, color):
     """The colour the effect shows for this 15-bit colour."""
     return extract(rom)[entry(color)]
+
+
+def levels(rom):
+    """(r, g, b) 5-bit levels of entries 0 to 31, for a port whose runtime finds the entry from its own
+    5-bit levels (the MSX2's scene_gray): entry 32, past the table, is taken as 31, as the Mega Drive
+    takes it (only colours near white reach it, and the pictures turned are dark)."""
+    return [(c & 31, c >> 5 & 31, c >> 10 & 31) for c in extract(rom)[:ENTRIES - 1]]

@@ -44,10 +44,12 @@ import gg_sfx  # noqa: E402
 import gg_snow  # noqa: E402
 import gg_text  # noqa: E402
 import route_text  # noqa: E402
+import luma_tone  # noqa: E402
 import extract_route  # noqa: E402
 import gg_rom  # noqa: E402
 import font_source  # noqa: E402
 import msx_music  # noqa: E402
+import msx_noise  # noqa: E402
 import msx_picture  # noqa: E402
 import msx_scene  # noqa: E402
 import msx_sfx  # noqa: E402
@@ -238,8 +240,9 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
         morphs = gg_text.morph_steps(ways)      # the $103F steps below 30: pictures loaded darker
         pages = msx_save.pages(tokens, origins, events, records, commands, figures['commands'][0],
                                figures['full'], morphs=morphs, snowy=figures['snowy'])
+        unmeasured = set()                      # darkenings the timing table lacks (effect_delays)
         branches = [dict(way=way, music=msx_music.commands(way.tokens, music), sounds=msx_sfx.commands(way.tokens, sfx),
-                         figures=steps, delays=msx_text.effect_delays(way.tokens, o, e),
+                         figures=steps, delays=msx_text.effect_delays(way.tokens, o, e, unmeasured),
                          fade_delays=gg_text.input_delays(way.tokens),
                          snow_starts=msx_text.snow_starts(way.tokens, o, e))
                     for way, steps, (e, o) in zip(ways[1:], figures['commands'][1:], sources[1:])]
@@ -256,11 +259,18 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
             page_ways += [number] * len(own)
         streams, defines, text = msx_text.build(output / 'assets/text', tokens, glyphs, names, records,
                                                 commands, route_pages, msx_sfx.commands(tokens, sfx), figures['commands'][0],
-                                                msx_text.effect_delays(tokens, origins, events),
+                                                msx_text.effect_delays(tokens, origins, events, unmeasured),
                                                 gg_text.input_delays(tokens), msx_text.snow_starts(tokens, origins, events),
                                                 branches, morphs, figures['snowy'])
         defines['MORPH_MAPS'] = '{' + ','.join('{' + ','.join(map(str, row)) + '}'
                                                for row in gg_text.morph_maps(rom, morphs) or [list(range(32))]) + '}'
+        # $01: the source's old-photograph tones, not a grey (luma_tone; the Mega Drive's since 2026-12-10)
+        defines['SEPIA_TONES'] = '{' + ','.join('{%d,%d,%d}' % t for t in luma_tone.levels(rom)) + '}'
+        for key in sorted(unmeasured):
+            print(f'Unmeasured: the darkening at {key} has no from_input in the timing table: it starts when reached')
+        report['unmeasured_effects'] = sorted(unmeasured)
+        if gg_scene.RED_NOISE in records:
+            defines.update(msx_noise.defines(rom, records[gg_scene.RED_NOISE]))
         streams['pictures'] = pictures
         streams['figures'] = figures['data']
         defines.update(figures['defines'])

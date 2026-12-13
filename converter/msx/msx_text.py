@@ -120,10 +120,6 @@ EFFECT_SHUTTER, EFFECT_IRIS_CLOSE, EFFECT_IRIS_OPEN = 0x07, 0x0C, 0x0D
 EFFECT_WAVE = 0x2A                      # the picture sways until $00 (msx_wave)
 IRIS_CLOSE_LEAD = 4                     # frames from $0C to the closing (gg_scene.IRIS_LEAD)
 EFFECT_PICTURE_SPEED = 122              # the fade of an effect's own picture (the blood): the GG's
-# The red noise ($1D) comes slower on the source: the waits after it were 89 to 99 frames early with the
-# blood's fade (the stabbing route's four, 2026-11-26). It starts RED_LOAD frames later (the Game Gear's) and
-# fades at RED_SPEED: about 55 frames longer for its largest level (13).
-RED_NOISE, RED_LOAD, RED_SPEED = 0x100 | 0x1D, 40, 99
 BLADE_CLOSE_LEAD = 6                    # frames from $1E to the closing when the source has no measure
 EFFECT_SNOW = {0x08: 0, 0x09: 1}        # the pension's, the forest's
 EFFECT_STOP = 0x00
@@ -139,18 +135,24 @@ def snow_starts(tokens, origins, events):
             for k, token in enumerate(tokens) if token[0] == 'effect' and token[1] in EFFECT_SNOW}
 
 
-def effect_delays(tokens, origins, events):
+def effect_delays(tokens, origins, events, missing=None):
     """{token index: frames from the last input to the first step} of the picture effects the source
-    was measured on (the timing table's from_input, by the command's cursor, '#n' its n-th run)."""
+    was measured on (the timing table's from_input, by the command's cursor, '#n' its n-th run).
+    missing: a set that gets the keys of the darkenings ($22, $45) the table has no entry for: they start
+    as soon as the program reaches them, which on the stabbing ending's $45 was 1,216 frames early
+    (2026-12-13), so the conversion reports them (convert.py) rather than pass them over."""
     measured = json.loads(TIMING.read_text()).get('from_input', {})
     runs, out = {}, {}
     for k, token in enumerate(tokens):
         if token[0] == 'effect' and (token[1] in EFFECT_DARKEN or token[1] in (EFFECT_STOP, 0x1E, 0x0C)):
             cursor = events[origins[k]]['event']['source_ready_cursor']['lorom']
             runs[cursor] = runs.get(cursor, 0) + 1
-            frames = measured.get(cursor if runs[cursor] == 1 else f'{cursor}#{runs[cursor]}')
+            key = cursor if runs[cursor] == 1 else f'{cursor}#{runs[cursor]}'
+            frames = measured.get(key)
             if frames is not None:
                 out[k] = frames
+            elif missing is not None and token[1] in EFFECT_DARKEN and key not in measured:
+                missing.add(key)
     return out
 def script_start(tokens, fade_delays):
     """Frames from the press that starts the story to the source's script starting: its first picture's first
@@ -427,10 +429,9 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                     # first state, and faded in at once; its other states follow
                     first, frames = command['steps'][0][:2]
                     morph(command['picture'])
-                    red = command['picture'] == RED_NOISE
-                    if red:
-                        emit(WAIT_FRAMES, RED_LOAD >> 8, RED_LOAD & 0xFF)
-                    emit(PICTURE, pictures[command['picture']], (RED_SPEED if red else EFFECT_PICTURE_SPEED) | FADE_SYNC,
+                    # the red noise brightens as the source's from the input (scene.c, NOISE_RECORD: its speed
+                    # is not read), and the text waits for it
+                    emit(PICTURE, pictures[command['picture']], EFFECT_PICTURE_SPEED | FADE_SYNC,
                          first & 0xFF, first >> 8)
                     show([(NO_MASK, frames)] + command['steps'][1:])
                 else:
