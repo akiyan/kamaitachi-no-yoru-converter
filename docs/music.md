@@ -108,6 +108,19 @@ MD版・GG版の曲をコンパイルする[mml2vgm](https://github.com/kuma4649
   そして `REVISION` を読み、**固定と違うrevisionなら変換を止めます**。`REVISION` がない（手でビルドした）ときは、
   止めずに「どのrevisionから作ったか分からない」と報告します。
 - `music/manifest.json`（MD）と `music.json`（GG）の `mml2vgm` に、使ったrevisionを記録します。
+- **固定したrevisionに、パッチを1つだけ当てます**（`converter/common/mml2vgm-xgm2-pcm.patch`、2026-12-13）。
+  mml2vgmはXGM2を書き出すとき、PCMの再生命令をすべて外します（`XGM2maker.cs`：「PCM発音すると雑音が酷いためカット」）。
+  外さない設定 `forceXGM2PCMMode` はGUI版にしかなく、コンソール版には指定がないので、MD版の曲は打楽器のサンプルをROMに持ちながら
+  一度も鳴らしていませんでした（akiyan/kamaitachi-ops#90。2026-12-13の通し動画でユーザーが「打楽器にPCMを使ってるのが少ない」と
+  気づいた）。パッチはコンソール版に `-p+` を足し、`rom_mml.compile_vgm` がいつも渡します（XGM2以外の書式には効かない）。
+  `setup-mml2vgm-linux.sh` がビルドの前に当て、`REVISION` の2行目にパッチのSHA-256（`patch HEX`）を書きます。
+  `mml2vgm.check` はその行がない・違うコンパイラで止まります。
+- XGM2の半分の速さ（6.65 kHz）の印は、mml2vgmがサンプルの速さではなくパートのノイズの値（MMLの `w`）から付けます
+  （`YM2612X2.cs`：`fullSpeed = page.noise == 0`）。半分の速さで格納したサンプルを全速で鳴らすと、1オクターブ上で半分の長さになるので、
+  `rom_mml.gwi` はXGM2のPCMのパートで楽器を替えるたびに `w1`（半分）か `w0`（全速）を書きます。
+- `md_music.check_pcm` が、できたXGM2の命令を読みます。PCMの楽器があるのに再生命令がない曲、楽器にないサンプル番号、
+  格納の速さと違う速さの再生があれば、ビルドを止めます。2026-12-13の全48曲では、PCMの楽器を持つ22曲すべてに命令があり
+  （例：303は128件）、半分の速さの印はすべて格納の速さと一致しました。
 - 今の固定は6ea4f62（2026-11-09）です。ノイズの帯域に使う `wfn`（DCSG Ch3周波数直接指定、0〜1023）を持ちます。
 - 固定を動かすときは、曲の音量を測り直して合わせ直します（`rom_song.py check` の帯域と打音の釣り合い）。
 

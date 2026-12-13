@@ -37,9 +37,11 @@ No notes are kept in the repository: the MML is made from the user's ROM at buil
 """
 import json
 import math
+import re
 from pathlib import Path
 import subprocess
 
+import mml2vgm as mml2vgm_pin  # noqa: E402  (FORCE_XGM2_PCM)
 import rom_song
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -550,6 +552,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
     for note in played:
         by_voice.setdefault(note[2], []).append(note)
     instruments, lengths = {}, {}
+    pcm_lines = set()             # the parts that play the drums (their '@n' are PCM instruments)
     # What an FM voice or a PCM hit has to match is the note's peak, since the chip's level sets the peak of
     # its envelope: the greater of the note's mean and of its first 60 ms (a struck note peaks at its start,
     # one that rises slowly later). The mean alone left struck notes quiet, the first 60 ms alone left the
@@ -960,6 +963,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
             if total > at:
                 out.append(_length('r', total - at))
             lines.append(f"'{name} T250 m1 o4")
+            pcm_lines.add(name)
             body = ''.join(out)
             chunk = ''
             for token in body.replace('@', ' @').split(' '):
@@ -1205,6 +1209,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
     shaped = [f"'@ E {number}, 15, 0, 15, 0, 1, 15, 255, 0, 0, {clocks}, 1"
               for clocks, number in sorted(envelopes.items(), key=lambda item: item[1])]
     pcm = []
+    halves = {}
     longest = {}
     for (sample, pitch, under), length in lengths.items():
         longest[sample, pitch, under] = max(2.0, length)
@@ -1220,6 +1225,7 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
         half = rom is not None and sample_highs(rom, sample, pitch, form['rate'] / 4) < PCM_HIGHS_DB
         rate = form['rate'] // 2 if half and form.get('half') else form['rate']
         band = form['rate'] / 4 if half and not form.get('half') else None
+        halves[number] = rate != form['rate']
         file = f'drum-{sample}-{pitch}-{round(-under)}-{rate}.wav'
         pcm.append(f"'@ P {number},\"{file}\",{rate},100,{form['chip']}")
         if drums is not None:
@@ -1227,6 +1233,14 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
     # A song that `ends` (21, 遠い日の幻影, plays once and stops) has no loop point.
     conductor = ("'Cn1 T250 " + _length('r', total + lead)) if song.get('ends') else \
         ("'Cn1 T250 " + _length('r', loop + lead) + ' L ' + _length('r', total - loop))
+    if output == 'XGM2':
+        # The XGM2 driver plays a sample at half the rate where its play command says so, and mml2vgm writes
+        # that from the part's noise value (YM2612X2.cs: fullSpeed = page.noise == 0), not from the sample's
+        # rate: a sample stored at 6.65 kHz played at full speed would sound an octave up and half as long
+        # (akiyan/kamaitachi-ops#90). So each instrument change says the speed: w1 for a halved one, w0 else.
+        speed = lambda m: f"w{1 if halves[int(m.group(1))] else 0}@{m.group(1)}"
+        lines = [re.sub(r'@(\d+)', speed, line) if line.split(' ', 1)[0][1:] in pcm_lines else line
+                 for line in lines]
     return '\n'.join(head + defined + shaped + pcm + ['', conductor] + lines) + '\n'
 
 
@@ -1361,7 +1375,9 @@ def compile_vgm(text, output, compiler, rom=None, drums=(), rate=8000, echo=None
     source.write_text(text, encoding='utf-8-sig')
     if drums:
         render_drums(rom, drums, source.parent, rate, echo=echo)
-    result = subprocess.run([str(compiler), source.name], cwd=source.parent, capture_output=True, text=True,
+    # FORCE_XGM2_PCM keeps the XGM2 export's PCM play commands (mml2vgm.PATCH); other formats ignore it.
+    result = subprocess.run([str(compiler), mml2vgm_pin.FORCE_XGM2_PCM, source.name], cwd=source.parent,
+                            capture_output=True, text=True,
                             env={'DOTNET_CLI_TELEMETRY_OPTOUT': '1', 'DOTNET_NOLOGO': '1', 'PATH': '/usr/bin:/bin',
                                  'HOME': str(Path.home())})
     report = result.stdout + result.stderr

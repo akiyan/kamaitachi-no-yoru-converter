@@ -19,12 +19,14 @@ def table(folder, revision=PIN):
     return path
 
 
-def built(folder, revision=None):
-    """A stand-in compiler, with REVISION beside it where a revision is given."""
+def built(folder, revision=None, patch=True):
+    """A stand-in compiler, with REVISION beside it where a revision is given (and the patch's line, as
+    setup-mml2vgm-linux.sh writes it, unless patch is False, or the given digest)."""
     path = Path(folder) / 'mvcx64'
     path.write_text('#!/bin/true\n')
     if revision is not None:
-        (path.parent / 'REVISION').write_text(revision + '\n')
+        digest = mml2vgm.patch_digest() if patch is True else patch
+        (path.parent / 'REVISION').write_text(revision + '\n' + (f'patch {digest}\n' if digest else ''))
     return path
 
 
@@ -46,6 +48,20 @@ class PinTest(unittest.TestCase):
                 mml2vgm.check(built(folder, 'b' * 40), mapping=table(folder))
             self.assertIn('b' * 7, str(caught.exception))
             self.assertIn(PIN[:7], str(caught.exception))
+
+    def test_a_compiler_without_the_xgm2_pcm_patch_stops_the_build(self):
+        # Without the patch the XGM2 export drops every PCM play command (akiyan/kamaitachi-ops#90).
+        with tempfile.TemporaryDirectory() as folder:
+            for patch in (False, '0' * 64):
+                with self.assertRaises(ValueError) as caught:
+                    mml2vgm.check(built(folder, PIN, patch=patch), mapping=table(folder))
+                self.assertIn('mml2vgm-xgm2-pcm.patch', str(caught.exception))
+
+    def test_the_patch_adds_the_switch_the_build_passes(self):
+        text = mml2vgm.PATCH.read_text()
+        self.assertIn('+                        case \'p\':', text)
+        self.assertIn('forceXGM2PCMMode = true', text)
+        self.assertEqual(mml2vgm.FORCE_XGM2_PCM, '-p+')
 
     def test_a_compiler_that_says_nothing_is_used_but_reported(self):
         # Not refused: a checkout that builds its own compiler keeps working, and the report says the

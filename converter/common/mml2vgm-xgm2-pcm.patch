@@ -1,0 +1,39 @@
+mml2vgm's console compiler (mvcx64) with a switch for forceXGM2PCMMode: `-p+`.
+
+mml2vgm's XGM2 export drops every PCM play command unless forceXGM2PCMMode is set (XGM2maker.cs:
+"PCM発音すると雑音が酷いためカット"); the GUI has the setting, the console compiler has no option for it, so the
+Mega Drive's songs had their drums' samples in the ROM and never played them (akiyan/kamaitachi-ops#90).
+setup-mml2vgm-linux.sh applies this patch to the pinned revision before it builds; converter/common/mml2vgm.py
+stops where the compiler's REVISION does not record it. mml2vgm is GPL-3.0, and so is this patch.
+
+diff --git a/mml2vgm/mvcx64/mvc.cs b/mml2vgm/mvcx64/mvc.cs
+index b05fa64..dd09e53 100644
+--- a/mml2vgm/mvcx64/mvc.cs
++++ b/mml2vgm/mvcx64/mvc.cs
+@@ -20,6 +20,7 @@ namespace mvcx64
+         public string desTiFn = "";
+         public bool outVgmFile = true;
+         public bool outTraceInfoFile = false;
++        public bool forceXGM2PCMMode = false;
+ 
+         public mvc(string[] args)
+         {
+@@ -54,6 +55,10 @@ namespace mvcx64
+                             if (opt[1] == '+') outTraceInfoFile = true;
+                             if (opt[1] == '-') outTraceInfoFile = false;
+                             break;
++                        case 'p':
++                            if (opt[1] == '+') forceXGM2PCMMode = true;
++                            if (opt[1] == '-') forceXGM2PCMMode = false;
++                            break;
+                     }
+                 }
+             }
+@@ -108,6 +113,7 @@ namespace mvcx64
+             mv.isIDE = false;
+             mv.outVgmFile = outVgmFile;
+             mv.outTraceInfoFile = outTraceInfoFile;
++            mv.forceXGM2PCMMode = forceXGM2PCMMode;
+             mv.desTiFn = desTiFn;
+ 
+             int ret = mv.Start();

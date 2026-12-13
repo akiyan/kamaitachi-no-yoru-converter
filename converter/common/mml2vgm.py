@@ -11,7 +11,13 @@ hand). It is the only converter this repository runs on the music, since the fan
 left on 2026-11-29.
 
 Moving the pin means measuring the songs' levels again (docs/music.md).
+
+The build carries one patch, mml2vgm-xgm2-pcm.patch beside this file: a `-p+` switch for forceXGM2PCMMode, without
+which the XGM2 export drops every PCM play command (the Mega Drive's drums never sounded, akiyan/kamaitachi-ops#90).
+The setup script applies it and writes its SHA-256 on REVISION's second line (`patch HEX`), and `check` stops where
+that line is missing or names another patch.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[2]
 MAPPING = ROOT / 'data/audio/early-solution-music.json'
 BUILT = ROOT / 'vendor/mml2vgm-bin'          # where setup-mml2vgm-linux.sh puts the pinned compiler
 STAMP = 'REVISION'                           # beside the binary, written by that script
+PATCH = Path(__file__).resolve().parent / 'mml2vgm-xgm2-pcm.patch'
+FORCE_XGM2_PCM = '-p+'                        # the patch's switch: keep the XGM2 export's PCM commands
 
 
 def pinned(mapping=MAPPING):
@@ -34,6 +42,21 @@ def revision_of(compiler):
     if not stamp.is_file():
         return None
     return stamp.read_text().split()[0] if stamp.read_text().split() else None
+
+
+def patch_of(compiler):
+    """The SHA-256 of the patch the compiler beside `compiler` was built with, or None where nothing says."""
+    stamp = Path(compiler).resolve().parent / STAMP
+    if not stamp.is_file():
+        return None
+    for line in stamp.read_text().splitlines()[1:]:
+        if line.startswith('patch '):
+            return line.split()[1]
+    return None
+
+
+def patch_digest():
+    return hashlib.sha256(PATCH.read_bytes()).hexdigest()
 
 
 def compiler(given=None, mapping=MAPPING):
@@ -68,4 +91,8 @@ def check(path, mapping=MAPPING):
                          f'{revision[:7]} (data/audio/early-solution-music.json: mml2vgm.revision). Build '
                          f'the pinned revision (./setup-mml2vgm-linux.sh), or move the pin and measure the '
                          f'songs levels again (docs/music.md)')
-    return built, f'mml2vgm {built[:7]} (pinned)'
+    if patch_of(path) != patch_digest():
+        raise ValueError(f'mml2vgm: {path} was built without {PATCH.name} (or with another version of it): its XGM2 '
+                         'output would drop every PCM play command and the songs\' drums would not sound. Build it '
+                         'again with ./setup-mml2vgm-linux.sh')
+    return built, f'mml2vgm {built[:7]} (pinned) + {PATCH.name}'
