@@ -10,6 +10,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/msx')]
 import font_source  # noqa: E402
+import msx_noise  # noqa: E402
 import msx_picture  # noqa: E402
 import msx_music  # noqa: E402
 import msx_runs  # noqa: E402
@@ -248,6 +249,55 @@ class TextTest(unittest.TestCase):
         self.assertEqual(bare[(msx_text.LABEL_X, y + 23)], msx_text.TEXT_SELECTED)
 
 
+class NoiseAndFitTest(unittest.TestCase):
+    """$1D's texture (msx_noise) and the pictures' fit on the Mega Drive's quantizer (msx_picture, 2026-12-13)."""
+
+    def test_walk_draws_trails_in_turning_colours(self):
+        bitmap = msx_noise.walk(steps=40)
+        self.assertEqual(bitmap.shape, (128, 128))
+        self.assertEqual(set(np.unique(bitmap)) - {1}, set(range(2, 16)))      # 40 steps: every trail colour
+        self.assertTrue(((bitmap > 1) == (bitmap.T > 1)).all())               # plotted on both sides of the diagonal
+        self.assertTrue((msx_noise.walk(steps=40) == bitmap).all())          # seeded: the same every build
+
+    def test_trail_entries_follow_the_ramp(self):
+        places = [msx_noise.place(c) for c in range(2, 16)]
+        self.assertEqual(places[0], msx_noise.FIRST)
+        self.assertEqual(places[-1], msx_noise.FIRST + msx_noise.SLOTS - 1)
+        self.assertEqual(places, sorted(places))
+        offsets = msx_noise.offsets()
+        self.assertEqual((offsets[0], offsets[-1], len(offsets)), (0, 13, msx_noise.SLOTS))
+        self.assertLessEqual(msx_picture.PICTURE_COLORS - 1, msx_noise.FIRST + msx_noise.SLOTS - 1)
+
+    def test_figures_on_the_noise_are_black(self):
+        base = np.full((4, 4), 3, dtype=np.uint8)
+        covered = np.zeros((4, 4), bool)
+        covered[1, 2] = True
+        out = msx_noise.with_figures(base, covered)
+        self.assertEqual(out[1, 2], msx_picture.TEXT_SHADOW)
+        self.assertEqual(int((out == 3).sum()), 15)
+
+    def test_fit_keeps_entries_apart_and_dithers_between_them(self):
+        from PIL import Image
+        ramp = np.zeros((224, 256, 3), np.uint8)
+        ramp[..., 0] = np.linspace(0, 255, 256)[None, :].astype(np.uint8)    # a red ramp
+        ramp[..., 2] = 40
+        indices, colors = msx_picture.fit(Image.fromarray(ramp), 4)
+        self.assertEqual(len(set(colors)), 4)                                 # no two entries the same
+        self.assertEqual(indices.shape, (212, 256))
+        column = indices[:, 100]
+        self.assertGreater(len(set(column.tolist())), 1)                      # between two entries: dithered
+        shown = msx_picture.shown(np.array(colors))[indices].astype(float)
+        light = (shown / 255) ** 2.2
+        source = (ramp[6:218].astype(float) / 255) ** 2.2
+        # the mean light over blocks follows the source's: at most half the error of a median cut's steps
+        mean = lambda a: a.reshape(212 // 4, 4, 32, 8, 3).mean((1, 3))
+        cut = Image.fromarray(ramp[6:218]).quantize(colors=4, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        levels = np.vectorize(msx_picture.level)(np.asarray(cut.convert('RGB')))   # the old fit's 3-bit entries
+        flat = (msx_picture.shown(levels).astype(float) / 255) ** 2.2
+        self.assertLess(np.abs(mean(light) - mean(source))[..., 0].mean(),
+                        np.abs(mean(flat) - mean(source))[..., 0].mean() / 2)
+
+
 class SceneTest(unittest.TestCase):
     def test_levels_round_trip_through_the_runtime_table(self):
         table = msx_scene.five_to_three()
@@ -335,7 +385,7 @@ class SceneTest(unittest.TestCase):
         plain = (5, ((9, 0), (gg_scene.LENS, 1)), None)
         self.assertFalse(msx_figures.drawn(plain))
         self.assertEqual(msx_figures.figures_of(plain), [(9, 0)])
-        for mark in ((gg_scene.TINT | 9, 0x1234), (gg_scene.COLLAPSE, 8), (gg_scene.END_GLYPH, 0)):
+        for mark in ((gg_scene.TINT | 9, (0x1234, 0x7FFF)), (gg_scene.COLLAPSE, 8), (gg_scene.END_GLYPH, 0)):
             state = (5, ((9, 0), mark), None)
             self.assertTrue(msx_figures.drawn(state))
             self.assertEqual(msx_figures.figures_of(state), [(9, 0)])
@@ -349,11 +399,12 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(code, bytes([msx_text.PICTURE, 4, msx_text.EFFECT_PICTURE_SPEED | msx_text.FADE_SYNC, 2, 0,
                                       msx_text.WAIT_FRAMES, 0, 9, msx_text.SHOW, 3, 0, msx_text.WAIT_FRAMES, 0, 9,
                                       msx_text.END]))
-        # the red noise comes later and slower, as the source's
+        # the red noise: loaded the same way; the runtime knows its record and brightens it as the source does
+        # from the input (scene.c, NOISE_RECORD)
         code = msx_text.program([('effect', 0x1D)], msx_text.Font({}, set()), {0x11D: 6},
                                 figures=[dict(picture=0x11D, steps=[(2, 0)], state=1)])
-        self.assertEqual(code, bytes([msx_text.WAIT_FRAMES, 0, msx_text.RED_LOAD, msx_text.PICTURE, 6,
-                                      msx_text.RED_SPEED | msx_text.FADE_SYNC, 2, 0, msx_text.END]))
+        self.assertEqual(code, bytes([msx_text.PICTURE, 6, msx_text.EFFECT_PICTURE_SPEED | msx_text.FADE_SYNC, 2, 0,
+                                      msx_text.END]))
         self.assertEqual(msx_scene.pictures([('bg', 5, 0, 0), ('effect', 0x1D), ('effect', 0x0E), ('effect', 0x1D)]),
                          [5, 0x11D, 0x10E])
 
@@ -1197,6 +1248,10 @@ class RomTest(unittest.TestCase):
             streams['wave'] = bytes(128 * len(msx_wave.AMPLITUDES))
             defines.update(msx_wave.defines())
             defines['MORPH_MAPS'] = '{{' + ','.join(map(str, range(32))) + '}}'
+            defines.update(NOISE_RECORD=0, NOISE_RAMP=14, NOISE_DELAY=121, NOISE_BRIGHTEN=44, NOISE_FIRST=2,
+                           NOISE_SLOTS=11, NOISE_GROUND=1, NOISE_COLORS='{' + ','.join(['{7,1,4}'] * 15) + '}',
+                           NOISE_OFFSETS='{' + ','.join(map(str, msx_noise.offsets())) + '}')
+            defines['SEPIA_TONES'] = '{' + ','.join('{%d,%d,%d}' % (n, max(n - 1, 0), n * 3 // 4) for n in range(32)) + '}'
             streams['music'] = msx_music.pack([[bytes([0x0E, 0x20, msx_music.WAIT | 1])]])[0]
             defines.update(msx_music.defines(dict(songs=[dict(bank=0, offset=0)])))
             streams['pages'] = msx_save.table([(0, (1, 5, 0x100, 0), None, None, msx_save.NO_MASK)], [(0, 0x8000)])

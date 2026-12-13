@@ -32,6 +32,7 @@
 #include "credits.h"
 #include "particles.h"
 #include "text.h"
+#include "tones.h"
 #include "vdp.h"
 
 #define DATA_WINDOW 0x8000U
@@ -338,12 +339,22 @@ void wave_frame(void);              /* wave_c.c */
 void scene_frame(void)
 {
     unsigned int done;
+#ifdef NOISE_RECORD
+    unsigned char k;
+#endif
     wave_frame();
     back_step();
     curtain_frame();
     blades_frame();
     credits_frame();
     snow_frame();
+#ifdef NOISE_RECORD
+    k = noise_frame(dark || flashing, fade_active, shown_loss >= BLACK_LOSS);
+    if (k == NOISE_BRIGHT)
+        shown_loss = 0;                     /* $1D (tones.c) came up: the fades take it from there */
+    else if (k == NOISE_REPAINT)
+        picture_palette(shown_loss);
+#endif
     if (flash_frame())
         return;
     if (!fade_active || (int)(frame_now() - fade_ready) < 0)
@@ -380,6 +391,9 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
     unsigned long back;
     unsigned char k;
     wait_fade();
+#ifdef NOISE_RECORD
+    noise_stop();
+#endif
     top = text_top;
     bottom = text_bottom;
     if (dark) {
@@ -404,13 +418,14 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
     k = rest[FITTED_AT];
     vdp_unpack_write(back, bank, rest + PICTURE_HEADER);
     if (scene_morph) {
-        /* $103F: the picture's colours at a step of the source's morph from black (its snow's entry kept) */
+        /* $103F: the picture's colours at a step of the source's morph from black (its snow's entry kept). The
+           fade still runs over the picture's own largest level, as the source's: its colours come up later and
+           end with it (the forest after the stabbing ending: 292 frames on the source, about 100 fewer when the
+           MSX morphed its largest too, until 2026-12-13) */
         const unsigned char *map = morph_maps[(scene_morph & 0x7F) - 1];
         unsigned char n = (scene_morph & 0x80) ? (LEVELS - 1) * 3 : LEVELS * 3, j;
         for (j = 0; j < n; j++)
             levels[j] = map[levels[j]];
-        maximum = map[maximum];
-        k = map[k];
         scene_morph = 0;
     }
     scale = maximum ? ((unsigned int)k << 8) / maximum : 256;
@@ -443,6 +458,17 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
     }
     scene_load_frames = frame_now() - scene_load_frames;
     scene_load_frames = scene_load_frames > SOURCE_LOAD_FRAMES ? scene_load_frames - SOURCE_LOAD_FRAMES : 0;
+#ifdef NOISE_RECORD
+    if (record == NOISE_RECORD) {
+        /* $1D: brightened and turned as the source's (tones.c); the input's delay is its own */
+        scene_input_delay = SCENE_NO_DELAY;
+        noise_start(levels, text_input_known, text_input_at);
+        if (speed & 0x80)
+            while (noise_rising())
+                text_frame();
+        return;
+    }
+#endif
     start_fade(1, speed & 0x7F);
     if (speed & 0x80)
         wait_fade();
@@ -586,15 +612,12 @@ void scene_flash(void)
     shutter_begin(shown_page);
 }
 
-/* $01: the picture in gray, its luma, until the next picture. */
+/* $01: the picture in the tones of an old photograph until the next picture, as the source's $03:C2F6
+   (tones.c). It was a luma grey until 2026-12-13, and the flashback of the wine cellar on the stabbing way
+   came out grey where the source is a dark warm brown. */
 void scene_gray(void)
 {
-    unsigned char k;
-    for (k = 0; k < LEVELS * 3; k += 3) {
-        unsigned char v = (unsigned char)(((unsigned int)levels[k] * 77 + (unsigned int)levels[k + 1] * 150
-                                           + (unsigned int)levels[k + 2] * 29) >> 8);
-        levels[k] = levels[k + 1] = levels[k + 2] = v;
-    }
+    tones_sepia(levels);
     if (!fade_active)
         picture_palette(shown_loss);
 }
@@ -611,6 +634,9 @@ void scene_darken(unsigned char frames, unsigned int after)
         text5[k] = (unsigned char)((start_palette[LEVELS * 3 + k] * 31U + 3) / 7);
     while ((unsigned int)(frame_now() - text_input_at) < after)
         text_frame();
+#ifdef NOISE_RECORD
+    noise_darkening = 1;
+#endif
     start = frame_now();
     for (;;) {
         unsigned char brightness, quotient = 0, rest = 0;
@@ -640,6 +666,10 @@ void scene_darken(unsigned char frames, unsigned int after)
         out[k] = 0;
     vdp_palette(out, 16);
     dark = 1;
+#ifdef NOISE_RECORD
+    noise_darkening = 0;
+    noise_stop();
+#endif
 }
 
 /* $30: the guest room's curtains, the source's script ($03:D575: frames to wait - 1, a side's cel) by the
