@@ -92,6 +92,31 @@ def missing_tools(env=None):
     return missing
 
 
+def check_song_samples(rom, assets):
+    """Stop where a song's PCM samples are not in the ROM as its XGM2 file has them.
+
+    rescomp's XGM2 resource reads each .xgm and writes it again; SGDK's xgm2tool loaded an XGM2 file's signed
+    samples without unsigning them and signed them again on output, so every song's samples went into the ROM
+    sign-flipped: silence at the DAC's floor and each drum hit a loud full-scale step (akiyan/SGDK#4, fixed in
+    the fork's 6e2b0c5). A stretch of each song's first sample that is not silence must be found as it is."""
+    audio = json.loads((assets / 'audio.json').read_text())
+    for entry in audio.get('bgm_files', {}).values():
+        data = (assets / 'bgm' / entry['file']).read_bytes()
+        if data[:4] != b'XGM2' or data[5] & 2:
+            continue
+        samples = int.from_bytes(data[6:8], 'little') * 256
+        block = data[0x104:0x104 + samples]
+        probe = next((block[at:at + 32] for at in range(0, max(0, len(block) - 32), 32)
+                      if len(set(block[at:at + 32])) > 8), None)
+        if probe is None:
+            continue
+        if probe not in rom:
+            flipped = bytes(b ^ 0x80 for b in probe) in rom
+            raise ValueError(f"Song {entry['file']}: its PCM samples are not in the ROM as written"
+                             + (' (sign-flipped: an SGDK without akiyan/SGDK 6e2b0c5; run '
+                                f'{SETUP_SGDK} again)' if flipped else ''))
+
+
 def excluded(rel, is_dir):
     """Whether EXCLUDES leaves out the engine path rel (POSIX, relative), read as rsync reads them: a pattern
     with a leading '/' matches the whole path from the engine's root, one without matches the last name,
@@ -341,6 +366,7 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega',
     heap_free = heap_bytes(symbols) - int.from_bytes(rom.read_bytes()[symbols['port_heap_need']:][:4], 'big')
     if heap_free < 0:
         raise RuntimeError(f'The RAM variables leave the heap {-heap_free} bytes short of the DMA buffers')
+    check_song_samples(rom.read_bytes(), assets)
     return dict(rom=str(rom), bytes=rom.stat().st_size, mbit=mbit(rom.stat().st_size), sha256=hashlib.sha256(rom.read_bytes()).hexdigest(),
                 fixed_bytes=len(linked), fixed_free_bytes=FIXED_BYTES - len(linked),
                 fixed_pad_bytes=pad_bytes(linked),
