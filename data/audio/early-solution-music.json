@@ -954,13 +954,13 @@
       "msx_pitch_moves": true,
       "msx_gains": {
         "1": -3.1,
-        "9": 2.8,
-        "2": 7.6,
+        "9": 1.4,
+        "2": -0.2,
         "2@F3": 0.0,
-        "10": 19.0,
+        "10": -2.2,
         "10@F3": 0.1,
         "10@F4": -1.9,
-        "7": -1.8,
+        "7": 0.8,
         "8": -0.8,
         "3": -2.0,
         "4": 0.7,
@@ -1301,7 +1301,7 @@
         "5": 0.2,
         "14": -3.4,
         "13": 3.1,
-        "12": 19.0,
+        "12": 7.5,
         "15": -1.4
       },
       "md_parts": {
@@ -1395,7 +1395,7 @@
       },
       "msx_gains": {
         "17": -7.3,
-        "19": 3.8,
+        "19": -4.2,
         "10": -3.3,
         "1": -1.2,
         "20": 1.4
@@ -1613,7 +1613,7 @@
       "notes": "Three lines of slow strings (12), each played by two voices in turn as this driver does: voices 0 and 1 the high line, 2 and 3 the middle one, 4 and 5 the low one with its 2.7 s notes. Each pair hands over where the other's note ends, so a pair is one FM channel and nothing needs the PSG. No drums.",
       "gg_notes": "Game Gear (2026-11-27): the three lines of slow strings, each a pair of voices in turn, on the three squares (high, middle, low); the low line, which reaches D2, an octave up.",
       "msx_gains": {
-        "12": 9.3
+        "12": 2.4
       }
     },
     "348": {
@@ -2911,16 +2911,16 @@
         "10": -2.4,
         "10@F4": -1.7,
         "10@F5": -1.8,
-        "12": 3.8,
+        "12": 2.1,
         "24": 3.0,
         "1": -2.1,
         "3": -1.2,
         "4": -1.7,
         "6": -1.9,
         "5": -11.1,
-        "19@F1": 7.2,
+        "19@F1": 1.1,
         "10@F1": -3.1,
-        "12@F1": 9.0
+        "12@F1": 1.7
       }
     },
     "229": {
