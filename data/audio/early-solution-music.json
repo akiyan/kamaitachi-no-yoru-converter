@@ -766,10 +766,15 @@
       "msx_rhythm": {
         "6": "TOM+SD"
       },
+      "msx_pitch_moves": true,
       "msx_gains": {
-        "3": -6.9,
-        "6": -6.6,
-        "6@SD": -12
+        "1": -4.6,
+        "7": -0.7,
+        "8": 0.6,
+        "3": -2.2,
+        "5": 1.2,
+        "6": -4.9,
+        "6@SD": -10.3
       },
       "msx_notes": "MSX2 (2026-11-29): the bass (voice 0) on the acoustic bass, the sax melody (voices 2 and 3, which play one line in turn) on the trumpet, the electric piano's chords (voices 4 and 5) on the piano, and the drums (voice 1) on the chip's own: the kick on the BD tuned to its 61 Hz, the hi-hat on the HH, and the snare on the TOM and the SD at once, since its power runs from 100 Hz to 6 kHz where the TOM holds only its body and the SD only its noise (the SD 12 dB under, which answers the source's 4 kHz within 3 dB without the 8 kHz standing 8 dB over it).",
       "md_parts": {
