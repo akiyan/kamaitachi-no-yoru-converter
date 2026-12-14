@@ -35,6 +35,21 @@ def centroid(_rom, sample, _pitch, _adsr, tools=None):
     return BANDS[sample]
 
 
+class PitchTest(unittest.TestCase):
+    def test_driver_pitch_moves_stay_tied_to_one_attack(self):
+        lead = song(parts={'0': dict(reference=[1000, 60])}, msx_parts={'F1': [0]}, msx_voices={'0': 4})
+        events = sorted(hit(0, R, 0, 0) + [(R // 4, 'pitch', 0, 1010), (R // 2, 'pitch', 0, 750)],
+                        key=lambda event: event[0])
+        self.assertIn('o5c#200', msx_mml.gwi(events, lead))
+        text = msx_mml.gwi(events, dict(lead, msx_pitch_moves=True))
+        self.assertIn(r'o5c#50&o5c\2#50&o4g#100', text)
+
+    def test_slide_reaches_its_last_pitch_at_release_without_extending_the_note(self):
+        moves = [(R // 2, 750), (R * 3 // 4, 500)]
+        self.assertEqual(msx_mml._segments(dict(reference=[1000, 60]), 1000, moves, 0, 100),
+                         [(0, 60, 0), (99, 55, 0)])
+
+
 class RhythmTest(unittest.TestCase):
     def test_a_tuned_drum_takes_the_bands_note_and_a_noisy_one_keeps_its_own(self):
         bd, sd, tom = msx_mml.RHYTHM[0], msx_mml.RHYTHM[1], msx_mml.RHYTHM[2]
