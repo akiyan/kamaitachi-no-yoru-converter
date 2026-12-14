@@ -1533,17 +1533,30 @@ static void loadBackgroundTilesHidden(u16 i)
         // A picture the runtime only loads keeps its patterns as LZ4W blocks of BACK_CHUNK_TILES
         // tiles (rom_banks.compress_tiles: the blocks' u16 offsets, then the blocks). Each is unpacked
         // into this buffer on the stack (the heap has no room) and sent, a row's worth at a time.
-        u32 tiles[BACK_CHUNK_TILES * 8];
+        union { u32 tiles[BACK_CHUNK_TILES * 8]; u16 map[BACK_W * BACK_H / 2]; } buf;
         const u8 *blocks = back_tile_data[i];
         for (u16 k = 0, first = 0; k < back_tile_chunks[i]; k++, first += BACK_CHUNK_TILES)
         {
             u16 count = back_numtiles[i] - first < BACK_CHUNK_TILES ? back_numtiles[i] - first : BACK_CHUNK_TILES;
-            lz4w_unpack(blocks + ((const u16 *)blocks)[k], (u8 *)tiles);
-            VDP_loadTileData(tiles, TILE_USER_INDEX + first, count, CPU);
+            lz4w_unpack(blocks + ((const u16 *)blocks)[k], (u8 *)buf.tiles);
+            VDP_loadTileData(buf.tiles, TILE_USER_INDEX + first, count, CPU);
             loadYield(yield, k);
         }
-        VDP_setTileMapDataRectEx(BG_B, back_map[i], TILE_USER_INDEX,
-                                 BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H, BACK_W, CPU);
+        const u16 *map = back_map[i];
+        if (back_map_packed[i])
+        {
+            // CPU writes are synchronous. Reuse the same 1 KiB for the two map halves, in turn.
+            for (u16 half = 0; half < 2; half++)
+            {
+                lz4w_unpack((const u8 *)map + map[half], (u8 *)buf.map);
+                u16 word = 0;
+                for (u16 k = 0; k < BACK_W * BACK_H / 2; k++) buf.map[k] = (word += buf.map[k]);
+                VDP_setTileMapDataRectEx(BG_B, buf.map, TILE_USER_INDEX,
+                                         BG_MARGIN_X, BG_MARGIN_Y + half * (BACK_H / 2), BACK_W, BACK_H / 2, BACK_W, CPU);
+            }
+        }
+        else VDP_setTileMapDataRectEx(BG_B, map, TILE_USER_INDEX,
+                                      BG_MARGIN_X, BG_MARGIN_Y, BACK_W, BACK_H, BACK_W, CPU);
     }
     else
     {
@@ -1757,20 +1770,36 @@ static u16 curBg = 0;                // 現在の背景 index（デバッグ表�
 static const u32 blindNibbles[256] = { NIB64(0), NIB64(64), NIB64(128), NIB64(192) };
 
 #if SIL_COUNT > 0
-// A mask in its page (rom_banks.pack_mask) is its cells in ascending order: a word with the cell's
-// number, then the number of its eight rows in the table at the start of the page - or the word
-// alone, with SIL_CELL_FULL, for a cell the mask fills, which is half of them. The page is the
-// window's, or the one kept in the fixed area at BANK_FIXED_AT. A walk takes a pointer to the next word.
+// Each walk expands a mask in order with no cell buffer (rom_banks.pack_mask). A run word
+// sets the position and fills 0..31 cells. Otherwise *p names the next cell in the fixed table.
+// The guard word $FFFF sets cell to 1023, beyond the picture, without a read past the mask.
+typedef struct { const u16 *p; u16 cell, full; } SilCursor;
+#define SIL_END 1023
 static const u32 silFullRows[2] = {0xFFFFFFFFUL, 0xFFFFFFFFUL};   // the rows of a full cell
-static inline u16 silCellOf(const u16 *p) { return *p & ~SIL_CELL_FULL; }
-static inline const u8 *silRowsOf(const u16 *p)
+static inline void silLocate(SilCursor *sc, u16 run)
 {
-    if (*p & SIL_CELL_FULL) return (const u8 *)silFullRows;
-    u32 table = (u32)p < BANK_WINDOW ? BANK_FIXED_AT : BANK_WINDOW;
-    return (const u8 *)(table + ((u32)p[1] << 3));
+    sc->cell = run & 1023;
+    sc->full = (run >> 10) & 31;
+    if (!sc->full) sc->p++;
 }
-static inline const u16 *silSkip(const u16 *p) { return p + ((*p & SIL_CELL_FULL) ? 1 : 2); }
-// A cell's rows start on a word (eight bytes into the page's table), so they are or-ed in two longs
+static inline void silStart(SilCursor *sc, u16 sil)
+{
+    sc->p = sil_cells[sil];
+    silLocate(sc, *sc->p);
+}
+static inline const u8 *silRowsOf(const SilCursor *sc)
+{
+    if (sc->full) return (const u8 *)silFullRows;
+    return (const u8 *)(sil_rows + (u32)*sc->p * 2);
+}
+static inline void silSkip(SilCursor *sc)
+{
+    sc->cell++;
+    if (sc->full && --sc->full) return;
+    u16 next = *++sc->p;
+    if (next & SIL_RUN) silLocate(sc, next);
+}
+// A cell's rows start on a word in the shared table, so they are or-ed in two longs
 // (the 68000 reads a long from any even address) instead of eight bytes; `to` is a pair of longs.
 typedef u32 __attribute__((may_alias)) SilRowsL;
 static inline void silOrRows(u32 *to, const u8 *rows)
@@ -2840,27 +2869,28 @@ static bool blindHas(const u16 *list, u16 n, u16 sil)
 
 // lens: the picture's lens or NULL. Each phase must fit its frames, so the phase without a lens
 // is compiled apart (silBlindPhase) and costs what it did before the lens.
-static inline __attribute__((always_inline)) void silBlindPhaseWith(u16 p, const u16 *lens)
+// On a solo entrance the unburned picture is the only input. Compile out all
+// overlap tests in that hot loop so that even a large mask fits the phase.
+static inline __attribute__((always_inline)) void silBlindPhaseWith(u16 p, const u16 *lens, bool solo)
 {
     vu32 *ctrl = (vu32 *)VDP_CTRL_PORT, *data = (vu32 *)VDP_DATA_PORT;
     const u16 *map = back_map[curBg];
     const u32 *rows = (const u32 *)back_tile_data[curBg] + p;   // row p of tile li: rows[li * 8]
-    bool overlap = gBlindOldN && gBlindWantN;    // only then can cells hold another's burn
+    bool overlap = !solo && gBlindOldN && gBlindWantN;
     if (overlap)
     {
         memset(gBlindRestored, 0, sizeof(gBlindRestored));
         memset(gBlindWritten, 0, sizeof(gBlindWritten));
     }
-    for (u16 i = 0; i < gBlindOldN; i++)
+    for (u16 i = 0; !solo && i < gBlindOldN; i++)
     {
         u16 sil = gBlindOld[i];
         if (blindHas(gBlindWant, gBlindWantN, sil)) continue;
-        const u16 *sc = sil_cells[sil];
-        for (u16 n = sil_ncells[sil]; n; n--)
+        SilCursor sc;
+        for (silStart(&sc, sil); sc.cell != SIL_END; silSkip(&sc))
         {
-            u16 cell = silCellOf(sc);
-            u8 b = silRowsOf(sc)[p];
-            sc = silSkip(sc);
+            u16 cell = sc.cell;
+            u8 b = silRowsOf(&sc)[p];
             if (!b) continue;
             u16 word = BLIND_MAP(map, cell), li = word & 0x07FF;
             u32 plain = rows[(u32)li * 8];
@@ -2870,16 +2900,15 @@ static inline __attribute__((always_inline)) void silBlindPhaseWith(u16 p, const
             if (overlap) blindSet(gBlindRestored, cell);
         }
     }
-    for (u16 j = 0; j < gBlindWantN; j++)
+    for (u16 j = 0; j < (solo ? 1 : gBlindWantN); j++)
     {
         u16 sil = gBlindWant[j];
-        bool kept = blindHas(gBlindOld, gBlindOldN, sil);
-        const u16 *sc = sil_cells[sil];
-        for (u16 n = sil_ncells[sil]; n; n--)
+        bool kept = !solo && blindHas(gBlindOld, gBlindOldN, sil);
+        SilCursor sc;
+        for (silStart(&sc, sil); sc.cell != SIL_END; silSkip(&sc))
         {
-            u16 cell = silCellOf(sc);
-            u8 b = silRowsOf(sc)[p];
-            sc = silSkip(sc);
+            u16 cell = sc.cell;
+            u8 b = sc.full ? 0xFF : silRowsOf(&sc)[p];
             if (!b) continue;
             bool restored = overlap && blindBit(gBlindRestored, cell);
             if (kept && !restored) continue;
@@ -2914,8 +2943,9 @@ static inline __attribute__((always_inline)) void silBlindPhaseWith(u16 p, const
 static void __attribute__((noinline)) silBlindPhase(u16 p)
 {
     burnSync();                               // the rows it reads back must be the burned ones
-    if (LENS_OF_PICTURE) silBlindPhaseWith(p, LENS_OF_PICTURE);
-    else silBlindPhaseWith(p, NULL);
+    if (LENS_OF_PICTURE) silBlindPhaseWith(p, LENS_OF_PICTURE, FALSE);
+    else if (!gBlindOldN && gBlindWantN == 1) silBlindPhaseWith(p, NULL, TRUE);
+    else silBlindPhaseWith(p, NULL, FALSE);
 }
 
 static void silBlindDone(void)
@@ -3004,18 +3034,13 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
     u16 runStart = 0, runLen = 0;
 #endif
     // セル番号でストリーミング k-way マージ（各 sil_cells は昇順前提）。at はマスクの次のセル、ptr はその番号目。
-    const u16 *at[SIL_MAX_ACTIVE * 2];
-    for (u16 i = 0; i < sN; i++) at[i] = sil_cells[scan[i]];
+    SilCursor at[SIL_MAX_ACTIVE * 2];
+    for (u16 i = 0; i < sN; i++) silStart(&at[i], scan[i]);
     for (;;)
     {
-        u16 cell = 0xFFFF;
-        for (u16 i = 0; i < sN; i++)
-            if (ptr[i] < sil_ncells[scan[i]])
-            {
-                u16 c = silCellOf(at[i]);
-                if (c < cell) cell = c;
-            }
-        if (cell == 0xFFFF) break;
+        u16 cell = SIL_END;
+        for (u16 i = 0; i < sN; i++) if (at[i].cell < cell) cell = at[i].cell;
+        if (cell == SIL_END) break;
 
         // The wanted masks of this cell: one bit per pixel and row; those of the second colour
         // go on top. Old masks only send the picture's tile again.
@@ -3027,9 +3052,8 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
         u16 sil_last = 0;
         for (u16 i = 0; i < sN; i++)
         {
-            const u16 *sc = at[i];
-            if (ptr[i] >= sil_ncells[scan[i]] || silCellOf(sc) != cell)
-                continue;
+            SilCursor *sc = &at[i];
+            if (sc->cell != cell) continue;
             const u8 *rows = silRowsOf(sc);
             if (inOld[i]) silOrRows(other != mainColor && silColorOf(scan[i]) == other ? was2L : wasL, rows);
             if (inWant[i])
@@ -3051,7 +3075,7 @@ static inline __attribute__((always_inline)) void applySilSetWith(const u16 *wan
                 }
             }
             ptr[i]++;
-            at[i] = silSkip(sc);
+            silSkip(sc);
         }
 
         if (sameBurn)
@@ -3171,8 +3195,8 @@ static void applySilSet(const u16 *want, u16 wantN)
         memset(gBlindOldCell, 0, sizeof(gBlindOldCell));
         for (u16 i = 0; i < gBlindOldN; i++)
         {
-            const u16 *sc = sil_cells[gBlindOld[i]];
-            for (u16 n = sil_ncells[gBlindOld[i]]; n; n--, sc = silSkip(sc)) blindSet(gBlindOldCell, silCellOf(sc));
+            SilCursor sc;
+            for (silStart(&sc, gBlindOld[i]); sc.cell != SIL_END; silSkip(&sc)) blindSet(gBlindOldCell, sc.cell);
         }
         gBlindFrames = blind & 0xFF; gBlindPhase = 0; gBlindActive = TRUE;
         gBurnSig = 0xFFFFFFFF;                // it burns by rows; the next change burns every cell
@@ -4713,14 +4737,14 @@ static void wipeFindFigures(void)
     for (u16 i = 0; i < gActiveN; i++)
     {
         u16 sil = gActiveSil[i];
-        const u16 *sc = sil_cells[sil];
-        for (u16 n = sil_ncells[sil]; n; n--, sc = silSkip(sc))
+        SilCursor sc;
+        for (silStart(&sc, sil); sc.cell != SIL_END; silSkip(&sc))
         {
-            const u8 *rows = silRowsOf(sc);
+            const u8 *rows = silRowsOf(&sc);
             u8 all = 0xFF, any = 0;
             for (u16 k = 0; k < 8; k++) { all &= rows[k]; any |= rows[k]; }
             if (!any) continue;
-            const u16 cell = silCellOf(sc), row = (u16)(cell / BACK_W), col = (u16)(cell - row * BACK_W);
+            const u16 cell = sc.cell, row = (u16)(cell / BACK_W), col = (u16)(cell - row * BACK_W);
             const u32 bit = 1UL << col;
             if (all == 0xFF) { gWipeShared[row] |= bit; continue; }
             // Part of the cell: it needs a tile of its own, and until it has one it is drawn with the
@@ -4779,15 +4803,10 @@ static void wipeRunSprite(u16 row, s16 first, u16 tiles, u16 slot)
 static void wipeStageFrame(s16 left, s16 right)
 {
 #if SIL_COUNT > 0
-    // Each person's next cell and how many are left: sil_cells is ascending and so are the cells
+    // Each person's next cell: sil_cells is ascending and so are the cells
     // this walks, so they only ever step forward.
-    const u16 *cur[SIL_MAX_ACTIVE];
-    u16 cellsLeft[SIL_MAX_ACTIVE];
-    for (u16 i = 0; i < gActiveN; i++)
-    {
-        cur[i] = sil_cells[gActiveSil[i]];
-        cellsLeft[i] = sil_ncells[gActiveSil[i]];
-    }
+    SilCursor cur[SIL_MAX_ACTIVE];
+    for (u16 i = 0; i < gActiveN; i++) silStart(&cur[i], gActiveSil[i]);
 #endif
     s16 q = 0, rem = 0;                           // the line's third, counted up over the lines
     gWipeStaged = 0; gWipeSlot = WIPE_FIRST_SLOT; gWipeSprite = 0;
@@ -4889,11 +4908,9 @@ static void wipeStageFrame(s16 left, s16 right)
 #if SIL_COUNT > 0
                     for (u16 i = 0; i < gActiveN; i++)
                     {
-                        const u16 *sc = cur[i];
-                        u16 n = cellsLeft[i];
-                        while (n && silCellOf(sc) < cell) { sc = silSkip(sc); n--; }
-                        cur[i] = sc; cellsLeft[i] = n;
-                        if (n && silCellOf(sc) == cell) silOrRows(maskL, silRowsOf(sc));
+                        SilCursor *sc = &cur[i];
+                        while (sc->cell < cell) silSkip(sc);
+                        if (sc->cell == cell) silOrRows(maskL, silRowsOf(sc));
                     }
 #endif
                 }
@@ -5030,13 +5047,8 @@ static void wipeFixEntries(void)
 static void wipeRefine(u16 budget)
 {
 #if SIL_COUNT > 0
-    const u16 *cur[SIL_MAX_ACTIVE];
-    u16 cellsLeft[SIL_MAX_ACTIVE];
-    for (u16 i = 0; i < gActiveN; i++)
-    {
-        cur[i] = sil_cells[gActiveSil[i]];
-        cellsLeft[i] = sil_ncells[gActiveSil[i]];
-    }
+    SilCursor cur[SIL_MAX_ACTIVE];
+    for (u16 i = 0; i < gActiveN; i++) silStart(&cur[i], gActiveSil[i]);
 #endif
     gWipeStaged = 0;
     for (u16 row = 0; row < BACK_H; row++)
@@ -5055,11 +5067,9 @@ static void wipeRefine(u16 budget)
 #if SIL_COUNT > 0
             for (u16 i = 0; i < gActiveN; i++)
             {
-                const u16 *sc = cur[i];
-                u16 n = cellsLeft[i];
-                while (n && silCellOf(sc) < cell) { sc = silSkip(sc); n--; }
-                cur[i] = sc; cellsLeft[i] = n;
-                if (n && silCellOf(sc) == cell) silOrRows(maskL, silRowsOf(sc));
+                SilCursor *sc = &cur[i];
+                while (sc->cell < cell) silSkip(sc);
+                if (sc->cell == cell) silOrRows(maskL, silRowsOf(sc));
             }
 #endif
             u32 *dst = wipeStageAt(gWipeStaged++);
@@ -5397,10 +5407,10 @@ static void bladeFindBurned(void)
     bankSelect(back_bank[curBg]);                 // the masks are in the picture's page
     for (u16 i = 0; i < gActiveN; i++)
     {
-        const u16 *sc = sil_cells[gActiveSil[i]];
-        for (u16 n = sil_ncells[gActiveSil[i]]; n; n--, sc = silSkip(sc))
+        SilCursor sc;
+        for (silStart(&sc, gActiveSil[i]); sc.cell != SIL_END; silSkip(&sc))
         {
-            u16 cell = silCellOf(sc);
+            u16 cell = sc.cell;
             gBladeRam->burned[cell >> 3] |= (u8)(1 << (cell & 7));
         }
     }
@@ -6242,10 +6252,10 @@ static const u8 *irisBurned(void)
     memset(gIrisBurned, 0, IRIS_CELLS / 8);
     for (u16 i = 0; i < gActiveN; i++)
     {
-        const u16 *sc = sil_cells[gActiveSil[i]];
-        for (u16 n = sil_ncells[gActiveSil[i]]; n; n--, sc = silSkip(sc))
+        SilCursor sc;
+        for (silStart(&sc, gActiveSil[i]); sc.cell != SIL_END; silSkip(&sc))
         {
-            u16 cell = silCellOf(sc);
+            u16 cell = sc.cell;
             gIrisBurned[cell >> 3] |= (u8)(1 << (cell & 7));
         }
     }
