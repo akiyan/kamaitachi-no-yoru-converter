@@ -128,14 +128,14 @@ class MusicTest(unittest.TestCase):
                             {1, gg_text.CURSOR_ARROW, gg_text.CURSOR_PAGE})
         tokens = [('audio', 0x1041, [3]), ('glyph', 1), ('audio', 0x1044, [20, 3])]
         data = gg_text.program(tokens, font, music=[('play', 4, 300), ('fade', 0, 192, 1)])
-        index = font.index[1]
-        self.assertEqual(data, bytes([gg_text.MUSIC, 4, 1, 44, gg_text.GLYPH | index >> 8, index & 0xFF,
+        glyph = gg_text.SHORT_GLYPH + font.index[1]
+        self.assertEqual(data, bytes([gg_text.MUSIC, 4, 1, 44, glyph,
                                       gg_text.MUSIC_FADE, 0, 0, 192, 1, gg_text.END]))
         # A pause (an omitted effect's wait) is a SYNC of tens of frames.
         self.assertEqual(gg_text.program([('audio', 0x1046, [146])], font, music=[('pause', 284)]),
                          bytes([gg_text.HELD, gg_text.SYNC, 28, gg_text.END]))
         # Without the songs the audio tokens leave nothing.
-        self.assertEqual(gg_text.program(tokens, font), bytes([gg_text.GLYPH | index >> 8, index & 0xFF, gg_text.END]))
+        self.assertEqual(gg_text.program(tokens, font), bytes([glyph, gg_text.END]))
 
     def test_the_plan_takes_the_sounds_of_bgm_and_rom_bgm(self):
         """A sound the source starts as an effect but plays as a song is named in `rom_bgm` (12 and 29).
