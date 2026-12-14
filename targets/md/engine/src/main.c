@@ -3597,8 +3597,10 @@ static void portPlaySfxNow(u16 id, bool resume)
         for (sourceSlot = 0; sourceSlot < 3; sourceSlot++)
             if (portSfxPlaying[sourceSlot] == effect->release_parent) break;
         if (sourceSlot == 3) return;
+        u16 phase = portSfxReleasePhase(effect, sourceSlot);
         length = effect->release_bytes;
-        offset = length * portSfxReleasePhase(effect, sourceSlot);
+        // Two variants can share silence: the second ends at the end of the stored PCM.
+        offset = effect->release_count == 2 && phase ? effect->size - length : length * phase;
     }
     bool jingle = FALSE;
 #ifdef PORT_JINGLE_CASES

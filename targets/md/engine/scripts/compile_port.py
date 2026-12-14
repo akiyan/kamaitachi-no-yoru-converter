@@ -769,18 +769,23 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         # The layers are laid out at the top of the fixed area (pcm_banks.layers), where those that are
         # not crowded are kept as codes as well; converter/md/build_rom.py reads out/layers.json.
         layer_vq = vq_starts(effects, barred - plain)
+        # Share silence only in plain fade tails placed here, not linked resources or menu sounds.
+        original = samples
+        shareable = (banked | ambient | barred) - vq - layer_vq - {effects[i]['file'] for i in menu}
+        samples = pcm_banks.share_fades(original, effects, shareable)
         layer_block, layer_at, layer_places = pcm_banks.layers({name: samples[name] for name in barred}, layer_vq)
         vq |= layer_vq
         amb_pages, amb_places = pcm_banks.pack({name: samples[name] for name in ambient}, amb_order,
                                                window=pcm_banks.AMBIENCE_WINDOW,
-                                               first_bank=pcm_banks_first, together=amb_together, vq=vq)
+                                               first_bank=pcm_banks_first, together=amb_together, vq=vq,
+                                               original=original)
         # A window's smallest page can be kept in the fixed area whole (pcm_banks.keep_fixed), where the
         # link leaves room for it (converter/md/build_rom.py fixed_pages).
         amb_pages, amb_places, amb_kept = pcm_banks.keep_fixed(
             amb_pages, amb_places, pcm_banks_first, fixed_pages.get('ambiences'), window=pcm_banks.AMBIENCE_WINDOW)
         pcm_first = pcm_banks_first + len(amb_pages)
         pcm_pages, one_places = pcm_banks.pack({name: samples[name] for name in banked}, order,
-                                               first_bank=pcm_first, together=together, vq=vq)
+                                               first_bank=pcm_first, together=together, vq=vq, original=original)
         pcm_pages, one_places, one_kept = pcm_banks.keep_fixed(pcm_pages, one_places, pcm_first,
                                                                fixed_pages.get('one-shots'))
         pcm_places = {**amb_places, **one_places, **layer_places}
@@ -854,7 +859,7 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
             # A banked sample is read through the window, so it is no linked resource (pcm_banks.py).
             place = pcm_places.get(effect['file'])
             data = f'(const unsigned char *)0x{place[1]:06X}UL' if place else symbol
-            size = str(effect['bytes']) if place else f'sizeof({symbol})'
+            size = str(len(samples[effect['file']])) if place else f'sizeof({symbol})'
             page = str(place[0]) if place and place[0] != pcm_banks.NO_PAGE else 'PORT_PCM_NO_PAGE'
             markers=effect.get('marker_frames',[])
             pointer=f'PORT_MARKERS_{i}' if markers else '0'

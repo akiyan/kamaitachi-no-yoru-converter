@@ -69,7 +69,7 @@ static const PortSfx PORT_SFX[]={
   {.data=pcm,.size=256,.half=1,.ambience=1,.transition=1,.page=5},
   {.data=pcm,.size=3072,.loop_offset=512,.half=1,.loop=1,.ambience=1,.transition=1,
     .switch_period=768,.switch_count=2,.switch_points=points,.page=6},
-  {.data=pcm,.size=1024,.half=1,.transition=1,.page=5,
+  {.data=pcm,.size=768,.half=1,.transition=1,.page=5,
     .release_parent=1,.release_count=2,.release_bytes=512,.release_phases=releasePhases},
   {.data=pcm,.size=256,.half=1,.ambience=1,.transition=1,.marker_min_frames=61,.page=PORT_PCM_NO_PAGE,
     .switch_period=120,.switch_count=1,.switch_first=85,.switch_points=firstSwitchPoint},
@@ -184,8 +184,11 @@ int main(void) {
  vtimer=3000;portPlaySfx(1);vtimer=3005;portPlaySfx(3);
  portStopSfx(3);vtimer=3020;portServiceSfx();
  assert(portSfxPlaying[1]==0xffff);
+ // The two 512-byte tails share 256 bytes of silence, without shortening either play.
+ portPlaySfx(1);portPlaySfx(4);
+ assert(lastChannel==SOUND_PCM_CH2 && !lastLoop && lastData==pcm && lastSize==512);
  portPlaySfx(1);vtimer+=2;portPlaySfx(4);
- assert(lastChannel==SOUND_PCM_CH2 && !lastLoop && lastData==pcm+512 && lastSize==512);
+ assert(lastChannel==SOUND_PCM_CH2 && !lastLoop && lastData==pcm+256 && lastSize==512);
  assert(portSfxPlaying[0]==4 && portSfxPlaying[1]==0xffff);
  portPlaySfx(1);
  assert(portSfxPlaying[0]==4 && portSfxPlaying[1]==1);
