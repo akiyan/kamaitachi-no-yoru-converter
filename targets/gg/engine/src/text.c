@@ -81,6 +81,7 @@ void compose_cell(void);
 void write_cell(unsigned int cell, const unsigned char *tile);
 void write_picture_cell(unsigned int cell);
 void refresh_cell(unsigned int cell);           /* draw.s: compose() and write_cell() in one, faster */
+void unpack_cells(const unsigned int *runs);
 void mark_changes(const unsigned int *cells);
 void name_shared(unsigned int cell);            /* draw.s: the cell's name entry pointing at shared_tile */
 void upload_tile(const unsigned char *tile);    /* upload.s: 32 bytes at the VDP's pace */
@@ -141,7 +142,7 @@ static unsigned char taken_presses(void)
 
 unsigned int pic_cells[CELLS];                  /* tile | palette << 15 of the picture's cells (0: none) */
 unsigned char tiles_bank = TILES_BANK;          /* the picture's pool (gg_scene POOL); also for draw.s */
-/* The cells of a picture that all show one tile (a flat colour, a wide band: gg_scene's SHARED) are
+/* The cells of a picture that all show one tile (a flat colour, a wide band: gg_scene's shared tiles) are
  * drawn by the name table alone - the tile goes into shared_tile once and their entries point at it -
  * instead of writing those same 32 bytes into each cell's own tile (2026-12-13, the user: the red
  * ending of the stabbing route filled the screen a pattern at a time). A cell that takes ink writes
@@ -681,13 +682,20 @@ static void finish_fade(void)
     while (fade_active || blade_pos != CELLS) frame();
 }
 
-/* The picture's colors at the step of OP_MORPH `morph` (the source's $103F, from black); the snow's color
- * stays (the source's snow is an overlay added on top). */
+/* gg_scene.ENTRY: slot 1 addresses, banks relative to SCENE_BANK. The shared tiles precede the cells. */
+struct scene {
+    const unsigned int *map;
+    unsigned char bank, runs;
+    const unsigned char *colors;
+    unsigned char color_bank;
+};
+#define SCENES ((const struct scene *)0x4000)
 
 /* Load a picture (its colors black) and fade it in after `load` frames, as the source. */
 static void picture(unsigned int index, unsigned char load, unsigned char speed, unsigned char arg)
 {
-    const unsigned char *record;
+    struct scene entry;
+    const unsigned int *cells;
     unsigned int issued, elapsed;
     unsigned char k, any = 0, opening = blade_next;
     finish_fade();
@@ -696,44 +704,46 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
     text_dark = 0;
     curtain_first = 0xFFFF;
     fade_colors(0);
-    *(volatile unsigned char *)0xFFFE = SCENE_BANK + index / SCENE_PER_BANK;
-    record = (const unsigned char *)0x4000 + (index % SCENE_PER_BANK) * SCENE_RECORD;
-    memcpy(pic_cram, record, sizeof(pic_cram));
-    memcpy(pic_levels, record + 64, sizeof(pic_levels));
-    memcpy(pic_cells, record + 160, sizeof(pic_cells));
-    tiles_bank = TILES_BANK + record[SCENE_POOL];
-    noise_on = record[NOISE_FLAG];
+    SLOT1 = SCENE_BANK;
+    memcpy(&entry, &SCENES[index], sizeof(entry));
+    SLOT1 = SCENE_BANK + entry.color_bank;
+    memcpy(pic_cram, entry.colors, sizeof(pic_cram));
+    memcpy(pic_levels, entry.colors + 64, sizeof(pic_levels));
+    tiles_bank = TILES_BANK + entry.colors[SCENE_POOL];
+    noise_on = entry.colors[NOISE_FLAG];
+    SLOT1 = SCENE_BANK + entry.bank;
+    memcpy(pic_shared, entry.map, sizeof(pic_shared));
+    cells = entry.map + SCENE_SHARED_TILES;
+    if (entry.runs) unpack_cells(cells);
+    else if (!opening) memcpy(pic_cells, cells, sizeof(pic_cells));
     for (k = 0; k < SCENE_SHARED_TILES; k++) {
         /* The tiles this picture's cells share, each into its own place in VRAM once, so that those
-         * cells are drawn by their name table entry alone. Slot 1 goes back to the record's bank,
-         * which the rest of this reads. */
-        unsigned int value = record[SCENE_SHARED + 2 * k] | record[SCENE_SHARED + 2 * k + 1] << 8;
-        pic_shared[k] = value;
+         * cells are drawn by their name table entry alone. */
+        unsigned int value = pic_shared[k];
         if (value != 0xFFFF) {
             unsigned int address = (CELLS + 1 + k) << 5;
             const unsigned char *tile;
             SLOT1 = tiles_bank + ((value & 0x7FFF) >> 9);
             tile = (const unsigned char *)(0x4000 + ((value & 511) << 5));
+            /* The line and frame interrupts write to the VDP too. Keep the address through all 32 bytes. */
             __asm__("di");
             vdp_control = address & 0xFF;
             vdp_control = 0x40 | (address >> 8);
-            __asm__("ei");
             upload_tile(tile);
-            SLOT1 = SCENE_BANK + index / SCENE_PER_BANK;
+            __asm__("ei");
         }
     }
     if (morph_next) {
-        SLOT1 = 1;                              /* text_bank.c; the record stays in reach */
+        SLOT1 = 1;                              /* text_bank.c */
         morph_colors(morph_next);
-        SLOT1 = SCENE_BANK + index / SCENE_PER_BANK;
         morph_next = 0;
     }
     if (blade_next) {
         /* The blades open it from SCENE_BLADE_OPEN_LEAD frames on (once its colors came): every cell
          * black until they pass it (blades_frame). */
         unsigned int cell;
-        blade_bank = SCENE_BANK + index / SCENE_PER_BANK;
-        blade_cells = (const unsigned int *)(record + 160);
+        blade_bank = SCENE_BANK + entry.bank;
+        blade_cells = cells;                     /* always uncompressed (gg_scene.direct_states) */
         for (cell = 0; cell < CELLS; cell++) pic_cells[cell] = SCENE_SHADOW_CELL;
         blade_next = 0;
         blade_open = 1;
@@ -769,8 +779,11 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
  * written from the next frame on; then `stay` frames pass (an animation's frame). */
 static void show(unsigned int index, unsigned char stay)
 {
-    *(volatile unsigned char *)0xFFFE = SCENE_BANK + index / SCENE_PER_BANK;
-    mark_changes((const unsigned int *)((const unsigned char *)0x4000 + (index % SCENE_PER_BANK) * SCENE_RECORD + 160));
+    const unsigned int *map;
+    SLOT1 = SCENE_BANK;
+    map = SCENES[index].map;
+    SLOT1 = SCENE_BANK + SCENES[index].bank;
+    mark_changes(map + SCENE_SHARED_TILES);
     stale_next = 0;
     while (stay--) frame();
 }

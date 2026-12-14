@@ -170,7 +170,7 @@ def convert_gg(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
         profile = gg_profile.build(source, output / 'assets/profile', (source / 'original.smc').read_bytes(),
                                    text['codes'])
         scene = gg_scene.build(source, output / 'assets/scene', (source / 'original.smc').read_bytes(),
-                               low=text['lowered'])
+                               jobs=jobs, low=text['lowered'])
         streams = {'boot': ((output / 'assets/boot/boot.stream').read_bytes(), gg_rom.boot_defines(boot)),
                    'font': ((output / 'assets/text/font.bin').read_bytes(), {}),
                    'text': ((output / 'assets/text/text.bin').read_bytes(), {}),

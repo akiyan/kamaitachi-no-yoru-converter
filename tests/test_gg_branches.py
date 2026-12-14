@@ -328,7 +328,7 @@ class SceneTests(unittest.TestCase):
             self.assertEqual(tuple(levels[s]), rgb)
             self.assertEqual(tuple(levels[16 + s]), rgb)
         records, _, _ = gg_scene.pack([fitted, fitted], [gg_scene.RED_NOISE, 1])
-        self.assertEqual(records[gg_scene.NOISE_FLAG::gg_scene.RECORD], bytes([1, 0]))
+        self.assertEqual([colors[gg_scene.NOISE_FLAG] for colors, _, _ in records], [1, 0])
 
     def test_red_noise_waits_from_input_and_blocks_until_bright(self):
         command = dict(steps=[(300, 0)], maximum=14, load=0)
@@ -387,12 +387,12 @@ class SceneTests(unittest.TestCase):
         pictures = [fitted(1, 2), fitted(3, 4), fitted(2, 5), fitted(6)]
         with mock.patch.object(gg_scene, 'POOL_TILES', 5):
             records, tiles, count = gg_scene.pack(pictures, [7, 8, 7, 9])
-        pools = [records[k * gg_scene.RECORD + gg_scene.POOL] for k in range(4)]
+        pools = [colors[gg_scene.POOL] for colors, _, _ in records]
         self.assertEqual(pools, [0, 1, 0, 1])           # a background's states share a pool
         self.assertEqual(count, 5 + 5)                  # each pool has the blank and the shadow's tiles
         for k, picture in enumerate(pictures):
-            record = records[k * gg_scene.RECORD:]
-            cell = int.from_bytes(record[162:164], 'little') & 0x7FFF
+            _, _, cells = records[k]
+            cell = cells[1] & 0x7FFF
             at = pools[k] * 0x4000 + cell * 32
             self.assertEqual(tiles[at:at + 32], video.ring_tiles(picture[2])[0, 1].tobytes())
 

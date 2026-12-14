@@ -10,9 +10,10 @@ fitted to two palettes (gg_picture.fit), all states of one background together s
 that they share their palettes. Slots 13-15 of both palettes belong to the text
 (the selected choice, the shadow, the text), so a picture has 13 colors a palette.
 
-A state's record holds its CRAM, the 5-bit levels its fades start from and its
-360 cells (tile index | palette << 15) and the first bank of their tile pool; the states of a
-background share a pool, and pools are as large as the 15-bit index allows,
+The directory points to a state's colors (CRAM, fade levels, tile pool and noise flag)
+and its 360 cells (tile index | palette << 15). Only maps read at picture load alone
+can use runs; figures and opening effects read cells straight from ROM. The states
+of a background share a pool, and pools are as large as the 15-bit index allows,
 tile 0 blank, tile 1 the text's shadow color (black whatever the picture's colors:
 blades()). commands() gives every 'bg', 'bg_out' and 'figure' token
 (route_text) what the runtime needs: the states it shows (and the frames each
@@ -26,6 +27,7 @@ from concurrent.futures import ProcessPoolExecutor
 import json
 import os
 from pathlib import Path
+import struct
 import sys
 
 import numpy as np
@@ -41,14 +43,12 @@ ROOT = Path(__file__).resolve().parents[2]
 SLOT_SELECTED, SLOT_SHADOW, SLOT_TEXT = 13, 14, 15
 TEXT_COLORS = {SLOT_SELECTED: (27, 15, 19), SLOT_SHADOW: (0, 0, 0), SLOT_TEXT: (31, 31, 31)}   # 5-bit SFC
 CELLS = 360
-RECORD = 896                    # CRAM 64, fade levels 96, cells 720, the tile pool's bank, padding
-POOL = 880                      # in a record: the pool's first bank from TILES_BANK
-SHARED = 882                    # ... and the SHARED_TILES values its cells share most, 0xFFFF for none
+BANK = 0x4000
+ENTRY = struct.Struct('<HBBHB')  # slot 1 address and bank of the map, runs flag, address and bank of the colors
+POOL = 64 + 96                  # after CRAM and fade levels: the pool's first bank from TILES_BANK
 SHARED_TILES = 4                # tiles a picture may share (the runtime's VRAM tiles CELLS + 1 on)
 SHARED_LEAST = 4                # cells that must share a tile before the runtime draws them by name
 POOL_TILES = 0x8000             # a cell's index is 15 bits
-PER_BANK = 0x4000 // RECORD
-TILES_PER_BANK = 0x4000 // 32
 
 
 def text_cram():
@@ -539,6 +539,30 @@ def plans(ways, source, rom):
     return states, out, snowy
 
 
+def direct_states(ways, shown):
+    """Maps read in place by show() or blades_frame(), even on just one way. As in gg_text.program,
+    only the first step of a load is a PICTURE, followed by SHOW of that same step too if it stays."""
+    direct = set()
+    for way, commands in zip(ways, shown, strict=True):
+        opening = False
+        tokens = (t for t in way.tokens if t[0] in ('bg', 'bg_out', 'figure', 'effect'))
+        for token, command in zip(tokens, commands, strict=True):
+            if token[0] == 'effect' and token[1] in (EFFECT_BLADES_OPEN, EFFECT_IRIS_OPEN):
+                opening = True
+            steps = command.get('steps', ())
+            if not steps:
+                continue
+            first, stay = steps[0]
+            if token[0] == 'effect' and token[1] == EFFECT_CURTAINS:
+                direct.update(range(first, first + len(CURTAIN_LEFT) * len(CURTAIN_RIGHT)))
+            if 'load' in command:
+                if not opening and not stay:
+                    steps = steps[1:]
+                opening = False
+            direct.update(index for index, _ in steps)
+    return direct
+
+
 def commands(tokens, source, rom):
     return plan(tokens, source, rom)[1]
 
@@ -726,7 +750,7 @@ def fit(images, maximum, reference=0, snow=False, more=(), single=False, dark=()
 
 
 def pack(fitted, backgrounds=None):
-    """Records and the tiles of fitted pictures [(cram, levels, slots, palette)]. backgrounds: the
+    """[(colors, shared tiles, cells)] and the tiles of fitted pictures [(cram, levels, slots, palette)]. backgrounds: the
     pictures' backgrounds: those of one share a pool (the runtime compares cell indices between a
     background's states only, gg_text SHOW). A pool takes backgrounds while the 15-bit index holds
     their tiles; the next starts a bank, which the records of its pictures name (POOL)."""
@@ -749,29 +773,75 @@ def pack(fitted, backgrounds=None):
             where[k] = len(pools) - 1, [pool.setdefault(t, len(pool)) for t in tiles[k]]
     data, banks = bytearray(), []
     for pool in pools:
-        data += bytes(-len(data) % 0x4000)
-        banks.append(len(data) // 0x4000)
+        data += bytes(-len(data) % BANK)
+        banks.append(len(data) // BANK)
         data += b''.join(pool)
-    records = bytearray()
+    records = []
     for k, (cram, levels, slots, palette) in enumerate(fitted):
         number, indices = where[k]
-        record = b''.join(int(w).to_bytes(2, 'little') for w in cram)
-        record += bytes(int(v) for v in levels.reshape(-1))
+        colors = struct.pack('<32H', *cram) + bytes(int(v) for v in levels.reshape(-1))
+        colors += bytes((banks[number], int(backgrounds[k] == RED_NOISE)))
         cells = [index | int(high) << 15 for index, high in zip(indices, palette.reshape(-1))]
-        record += b''.join(value.to_bytes(2, 'little') for value in cells)
-        record += bytes((banks[number],))
         # The value the most cells share, for the runtime to put in one VRAM tile and point their name
         # table entries at, instead of writing the same 32 bytes into each cell's own tile (2026-12-13,
         # the user: the red ending filled the screen a pattern at a time). A flat screen is one tile and
         # 360 entries; a picture with a wide band saves that band's cells.
         shared = [value for value, count in collections.Counter(cells).most_common(SHARED_TILES)
                   if count >= SHARED_LEAST]
-        record += bytes((int(backgrounds[k] == RED_NOISE),)) + b''.join(value.to_bytes(2, 'little')
-                                      for value in (shared + [0xFFFF] * SHARED_TILES)[:SHARED_TILES])
-        records += record + bytes(RECORD - len(record))
-        if len(records) % 0x4000 == PER_BANK * RECORD:      # the next record starts a bank
-            records += bytes(-len(records) % 0x4000)
-    return bytes(records), bytes(data), sum(len(pool) for pool in pools)
+        shared += [0xFFFF] * (SHARED_TILES - len(shared))
+        records.append((colors, struct.pack(f'<{SHARED_TILES}H', *shared), cells))
+    return records, bytes(data), sum(len(pool) for pool in pools)
+
+
+def cell_runs(cells):
+    """draw.s unpack_cells: 1..127 literal words, $80..BF repeat, $C0..FF count up (2..65 words),
+    0 ends. Count the full word, including the palette bit."""
+    out = bytearray()
+    start = i = 0
+    while i < len(cells):
+        step = cells[i + 1] - cells[i] if i + 1 < len(cells) else None
+        if step not in (0, 1):
+            i += 1
+            if i - start < 127 and i < len(cells):
+                continue
+        if i > start:
+            out.append(i - start)
+            out += struct.pack(f'<{i - start}H', *cells[start:i])
+        if step in (0, 1):
+            end = i + 2
+            while end < min(i + 65, len(cells)) and cells[end] - cells[end - 1] == step:
+                end += 1
+            out += struct.pack('<BH', 0x80 | step << 6 | (end - i - 2), cells[i])
+            i = end
+        start = i
+    out.append(0)
+    return bytes(out)
+
+
+def compact(records, direct):
+    """Put the directory first, then unique maps and palettes, largest first. No read crosses a bank."""
+    size = ENTRY.size * len(records)
+    if size > BANK:
+        raise ValueError('The scene directory does not fit a bank')
+    entries, blocks = [], {}
+    for index, (colors, shared, cells) in enumerate(records):
+        raw = struct.pack(f'<{CELLS}H', *cells)
+        encoded = raw if index in direct else cell_runs(cells)
+        runs = len(encoded) < len(raw)
+        mapping = shared + (encoded if runs else raw)
+        blocks[mapping] = blocks[colors] = None
+        entries.append((mapping, runs, colors))
+    banks = [bytearray(size)]
+    for block in sorted(blocks, key=len, reverse=True):
+        number = next((k for k, b in enumerate(banks) if len(b) + len(block) <= BANK), len(banks))
+        if number == len(banks):
+            banks.append(bytearray())
+        blocks[block] = BANK + len(banks[number]), number
+        banks[number] += block
+    for k, (mapping, runs, colors) in enumerate(entries):
+        ENTRY.pack_into(banks[0], k * ENTRY.size, *blocks[mapping], runs, *blocks[colors])
+    data = b''.join(b.ljust(BANK, b'\0') for b in banks[:-1]) + banks[-1]
+    return data, dict(palettes=len({colors for _, _, colors in entries}), run_maps=sum(runs for _, runs, _ in entries))
 
 
 def expected(cram, slots, palette):
@@ -798,6 +868,7 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
     found = resources(source)
     sets = figure_sets(source)
     states, shown, snowy = plans(ways, source, rom)
+    direct = direct_states(ways, shown)
     route_states = len(plan(ways[0].tokens, source, rom)[0])
     stretched = stretch_states(shown)
     single, gray = {states[k][0] for k in stretch_states(shown, False)}, grayed(ways)
@@ -833,8 +904,9 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
             for k, (slots, palette) in zip(members, shown):
                 fitted[k] = (cram, levels, slots, palette)
     records, tiles, count = pack(fitted, [b for b, _, _ in states])
+    data, stats = compact(records, direct)
     output.mkdir(parents=True, exist_ok=True)
-    (output / 'scene.bin').write_bytes(records)
+    (output / 'scene.bin').write_bytes(data)
     (output / 'tiles.bin').write_bytes(tiles)
     # Every stretched picture's lines, the version for cells of palette 0 then of palette 1, each from a bank.
     (output / 'stretch.bin').write_bytes(b''.join(stretch_data(fitted[k][2], fitted[k][3], fitted[k][0])
@@ -847,17 +919,19 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
                         **{f'palette_{k}': f[3] for k, f in enumerate(fitted)},
                         **{f'cram_{k}': np.array(f[0]) for k, f in enumerate(fitted)})
     script = curtain_effect(source).load(rom)['script'] if any(c for _, _, c in states) else []
-    report = dict(format='kamaitachi-gg-scene', version=4, curtain_script=[list(p) for p in script],
+    report = dict(format='kamaitachi-gg-scene', version=5, curtain_script=[list(p) for p in script],
                   noise_colors=noise_texture.colours(rom),
                   states=[[b, [list(f) for f in figs], list(cels) if cels else None] for b, figs, cels in states],
                   snowy=sorted(snowy), backgrounds=len({b for b, _, _ in states}), tiles=count, tile_bytes=len(tiles),
-                  scene_bytes=len(records), record=RECORD, per_bank=PER_BANK, stretched=stretched)
+                  scene_bytes=len(data), **stats, stretched=stretched)
     (output / 'scene.json').write_text(json.dumps(report, indent=2) + '\n')
     return report
 
 
 def defines(report):
     """layout.h values for text.c."""
+    if report['version'] != 5:
+        raise ValueError('Rebuild the Game Gear scenes with the map directory')
     timing = json.loads((ROOT / 'data/config/background-transition-timing.json').read_text())
     colors = text_cram()
     words = [int(video.color_word(colors[s])) for s in (SLOT_SELECTED, SLOT_SHADOW, SLOT_TEXT)]
@@ -871,7 +945,7 @@ def defines(report):
                    SCENE_STRETCH_FIRST=STRETCH_FIRST, SCENE_STRETCH_STEP=STRETCH_STEP,
                    SCENE_STRETCH_TABLES=len(stretch_boundaries()), SCENE_STRETCH_LEAD=STRETCH_LEAD,
                    SCENE_STRETCH_END=STRETCH_END)
-    return dict(**stretch, SCENE_RECORD=report['record'], SCENE_POOL=POOL, SCENE_SHARED=SHARED, SCENE_SHARED_TILES=SHARED_TILES, SCENE_PER_BANK=report['per_bank'], SCENE_CELL_ROWS=rows,
+    return dict(**stretch, SCENE_POOL=POOL, SCENE_SHARED_TILES=SHARED_TILES, SCENE_CELL_ROWS=rows,
                 SCENE_NT_ADDRESSES=names, SCENE_SHADOW_CELL=SHADOW_CELL,
                 NOISE_FLAG=NOISE_FLAG, NOISE_BRIGHTEN=noise_texture.BRIGHTEN,
                 NOISE_SLOTS=NOISE_SLOTS, NOISE_RAMP=noise_texture.TRAIL_COLOURS,
