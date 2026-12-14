@@ -564,6 +564,39 @@ def model_loudness(states):
     return loudness.momentary_max(power, FPS)
 
 
+def match_level(states_at, target):
+    """Fit a fractional AY volume offset, keeping the nearest audible rendering."""
+    def measure(offset):
+        states = states_at(offset)
+        level = model_loudness(states)
+        return abs(target - level), offset, states, level
+
+    # Estimate from the nominal 3 dB steps; quantisation and hysteresis make them nonlinear.
+    best = current = measure(0.0)
+    for _ in range(OFFSET_PASSES):
+        _, offset, _, level = current
+        if not (math.isfinite(level) and math.isfinite(target)):
+            break
+        current = measure(min(0.0, offset + (target - level) / 3))
+        if current[0] < best[0]:
+            best = current
+
+    # A quiet loop can drop straight to silence. Its infinite error would otherwise
+    # leave the initial full-volume rendering as the winner. Search the 15-step range
+    # to within 1/16 of a step, using silence as a lower bound, not a stopping point.
+    if math.isfinite(target) and best[3] > target + 3:
+        low, high = -15.0, best[1]
+        for _ in range(8):
+            current = measure((low + high) / 2)
+            if current[0] < best[0]:
+                best = current
+            if current[3] < target:
+                low = current[1]
+            else:
+                high = current[1]
+    return best[1:]
+
+
 def build(source, output, tokens, others=()):
     """The route's effects as AY streams (others: the tokens of the ways that leave it, their effects too):
     gg_sfx.build() gives their traces and windows; write sfx.bin
@@ -601,20 +634,7 @@ def build(source, output, tokens, others=()):
             return states[:loop_frame] + swell(states[loop_frame:]) if sound['swell'] else states
         source_level = loudness.momentary_max([f['power'] for f in body], FPS)
         target = source_level + offset_db + own.get('gain_db', 0.0)
-        # The offset that brings the model's loudness to the target: from the level at 0, then again
-        # from where each lands (the steps and the hysteresis are not linear); the closest is kept. At
-        # most 0: the loudest frame stays at volume 15.
-        offset, states = 0.0, states_at(0.0)
-        level = model_loudness(states)
-        best_ = (abs(target - level), offset, states, level)
-        for _ in range(OFFSET_PASSES):
-            if not (math.isfinite(level) and math.isfinite(target)):
-                break
-            offset = min(0.0, offset + (target - level) / 3)
-            states = states_at(offset)
-            level = model_loudness(states)
-            best_ = min(best_, (abs(target - level), offset, states, level), key=lambda x: x[0])
-        _, offset, states, level = best_
+        offset, states, level = match_level(states_at, target)
         streams.append(items(states, loop_frame))
         rows.append(dict(sound, msx_channels=mask, msx_family=family,
                          msx_distances={k: round(v, 2) for k, v in means.items()},
