@@ -29,6 +29,7 @@ No notes are kept in the repository: the MML is made from the user's ROM at buil
 """
 import math
 from pathlib import Path
+from statistics import median
 import subprocess
 import sys
 
@@ -70,6 +71,10 @@ NOISE_BASS = 'S3N'
 # loudest moment, song 342 came out 4 dB over the title against the source): this level of a note, on the
 # trace's scale, plays at the PSG's full volume. A song that goes over it is reported (levels['over']).
 GG_TOP_DB = -18.0
+# Broad fixed-rate noise masks the squares at full volume. Leave three steps (half amplitude)
+# for the pitched parts. This is a ceiling on a drum's strongest attack, not a per-hit compressor.
+DRUM_HEADROOM_DB = 3 * STEP_DB
+ATTACK_CLOCKS = CLOCKS // 20   # the first 50 ms, before most of the drum's decay
 CURVE_CLOCKS = 3              # a volume step at most every 15 ms (the Game Gear plays a frame each 16.7 ms)
 SMOOTH_CLOCKS = 12            # a melodic note's level is averaged over 60 ms: its envelope, not its texture
 STEP_HOLD = 0.75              # of a volume step the level must move before the volume follows
@@ -252,13 +257,15 @@ def noise_rate(band, clocked, fixed=None, tonal=False):
     pulse gives it the low pitch the source has; its kick (sample 3, tonality 0.00) has no pitch to give and
     was better as noise. A sample whose band a fixed rate reaches keeps that rate and its white hiss, clock
     or no clock: a snare is noise, not a pitch.
-    `fixed`: the mode the caller would use without a clock (the drums' own choice by pitch)."""
+    `fixed`: the drums' choice by relative playback pitch. Keep a darker rate, but never go brighter
+    than the closest band: song 3 plays its snare and hi-hat at the same pitch, yet their samples
+    centre on 774 and 6872 Hz. Both used to get the fastest noise (2493 Hz)."""
     band = max(band, 1.0)
     if clocked and band < NOISE_CENTRES[-1] / CLOCK_UNDER:
         return (3, band * NOISE_BASS_OVER, False) if tonal else (7, band / NOISE_OVER_SQUARE3, True)
-    mode = fixed if fixed is not None else \
-        4 + min(range(3), key=lambda index: abs(math.log2(NOISE_CENTRES[index] / band)))
-    return mode, FIXED_SHIFTS[max(0, min(2, mode - 4))], True
+    nearest = 4 + min(range(3), key=lambda index: abs(math.log2(NOISE_CENTRES[index] / band)))
+    mode = nearest if fixed is None else max(fixed, nearest)  # w4 fastest, w6 slowest
+    return mode, FIXED_SHIFTS[mode - 4], True
 
 
 def chord_voicing(song, name, line, parts, role=None):
@@ -333,6 +340,21 @@ def _segments(part, pitch, moves, start, end, lift=None):
     return out
 
 
+def _drum_trim(hits, squares):
+    """dB to take off a fixed-rate instrument, with the same trim for every accent and its decay.
+
+    Keep the typical attack a step below the accompanying squares. A solo or a rest is not a
+    reference level; use the peak guard alone if the instrument always plays on its own.
+    """
+    above = []
+    for start, attack, _ in hits:
+        backing = sum(squares[start:start + ATTACK_CLOCKS])
+        if backing > 0:
+            above.append(10 * math.log10(attack / backing))
+    highest = max(peak for _, _, peak in hits)
+    return max(0.0, highest - GG_TOP_DB + DRUM_HEADROOM_DB, median(above) + STEP_DB if above else 0.0)
+
+
 def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
     """The MML text of a table entry (rom_songs, with its parts by sample) from its trace, for the SN76489.
 
@@ -404,6 +426,7 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
                              f'which gg_parts has no part for')
     lines, envelopes, muted = [], {}, {}
     gains = {str(where): float(db) for where, db in song.get('gg_gains', {}).items()}
+    trims = {}
     on_part = ['']
 
     def level_of(note, part):
@@ -456,6 +479,9 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
     if curves:
         # Every song on one scale: the loudest moment of each note's curve, weighed, against GG_TOP_DB.
         tops = []
+        hits = {}
+        # Estimate simultaneous backing from the source voices before arpeggiation and rounding.
+        squares = [0.0] * total if 'S4' in chip_parts else []
         for name, group in chip_parts.items():
             drum_part = name == 'S4'
             line = sorted((n for v in group for n in by_voice.get(v, []) if is_drum(n) == drum_part), key=lambda n: n[:5])
@@ -464,27 +490,45 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
             lift = 0 if drum_part or name == NOISE_BASS else lift_of(line, voicing)
             top_pitch = max((note[4] for note in line), default=1)
             for note in line:
+                if drum_part and str(note[3]) in drums_out:
+                    continue
                 length = clock(note[1] if drum_part else audible_of(note)) - clock(note[0])
                 key = None if drum_part else (round(rom_song.semitones(parts[str(note[3])], note[4]))
                                               + chord_lift(parts[str(note[3])], voicing) + lift)
                 relative, weight = contour(note, length, key, duty=1 / 16 if name == NOISE_BASS else 0.5,
                                            smooth=0 if drum_part else SMOOTH_CLOCKS)
+                fixed_hit = False
                 if drum_part:
                     # The noise is weighed by ear as a square is (noise_weight), so the scale reads the hit
                     # at the level it will play, not at the sample's own power.
                     adsr_ = tuple((note[8] or {}).get('adsr') or ()) or None
                     fixed = None if str(note[3]) in on_noise else \
                         4 + min(2, max(0, round(-math.log2(note[4] / top_pitch))))
-                    _mode, shift, white = noise_rate(band_of(rom, note, adsr_), clocked, fixed,
-                                                     tonal_of(rom, note))
+                    mode, shift, white = noise_rate(band_of(rom, note, adsr_), clocked, fixed,
+                                                    tonal_of(rom, note))
                     weight = noise_weight(rom, note[3], note[4], adsr_, shift, white)
+                    fixed_hit = fixed is not None and 4 <= mode <= 6
                 # With the note's own gain (level_of adds it too): a sample raised by gg_gains is what
                 # clips, and a check blind to the gains would call a clipped song clean.
-                tops.append(peak_of(note) + gains.get(f'{note[3]}@{name}', gains.get(str(note[3]), 0.0))
-                            - weight + max(relative))
+                gain = gains.get(f'{note[3]}@{name}', gains.get(str(note[3]), 0.0))
+                level = peak_of(note) + parts[str(note[3])].get('gain', 0.0) + gain - weight
+                start = clock(note[0])
+                peak = level + max(relative)
+                if fixed_hit:
+                    attack = sum(10 ** ((level + r) / 10) for r in relative[:ATTACK_CLOCKS])
+                    hits.setdefault(note[3], []).append((start, attack, peak))
+                else:
+                    tops.append(peak)
+                    if not drum_part and start < len(squares):
+                        for k, r in enumerate(relative[:total - start], start):
+                            squares[k] += 10 ** ((level + r) / 10)
+        for sample, attacks in hits.items():
+            trims[sample] = _drum_trim(attacks, squares)
+            tops.extend(peak - trims[sample] for _, _, peak in attacks)
         loudest = GG_TOP_DB
         if levels is not None:
-            levels.update(loudest=max(tops), over=max(0.0, max(tops) - GG_TOP_DB))
+            peak = max(tops, default=-200.0)
+            levels.update(loudest=peak, over=max(0.0, peak - GG_TOP_DB))
 
     if NOISE_BASS in chip_parts and 'S4' in chip_parts:
         raise ValueError(f'Sound {song["logical"]}: the noise cannot play the drums ("S4") and the bass ("S3N") at once')
@@ -526,7 +570,7 @@ def gwi(events, song, rom=None, lifted=None, left_out=None, levels=None):
             line = [note for note in line if peak_of(note) > loudest_hit[note[3]] - SILENT_DB]
             if line:
                 lines += _noise_part(song, line, parts, on_noise, total, rom, curves, peak_of, level_of,
-                                     audible_of, contour, left_out, muted, clocked)
+                                     audible_of, contour, left_out, muted, clocked, trims)
                 if clocked:
                     lines += _clock_part(line, total, rom)
                 continue
@@ -574,9 +618,9 @@ def _rows(name, header, body):
 
 
 def _noise_part(song, struck, parts, on_noise, total, rom, curves, peak_of, level_of, audible_of, contour,
-                left_out, muted, clocked=False):
+                left_out, muted, clocked, trims):
     """The noise's rows: drum hits at one of the three fixed rates (w4, w5, w6 in mml2vgm: the highest, half
-    and a quarter of it), chosen by the pitch the driver plays the sample at, and the lines of the song's
+    and a quarter of it), chosen by pitch and limited by the sample's band, and the lines of the song's
     `gg_noise_samples` at the rate closest to the sample's own band.
 
     `clocked` (the song's `gg_noise_clock`): square 3 sets the rate instead, hit by hit (w7, white noise at
@@ -621,7 +665,8 @@ def _noise_part(song, struck, parts, on_noise, total, rom, curves, peak_of, leve
             # and a line can rise from silence first (the breathy sample's slow attack), so the note ends at
             # the first silence after its loudest step and begins at the last silence before it.
             relative, _ = contour(note, length, toneless=sustained)
-            base = 15 + (level_of(note, parts[str(note[3])]) - weight) / STEP_DB
+            trim = trims.get(note[3], 0.0) if not sustained and 4 <= mode <= 6 else 0.0
+            base = 15 + (level_of(note, parts[str(note[3])]) - weight - trim) / STEP_DB
             raw = _reach([base + r / STEP_DB for r in relative], 1, 'S4', muted, rounded=True)
             steps = _steps([max(0, min(15, round(x))) for x in raw])
             peak = max(range(len(steps)), key=lambda index: steps[index][1])

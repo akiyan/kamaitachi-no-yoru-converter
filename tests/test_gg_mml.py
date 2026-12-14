@@ -3,6 +3,7 @@ traces."""
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'converter/gg'), str(ROOT / 'converter/common')]
@@ -74,6 +75,45 @@ class GgMmlTest(unittest.TestCase):
         self.assertEqual(list(periodic[:16]), list(periodic[16:32]))  # repeats: a pulse of 1/16 of the rate
         self.assertEqual(sum(1 for value in periodic[:16] if value > 0), 1)
         self.assertNotEqual(list(white[:16]), list(white[16:32]))
+
+    def test_same_playback_pitch_does_not_give_a_snare_the_hi_hats_brightness(self):
+        for clocked in (False, True):
+            self.assertEqual(gg_mml.noise_rate(774, clocked, fixed=4), (6, 1748, True))
+            self.assertEqual(gg_mml.noise_rate(6872, clocked, fixed=4), (4, 6992, True))
+            self.assertEqual(gg_mml.noise_rate(1500, clocked, fixed=4), (5, 3496, True))
+            self.assertEqual(gg_mml.noise_rate(1500, clocked, fixed=6), (6, 1748, True))
+        self.assertEqual(gg_mml.noise_rate(52, False, fixed=5), (6, 1748, True))
+        self.assertEqual(gg_mml.noise_rate(52, True, fixed=5)[0], 7)
+
+    def test_fixed_noise_follows_typical_backing_not_a_single_rest_or_accent(self):
+        n = gg_mml.ATTACK_CLOCKS
+        squares = [0.0001] * n * 3 + [0.0] * n
+        hits = [(k * n, n * power, -26) for k, power in enumerate((.0001, .0002, .001, .001))]
+        self.assertAlmostEqual(gg_mml._drum_trim(hits, squares), 3.0103 + gg_mml.STEP_DB, places=4)
+        self.assertEqual(gg_mml._drum_trim(hits, []), 0.0)
+        self.assertEqual(gg_mml._drum_trim(hits, [0.01] * n * 4), 0.0)
+
+    def test_fixed_noise_uses_one_trim_per_drum_after_gain_and_weight(self):
+        # The strongest attack is last. A separate weak instrument keeps its boost. Changing the
+        # loud instrument's gain again should have no effect once the limit has been reached.
+        events = (note(0, R // 4, 0, 41, 1000, 1e5) + note(R // 2, R * 3 // 4, 0, 42, 1000, 1e5)
+                  + note(R, R * 5 // 4, 0, 41, 1000, 1e6))
+        entry = song(gg_parts={'S4': [0]}, parts={'41': {'drums': True}, '42': {'drums': True}})
+        levels = {}
+
+        def render(gain, weak):
+            entry['gg_gains'] = {'41@S4': gain, '42': weak}
+            return gg_mml.gwi(events, entry, rom=b'x', levels=levels)
+
+        with patch.object(gg_mml, 'band_of', return_value=800), patch.object(gg_mml, 'tonal_of', return_value=False), \
+                patch.object(gg_mml, 'noise_weight', return_value=2), \
+                patch.object(gg_mml, 'note_curve', side_effect=lambda *args: [0.0] * args[4]):
+            text = render(30, 4)
+            self.assertEqual(text, render(42, 4))
+            self.assertAlmostEqual(levels['loudest'], gg_mml.GG_TOP_DB - 6)
+            self.assertEqual(levels['over'], 0)
+            self.assertRegex(text, r'v7o4c.*v12o4c')
+            self.assertNotEqual(text, render(30, 0))
 
     def test_a_drum_the_chip_cannot_stand_for_is_left_out_by_name(self):
         """Song 23's pulse is a 68 Hz drum struck every third of a second, which the chip can only make as
