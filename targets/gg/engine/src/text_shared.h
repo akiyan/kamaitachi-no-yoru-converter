@@ -19,6 +19,7 @@ extern unsigned char pic_cram[64], pic_levels[96], cram_buffer[64], black, text_
 /* text_bank.c (bank 1: map it into slot 1 first; they map nothing there). */
 void credits_frame(void);
 void fade_colors_banked(unsigned int loss);
+void noise_frame(unsigned char step);
 void morph_colors(unsigned char morph);
 
 #endif

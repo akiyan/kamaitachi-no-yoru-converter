@@ -318,7 +318,11 @@ class SceneTests(unittest.TestCase):
         self.assertLess(columns.max() - columns.min(), 130)  # 240 of 256 at 5/6 of the usual 160
 
     def test_defines(self):
-        values = gg_scene.defines(dict(record=gg_scene.RECORD, per_bank=gg_scene.PER_BANK, curtain_script=[[2, 0], [4, 1]]))
+        values = gg_scene.defines(dict(record=gg_scene.RECORD, per_bank=gg_scene.PER_BANK,
+                                       curtain_script=[[2, 0], [4, 1]], noise_colors=[[i, 0, 1] for i in range(15)]))
+        self.assertEqual((values['NOISE_SLOTS'], values['NOISE_RAMP'], values['NOISE_BRIGHTEN']), (12, 14, 44))
+        self.assertEqual(values['NOISE_COLORS'], '{' + ','.join('{%d,0,1}' % i for i in range(15)) + '}')
+        self.assertEqual(values['NOISE_OFFSETS'], '{0,1,2,4,5,6,7,8,9,11,12,13}')
         self.assertEqual(values['SCENE_SHUTTER_TABLES'], 352)
         self.assertEqual((values['SCENE_CURTAIN_STEPS'], values['SCENE_CURTAIN_SCRIPT']), (2, '{2,0,4,1}'))
         names = [int(v) for v in values['SCENE_NT_ADDRESSES'].strip('{}').split(',')]

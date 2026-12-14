@@ -347,6 +347,9 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
                     emit(BLADES, BLADES_IRIS | (token[1] == gg_scene.EFFECT_IRIS_OPEN) * BLADES_OPEN)
                 elif token[1] in (gg_scene.EFFECT_RED_NOISE, gg_scene.EFFECT_BLOOD) and command and command['steps']:
                     (state, stay), rest = command['steps'][0], command['steps'][1:]
+                    if token[1] == gg_scene.EFFECT_RED_NOISE:
+                        delay = gg_scene.noise_texture.DELAY
+                        emit(INPUT_DELAY, delay >> 8, delay & 0xFF)
                     emit(PICTURE, state >> 8, state & 0xFF, command['load'], 122, command['maximum'] | 0x80)
                     for state, stay in ([(state, stay)] if stay else []) + rest:
                         emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))

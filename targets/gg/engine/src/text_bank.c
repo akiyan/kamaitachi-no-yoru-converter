@@ -15,6 +15,54 @@ static const unsigned char *credits_ptr;
 /* $103F below the story's step: a 5-bit level's level at each step used (gg_text.morph_maps). */
 static const unsigned char morph_maps[TEXT_MORPH_COUNT][32] = TEXT_MORPH_MAPS;
 
+/* $1D: the ground stays in slot 0. Each of slots 1-12 follows the entire source ramp,
+ * starting at its own offset. Keep the full levels for a later fade from this phase. */
+static const unsigned char noise_colors[NOISE_RAMP + 1][3] = NOISE_COLORS;
+static const unsigned char noise_offsets[NOISE_SLOTS] = NOISE_OFFSETS;
+static unsigned int noise_next;
+static unsigned char noise_phase;
+
+void noise_frame(unsigned char step)
+{
+    unsigned int now = vblank_count;
+    unsigned char k, at, brightness, scaled[32], quotient = 0, rest = 0;
+    const unsigned char *map = nearest;
+    if (!step) {
+        noise_next = now + 5;
+        noise_phase = 0;
+    } else if (step >= NOISE_BRIGHTEN && (int)(now - noise_next) < 0) return;
+    while ((int)(now - noise_next) >= 0) {
+        noise_next += 8;
+        if (++noise_phase == NOISE_RAMP) noise_phase = 0;
+    }
+    if (step < NOISE_BRIGHTEN - 1) {
+        brightness = (step + 2) / 3;
+        for (k = 0; k < 32; k++) {
+            scaled[k] = nearest[quotient];
+            rest += brightness;
+            if (rest >= 15) { rest -= 15; quotient++; }
+        }
+        map = scaled;
+    }
+    /* Only the first palette's picture entries change; the black and text are already set. */
+    for (k = 0; k <= NOISE_SLOTS; k++) {
+        const unsigned char *rgb;
+        at = 0;
+        if (k) {
+            at = noise_phase + noise_offsets[k - 1];
+            if (at >= NOISE_RAMP) at -= NOISE_RAMP;
+            at++;
+        }
+        rgb = noise_colors[at];
+        pic_levels[3*k] = rgb[0];
+        pic_levels[3*k+1] = rgb[1];
+        pic_levels[3*k+2] = rgb[2];
+        pic_cram[2*k] = cram_buffer[2*k] = map[rgb[0]] | (map[rgb[1]] << 4);
+        pic_cram[2*k+1] = cram_buffer[2*k+1] = map[rgb[2]];
+    }
+    cram_due = 1;
+}
+
 /* CRAM with the background colors lowered by `loss` (1/1024 levels, gg_boot.fade_color); the text's
  * slots keep their colors. */
 void fade_colors_banked(unsigned int loss)

@@ -310,9 +310,27 @@ class SceneTests(unittest.TestCase):
         states, steps, _ = gg_scene.scenes(tokens, {4: [(9, 1)]}, {4: 1})
         self.assertEqual(states[-1], (gg_scene.RED_NOISE, ((4, 9),), None))
         self.assertEqual(steps[-1], [(len(states) - 1, 0)])
-        ground = gg_scene.red_noise()
-        self.assertEqual(ground.shape, (224, 256, 3))
-        self.assertTrue((ground == ground[::-1]).all() and (ground == ground[:, ::-1]).all())
+
+    def test_red_noise_keeps_the_trail_phases_even_when_their_colors_match(self):
+        numbers = np.tile(np.arange(16, dtype=np.uint8).repeat(16), (224, 1))
+        colors = [(7, 1, 4)] + [(1, 0, 0)] * 14
+        fitted = gg_scene.fit_noise(numbers, colors)
+        cram, levels, slots, palette = fitted
+        self.assertEqual(slots.shape, (144, 160))
+        self.assertFalse(palette.any())
+        self.assertEqual(slots[0, ::10].tolist(), [14, 0, 1, 2, 3, 4, 4, 5, 6, 7, 8, 9, 9, 10, 11, 12])
+        self.assertEqual(tuple(levels[0]), colors[0])
+        self.assertEqual(len(set(cram[1:13])), 1)
+        for s, rgb in gg_scene.TEXT_COLORS.items():
+            self.assertEqual(tuple(levels[s]), rgb)
+            self.assertEqual(tuple(levels[16 + s]), rgb)
+        records, _, _ = gg_scene.pack([fitted, fitted], [gg_scene.RED_NOISE, 1])
+        self.assertEqual(records[gg_scene.NOISE_FLAG::gg_scene.RECORD], bytes([1, 0]))
+
+    def test_red_noise_waits_from_input_and_blocks_until_bright(self):
+        command = dict(steps=[(300, 0)], maximum=14, load=0)
+        code = gg_text.program([('effect', gg_scene.EFFECT_RED_NOISE)], font(), scene=[command])
+        self.assertEqual(code[:9], bytes([gg_text.INPUT_DELAY, 0, 121, gg_text.PICTURE, 1, 44, 0, 122, 0x8E]))
 
     def test_blood_runs_down_to_flat_red(self):
         states, steps, _ = gg_scene.scenes([('bg', 1), ('bg_out',), ('effect', gg_scene.EFFECT_BLOOD),
