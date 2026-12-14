@@ -1295,8 +1295,8 @@ static void loadYield(bool yield, u16 row)
 
 // 背景のタイル・マップと、その背景に焼く人物のマスクは、セガのマッパーの切り替え窓
 // （$380000〜$3FFFFF、$A130FF）に背景ごとのページとして置く（scripts/rom_banks.py）。
-// 窓を読むのは背景の読み込み、シルエットの焼き込み、名前入力の漢字表の写しだけで、どれも CPU で読む
-// （窓からの DMA はない）。標準マッパーでは SRAM を閉じるとカートリッジがこの窓を戻す。
+// 本文・音のページ末尾を使う漢字や演出の表も、この窓で CPU が読む。音の窓は替えず、窓からの DMA もしない。
+// 標準マッパーでは SRAM を閉じるとカートリッジがこの窓を戻す。
 // Extended-SSF では SRAM に別の窓を使うので、この窓は隠れない。
 static u8 gBankPage = BANK_NONE;     // 起動のたびに忘れるので、最初の選択で必ず書く
 static void bankForgetPage(void) { gBankPage = BANK_NONE; }   // 起動のたびに呼ぶ（pcmForgetPages と同じ理由）
@@ -1333,10 +1333,9 @@ void PRF_selectBank(u8 bank) { bankSelect(bank); }
 // The flashback lens ($103A $0B, $37). The source subtracts an overlay from the picture; here the
 // pixels of the picture's one conversion take darker colors of their own palette as they are
 // loaded (converter/md/background_lens.py). Everything that reads the picture's tiles goes
-// through the lens, so people are burned on, and restored to, the darkened picture. A lens is
-// in its picture's page, which is in the window whenever the picture's tiles are read.
+// through the lens, so people are burned on, and restored to, the darkened picture. The colour
+// tables are in the picture's page; the cells and masks are shared in the fixed area.
 #define LENS_TABLE_BYTES (4 * 256)           // per pixel of a byte
-#define LENS_CELLS_BYTES (BACK_W * BACK_H * 2)
 static u16 gLensNext;                        // PORT_LENS of the next load; BG takes it off
 static const u16 *gLensCells;                // the loaded picture's lens, NULL without one
 static const u8 (*gLensMasks)[32];
@@ -1347,8 +1346,8 @@ static void lensSelect(u16 bg)
     gLensCells = NULL;
     if (!gLensNext || back_lens_bg[gLensNext - 1] != bg) return;   // or a screen outside the story
     gLensTables = back_lens_data[gLensNext - 1];
-    gLensCells = (const u16 *)(gLensTables + 2 * LENS_TABLE_BYTES);
-    gLensMasks = (const u8 (*)[32])(gLensTables + 2 * LENS_TABLE_BYTES + LENS_CELLS_BYTES);
+    gLensCells = back_lens_cells[gLensNext - 1];
+    gLensMasks = (const u8 (*)[32])(gLensCells + BACK_W * BACK_H);
 }
 
 static inline bool lensChanges(u16 cell) { return gLensCells && gLensCells[cell]; }

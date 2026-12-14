@@ -1,5 +1,7 @@
+import json
 import sys
 from pathlib import Path
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +53,36 @@ class FixedPagesTests(unittest.TestCase):
     def test_nothing_is_kept_where_nothing_fits(self):
         self.assertEqual(build_rom.fixed_page_choices(0x1FFFF, dict(story=report(0x7FF00, 0x30000),
                                                                     backgrounds=report(0x20000))), [])
+
+    def test_repacking_a_table_can_change_the_background_candidate(self):
+        backgrounds = dict(pages=[dict(bank=6, bytes=0x10000)], tables=dict(A=dict(bank=5)))
+        reports = dict(story=report(0x7F000, 0x20000), backgrounds=backgrounds)
+        self.assertEqual(build_rom.fixed_page_choices(0x40000, reports),
+                         [dict(backgrounds=[0, FIXED_BYTES - 0x10000]), dict(story=[1, FIXED_BYTES - 0x20000])])
+        # A table in a page that stays in the window doesn't interfere with keeping both.
+        backgrounds['tables']['A']['bank'] = 4
+        self.assertEqual(len(best(0x40000, reports)), 2)
+
+    def test_lens_shapes_and_layers_reserve_space_without_overlapping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / 'banks.json').write_text('{}')
+            self.assertEqual(build_rom.fixed_blocks(out), (FIXED_BYTES, {}))
+            lens = FIXED_BYTES - 16
+            (out / 'banks.json').write_text(json.dumps(dict(lens_shapes=dict(address=lens, bytes=16))))
+            (out / 'lens_fixed.bin').write_bytes(b'L' * 16)
+            self.assertEqual(build_rom.fixed_blocks(out), (lens, {lens: b'L' * 16}))
+            # An unaligned top needs more than the page's own size to reach a sound boundary.
+            sounds = {'ambiences': report(0x8000)}
+            self.assertEqual(build_rom.fixed_page_choices(0x8000, sounds, lens), [])
+            layer = FIXED_BYTES - 0x8000
+            (out / 'layers.json').write_text(json.dumps(dict(address=layer, bytes=lens - layer)))
+            (out / 'layers_fixed.bin').write_bytes(bytes(lens - layer))
+            self.assertEqual(build_rom.fixed_blocks(out)[0], layer)
+            (out / 'layers.json').write_text(json.dumps(dict(address=layer, bytes=lens - layer + 1)))
+            (out / 'layers_fixed.bin').write_bytes(bytes(lens - layer + 1))
+            with self.assertRaises(RuntimeError):
+                build_rom.fixed_blocks(out)
 
 
 if __name__ == '__main__':

@@ -2,8 +2,8 @@
 
 The source subtracts a round gray overlay from the picture (decoder/tools/picture_effect_0b.py).
 The MD darkens the converted picture's pixels as it loads them (main.c lensRow), only with colors
-that the picture already has. The ROM holds no second picture, only a block for each picture and
-overlay, in the picture's mapper page (rom_banks.py):
+that the picture already has. Each converted block holds the following parts; rom_banks.py
+keeps only the colours with the picture and shares equal shapes in the fixed area:
 
 * per palette, the color that replaces a color in a state, once for a byte's left pixel (indexed
   color << 4 | state, the color in the high nibble) and once for its right one (state << 4 |
@@ -118,7 +118,7 @@ def remap(palette, colors, steps):
 
 
 def block(state, tables):
-    """A lens as main.c lensSelect reads it: the tables, the cells, then the masks."""
+    """A lens for rom_banks.lens_blocks: the tables, the cells, then the masks."""
     cells, masks = mask_cells(state)
     rows = b''.join(struct.pack('>8I', *mask) for mask in masks)
     left = bytes(table[(i & 15) << 4 | i >> 4] << 4 for table in tables for i in range(256))
