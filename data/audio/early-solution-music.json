@@ -364,6 +364,10 @@
       "msx_voices": {
         "16": 8
       },
+      "msx_gains": {
+        "16": -12
+      },
+      "msx_notes": "MSX2 (2026-12-15): voice 0 (sample 16, sustained pad) drives FM 1 to 5 in unison. At the uncorrected level this song stood 11.4 dB above its source-relative target. Lower the pad by four OPLL steps, leaving the tick (voices 4 and 5, sample 14, rhythm) and the breath (voice 1, sample 18, AY noise) alone.",
       "msx_drums_on": {
         "14": "R1",
         "18": "N1"

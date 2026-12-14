@@ -118,8 +118,10 @@ FMドラム（OPLLのリズムモード）とPSGのパートを使います。
 - **効果音との釣り合い**：`data/audio/msx-sfx.json` の `music_balance` は2026-11-29にROMの曲データ版で測り直して
   **−17.16 dB** になりました（28曲の差の中央値。ファンメイドMIDI版は−14.69 dB）。測った相手のmml2vgmのrevisionを
   持っているので、固定を動かしたら測り直してください（ops `scripts/msx_song_levels.py --apply balance`。
-  `msx_sfx.music_offset` が違いを知らせます）。1つのものさしが残す散らばりは、中央値から212が11.4 dB大きく、
-  316が8.5 dB小さい（ops `docs/rom-music.md`）。
+  `msx_sfx.music_offset` が違いを知らせます）。当時、中央値から212が11.4 dB大きく、316が8.5 dB小さい結果でした
+  （ops `docs/rom-music.md`）。212（曲12）は声部0の持続音（サンプル16）がFM1〜5で重なるため、この音を
+  12 dB下げました。透が刺される道の録音で、直前の309との音量差は13.3 dBから2.9 dBになりました
+  （各15秒の比較、原典は3.3 dB）。リズムとPSGの音量は変えていません。
 - **区切りで次へ進む曲**（`$1047`）：MSX2の本文プログラムにはまだその命令がありません（`msx_text` の曲の命令は
   MUSIC・MUSIC_FADE・MUSIC_WAIT）。黙って落とさないため、`msx_music.rom_plan` は `sections` を持たず、
   27 すてきな宝物は前奏を鳴らします。
