@@ -685,8 +685,10 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     import pcm_banks
     # The story's pages come first in the ROM, right after the fixed 2 MB, so every later window
     # starts further in than its own address says (story_banks.py, converter/md/build_rom.py).
-    pcm_banks_first = story_banks.FIRST_BANK + len(story_banks.window_pages(story_pages, story_fixed))
+    story_window = story_banks.window_pages(story_pages, story_fixed)
+    pcm_banks_first = story_banks.FIRST_BANK + len(story_window)
     pcm_pages, amb_pages, pcm_places = [], [], {}   # pcm_places: both windows, by file
+    layer_at, layer_block = pcm_banks.FIXED_BYTES, b''
     if effects:
         import shutil
         pcm_out = header.parent.parent / 'res/port_pcm'
@@ -794,8 +796,6 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         (out / 'layers.json').write_text(json.dumps(dict(
             address=layer_at, bytes=len(layer_block), plain_bytes=sum(len(samples[name]) for name in barred),
             sounds=sorted(barred), vq_sounds=sorted(layer_vq)), indent=2) + '\n')
-        (out / 'amb_banks.bin').write_bytes(pcm_banks.page_bytes(amb_pages))
-        (out / 'pcm_banks.bin').write_bytes(pcm_banks.page_bytes(pcm_pages))
         for kept_file, kept_page in (('amb_fixed.bin', amb_kept), ('pcm_fixed.bin', one_kept)):
             if kept_page:
                 (out / kept_file).write_bytes(kept_page)
@@ -1250,10 +1250,14 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         import math
         lines += ['#define PORT_WAVES 1', 'static const short port_wave_sine[128] = {' +
                   ','.join(str(round(32767 * math.sin(2 * math.pi * i / 128))) for i in range(128)) + '};']
+    # Report just the story and sound payloads for fixed_page_choices. The background packer
+    # may append independent tables to the remaining window pages before we pad and write them.
+    story_report = story_banks.report(story_pages, fixed=story_fixed, head=story_head)
     build_banks(backgrounds, silhouettes, program, OPS,
                 [(page['scene']['bg'], page['scene']['silhouettes']) for page, _ in resumes],
                 header.parent, header.parent.parent / 'out', banked,
-                first_bank=pcm_banks_first + len(amb_pages) + len(pcm_pages), fixed=fixed_pages.get('backgrounds'))
+                first_bank=pcm_banks_first + len(amb_pages) + len(pcm_pages), fixed=fixed_pages.get('backgrounds'),
+                layers=(layer_at, len(layer_block)), earlier_pages=story_window + amb_pages + pcm_pages)
     if logo is not None and (title_art is not None or title_source is not None):
         # Power-on logo before the title (converter/md/build_logo.py).
         import shutil
@@ -1311,11 +1315,13 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
               "#endif"]
     story_out = header.parent.parent / 'out'
     story_out.mkdir(parents=True, exist_ok=True)
+    if effects:
+        (story_out / 'amb_banks.bin').write_bytes(pcm_banks.page_bytes(amb_pages))
+        (story_out / 'pcm_banks.bin').write_bytes(pcm_banks.page_bytes(pcm_pages))
     (story_out / 'story.bin').write_bytes(story_banks.page_bytes(story_pages, story_fixed))
     if story_fixed is not None:
         (story_out / 'story_fixed.bin').write_bytes(story_banks.fixed_bytes(story_pages, story_fixed))
-    (story_out / 'story_banks.json').write_text(
-        json.dumps(story_banks.report(story_pages, fixed=story_fixed, head=story_head), indent=2) + '\n')
+    (story_out / 'story_banks.json').write_text(json.dumps(story_report, indent=2) + '\n')
     header.write_text('\n'.join(lines) + '\n')
     (header.parent / 'profile_data.h').write_text(profile_text)
     if OPS['PORT_CREDITS'] in program[::2] and credits is None:

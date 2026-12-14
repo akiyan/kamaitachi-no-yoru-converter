@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """Pack the backgrounds and their silhouette masks into Sega mapper pages.
 
-The cartridge keeps $000000-$27FFFF fixed. This 512 KB window,
-$380000-$3FFFFF, is switched through $A130FF; the $280000 and $300000 ones hold the
-one-shots of the sound effects (pcm_banks.py). Music and the ambiences stay in
-the fixed area because the Z80 reads them at any time. A background, its map and every
-mask drawn on it share one page, with the picture's flashback lenses and its burned people's
+The cartridge keeps $000000-$1FFFFF fixed. This 512 KB window,
+$380000-$3FFFFF, is switched through $A130FF; the $200000, $280000 and $300000 ones hold
+the story, ambiences and one-shots. A background, its map and every
+mask drawn on it share one page, with the lenses' colour tables and the burned people's
 tiles, so drawing never needs two pages at once. A page starts with the table of the rows of its
-masks' cells (pack, pack_mask).
-Tables that only the CPU copies, outside drawing (the name entry's kanji), can
-take the room that is left in the pages.
+masks' cells (pack, pack_mask). The lens shapes are shared in the fixed area (lens_blocks).
+Independent tables (such as the name entry's kanji) can fill the other windows' pages too:
+the CPU still reads them through this window, leaving the Z80's pages alone.
 One page can be kept in the fixed area instead, where the link leaves room for it
 (converter/md/build_rom.py, keep_fixed): its pictures, masks and tables are read there, their bank
 is FIXED_PAGE, which the runtime does not select (main.c bankSelect), and the ROM is a page shorter.
 See docs/rom-layout.md.
 """
 import json
+import struct
 
 import lz4w
 
@@ -30,6 +30,7 @@ FIXED_PAGE = 0x40                   # the page kept in the fixed area: nothing t
 FIXED_END = 0x200000                # the fixed area ends where the story's window begins
 TILE_BYTES = 32
 MAP_BYTES = 32 * 28 * 2
+LENS_COLORS = 2 * 4 * 256           # background_lens.block: left and right, four palettes each
 CELL_BYTES = 10                     # SilCell {u16 cell; u8 rows[8]}, as the assets hold a mask
 ROWS_BYTES = 8
 # In the pages a cell the mask fills (half of all of them) is its number alone, with this bit set:
@@ -402,14 +403,16 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burne
     return out, back, sil
 
 
-def place_tables(pages, tables, first_bank=FIRST_BANK):
-    """Put {name: bytes} where the pages have room. Return {name: (bank, window address)}."""
+def place_tables(pages, tables, first_bank=FIRST_BANK, grow=True):
+    """Fill page tails, largest tables first. With grow=False leave the rest for another window."""
     placed = {}
-    for name, data in tables.items():
+    for name, data in sorted(tables.items(), key=lambda item: -len(item[1])):
         if len(data) > PAGE_BYTES:
             raise ValueError(f'Table {name} exceeds one mapper page')
         number = next((n for n, p in enumerate(pages) if aligned(len(p)) + len(data) <= PAGE_BYTES), len(pages))
         if number == len(pages):
+            if not grow:
+                continue
             pages.append(bytearray())
         if first_bank + number > MAX_BANK:
             raise ValueError('Mapper pages exceed the six-bit page registers')
@@ -451,24 +454,53 @@ def keep_fixed(pages, back, sil, placed, first_bank, fixed):
             {name: moved(e) for name, e in placed.items()}, kept)
 
 
-def lens_blocks(lenses, data):
-    """{picture: its lens blocks} and (picture, offset after its map) of each lens."""
-    attached, places = {}, []
+def lens_shape(data):
+    """Number equal 8x8 masks alike; 0 and $FFFF mean clear and black, not mask numbers."""
+    if len(data) < MAP_BYTES or (len(data) - MAP_BYTES) % TILE_BYTES:
+        raise ValueError('Invalid lens cells or masks')
+    cells = bytearray(data[:MAP_BYTES])
+    masks = {}
+    for at in range(0, MAP_BYTES, 2):
+        number, = struct.unpack_from('>H', cells, at)
+        if number in (0, 0xFFFF):
+            continue
+        start = MAP_BYTES + (number - 1) * TILE_BYTES
+        mask = data[start:start + TILE_BYTES]
+        if len(mask) != TILE_BYTES:
+            raise ValueError('Lens cell refers to a missing mask')
+        struct.pack_into('>H', cells, at, masks.setdefault(mask, len(masks) + 1))
+    return bytes(cells) + b''.join(masks)
+
+
+def lens_blocks(lenses, data, layers=(FIXED_END, 0)):
+    """Keep colours with the picture, shapes once in the padding above the layers (or below
+    them if necessary). Each lens gives its picture, offset from its map and fixed cell address."""
+    attached, places, offsets = {}, [], {}
+    shapes = bytearray()
     for lens in lenses:
         block = data[lens['offset']:lens['offset'] + lens['bytes']]
-        if len(block) != lens['bytes'] or len(block) % ALIGN:
+        if lens['offset'] < 0 or len(block) != lens['bytes']:
             raise ValueError('Lens blocks do not match the manifest')
+        shape = lens_shape(block[LENS_COLORS:])
+        if shape not in offsets:
+            offsets[shape] = len(shapes)
+            shapes.extend(shape)
         picture = lens['md_id']
-        places.append((picture, MAP_BYTES + len(attached.get(picture, b''))))
-        attached[picture] = attached.get(picture, b'') + block
-    return attached, places
+        places.append((picture, MAP_BYTES + len(attached.get(picture, b'')), offsets[shape]))
+        attached[picture] = attached.get(picture, b'') + block[:LENS_COLORS]
+    layer_at, layer_bytes = layers
+    end = FIXED_END if layer_at + layer_bytes + len(shapes) <= FIXED_END else layer_at
+    start = end - len(shapes)
+    if start < 0 or start % ALIGN:
+        raise ValueError('The lens shapes do not fit in the fixed area')
+    return attached, [(p, off, start + s) for p, off, s in places], start, shapes
 
 
 def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=None, steps=None,
             first_bank=FIRST_BANK, chunks=None, fixed_at=None):
     """C tables for the window addresses; sil entries are None for masks never drawn.
     burned_on: {mask: picture} of masks stored with their burned tiles.
-    lenses: (picture, offset after its map) of each lens (lens_blocks).
+    lenses: (picture, offset from its map, fixed cell address) of each lens (lens_blocks).
     fixed_at: the address of the page kept in the fixed area (keep_fixed), where its masks' rows are."""
     burned_on = burned_on or {}
     h = ['#ifndef _BANK_IMG_H_', '#define _BANK_IMG_H_', '#include <genesis.h>', '#include "back_img.h"',
@@ -502,6 +534,7 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=No
          '#endif']
     if lenses:
         h.append(f'extern const u8 *const back_lens_data[{len(lenses)}];')
+        h.append(f'extern const u16 *const back_lens_cells[{len(lenses)}];')
     for name, (bank, address) in (tables or {}).items():
         h += [f'#define BANK_{name} {bank}', f'#define BANK_{name}_DATA 0x{address:06X}UL']
     h.append('#endif')
@@ -513,7 +546,9 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=No
          'const u8 back_tile_chunks[BACK_IMAGES] = {' + ','.join(str((chunks or {}).get(i, 0)) for i in range(len(back))) + '};']
     if lenses:
         c.append(f'const u8 *const back_lens_data[{len(lenses)}] = ' + '{' + ','.join(
-            f'(const u8 *)0x{back[picture][2] + offset:06X}UL' for picture, offset in lenses) + '};')
+            f'(const u8 *)0x{back[picture][2] + offset:06X}UL' for picture, offset, _ in lenses) + '};')
+        c.append(f'const u16 *const back_lens_cells[{len(lenses)}] = ' + '{' + ','.join(
+            f'(const u16 *)0x{address:06X}UL' for _, _, address in lenses) + '};')
     if sil:
         c += ['const u8 sil_bank[SIL_COUNT] = {' + ','.join(str(e[0]) if e else str(NO_BANK) for e in sil) + '};',
               'const u16 *const sil_cells[SIL_COUNT] = {' + ','.join(f'(const u16 *)0x{e[1]:06X}UL' if e else '0' for e in sil) + '};',
@@ -524,10 +559,11 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=No
 
 
 def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, tables=None,
-          first_bank=FIRST_BANK, fixed=None):
+          first_bank=FIRST_BANK, fixed=None, layers=(FIXED_END, 0), earlier_pages=()):
     """Write src/bank_img.[ch], out/banks.bin and out/banks.json from the converted assets.
     fixed: (page, address) of the page to keep in the fixed area (keep_fixed), written to
-    out/banks_fixed.bin."""
+    out/banks_fixed.bin. earlier_pages: the preceding windows' mutable ROM pages in order,
+    without their fixed pages or trailing padding. Independent tables can extend them."""
     assets = manifest_path.parent
     manifest = json.loads(manifest_path.read_text())
     if manifest.get('version', 0) < 5:
@@ -571,7 +607,7 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
                                          colors.get(m, SIL_COLOR_BASE), made))
         burned_on[m] = picture
     listed = manifest.get('lenses', [])
-    attached, lenses = lens_blocks(listed, (assets / 'back_lens.bin').read_bytes() if listed else b'')
+    attached, lenses, lens_at, shapes = lens_blocks(listed, (assets / 'back_lens.bin').read_bytes() if listed else b'', layers)
     packable = compressed_pictures(program, ops, entries, drawn)
     if any(lens['md_id'] in packable for lens in listed):
         raise ValueError('A picture with a lens is not one the runtime only loads')
@@ -580,8 +616,11 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
     chunks = {i: -(-entries[i]['tiles'] // CHUNK_TILES) for i in compressed}
     pages, back, sil = pack([e['tiles'] for e in entries], [e['tile_offset'] for e in entries],
                             tiles, maps, silhouettes['mask_cells'], masks, drawn, burned, attached, first_bank, compressed)
-    placed = place_tables(pages, tables or {}, first_bank)
+    tables = tables or {}
+    earlier = place_tables(earlier_pages, tables, first_bank - len(earlier_pages), grow=False)
+    placed = place_tables(pages, {k: v for k, v in tables.items() if k not in earlier}, first_bank)
     pages, back, sil, placed, kept = keep_fixed(pages, back, sil, placed, first_bank, fixed)
+    placed.update(earlier)
     header, source = sources('bank_img.h', back, sil, burned_on, placed, lenses, colors, burned_steps, first_bank,
                              chunks, fixed[1] if fixed is not None else None)
     (src / 'bank_img.h').write_text(header)
@@ -608,7 +647,10 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
                                     compressed=sum(len(data) for data in compressed.values())))
     if fixed is not None:
         report['fixed'] = dict(address=fixed[1], bytes=len(kept))
+    if shapes:
+        (out / 'lens_fixed.bin').write_bytes(shapes)
+        report['lens_shapes'] = dict(address=lens_at, bytes=len(shapes), count=len({at for _, _, at in lenses}))
     if placed:
-        report['tables'] = {name: dict(bank=bank, bytes=len(tables[name])) for name, (bank, _) in placed.items()}
+        report['tables'] = {name: dict(bank=bank, address=at, bytes=len(tables[name])) for name, (bank, at) in placed.items()}
     (out / 'banks.json').write_text(json.dumps(report, indent=2) + '\n')
     return report

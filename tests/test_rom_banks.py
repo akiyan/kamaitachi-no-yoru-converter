@@ -165,22 +165,52 @@ class MapperPageTests(unittest.TestCase):
         self.assertEqual(back[1][1], WINDOW + TILE_BYTES + MAP_BYTES + 4)
         self.assertEqual(len(pages[0]), 2 * (TILE_BYTES + MAP_BYTES) + 4)
 
-    def test_lenses_follow_the_map_of_their_picture(self):
-        data = bytes([1]) * 8 + bytes([2]) * 4 + bytes([3]) * 4
-        listed = [dict(md_id=1, offset=0, bytes=8), dict(md_id=0, offset=8, bytes=4), dict(md_id=1, offset=12, bytes=4)]
-        attached, places = rom_banks.lens_blocks(listed, data)
-        self.assertEqual(places, [(1, MAP_BYTES), (0, MAP_BYTES), (1, MAP_BYTES + 8)])
+    def test_lenses_keep_picture_colours_but_share_shapes_and_repeated_masks(self):
+        colors, end = rom_banks.LENS_COLORS, rom_banks.FIXED_END
+        a, b = bytes([17]) * TILE_BYTES, bytes([34]) * TILE_BYTES
+        cells = b'\0\0\xff\xff\0\1\0\2\0\1'.ljust(MAP_BYTES, b'\0')
+        repeated = b'\0\0\xff\xff\0\2\0\1\0\3'.ljust(MAP_BYTES, b'\0')
+        blocks = [bytes([1]) * colors + repeated + b + a + a, bytes([2]) * colors + cells + a + b,
+                  bytes([3]) * colors + cells + b + a]
+        data = b''.join(blocks)
+        listed = [dict(md_id=p, offset=sum(map(len, blocks[:i])), bytes=len(blocks[i]))
+                  for i, p in enumerate([1, 0, 1])]
+        attached, places, at, shapes = rom_banks.lens_blocks(listed, data)
+        self.assertEqual(shapes, cells + a + b + cells + b + a)
+        self.assertEqual(at, end - len(shapes))
+        self.assertEqual(places, [(1, MAP_BYTES, at), (0, MAP_BYTES, at),
+                                  (1, MAP_BYTES + colors, at + len(shapes) // 2)])
         pages, back, sil = rom_banks.pack([1, 1], offsets(1, 1), tiles(1, 1), bytes(2 * MAP_BYTES), [], b'', {},
                                           attached=attached)
-        for n, (picture, offset) in enumerate(places):
+        for n, (picture, offset, _) in enumerate(places):
             bank, _, map_address, _ = back[picture]
             start = map_address + offset - WINDOW
-            self.assertEqual(pages[bank - FIRST_BANK][start:start + 4], bytes([n + 1]) * 4)
+            self.assertEqual(pages[bank - FIRST_BANK][start:start + colors], blocks[n][:colors])
         header, source = rom_banks.sources('bank_img.h', back, sil, lenses=places)
         self.assertIn('extern const u8 *const back_lens_data[3];', header)
-        self.assertIn(f'0x{back[1][2] + MAP_BYTES + 8:06X}UL', source)
+        self.assertIn(f'0x{back[1][2] + MAP_BYTES + colors:06X}UL', source)
+        self.assertIn('extern const u16 *const back_lens_cells[3];', header)
+        self.assertEqual(source.count(f'0x{at:06X}UL'), 2)
+        # Exactly enough padding above the layers, or one byte too little: go below instead.
+        layer = end - 0x8000
+        self.assertEqual(rom_banks.lens_blocks(listed, data, (layer, at - layer))[2], at)
+        self.assertEqual(rom_banks.lens_blocks(listed, data, (layer, at - layer + 1))[2], layer - len(shapes))
+
+    def test_invalid_lens_block_or_mask_fails_at_build_time(self):
         with self.assertRaises(ValueError):
-            rom_banks.lens_blocks([dict(md_id=0, offset=8, bytes=16)], data)
+            rom_banks.lens_blocks([dict(md_id=0, offset=8, bytes=16)], bytes(20))
+        for shape in (bytes(MAP_BYTES - 2), bytes(MAP_BYTES + 1), b'\0\2' + bytes(MAP_BYTES - 2 + TILE_BYTES)):
+            with self.assertRaises(ValueError):
+                rom_banks.lens_shape(shape)
+
+    def test_table_tails_align_skip_and_do_not_open_another_window_page(self):
+        pages = [bytearray(PAGE_BYTES - 7), bytearray(PAGE_BYTES - 16)]
+        small, large = b'abcd', b'x' * 14
+        placed = rom_banks.place_tables(pages, dict(SMALL=small, LEFT=bytes(8), LARGE=large), 4, grow=False)
+        self.assertEqual(placed, dict(SMALL=(4, WINDOW + PAGE_BYTES - 4), LARGE=(5, WINDOW + PAGE_BYTES - 16)))
+        self.assertEqual(len(pages), 2)
+        self.assertEqual(pages[0][-7:], bytes(3) + small)
+        self.assertEqual(pages[1][-14:], large)
 
     def test_oversized_group_and_mismatched_assets_fail(self):
         with self.assertRaises(ValueError):
@@ -291,11 +321,21 @@ class MapperPageTests(unittest.TestCase):
             report = rom_banks.build(assets / 'manifest.json', assets / 'silhouettes.json',
                                      [OPS['BG'], 1], OPS, [], src, out, dict(KANJI_GRID=table))
             at = rom_banks.aligned(5 * TILE_BYTES + 2 * MAP_BYTES)
-            self.assertEqual(report['tables'], dict(KANJI_GRID=dict(bank=FIRST_BANK, bytes=64)))
+            self.assertEqual(report['tables'], dict(KANJI_GRID=dict(bank=FIRST_BANK, address=WINDOW + at, bytes=64)))
             self.assertEqual((out / 'banks.bin').read_bytes()[at:at + 64], table)
             self.assertIn(f'#define BANK_KANJI_GRID_DATA 0x{rom_banks.WINDOW + at:06X}UL', (src / 'bank_img.h').read_text())
             full = [bytearray(PAGE_BYTES - 8)]
             self.assertEqual(rom_banks.place_tables(full, dict(T=table)), dict(T=(FIRST_BANK + 1, rom_banks.WINDOW)))
+            # Earlier physical pages are still read through the picture window. Keeping the
+            # picture page in the fixed area must not move the table that fit in an earlier one.
+            earlier = [bytearray(PAGE_BYTES - 64), bytearray(PAGE_BYTES)]
+            report = rom_banks.build(assets / 'manifest.json', assets / 'silhouettes.json',
+                                     [OPS['BG'], 1], OPS, [], src, out, dict(A=table, B=table),
+                                     first_bank=6, earlier_pages=earlier, fixed=(0, 0x180000))
+            self.assertEqual(earlier[0][-64:], table)
+            self.assertEqual(report['tables']['A'], dict(bank=4, address=WINDOW + PAGE_BYTES - 64, bytes=64))
+            self.assertEqual(report['tables']['B'], dict(bank=rom_banks.FIXED_PAGE, address=0x180000 + at, bytes=64))
+            self.assertEqual((out / 'banks_fixed.bin').read_bytes()[at:], table)
             (assets / 'manifest.json').write_text(json.dumps(dict(version=4, resources=[])))
             with self.assertRaises(ValueError):
                 rom_banks.build(assets / 'manifest.json', assets / 'silhouettes.json', [], OPS, [], src, out)

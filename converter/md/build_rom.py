@@ -195,18 +195,38 @@ def heap_bytes(symbols):
     return MEMORY_HIGH - (start + 2)
 
 
+def fixed_blocks(out):
+    """The top of the space for the link and kept pages, and the blocks reserved above it."""
+    blocks = {}
+    layers = out / 'layers.json'
+    if layers.is_file():
+        blocks['layers'] = json.loads(layers.read_text())
+    shapes = json.loads((out / 'banks.json').read_text()).get('lens_shapes')
+    if shapes:
+        blocks['lens'] = shapes
+    top, data = FIXED_BYTES, {}
+    for name in sorted(blocks, key=lambda k: -blocks[k]['address']):
+        address = blocks[name]['address']
+        blob = (out / f'{name}_fixed.bin').read_bytes()
+        if len(blob) != blocks[name]['bytes'] or address < 0 or address + len(blob) > top:
+            raise RuntimeError(f'The fixed {name} block does not fit at ${address:06X}')
+        data[address] = blob
+        top = address
+    return top, data
+
+
 def fixed_page_choices(room, reports, top=FIXED_BYTES):
     """The sets of windows' pages the fixed area's room can keep, best first: [{window: [page, address]}].
 
     The candidates are the story's last page (story_banks.py) and the smallest page of each other
     window (rom_banks.keep_fixed, pcm_banks.keep_fixed); each one kept is a page less in the ROM. The
     most pages come first, then the fewest bytes, so the rest of the room stays for what the story
-    adds. They go at the top of the fixed area, the most aligned highest (FIXED_PAGE_ALIGN), so the
-    room a page takes is its size rounded up to its own boundary. reports: {window: its report
+    adds. Each page goes at the highest aligned address that fits below the last block, with the
+    most aligned pages first (FIXED_PAGE_ALIGN). reports: {window: its report
     (FIXED_PAGE_FILES)} of a build that kept none; a window without one has no candidate. room is
     what that build's link left: the next link only gives the addresses new values, so it should
-    end where this one did, and build() checks that it does. top: where the sounds played as layers
-    begin (out/layers.json, pcm_banks.layers), which stay at the top of the fixed area."""
+    end where this one did, and build() checks that it does. top: the start of the layers and
+    lens shapes (fixed_blocks), not necessarily on a sound bank boundary."""
     candidates = []
     for name, report in reports.items():
         pages = report['pages']
@@ -217,9 +237,6 @@ def fixed_page_choices(room, reports, top=FIXED_BYTES):
             head = report.get('head', 0) if name == 'story' and index else 0
             candidates.append((name, index, pages[index]['bytes'] - head))
 
-    def need(chosen):
-        return sum(-(-size // FIXED_PAGE_ALIGN[name]) * FIXED_PAGE_ALIGN[name] for name, _, size in chosen)
-
     def placed(chosen):
         at, kept = top, {}
         for name, index, size in sorted(chosen, key=lambda c: -FIXED_PAGE_ALIGN[c[0]]):
@@ -227,8 +244,22 @@ def fixed_page_choices(room, reports, top=FIXED_BYTES):
             kept[name] = [index, at]
         return kept
 
-    fits = [c for count in range(len(candidates), 0, -1) for c in combinations(candidates, count) if need(c) <= room]
-    return [placed(c) for c in sorted(fits, key=lambda c: (-len(c), need(c)))]
+    # Taking a story or sound page away can send the tables in its tail back to the
+    # background pages. Don't rely on a measured background size in that same choice.
+    tables = reports.get('backgrounds', {}).get('tables', {})
+    tails = {t['bank'] for t in tables.values()}
+
+    def need(kept):
+        return top - min(address for _, address in kept.values())
+
+    def fits(kept):
+        if 'backgrounds' in kept and any(reports[name]['pages'][index]['bank'] in tails
+                                         for name, (index, _) in kept.items() if name != 'backgrounds'):
+            return False
+        return need(kept) <= room
+
+    choices = (placed(c) for count in range(len(candidates), 0, -1) for c in combinations(candidates, count))
+    return sorted(filter(fits, choices), key=lambda c: (-len(c), need(c)))
 
 
 def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega', gallery=None):
@@ -278,15 +309,10 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega',
     # What is left after that can keep whole pages of the windows (fixed_page_choices), with a third
     # link that reads them at the top of the fixed area. Should that link end above them after all,
     # the next choice is linked instead, and without any the build is linked again keeping none.
-    def layers_at():
-        # The sounds played as layers sit at the top of the fixed area (pcm_banks.layers).
-        record = work / 'out/layers.json'
-        return json.loads(record.read_text())['address'] if record.is_file() else FIXED_BYTES
-
     engine(0, 'w')
     fixed = work / 'out/fixed_sounds.json'
     offer = json.loads(fixed.read_text())['offer'] if fixed.is_file() else None
-    top = layers_at()
+    top, _ = fixed_blocks(work / 'out')
     room = top - content_end(read_symbols(work / 'out/symbol.txt'))
     sound_room = room if offer is not None and offer <= room else 0
     if sound_room:
@@ -320,15 +346,15 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega',
         raise RuntimeError(f'The fixed ROM area exceeds ${FIXED_BYTES:06X} by {len(linked) - FIXED_BYTES} bytes')
     if len(pages) % PAGE_BYTES or (not pages and 'backgrounds' not in kept):
         raise RuntimeError('Mapper pages are missing or not page aligned')
-    # The pages the fixed area keeps go above the linked image's content, at the addresses they are
-    # read at (fixed_page_choices); the rest of it, to $200000, is filler.
+    # Kept pages, layers and lens shapes go above the linked content at the addresses used by
+    # the runtime. Everything between these and the end of the fixed area is padding.
     image = bytearray(linked + b'\xff' * (FIXED_BYTES - len(linked)))
     end = content_end(read_symbols(work / 'out/symbol.txt'))
-    layers = (work / 'out/layers_fixed.bin')
-    layers = layers.read_bytes() if layers.is_file() else b''
-    if layers_at() != top or top < end or top + len(layers) > FIXED_BYTES:
-        raise RuntimeError(f'The sounds played as layers at ${top:06X} overlap the linked image or the end of the fixed area')
-    image[top:top + len(layers)] = layers
+    final_top, blocks = fixed_blocks(work / 'out')
+    if final_top != top or top < end:
+        raise RuntimeError(f'The fixed blocks at ${final_top:06X} moved or overlap the linked image')
+    for address, blob in blocks.items():
+        image[address:address + len(blob)] = blob
     kept_bytes = {}
     for name, (_, file) in FIXED_PAGE_FILES.items():
         if name not in kept:
@@ -336,7 +362,7 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega',
         blob, address = (work / 'out' / file).read_bytes(), kept[name][1]
         if address < end:
             raise RuntimeError(f'The {name} page kept in the fixed area overlaps the linked image by {end - address} bytes')
-        if address + len(blob) > FIXED_BYTES or any(address < k[1] + kept_bytes[n] and k[1] < address + len(blob)
+        if address + len(blob) > top or any(address < k[1] + kept_bytes[n] and k[1] < address + len(blob)
                                                     for n, k in kept.items() if n in kept_bytes):
             raise RuntimeError(f'The {name} page kept in the fixed area does not fit where it was given')
         image[address:address + len(blob)] = blob
@@ -370,7 +396,7 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega',
     return dict(rom=str(rom), bytes=rom.stat().st_size, mbit=mbit(rom.stat().st_size), sha256=hashlib.sha256(rom.read_bytes()).hexdigest(),
                 fixed_bytes=len(linked), fixed_free_bytes=FIXED_BYTES - len(linked),
                 fixed_pad_bytes=pad_bytes(linked),
-                fixed_room_bytes=min([FIXED_BYTES] + [address for _, address in kept.values()]) - content_end(symbols),
+                fixed_room_bytes=min([top] + [address for _, address in kept.values()]) - content_end(symbols),
                 fixed_page_bytes=kept_bytes,
                 fixed_sound_bytes=fixed_sounds['bytes'],
                 fixed_sounds=sum(len(names) for names in fixed_sounds['sounds'].values()),
