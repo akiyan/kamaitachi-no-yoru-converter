@@ -83,6 +83,47 @@ def pack(blocks, first_bank=FIRST_BANK, fixed=None, pages=None, head=b''):
     return pages, places
 
 
+def page_offsets(addresses, shift, unit, limit):
+    """Split a page index into group starts and offsets, only if smaller and lossless.
+
+    A group crossing mapper pages can go backwards, and a page with long choices can exceed
+    the offset range. In either case leave this level out, never truncate an address.
+    """
+    starts = addresses[::1 << shift]
+    offsets = [address - starts[i >> shift] for i, address in enumerate(addresses)]
+    if any(n < 0 or n % unit or n // unit > limit for n in offsets):
+        return addresses, []
+    width = 1 if limit <= 0xFF else 2
+    if 4 * len(starts) + width * len(offsets) >= 4 * len(addresses):
+        return addresses, []
+    return starts, [n // unit for n in offsets]
+
+
+def page_header(places):
+    """A page's mapper bank and address without a pointer per page (main.c portPageText).
+
+    Four adjacent pages usually fit within 255 words, and 256 such groups within 65535
+    bytes. Neither level needs a search or data from any earlier page at runtime.
+    """
+    banks = [bank for bank, _ in places]
+    if len(set(banks)) == 1:
+        lines = [f'#define PORT_PAGE_BANK(page) {banks[0]}']
+    else:
+        lines = ['static const unsigned char port_page_banks[] = {' + ','.join(map(str, banks)) + '};',
+                 '#define PORT_PAGE_BANK(page) port_page_banks[page]']
+    addresses = [items[0] for _, items in places]
+    addresses, near = page_offsets(addresses, 2, 2, 0xFF)
+    addresses, far = page_offsets(addresses, 8, 1, 0xFFFF)
+    if near:
+        lines += ['#define PORT_PAGE_NEAR_SHIFT 2',
+                  'static const unsigned char port_page_near[] = {' + ','.join(map(str, near)) + '};']
+    if far:
+        lines += ['#define PORT_PAGE_FAR_SHIFT 8',
+                  'static const unsigned short port_page_far[] = {' + ','.join(map(str, far)) + '};']
+    lines.append('static const unsigned long NVL_PAGES[] = {' + ','.join(f'0x{a:06X}UL' for a in addresses) + '};')
+    return lines
+
+
 def window_pages(pages, fixed=None):
     """The pages that go to the window: all but the one kept in the fixed part."""
     if fixed is None:

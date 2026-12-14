@@ -16,6 +16,7 @@ import sys
 from port_font import SHORT_FIRST, SourceFont, render as render_glyph, transport
 # A program counter in the ROM counts instructions, not words (port_route.instruction_of).
 from port_route import by_instruction, instruction_of
+import story_program
 
 NODES = ("n_05_fe6c_0054", "n_05_ff2c_03f4")
 OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
@@ -905,11 +906,8 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
     lines += ["#define PORT_STORY_WINDOW 0x%06XUL" % story_banks.WINDOW,
               "#define PORT_STORY_REGISTER 0xA130F9",
               "#define PORT_STORY_NONE 0xFF",
-              f"#define PORT_STORY_FIXED 0x{story_banks.FIXED_PAGE:02X}",
-              "static const char *const NVL_PAGES[] = {"
-              + ','.join('(const char *)0x%06XUL' % addresses[0] for _, addresses in story_places) + "};",
-              "static const unsigned char PORT_PAGE_BANK[] = {"
-              + ','.join(str(bank) for bank, _ in story_places) + "};"]
+              f"#define PORT_STORY_FIXED 0x{story_banks.FIXED_PAGE:02X}"]
+    lines += story_banks.page_header(story_places)
     if story_short:
         lines += [f"#define PORT_SHORT_FIRST 0x{SHORT_FIRST:02X}",
                   "static const unsigned short port_short_codes[] = {"
@@ -1272,9 +1270,8 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         # Power-on launcher before the title: the copyright picture (port_route.boot_program).
         lines += ['#define PORT_BOOT 1', f'#define PORT_BOOT_PROG_LEN {len(boot_ops)}',
                   'static const unsigned short PORT_BOOT_PROG[] = {' + ','.join(map(str, boot_ops)) + '};']
-    lines += ["static const unsigned short NVL_PROG[] = {" + ','.join(map(str, by_instruction(program, OPS))) + "};",
-              "#define NVL_PROG_LEN (sizeof(NVL_PROG)/sizeof(NVL_PROG[0]))",
-              f"#define NVL_PAGE_COUNT {len(pages)}", "#define NVL_LABEL_COUNT 1",
+    lines += story_program.header(by_instruction(program, OPS))
+    lines += [f"#define NVL_PAGE_COUNT {len(pages)}", "#define NVL_LABEL_COUNT 1",
               'static const char *const NVL_LABEL_NAMES[] = {"SFC_IR"};',
               "static const unsigned short NVL_LABEL_PC[] = {0};",
               "typedef struct { const unsigned char *s; unsigned long len; unsigned char half; } NvlSfx;",

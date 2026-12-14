@@ -497,9 +497,19 @@ void portStoryWindowBack(void) { portStoryKeep(); }
 // そのページの本文を読む番地。窓をそのページに合わせてから返す。
 static const char *portPageText(u16 page)
 {
-    gStoryWant = PORT_PAGE_BANK[page];
+    gStoryWant = PORT_PAGE_BANK(page);
     storySelect(gStoryWant);
-    return NVL_PAGES[page];
+    // story_banks.page_header: offsets from the group start, in words then bytes.
+    u32 offset = 0;
+#ifdef PORT_PAGE_NEAR_SHIFT
+    offset = 2 * port_page_near[page];
+    page >>= PORT_PAGE_NEAR_SHIFT;
+#endif
+#ifdef PORT_PAGE_FAR_SHIFT
+    offset += port_page_far[page];
+    page >>= PORT_PAGE_FAR_SHIFT;
+#endif
+    return (const char *)(NVL_PAGES[page] + offset);
 }
 // ページごとの表（再開の鍵、場面、選択肢）も窓にある（scripts/story_banks.py）。表は本文とは別の
 // ページにあるので、借りて1行だけRAMへ写し、すぐ本文のページへ戻す。読み終えた後に窓が動いても
@@ -1301,7 +1311,7 @@ static void loadYield(bool yield, u16 row)
 static u8 gBankPage = BANK_NONE;     // 起動のたびに忘れるので、最初の選択で必ず書く
 static void bankForgetPage(void) { gBankPage = BANK_NONE; }   // 起動のたびに呼ぶ（pcmForgetPages と同じ理由）
 volatile u16 port_bank_miss;          // 窓にないマスクを焼こうとした回数（検証用。0 のはず）
-// いま解釈している命令の位置（語単位。script.h の NVL_PROG[] の添字）。進まなくなった実行が
+// いま解釈している命令の位置（圧縮前の語単位の下位16ビット）。進まなくなった実行が
 // どこで止まっているかを外から読めるようにするためだけのもの（scripts/play_route.py）。
 volatile u16 port_pc;
 static void bankSelect(u8 bank)
@@ -7180,18 +7190,39 @@ static void execAsyncOp(u16 op, u16 arg)
 static void novelBgmFadeHook(u8 speed) { XGM2_fadeOutAndStop(fadeFrames(speed)); curBgmId = 0xFFFF; }
 static void novelFadeOutHook(u8 speed) { execAsyncOp(NVL_OP_FADEOUT, (u16)speed | 0x8000); }
 
+// The logical pc still counts pairs of words, not bytes in the packed program. A table lookup
+// restores both the opcode (upper word) and argument (lower word) at any pc, including a jump
+// or a bookmark. A small program can already hold both in one long (story_program.py).
+static inline u32 portInstruction(u32 pc)
+{
+#ifdef NVL_PROG_BITS
+    u16 code = NVL_PROG[pc >> 1];
+    return NVL_PROG_PREFIX[code >> NVL_PROG_BITS] | (code & ((1U << NVL_PROG_BITS) - 1));
+#else
+    return NVL_PROG[pc >> 1];
+#endif
+}
+
+#ifdef NVL_PORT_SAVE
+static inline bool portNextChoice(u32 pc)
+{
+    return pc < NVL_PROG_LEN && (portInstruction(pc) >> 16) == NVL_OP_PORT_CHOICE;
+}
+#endif
+
 static bool nextTextIsContinuation(u32 pc)
 {
     while (pc + 1 < NVL_PROG_LEN)
     {
-        u16 op = NVL_PROG[pc];
+        u32 instruction = portInstruction(pc);
+        u16 op = instruction >> 16;
         if (op == NVL_OP_TEXTCONT)
             return TRUE;
         if (op == NVL_OP_TEXT || op == NVL_OP_RESTART || op == NVL_OP_GOTO || op == NVL_OP_LABEL)
             return FALSE;
         if (op == NVL_OP_ONTYPED)
         {
-            pc += 2 + 2 * NVL_PROG[pc + 1];
+            pc += 2 + 2 * (u16)instruction;
             continue;
         }
         pc += 2;
@@ -8352,7 +8383,7 @@ int main(bool hardReset)
     u32 pc = 0;
 #ifdef NVL_PORT_SAVE
     pc = portBoot();
-    bool restoreChoice = NVL_PROG[pc] == NVL_OP_PORT_CHOICE;
+    bool restoreChoice = portNextChoice(pc);
 #endif
     u16 prevJoy = 0;
     bool silRun = FALSE;   // the previous commands drew silhouette frames
@@ -8368,8 +8399,9 @@ int main(bool hardReset)
 #endif
             if (pc >= NVL_PROG_LEN) pc = 0;          // 末尾は先頭へ（通常は RESTART で戻る）
             port_pc = (u16)pc;                       // どの命令にいるか（検証用。play_route が読む）
-            u16 op  = NVL_PROG[pc];
-            u16 arg = NVL_PROG[pc + 1];
+            u32 instruction = portInstruction(pc);
+            u16 op = instruction >> 16;
+            u16 arg = (u16)instruction;
             pc += 2;
             bool afterSil = silRun;
             if (op == NVL_OP_SILHOUETTE || op == NVL_OP_UNSILHOUETTE) { if (!silRun) silAt = vtimer; silRun = TRUE; }
@@ -8381,7 +8413,7 @@ int main(bool hardReset)
 #ifdef NVL_PORT_SAVE
                     // SFC page-clear DMA leaves 14 blank frames before an adjacent choice.
                     // The MD clear and first glyph upload already account for about four.
-                    if (pc + 1 < NVL_PROG_LEN && NVL_PROG[pc] == NVL_OP_PORT_CHOICE)
+                    if (portNextChoice(pc))
                         for (u16 i = 0; i < 10; i++) portChoiceRevealFrame(FALSE);
                     // Otherwise the source's reader comes back from a page clear $1025 that waited
                     // arg frames after the input (bit 15; port_route.CLEAR_WAIT_FRAMES), and nothing
@@ -8423,7 +8455,7 @@ int main(bool hardReset)
                 {
                     // その選択肢の文字は、その番号のページと同じ窓のページにある（story_banks.pack）。
                     // 本文のないページの選択肢もあるので、ここで必ずそのページへ合わせる。
-                    gStoryWant = PORT_PAGE_BANK[arg];
+                    gStoryWant = PORT_PAGE_BANK(arg);
                     storySelect(gStoryWant);
                     PortChoice choiceRow;
                     const char *choiceOptionsRam[PORT_CHOICE_OPTIONS_MAX];
@@ -8569,7 +8601,7 @@ int main(bool hardReset)
                     if (!port_finished) portFinishStory();
 #ifdef NVL_PORT_SAVE
                     pc = portEndingReturn();
-                    restoreChoice = NVL_PROG[pc] == NVL_OP_PORT_CHOICE;
+                    restoreChoice = portNextChoice(pc);
                     prevJoy = JOY_readJoypad(JOY_1);
                     silRun = FALSE;
                     continue;
@@ -8626,12 +8658,16 @@ int main(bool hardReset)
         u32 onTypedPc = 0;
         u16 onTypedN = 0;
         bool onTypedFired = TRUE;
-        if (pc + 1 < NVL_PROG_LEN && NVL_PROG[pc] == NVL_OP_ONTYPED)
+        if (pc < NVL_PROG_LEN)
         {
-            onTypedN  = NVL_PROG[pc + 1];
-            onTypedPc = pc + 2;
-            pc = onTypedPc + 2 * onTypedN;   // マーカー＋命令群を飛ばす（発火は表示しきり時）
-            onTypedFired = FALSE;
+            u32 next = portInstruction(pc);
+            if ((next >> 16) == NVL_OP_ONTYPED)
+            {
+                onTypedN = (u16)next;
+                onTypedPc = pc + 2;
+                pc = onTypedPc + 2 * onTypedN;   // マーカー＋命令群を飛ばす（発火は表示しきり時）
+                onTypedFired = FALSE;
+            }
         }
 
         // --- ページ表示: タイプライタ＋入力。ページ末で送られたら次の命令へ ---
@@ -8657,12 +8693,15 @@ int main(bool hardReset)
             if (!onTypedFired && NVL_isTextRevealed())
             {
                 for (u16 k = 0; k < onTypedN; k++)
-                    execAsyncOp(NVL_PROG[onTypedPc + 2 * k], NVL_PROG[onTypedPc + 2 * k + 1]);
+                {
+                    u32 instruction = portInstruction(onTypedPc + 2 * k);
+                    execAsyncOp(instruction >> 16, (u16)instruction);
+                }
                 onTypedFired = TRUE;
             }
 #ifdef NVL_PORT_SAVE
             // The choice renderer can use this frame for its first glyph.
-            if (NVL_isPageDone() && pc + 1 < NVL_PROG_LEN && NVL_PROG[pc] == NVL_OP_PORT_CHOICE)
+            if (NVL_isPageDone() && portNextChoice(pc))
                 break;
 #endif
             // 本文描画の DMA より後に雪 SAT 転送を積み、タイプ中でも雪を止めない。
