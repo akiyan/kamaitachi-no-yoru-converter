@@ -1126,6 +1126,23 @@ class SfxTest(unittest.TestCase):
         self.assertEqual((soft[0][10], soft[1][10]), (12, 10))
         self.assertEqual(loud[0][7], 0x3F & ~(1 << 2))
 
+    def test_quiet_loop_does_not_revert_to_full_volume_after_silent_trial(self):
+        from unittest import mock
+
+        # A step estimate of -14 silences the loop. The lowest audible step is near -13.
+        def states_at(offset):
+            return [{10: max(0, round(14 + offset))}]
+
+        def level(states):
+            v = states[0][10]
+            return -12 - (14 - v) * 3 if v else -float('inf')
+
+        with mock.patch.object(msx_sfx, 'model_loudness', side_effect=level):
+            offset, states, measured = msx_sfx.match_level(states_at, -54)
+        self.assertLess(offset, -12)
+        self.assertEqual(states, [{10: 1}])
+        self.assertEqual(measured, -51)
+
     def test_swell_moves_a_step_around_the_mean(self):
         states = [{6: 20, 7: 0x37, 8: 8}] * 40
         looped = msx_sfx.swell(states)
