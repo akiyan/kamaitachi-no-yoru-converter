@@ -20,64 +20,13 @@ import sys
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / 'converter/md'), str(ROOT / 'converter/common')]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 import msx_picture  # noqa: E402
-import red_noise  # noqa: E402
+from noise_texture import BRIGHTEN, DELAY, STEPS, TRAIL_COLOURS, colours, screen, walk  # noqa: E402
 
-SIZE = 128                              # the bitmap's side
-WALKERS = 8
-SHOWN_AFTER = 512                       # steps the source runs before it shows
-STEPS = SHOWN_AFTER + 240               # the still texture: about 4 s of the walk on (the source's grows on)
 GROUND, FIRST = 1, 2                    # the entries of the ground and of the first trail colour
 SLOTS = msx_picture.PICTURE_COLORS - FIRST
-TRAIL_COLOURS = 14                      # the source's 2-15
 SHAPES = msx_picture.TEXT_SHADOW        # the figures: the text's black, which never fades
-DX = (1, 1, 0, -1, -1, -1, 0, 1)
-DY = (0, 1, 1, 1, 0, -1, -1, -1)
-DELAY = 121                             # frames from the input to the first brightness step (the source's 119-140,
-                                        # measured for the Mega Drive's port_route.NOISE_DELAY)
-BRIGHTEN = 44                           # frames over which the source brightens the screen
-
-
-def walk(steps=STEPS, seed=0x1D):
-    """The bitmap (128, 128) of the source's colour numbers (1 the ground, 2-15 the trails) after `steps`
-    steps: every step each walker moves on in its direction and, half the time, turns one eighth either
-    way; it plots its place and the place mirrored on the diagonal; the colour goes 2..15 and round."""
-    rng = np.random.default_rng(seed)
-    bitmap = np.ones((SIZE, SIZE), dtype=np.uint8)
-    x, y, d = [7] * WALKERS, [7] * WALKERS, [1] * WALKERS
-    colour = 2
-    for _ in range(steps):
-        turns = rng.integers(0, 4, WALKERS)          # bit 1 clear: turn; bit 0: which way
-        for w in range(WALKERS):
-            k = d[w] & 7
-            x[w], y[w] = (x[w] + DX[k]) & 0xFF, (y[w] + DY[k]) & 0xFF
-            if not turns[w] & 2:
-                d[w] += 1 if turns[w] & 1 else -1
-            bitmap[y[w] % SIZE, x[w] % SIZE] = colour
-            bitmap[x[w] % SIZE, y[w] % SIZE] = colour
-        colour = 2 if colour == 15 else colour + 1
-    return bitmap
-
-
-def screen(rom, bitmap):
-    """The source's colour numbers over the MSX rows (212, 256): the bitmap through the tilemap (tile,
-    h-flip bit 14, v-flip bit 15), from the source's line CROP_TOP."""
-    tilemap = red_noise.extract(rom)['tilemap']
-    out = np.zeros((msx_picture.HEIGHT, msx_picture.WIDTH), dtype=np.uint8)
-    for row in range(msx_picture.HEIGHT):
-        sy = row + msx_picture.CROP_TOP
-        for sx in range(msx_picture.WIDTH):
-            word = tilemap[(sy >> 3) * 32 + (sx >> 3)]
-            tile = word & 0x3FF
-            px, py = sx & 7, sy & 7
-            if word >> 14 & 1:
-                px = 7 - px
-            if word >> 15 & 1:
-                py = 7 - py
-            out[row, sx] = bitmap[(tile >> 4) * 8 + py, (tile & 15) * 8 + px]
-    return out
 
 
 def place(colour):
@@ -93,7 +42,7 @@ def offsets():
 
 def indices(rom, steps=STEPS):
     """The picture's entries (212, 256): GROUND and the trail entries."""
-    numbers = screen(rom, walk(steps))
+    numbers = screen(rom, walk(steps), msx_picture.CROP_TOP, msx_picture.HEIGHT)
     table = np.array([0, GROUND] + [place(c) for c in range(2, 16)], dtype=np.uint8)
     return table[numbers]
 
@@ -103,17 +52,6 @@ def with_figures(base, covered):
     out = base.copy()
     out[covered] = SHAPES
     return out
-
-
-def five(color):
-    """A BGR15 colour as (r, g, b) 5-bit levels."""
-    return (color & 31, color >> 5 & 31, color >> 10 & 31)
-
-
-def colours(rom):
-    """The ground, then the 14 colours of the ramp, as 5-bit levels."""
-    data = red_noise.extract(rom)
-    return [five(data['ground'])] + [five(c) for c in data['ramp']]
 
 
 def entries(rom):
