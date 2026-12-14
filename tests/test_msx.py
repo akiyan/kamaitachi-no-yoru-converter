@@ -4,6 +4,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -417,11 +418,14 @@ class SceneTest(unittest.TestCase):
         code = msx_text.program(tokens, msx_text.Font({}, set()), {5: 3}, delays={3: 18, 4: 366})
         self.assertIn(bytes([msx_text.DARKEN, 42, 0, 18, msx_text.DARKEN, 112, 1, 110]), code)
 
-    def test_script_starts_before_the_first_pictures_fade_by_its_loading(self):
-        # the first picture's first step 325 frames after "start", the source's loading of background 1
-        # (the timing table's backgrounds: 88) before it
+    @patch.object(msx_text, 'TIMING')
+    def test_script_starts_before_the_first_pictures_fade_by_its_loading(self, timing):
+        # Use synthetic load times independent of revisions to the measured timing table.
+        timing.read_text.return_value = '{"commands": {}, "backgrounds": {"1": 88}}'
         tokens = [('clear',), ('audio', 1, [2]), ('bg', 1, 111, False, '$05:FE80'), ('sync', 10)]
         self.assertEqual(msx_text.script_start(tokens, {2: 325}), 325 - 88)
+        timing.read_text.return_value = '{"commands": {"$05:FE80": 13}, "backgrounds": {"1": 88}}'
+        self.assertEqual(msx_text.script_start(tokens, {2: 325}), 325 - 13)
         with self.assertRaises(ValueError):
             msx_text.script_start(tokens, {})
 
