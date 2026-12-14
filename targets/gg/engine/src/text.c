@@ -1383,6 +1383,7 @@ static void choose(unsigned char selected)
     frame();
     text_waits++;
     text_waiting = 1;
+    taken_presses();                    /* as in wait_button: ignore presses from before the choice opened */
     for (;;) {
         if (cursor_due) {
             if (!text_stale) {
