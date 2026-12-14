@@ -591,41 +591,58 @@ def cell_runs(cells):
     return runs
 
 
+def overlay_pool(runs):
+    """Keep a DMA source contiguous, but let short runs point inside longer ones in either state.
+
+    Search on tile boundaries: one symbol stands for one pattern. Equal lengths keep the order in
+    which the runs occur; even the choice between two identical substrings is deterministic.
+    """
+    ids, offsets, pool = {}, {}, ''
+    for run in sorted(dict.fromkeys(runs), key=len, reverse=True):
+        seq = ''.join(chr(ids.setdefault(tile, len(ids))) for tile in run)
+        at = pool.find(seq)
+        if at < 0:
+            overlap = next(n for n in range(len(seq) - 1, -1, -1) if pool.endswith(seq[:n]))
+            at = len(pool) - overlap
+            pool += seq[overlap:]
+        offsets[run] = at
+    if len(pool) > 0x10000:
+        raise ValueError('Overlay tiles exceed the u16 run offsets')
+    tiles = list(ids)
+    return b''.join(tiles[ord(c)] for c in pool), [offsets[run] for run in runs]
+
+
 def overlay_tables(overlays):
     """The two states of the cells each pair covers [(picture, cells, [plain, overlay], overlay id)].
 
-    The runtime loads a pair's cells run by run, so each pair says where its runs and its cells
-    start; `overlay_bg` names the picture it belongs to and `overlay_src` the overlay itself, which
+    The runtime loads a pair's cells run by run, so each pair says where its runs start and each
+    run names two ranges of tiles. `overlay_bg` names the picture and `overlay_src` the overlay, which
     is what the $1037 arms (main.c overlayOf): a picture may take more than one."""
     if not overlays: return ['#define PORT_OVERLAYS 0'], []
     runs = [cell_runs(cells) for _, cells, _, _ in overlays]
-    run_at, cell_at, at, cells_at = [], [], 0, 0
-    for pair, (_, cells, _, _) in zip(runs, overlays):
-        run_at.append(at); cell_at.append(cells_at)
-        at += len(pair); cells_at += len(cells)
-    run_at.append(at); cell_at.append(cells_at)
-    header = [f'#define PORT_OVERLAYS {len(overlays)}',
-              f'#define OVERLAY_CELLS {cells_at}', f'#define OVERLAY_RUNS {at}',
-              'extern const u16 overlay_bg[PORT_OVERLAYS], overlay_src[PORT_OVERLAYS];',
-              'extern const u16 overlay_run_at[PORT_OVERLAYS + 1], overlay_cell_at[PORT_OVERLAYS + 1];',
-              'extern const u16 overlay_run_first[OVERLAY_RUNS], overlay_run_len[OVERLAY_RUNS];',
-              'extern const u32 overlay_tiles[2][OVERLAY_CELLS * 8];']
-    words = []
-    for state in range(2):
-        values = []
-        for _, cells, states, _ in overlays:
-            for cell in sorted(cells):
-                data = states[state][cell]
-                values += [int.from_bytes(data[i:i + 4], 'big') for i in range(0, 32, 4)]
-        words.append('{' + ','.join(str(value) for value in values) + '}')
+    run_at = [0]
+    for pair in runs:
+        run_at.append(run_at[-1] + len(pair))
     flat = [run for pair in runs for run in pair]
+    tiles, starts = overlay_pool([tuple(states[state][cell] for cell in range(first, first + n))
+                                  for state in range(2) for pair, (_, _, states, _) in zip(runs, overlays)
+                                  for first, n in pair])
+    header = [f'#define PORT_OVERLAYS {len(overlays)}',
+              f'#define OVERLAY_TILES {len(tiles) // 32}', f'#define OVERLAY_RUNS {len(flat)}',
+              'extern const u16 overlay_bg[PORT_OVERLAYS], overlay_src[PORT_OVERLAYS];',
+              'extern const u16 overlay_run_at[PORT_OVERLAYS + 1];',
+              'extern const u16 overlay_run_first[OVERLAY_RUNS], overlay_run_len[OVERLAY_RUNS];',
+              'extern const u16 overlay_run_tile[2][OVERLAY_RUNS];',
+              'extern const u32 overlay_tiles[OVERLAY_TILES * 8];']
+    offsets = ['{' + ','.join(map(str, row)) + '}' for row in (starts[:len(flat)], starts[len(flat):])]
+    words = (str(int.from_bytes(tiles[i:i + 4], 'big')) for i in range(0, len(tiles), 4))
     body = ['const u16 overlay_bg[PORT_OVERLAYS] = {' + ','.join(str(md_id) for md_id, _, _, _ in overlays) + '};',
             'const u16 overlay_src[PORT_OVERLAYS] = {' + ','.join(str(src) for _, _, _, src in overlays) + '};',
             'const u16 overlay_run_at[PORT_OVERLAYS + 1] = {' + ','.join(map(str, run_at)) + '};',
-            'const u16 overlay_cell_at[PORT_OVERLAYS + 1] = {' + ','.join(map(str, cell_at)) + '};',
             'const u16 overlay_run_first[OVERLAY_RUNS] = {' + ','.join(str(run[0]) for run in flat) + '};',
             'const u16 overlay_run_len[OVERLAY_RUNS] = {' + ','.join(str(run[1]) for run in flat) + '};',
-            'const u32 overlay_tiles[2][OVERLAY_CELLS * 8] = {' + ','.join(words) + '};']
+            'const u16 overlay_run_tile[2][OVERLAY_RUNS] = {' + ','.join(offsets) + '};',
+            'const u32 overlay_tiles[OVERLAY_TILES * 8] = {' + ','.join(words) + '};']
     return header, body
 
 

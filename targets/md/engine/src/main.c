@@ -399,12 +399,10 @@ static u16 overlayOf(u16 i)
 static void overlayShow(u16 state)
 {
     if (gOverlayPair == 0xFFFF) return;
-    u16 offset = overlay_cell_at[gOverlayPair];
     for (u16 r = overlay_run_at[gOverlayPair]; r < overlay_run_at[gOverlayPair + 1]; r++)
     {
         u16 first = overlay_run_first[r], count = overlay_run_len[r];
-        VDP_loadTileData(&overlay_tiles[state][offset * 8], TILE_USER_INDEX + first, count, DMA_QUEUE);
-        offset += count;
+        VDP_loadTileData(&overlay_tiles[(u32)overlay_run_tile[state][r] * 8], TILE_USER_INDEX + first, count, DMA_QUEUE);
     }
     gOverlayState = state;
 }

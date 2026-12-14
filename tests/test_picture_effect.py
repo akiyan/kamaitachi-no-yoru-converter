@@ -12,7 +12,7 @@ import picture_effect_30 as effect  # noqa: E402
 import picture_effect_0b as vignette  # noqa: E402
 import background_lens  # noqa: E402
 from build_route_backgrounds import (overlay_pairs, check_one_conversion, curtain_backgrounds, effect_files,  # noqa: E402
-                                    silhouette_backgrounds, static_backgrounds, static_room,
+                                    overlay_pool, silhouette_backgrounds, static_backgrounds, static_room,
                                     vignette_backgrounds)
 import television  # noqa: E402
 
@@ -45,6 +45,11 @@ class CurtainAsset(unittest.TestCase):
             return dict(event=dict(token=token, arguments=[dict(value=v) for v in values]))
         route = dict(events=[event(0x1027, 127, 38), event(0x1027, 127, 45), event(0x103A, 48), event(0x103A, 0)])
         self.assertEqual(curtain_backgrounds(route), {45})
+
+    def test_run_sources_share_substrings_and_a_suffix_but_not_partial_tiles(self):
+        a, b, c, d = (bytes([i]) * 32 for i in range(4))
+        pool, offsets = overlay_pool([(b, c), (a, b, c), (c, d), (a, b, c)])
+        self.assertEqual((pool, offsets), (a + b + c + d, [1, 0, 2, 0]))
 
     def test_runs_and_tiles(self):
         sides = {'left': [5, 6, 40], 'right': [7]}
@@ -149,17 +154,17 @@ class OverlayAsset(unittest.TestCase):
                                     overlays=[(5, cells, states, 112),
                                               (5, [1], [{1: bytes(32)}, {1: bytes(32)}], 113)])
         self.assertIn('#define PORT_OVERLAYS 2', header)
-        self.assertIn('#define OVERLAY_CELLS 4', header)
+        self.assertIn('#define OVERLAY_TILES 4', header)
         self.assertIn('#define OVERLAY_RUNS 3', header)
         # Both pairs are the same picture's, told apart by the overlay each holds.
         self.assertIn('overlay_bg[PORT_OVERLAYS] = {5,5}', body)
         self.assertIn('overlay_src[PORT_OVERLAYS] = {112,113}', body)
         self.assertIn('overlay_run_at[PORT_OVERLAYS + 1] = {0,2,3}', body)
-        self.assertIn('overlay_cell_at[PORT_OVERLAYS + 1] = {0,3,4}', body)
+        self.assertIn('overlay_run_tile[2][OVERLAY_RUNS] = {{0,0,0},{2,2,0}}', body)
         self.assertIn('overlay_run_first[OVERLAY_RUNS] = {3,9,1}', body)
         self.assertIn('overlay_run_len[OVERLAY_RUNS] = {2,1,1}', body)
-        self.assertIn('overlay_tiles[2][OVERLAY_CELLS * 8] = {{0,0,', body)
-        self.assertIn('4294967295,0,0,0,0,0,0,0,0}}', body)
+        self.assertIn('overlay_tiles[OVERLAY_TILES * 8] = {0,0,', body)
+        self.assertIn('4294967295,4294967295};', body)
 
 
 class CurtainSnow(unittest.TestCase):
