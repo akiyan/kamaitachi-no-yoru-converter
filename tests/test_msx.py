@@ -718,6 +718,68 @@ class SceneTest(unittest.TestCase):
         self.assertLessEqual(starts[1] % bank + len(msx_figures.by_phase(
             msx_figures.split(whole, bank - starts[1] % bank)[0])), bank)
 
+    def test_resume_reuses_split_parts_and_stops_at_the_last(self):
+        bare = np.zeros((212, 256), dtype=np.uint8)
+        whole = msx_figures.explicit_record(bare, (np.arange(256) % 16).astype(np.uint8)[None].repeat(212, 0))
+        one = bare.copy()
+        one[0, 0] = 1
+        small = msx_figures.explicit_record(bare, one)
+        data, firsts = msx_figures.stream([whole, small], [(0, 1), (1, 0)])
+        self.assertEqual(firsts, [0, 2, 3, 6])
+        parts = [index_entry(data, n) for n in range(9)]
+        self.assertEqual([e[:2] for e in parts], [parts[n][:2] for n in (0, 1, 2, 0, 1, 2, 2, 0, 1)])
+        self.assertEqual([e[2] for e in parts], [True, False, False, True, True, False, True, True, False])
+
+    def test_resume_accounts_for_erasing_and_the_gaps_between_joined_runs(self):
+        bare = np.zeros((212, 256), dtype=np.uint8)
+        pair = bare.copy()
+        pair[0, :32] = 7
+        pair[0, 40:48] = 2
+        want = pair.copy()
+        want[0, :32] = 0
+        change = msx_figures.explicit_record
+        target = change(bare, want)
+        # The last run only writes background bytes. It must erase the fill of the first change.
+        candidates = {3: change(pair, want), 9: change(bare, pair)}
+        self.assertEqual(msx_figures.resume_chain(bare, target, candidates), (9, 3))
+        # This change would supply the outer columns but overwrite a required middle one.
+        ends = bare.copy()
+        ends[0, 32:40] = ends[0, 48:56] = 6
+        candidates = {1: target, 2: change(bare, ends, join=1)}
+        self.assertEqual(msx_figures.resume_chain(bare, change(bare, ends + want), candidates), (2, 1))
+
+    def test_resume_prefers_less_work_among_shortest_chains(self):
+        bare = np.zeros((212, 256), dtype=np.uint8)
+        first, second, extra = bare.copy(), bare.copy(), bare.copy()
+        first[0, :8], second[1, :8], extra[2, :8] = 1, 2, 3
+        change = msx_figures.explicit_record
+        target = change(bare, first + second)
+        # Both candidates restore the first row; the smaller key also rewrites a clean row.
+        choices = {0: change(extra, first), 1: change(bare, first), 2: change(bare, second)}
+        self.assertEqual(msx_figures.resume_chain(bare, target, choices), (1, 2))
+        choices[3] = change(extra, first + second)
+        self.assertEqual(msx_figures.resume_chain(bare, target, choices), (3,))
+
+    def test_pack_keeps_only_live_changes_and_caps_resume_work(self):
+        bare = np.zeros((212, 256), dtype=np.uint8)
+        cells = []
+        for i in range(6):
+            image = bare.copy()
+            image[i, :8] = 3
+            cells.append(image)
+        records = [msx_figures.explicit_record(bare, a) for a in cells + [cells[0], sum(cells[:4]), sum(cells[:5])]]
+        # Token 0 belongs to the parent and token 7 to the rejoined route. Their record (5) is
+        # otherwise seen only on a faded-out page. Record 6 duplicates 0.
+        cmds = [dict(token=i, steps=[(n, 8, None)]) for i, n in enumerate((5, 0, 1, 2, 3, 4, 6, 5))]
+        fig = dict(records=records, record_pictures=[77] * len(records), pictures={77: (bare,)},
+                   commands=[cmds], report={})
+        pages = [(i, (), bg, None, n, False) for i, (bg, n) in enumerate(((None, 5), (0, 6), (0, 7), (0, 8), (0, 7)))]
+        data = msx_figures.pack(fig, [route_text.Way([], start=1, merge=7)], pages, [77])
+        self.assertEqual([p[4] for p in pages], [msx_figures.NONE, 0, 6, 5, 6])
+        self.assertEqual(cmds[6]['steps'], [(0, 8, None)])
+        self.assertEqual(fig['report'], dict(changes=6, bytes=len(data), ordinary=5, resume_only=1,
+                                             index_entries=10, unused=1, duplicates=1, resume_steps=[4]))
+
     def test_changes_past_bank_255_say_so_in_their_address(self):
         before = np.zeros((212, 256), dtype=np.uint8)
         whole = msx_figures.explicit_record(before, (np.arange(256) % 16).astype(np.uint8)[None].repeat(212, 0))

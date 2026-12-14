@@ -141,11 +141,10 @@ def unpack(data, at):
     return bytes(out)
 
 
-def build(source, output, ways, rom, blinds=None):
-    """Write pictures.bin and figures.bin into output; returns ({picture: record number}, data, report,
+def build(source, ways, rom, blinds=None):
+    """Prepare the pictures and figure records; returns ({picture: record number}, data, report,
     figures (msx_figures.build; ways: the token lists of route_text.ways(), or the route's alone; blinds:
     msx_figures.blinds of each))."""
-    output.mkdir(parents=True, exist_ok=False)
     if ways and isinstance(ways[0], tuple):
         ways, blinds = [ways], [blinds or {}]
     used = []
@@ -159,8 +158,13 @@ def build(source, output, ways, rom, blinds=None):
         records.append(record(msx_picture.pack(indices.tolist()), colors, burn, inks,
                               gg_scene.largest(picture, rom, found), figures['curtains'].get(picture)))
     data = stream(records)
-    (output / 'pictures.bin').write_bytes(data)
-    (output / 'figures.bin').write_bytes(figures['data'])
     report = dict(pictures=used, bytes=len(data), figures=figures['report'])
-    (output / 'scene.json').write_text(json.dumps(report, indent=2, default=int) + '\n')
     return {p: k for k, p in enumerate(used)}, bytes(data), report, figures
+
+
+def write(output, pictures, figures, report):
+    """Write the scene once msx_figures.pack has resolved the bookmarks."""
+    output.mkdir(parents=True, exist_ok=False)
+    (output / 'pictures.bin').write_bytes(pictures)
+    (output / 'figures.bin').write_bytes(figures)
+    (output / 'scene.json').write_text(json.dumps(report, indent=2, default=int) + '\n')

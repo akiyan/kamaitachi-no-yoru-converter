@@ -7,7 +7,7 @@ animation stepping through its frames). A state is a background and the figures 
 draws a figure by subtracting its colour from each 5-bit component of the picture under it
 (gg_scene.render).
 
-The runtime burns the figures into the picture in place: a pixel a state's mask covers takes the
+The converter burns the figures into the picture: a pixel a state's mask covers takes the
 entry the picture's burn map gives for its entry, and gets the picture's own pixel back when no mask
 covers it. So that the figures keep the source's violet, a picture with figures is fitted to
 FIGURE_PICTURE_COLORS entries and the rest of its 13 get the figures' inks: the median cut of the
@@ -25,7 +25,7 @@ the blood's states are fitted together.
 
 figures.bin: per part of a change 3 bytes of index (its bank from the stream's first, its address in the
 window, | CONTINUED when the change goes on in the next part), then the parts, none across a bank. The
-program is linear, so every change of the figures it makes is known: a change holds only the rows where
+program's changes are known for each way: a change holds only the rows where
 the pictures before and after differ, as the count of its entries (2 bytes), a table of PHASES x (the
 offset of the entries whose row's y % 8 is that phase from the part's start, their count; 2 bytes each: a
 blind's step makes those only, by_phase) and per row, those of phase 0 first, its runs of 8-pixel columns
@@ -36,7 +36,8 @@ ROM (figure.s's unpack_from_hl) and lets the VDP copy them to the page shown (20
 burning a mask's bits into the picture's bytes at run time took about 280 cycles a byte, and a big cel of
 an animation, such as the cat's leap, about 40 frames where the source takes 4). A change over a bank
 goes in parts by rows. The figures a picture loads with (and a resume finds) are a change from no
-figures. A state with the flashback lens ($0B / $37) is a whole picture too (the source's overlay
+figures. For a resume the index can also chain parts of several ordinary changes (pack below).
+A state with the flashback lens ($0B / $37) is a whole picture too (the source's overlay
 subtracted, matched to the picture's entries and black).
 """
 from pathlib import Path
@@ -62,6 +63,7 @@ MAX_BANKS = 512
 JOIN = 6                                # columns between two runs of a row that join them (an entry costs the
                                         # runtime about as much as writing 6 columns more)
 PHASES = 8                              # a blind's steps (rows y % 8)
+RESUME_LIMIT = 4                        # ordinary changes, not bank parts; longer: store one direct change
 PHASE_ENTRY = 4                         # per phase in a change: its entries' offset, their count (2 bytes each)
 FIGURE_PICTURE_COLORS = 10
 INKS = msx_picture.PICTURE_COLORS - FIGURE_PICTURE_COLORS
@@ -332,8 +334,8 @@ def split(record, room):
     return head, None if len(entries) == count else (count - len(entries)).to_bytes(2, 'little') + bytes(record[at:])
 
 
-def stream(records):
-    """(figures.bin from the change records (explicit_record's), the number of each one's first index entry).
+def stream(records, chains=(), report=None):
+    """(figures.bin, first index per record then per chain). Each chain is a sequence of record numbers.
 
     The records follow the index one after another. Where a bank ends inside one, it goes on in parts by rows
     (split(): the part that fills the bank's rest, then the next bank's), each a change of its own (by_phase)
@@ -341,7 +343,7 @@ def stream(records):
     row fits it. (Until 2026-12-10 a record started a new bank whenever it did not fit the rest: with the
     ways of the first play, 1.7 MB of the 6.5 MB was that padding.) An index entry's bank is its byte | 256
     when its address has HIGH_BANK, which the window's addresses ($8000-$BFFF) leave to spare."""
-    entries = len(records)
+    entries = len(records) + sum(map(len, chains))
     while True:
         # the parts depend on where the body starts, and that on how many parts the index names: grow it
         # until it names them all (an entry it does not use is left zero)
@@ -363,6 +365,10 @@ def stream(records):
                 at += len(phased)
                 rest = tail
             placed.append(pieces)
+        # References only: a resume may point at the same parts in a different order. A part of a
+        # split record needs its own entry even when it isn't the last change in the chain.
+        for chain in chains:
+            placed.append([piece for n in chain for piece in placed[n]])
         if sum(map(len, placed)) <= entries:
             break
         entries = sum(map(len, placed))
@@ -370,14 +376,117 @@ def stream(records):
         raise ValueError(f'The changes take more than {MAX_BANKS} banks')
     data = bytearray(at)
     index, firsts = bytearray(), []
-    for pieces in placed:
+    for number, pieces in enumerate(placed):
         firsts.append(len(index) // INDEX_ENTRY)
         for k, (start, phased) in enumerate(pieces):
-            data[start:start + len(phased)] = phased
+            if number < len(records):
+                data[start:start + len(phased)] = phased
             address = start % BANK | (CONTINUED if k < len(pieces) - 1 else 0) | (HIGH_BANK if start >= 256 * BANK else 0)
             index += bytes([start // BANK & 0xFF]) + address.to_bytes(2, 'little')
     data[:len(index)] = index
+    if report is not None:
+        report.update(index_entries=len(index) // INDEX_ENTRY, bytes=len(data), changes=len(records))
     return bytes(data), firsts
+
+
+def writes(record, base):
+    """SCREEN5 bytes after a change and which it writes, including unchanged columns in joined runs."""
+    out, written = base.copy(), np.zeros(base.size, dtype=bool)
+    at = 2
+    for _ in range(int.from_bytes(record[:2], 'little')):
+        y, column, count = record[at:at + 3]
+        start = y * (msx_picture.WIDTH // 2) + 4 * (column & 0x3F)
+        run = slice(start, start + 4 * count)
+        written[run] = True
+        at += 3
+        if column & FILL:
+            out[run] = record[at]
+            at += 1
+        else:
+            data, size = msx_runs.read(record, at, 4 * count)
+            out[run] = np.frombuffer(data, dtype=np.uint8)
+            at += size
+    return out, written
+
+
+def resume_chain(indices, target, candidates):
+    """Shortest sequence of ordinary changes from the bare picture, or None for a dedicated record.
+    Work backwards: a last writer must get every byte right except where a later writer covers it.
+    The only state needed is the set of bytes still exposed. Use bit sets and prefer fewer VRAM
+    writes (including the per-run overhead) among equally short sequences."""
+    def bits(mask):
+        return int.from_bytes(np.packbits(mask), 'little')
+
+    base = (indices[:, ::2] << 4 | indices[:, 1::2]).ravel()
+    want, _ = writes(target, base)
+    need = bits(want != base)
+    choices = []
+    for n, record in candidates.items():
+        result, written = writes(record, base)
+        cost = int(written.sum()) + 4 * JOIN * int.from_bytes(record[:2], 'little')
+        choices.append((n, bits(written), bits(written & (result != want)), cost))
+    paths = {0: (0, ())}
+    for _ in range(RESUME_LIMIT):
+        further, best = {}, None
+        for covered, (cost, suffix) in paths.items():
+            for n, mask, wrong, work in choices:
+                # An eraser can be indispensable even if all it writes is the bare background.
+                if wrong & ~covered or not mask & ~covered:
+                    continue
+                added = covered | mask
+                step = cost + work, (n,) + suffix
+                if not need & ~added:
+                    if best is None or step < best:
+                        best = step
+                elif added not in further or step < further[added]:
+                    further[added] = step
+        if best is not None:
+            return best[1]
+        paths = further
+    return None
+
+
+def pack(figures, ways, pages, pictures):
+    """Bind the program and pages to the final index, once the branches' own ranges and actual
+    bookmarks are known. Only ordinary changes and the few expensive resumes need a body."""
+    records = figures['records']
+    commands = [cmd for way, own in zip(ways, figures['commands']) for cmd in own
+                if way.start <= cmd['token'] and (way.merge is None or cmd['token'] < way.merge)]
+    normal = {n for cmd in commands for n, *_ in cmd['steps'] if n != NONE}
+    saved = {(picture, n) for _, _, picture, _, n, *_ in pages if picture is not None and n != NONE}
+    # Canonical numbers are local to this packing, not source state numbers. Prefer ordinary records.
+    unique, candidates = {}, {}
+    for n in sorted(normal):
+        k = unique.setdefault(records[n], len(unique))
+        candidates.setdefault(figures['record_pictures'][n], {})[k] = records[n]
+    ordinary = len(unique)
+    resumes, chains = {}, {}
+    for picture, n in sorted(saved):
+        record = records[n]
+        if record in unique:
+            resumes[picture, n] = (unique[record],)
+            continue
+        bg = pictures[picture]
+        chain = resume_chain(figures['pictures'][bg][0], record, candidates.get(bg, {}))
+        if chain is None:
+            chain = (unique.setdefault(record, len(unique)),)
+        elif len(chain) > 1:
+            chains.setdefault(chain, len(chains))
+        resumes[picture, n] = chain
+    data, firsts = stream(list(unique), list(chains), figures['report'])
+    for cmd in commands:
+        cmd['steps'] = [((NONE if n == NONE else firsts[unique[records[n]]]), *rest) for n, *rest in cmd['steps']]
+    for i, (token, key, picture, song, n, *rest) in enumerate(pages):
+        change = NONE
+        if picture is not None and n != NONE:
+            chain = resumes[picture, n]
+            change = firsts[chain[0] if len(chain) == 1 else len(unique) + chains[chain]]
+        pages[i] = (token, key, picture, song, change, *rest)
+    used = normal | {n for _, n in saved}
+    figures['report'].update(ordinary=ordinary,
+                             unused=len(records) - len(used), duplicates=len(used) - len({records[n] for n in used}),
+                             resume_only=len(unique) - ordinary, resume_steps=sorted(map(len, chains)))
+    return data
 
 
 def joins_blind(indexed, steps_of, blind, place):
@@ -394,7 +503,7 @@ def joins_blind(indexed, steps_of, blind, place):
 def build(source, rom, ways, pictures_used, blinds=None):
     """The figures of the ways (ways: the token lists of route_text.ways(), the route's first; a single token
     list is the route alone): dict(pictures={picture: (indices, 13 entries, burn map, first ink)},
-    data=figures.bin, commands=per way, per 'bg' / 'bg_out' / 'figure' / 'effect' token dict(steps=[(change or
+    records=changes before pack(), commands=per way, per 'bg' / 'bg_out' / 'figure' / 'effect' token dict(steps=[(change or
     NONE, frames to stay, frames to a blind's first step or None (blinds: per way blinds()))],
     state=the state of the picture in VRAM after it, None before the first; picture=the effect's picture it
     loads (PSEUDO: its first step is the change that picture loads with, as a 'bg''s)),
@@ -454,12 +563,7 @@ def build(source, rom, ways, pictures_used, blinds=None):
     images.update({n: lensed(source, found, sets, state, rom, *pictures[state[0]][:2])
                    for n, state in enumerate(states) if dict(state[1]).get(gg_scene.LENS) is not None
                    and state[0] in pictures})
-    numbers, records = {}, []
-
-    def add(record):
-        """The record's number (stream() gives each its first index entry)."""
-        records.append(record)
-        return len(records) - 1
+    numbers, records, record_pictures = {}, [], []
 
     def image(n, picture):
         indices = pictures[picture][0]
@@ -475,7 +579,10 @@ def build(source, rom, ways, pictures_used, blinds=None):
         if key not in numbers:
             record = explicit_record(image(before, picture) if before is not None else pictures[picture][0],
                                      image(after, picture), JOIN)
-            numbers[key] = NONE if record is None else add(record)
+            numbers[key] = NONE if record is None else len(records)
+            if record is not None:
+                records.append(record)
+                record_pictures.append(picture)
         return numbers[key]
     out, full = [], {}
     for tokens, steps_of, blind in zip(ways, commands, blinds):
@@ -490,7 +597,7 @@ def build(source, rom, ways, pictures_used, blinds=None):
             # eight of the stabbing (2026-11-26, the whole-route comparison). Its timing over its look: the
             # first figure goes with the blind too.
             if shown is not None and joins_blind(indexed, steps_of, blind, place):
-                own.append(dict(steps=[], state=shown, joined=True))
+                own.append(dict(token=index, steps=[], state=shown, joined=True))
                 continue
             entry = {}
             if token[0] == 'effect' and command.get('steps') and states[command['steps'][0][0]][0] in PSEUDO \
@@ -503,22 +610,15 @@ def build(source, rom, ways, pictures_used, blinds=None):
                 steps.append((change(shown, state), frames, blind.get(index) if k == 0 else None))
                 full.setdefault(state, change(None, state))
                 shown = state
-            own.append(dict(entry, steps=steps, state=shown))   # after a fade-out the figures stay with the picture
+            own.append(dict(entry, token=index, steps=steps, state=shown))   # the figures stay after a fade-out
         out.append(own)
-    data, firsts = stream(records)
-    # the changes' numbers as the runtime's: their first index entries
-    for own in out:
-        for command in own:
-            command['steps'] = [(step[0] if step[0] == NONE else firsts[step[0]],) + tuple(step[1:])
-                                for step in command['steps']]
-    full = {state: n if n == NONE else firsts[n] for state, n in full.items()}
     script = gg_scene.curtain_effect(source).load(rom)['script'] if curtained else []
     defines = dict(CURTAIN_MOST=max(CURTAIN_SPLIT[1:]), CURTAIN_STEPS=max(1, len(script)),
                    CURTAIN_SCRIPT='{' + ','.join(f'{delay},{CURTAIN_CELS[cel]}' for delay, cel in script or [(0, 0)]) + '}')
-    report = dict(states=len(states), figure_states=len(with_figures), changes=len(records), bytes=len(data),
-                  index_entries=max(firsts, default=-1) + 1,
+    report = dict(states=len(states), figure_states=len(with_figures),
                   pictures_with_figures=sorted({states[n][0] for n in with_figures}))
-    return dict(pictures=pictures, data=data, commands=out, full=full, states=states, covered=covered, snowy=snowy,
+    return dict(pictures=pictures, records=records, record_pictures=record_pictures, commands=out, full=full,
+                states=states, covered=covered, snowy=snowy,
                 images=images, curtains=curtains, defines=defines, report=report)
 
 

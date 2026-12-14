@@ -231,7 +231,7 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
         names = route_text.default_names((source / 'original.smc').read_bytes())
         rom = (source / 'original.smc').read_bytes()
         records, pictures, scene, figures = msx_scene.build(
-            source, output / 'assets/scene', [way.tokens for way in ways], rom,
+            source, [way.tokens for way in ways], rom,
             [msx_figures.blinds(way.tokens, o, e, rom) for way, (e, o) in zip(ways, sources)])
         music = msx_music.build(output / 'assets/music', rom, cache=trace_cache, mml2vgm=mml2vgm,
                                 jobs=jobs, played=route_text.songs_played(way.tokens for way in ways))
@@ -257,6 +257,8 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
             branch['pages'] = {page[0]: len(pages) + n for n, page in enumerate(own)}
             pages = pages + own
             page_ways += [number] * len(own)
+        changes = msx_figures.pack(figures, ways, pages, scene['pictures'])
+        msx_scene.write(output / 'assets/scene', pictures, changes, scene)
         streams, defines, text = msx_text.build(output / 'assets/text', tokens, glyphs, names, records,
                                                 commands, route_pages, msx_sfx.commands(tokens, sfx), figures['commands'][0],
                                                 msx_text.effect_delays(tokens, origins, events, unmeasured),
@@ -272,7 +274,7 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
         if gg_scene.RED_NOISE in records:
             defines.update(msx_noise.defines(rom, records[gg_scene.RED_NOISE]))
         streams['pictures'] = pictures
-        streams['figures'] = figures['data']
+        streams['figures'] = changes
         defines.update(figures['defines'])
         streams['snow'] = msx_snow.build(rom)
         defines.update(msx_snow.defines())
