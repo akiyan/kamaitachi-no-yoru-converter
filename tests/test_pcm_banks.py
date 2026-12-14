@@ -67,6 +67,40 @@ class ClosePlayTests(unittest.TestCase):
         self.assertEqual(pcm_banks.close_plays(program, OPS, ids={1}), set())
 
 
+class FadeTests(unittest.TestCase):
+    def test_each_variant_is_exact_and_keeps_its_length(self):
+        size = 2 * ALIGN
+        effect = dict(file='tail', release_bytes=size, release_phases=[0, 1])
+        first = b'\x01' * (ALIGN - 1) + bytes(ALIGN + 1)
+        second = bytes(ALIGN + 7) + b'\x02' * (ALIGN - 7)
+        for a, b, shared in ((first, second, ALIGN), (first, bytes(size), ALIGN),
+                             (bytes(size), bytes(size), size), (second, first, 0),
+                             (b'\x01' * size, b'\x01' * size, 0)):
+            with self.subTest(shared=shared):
+                samples = {'tail': a + b}
+                data = pcm_banks.share_fades(samples, [effect], {'tail'})['tail']
+                self.assertEqual(samples['tail'], a + b)
+                self.assertEqual(len(data), size * 2 - shared)
+                self.assertEqual((data[:size], data[-size:]), (a, b))
+
+    def test_only_plain_two_variant_files_without_other_users(self):
+        samples = {'coded': bytes(2 * ALIGN), 'three': bytes(3 * ALIGN), 'shared': bytes(2 * ALIGN)}
+        effects = [dict(file=name, release_bytes=ALIGN, release_phases=list(range(len(data) // ALIGN)))
+                   for name, data in samples.items()] + [dict(file='shared')]
+        self.assertEqual(pcm_banks.share_fades(samples, effects, {'three', 'shared'}), samples)
+
+    def test_sharing_does_not_regroup_pages_or_change_codes(self):
+        original = {'coded': bytes(2 * ALIGN), 'tail': bytes(2 * ALIGN), 'fill': bytes(PAGE_BYTES - 4 * ALIGN)}
+        order = list(original)
+        packed = dict(original, tail=bytes(ALIGN))
+        # These would now fit on one page. Retain the old split instead.
+        before, old_places = pcm_banks.pack(original, order, vq={'coded'})
+        after, places = pcm_banks.pack(packed, order, vq={'coded'}, original=original)
+        self.assertEqual(len(after), 2)
+        self.assertEqual(places, old_places)
+        self.assertEqual(after, [before[0][:-ALIGN], before[1]])
+
+
 class PackTests(unittest.TestCase):
     def test_a_pair_that_sounds_together_shares_a_page(self):
         half = PAGE_BYTES // 2

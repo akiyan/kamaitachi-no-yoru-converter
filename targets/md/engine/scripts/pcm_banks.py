@@ -44,6 +44,7 @@ pcm_vq.py).
 
 See docs/rom-layout.md.
 """
+from collections import Counter
 from itertools import combinations
 
 import pcm_vq
@@ -73,6 +74,31 @@ FIRST_BANK = first_bank_of(WINDOW)
 
 def aligned(size):
     return (size + ALIGN - 1) // ALIGN * ALIGN
+
+
+def share_fades(samples, effects, plain):
+    """Overlap whole silent blocks at the join of two plain PCM fade tails.
+
+    The first variant starts at the beginning and the second ends at the end (main.c
+    portPlaySfxNow). Each still plays release_bytes samples, even an entirely silent one.
+    Leave files with another user alone: it might need the full, unshared layout.
+    """
+    users = Counter(effect['file'] for effect in effects)
+    packed = samples.copy()
+    for effect in effects:
+        name = effect['file']
+        if name not in plain or users[name] != 1 or len(effect.get('release_phases', ())) != 2:
+            continue
+        size = effect['release_bytes']
+        data = samples[name]
+        if size <= 0 or size % ALIGN or len(data) != 2 * size:
+            raise ValueError('Invalid PCM fade-release bank')
+        first, second = data[:size], data[size:]
+        silence = min(size - len(first.rstrip(b'\0')), size - len(second.lstrip(b'\0')))
+        overlap = silence // ALIGN * ALIGN
+        if overlap:
+            packed[name] = first + second[overlap:]
+    return packed
 
 
 def skip_ops(ops):
@@ -322,7 +348,7 @@ def crossings(pages, order):
     return sum(where[a] != where[b] for a, b in zip(names, names[1:]))
 
 
-def pack(samples, order, window=WINDOW, first_bank=None, together=(), vq=frozenset()):
+def pack(samples, order, window=WINDOW, first_bank=None, together=(), vq=frozenset(), original=None):
     """Lay the samples out in pages and return (pages, places).
 
     samples: {name: bytes} to put in ``window``. order: the names the route plays first
@@ -341,7 +367,8 @@ def pack(samples, order, window=WINDOW, first_bank=None, together=(), vq=frozens
     follow the earlier windows' (compile_port.py).
 
     The sounds of ``vq`` are kept as codes (layout, pcm_vq.py): a place is then where its first
-    code is.
+    code is. Choose pages before sharing silence (``original``), so the page switches and the
+    grouping of codes into banks do not change. The plain sounds follow all codes in each page.
     """
     if first_bank is None:
         first_bank = first_bank_of(window)
@@ -350,8 +377,9 @@ def pack(samples, order, window=WINDOW, first_bank=None, together=(), vq=frozens
     for name in names:
         if len(samples[name]) > PAGE_BYTES:
             raise ValueError(f'PCM sample {name} exceeds one mapper page')
-    parts = pieces(units(names, together), samples, vq)
-    layouts = [fill(parts, samples, way, vq) for way in WAYS]
+    plan = samples if original is None else original
+    parts = pieces(units(names, together), plan, vq)
+    layouts = [fill(parts, plan, way, vq) for way in WAYS]
     best = min(range(len(WAYS)), key=lambda i: (len(layouts[i]), crossings(layouts[i], order), i))
     pages, places = [], {}
     for i, members in enumerate(layouts[best]):
