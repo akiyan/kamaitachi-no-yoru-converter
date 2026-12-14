@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
@@ -73,17 +74,16 @@ class MapperPageTests(unittest.TestCase):
         counts = [9000, 9000, 100]
         mask0, mask1 = cells(*[[0xA0] * 8] * 3), cells(*[[0xB0] * 8] * 2, first=5)
         maps = b''.join(bytes([0x10 + i]) * MAP_BYTES for i in range(3))
-        pages, back, sil = rom_banks.pack(counts, offsets(*counts), tiles(*counts), maps,
+        pages, back, sil, rows = rom_banks.pack(counts, offsets(*counts), tiles(*counts), maps,
                                           [3, 2, 4], mask0 + mask1 + bytes(4 * CELL_BYTES), {1: {1}, 2: {0}})
         self.assertEqual(len(pages), 2)
         self.assertTrue(all(len(p) <= PAGE_BYTES for p in pages))
         # First fit: picture 2 and its mask fill the first page after picture 0.
         self.assertEqual([e[0] for e in back], [FIRST_BANK, FIRST_BANK + 1, FIRST_BANK])
-        # Each page starts with the kinds of rows of its masks' cells: one kind each here.
-        self.assertEqual(bytes(pages[0][:8]), bytes([0xA0]) * 8)
-        self.assertEqual(bytes(pages[1][:8]), bytes([0xB0]) * 8)
-        self.assertEqual(back[0][1], WINDOW + 8)
-        self.assertEqual(back[0][2], WINDOW + 8 + 9000 * TILE_BYTES)
+        # One fixed dictionary in group order, even when first fit goes back to an earlier page.
+        self.assertEqual(rows, bytes([0xB0]) * 8 + bytes([0xA0]) * 8)
+        self.assertEqual(back[0][1], WINDOW)
+        self.assertEqual(back[0][2], WINDOW + 9000 * TILE_BYTES)
         self.assertEqual(sil[2], None)
         # Every part starts on a long word, also after a mask of an odd number of words.
         self.assertTrue(all(e[1] % 4 == 0 for e in back) and all(e[1] % 4 == 0 for e in sil if e))
@@ -96,74 +96,65 @@ class MapperPageTests(unittest.TestCase):
             bank, address = sil[mask]
             self.assertEqual(bank, back[{0: 2, 1: 1}[mask]][0])
             page = pages[bank - FIRST_BANK]
-            words = b''.join((first + n).to_bytes(2, 'big') + bytes(2) for n in range(count))   # rows number 0
-            self.assertEqual(bytes(page[address - WINDOW:address - WINDOW + 4 * count]), words)
+            words = struct.pack(f'>{count + 2}H', 0x8000 | first, *([1 - mask] * count), 0xffff)
+            self.assertEqual(bytes(page[address - WINDOW:address - WINDOW + len(words)]), words)
 
-    def test_masks_on_one_page_share_its_table_of_rows(self):
+    def test_masks_on_different_pages_share_their_rows(self):
         a, b = [0x0F] * 8, [0xF0] * 8
-        pages, back, sil = rom_banks.pack([1, 1], offsets(1, 1), tiles(1, 1), bytes(2 * MAP_BYTES), [2, 1],
-                                          cells(a, b) + cells(b, first=4), {0: {0}, 1: {1}})
-        self.assertEqual(len(pages), 1)
-        self.assertEqual(bytes(pages[0][:16]), bytes(a) + bytes(b))
+        counts = [9000, 9000]
+        pages, back, sil, rows = rom_banks.pack(counts, offsets(*counts), tiles(*counts), bytes(2 * MAP_BYTES),
+                                                [2, 1], cells(a, b) + cells(b, first=4), {0: {0}, 1: {1}})
+        self.assertEqual(len(pages), 2)
+        self.assertEqual(rows, bytes(a) + bytes(b))
         start = sil[1][1] - WINDOW
-        self.assertEqual(bytes(pages[0][start:start + 4]), (4).to_bytes(2, 'big') + (1).to_bytes(2, 'big'))
+        self.assertEqual(bytes(pages[1][start:start + 6]), struct.pack('>3H', 0x8004, 1, 0xffff))
 
-    def test_first_fit_counts_only_the_rows_a_page_lacks(self):
-        # Picture 0 and its five cells of rows a leave the page exactly room for picture 1 with one
-        # cell: when that cell's rows are a too, the table does not grow and both share the page.
-        a, b = [0x0F] * 8, [0xF0] * 8
+    def test_first_fit_counts_the_guard_word_even_at_page_end(self):
+        a = [0x0F] * 8
         counts = [16270, 1]
-        for rows, shared in ((a, True), (b, False)):
-            masks = cells(*[a] * 5) + cells(rows, first=9)
-            pages, back, sil = rom_banks.pack(counts, offsets(*counts), tiles(*counts), bytes(2 * MAP_BYTES),
-                                              [5, 1], masks, {0: {0}, 1: {1}})
-            self.assertEqual(len(pages), 1 if shared else 2)
-            if shared:
+        for n in (2, 3):
+            masks = cells(*[a] * 10) + cells(*[a] * n, first=9)
+            pages, back, sil, rows = rom_banks.pack(counts, offsets(*counts), tiles(*counts), bytes(2 * MAP_BYTES),
+                                                    [10, n], masks, {0: {0}, 1: {1}})
+            self.assertEqual(len(pages), n - 1)
+            if n == 2:
                 self.assertEqual(len(pages[0]), PAGE_BYTES)
+                self.assertEqual(pages[0][-2:], b'\xff\xff')
 
-    def test_a_full_cell_is_its_number_alone_and_others_number_their_rows(self):
+    def test_a_full_run_and_adjacent_partial_cells(self):
         full, part, empty = [0xFF] * 8, [0xFF] * 7 + [0x7F], [0] * 8
         mask = cells(full, part, full, full, empty, part, first=890)
-        self.assertEqual(rom_banks.mask_rows(mask), [bytes(part), bytes(empty)])
         rows_at = {bytes(part): 3, bytes(empty): 0x1234}
         packed = rom_banks.pack_mask(mask, rows_at)
-        F = rom_banks.SIL_CELL_FULL
-        def word(v): return v.to_bytes(2, 'big')
-        self.assertEqual(packed, word(890 | F) + word(891) + word(3) + word(892 | F) + word(893 | F)
-                         + word(894) + word(0x1234) + word(895) + word(3))
-        self.assertEqual(len(packed), rom_banks.packed_mask_bytes(mask))
-        # As main.c silSkip and silRowsOf walk it: the number, then the rows the next word numbers in
-        # the page's table, eight set ones for a full cell.
-        table = {n: r for r, n in rows_at.items()}
-        walked, at = [], 0
-        while at < len(packed):
-            number = int.from_bytes(packed[at:at + 2], 'big')
-            if number & F:
-                walked.append((number & ~F, bytes([0xFF] * 8))); at += 2
-            else:
-                walked.append((number, table[int.from_bytes(packed[at + 2:at + 4], 'big')])); at += 4
-        self.assertEqual(walked, [(890 + n, bytes(r)) for n, r in enumerate((full, part, full, full, empty, part))])
-        with self.assertRaises(ValueError):
-            rom_banks.pack_mask(cells(part, first=F), rows_at)
-        with self.assertRaises(ValueError):
-            rom_banks.pack_mask(mask[:-1], rows_at)
-        # In the page: its table first, and the next part still starts on a long word after 18 bytes.
-        pages, back, sil = rom_banks.pack([1, 1], offsets(1, 1), tiles(1, 1), bytes(2 * MAP_BYTES), [6], mask, {0: {0}})
-        self.assertEqual(bytes(pages[0][:16]), bytes(part) + bytes(empty))
+        self.assertEqual(packed, struct.pack('>6H', 0x8400 | 890, 3, 0x8800 | 892, 0x1234, 3, 0xffff))
+        pages, back, sil, rows = rom_banks.pack([1, 1], offsets(1, 1), tiles(1, 1), bytes(2 * MAP_BYTES), [6], mask, {0: {0}})
+        self.assertEqual(rows, bytes(part) + bytes(empty))
         start = sil[0][1] - WINDOW
         self.assertEqual(bytes(pages[0][start:start + len(packed)]),
                          rom_banks.pack_mask(mask, {bytes(part): 0, bytes(empty): 1}))
         self.assertEqual(back[1][1], sil[0][1] + rom_banks.aligned(len(packed)))
 
+    def test_long_full_runs_gaps_and_dictionary_limits(self):
+        a, f = [1] * 8, [255] * 8
+        mask = cells(*[f] * 33) + cells(a, a, first=35) + cells(f, first=895)
+        self.assertEqual(rom_banks.pack_mask(mask, {bytes(a): 32767}),
+                         struct.pack('>7H', 0xfc00, 0x8800 | 31, 0x8000 | 35, 32767, 32767, 0x8400 | 895, 0xffff))
+        self.assertEqual(rom_banks.pack_mask(b'', {}), b'\xff\xff')
+        for invalid in (mask[:-1], cells(a, first=896), cells(a, a) + cells(a), cells(f) + cells(f)):
+            with self.assertRaises(ValueError):
+                rom_banks.pack_mask(invalid, {})
+        with self.assertRaises(ValueError):
+            rom_banks.pack_mask(mask, {bytes(a): 32768})
+
     def test_parts_after_odd_masks_are_long_aligned(self):
         counts = [1, 1]
         maps = bytes(2 * MAP_BYTES)
-        pages, back, sil = rom_banks.pack(counts, offsets(*counts), tiles(*counts), maps, [1], cells([0xFF] * 8),
-                                          {0: {0}})
-        # Picture 0, its 2-byte mask (a full cell: no rows, so no table), two bytes of padding, then picture 1.
+        pages, back, sil, _ = rom_banks.pack(counts, offsets(*counts), tiles(*counts), maps, [1], cells([0xF0] * 8),
+                                             {0: {0}})
+        # Picture 0, its 6-byte mask, two bytes of padding, then picture 1.
         self.assertEqual(sil[0][1], WINDOW + TILE_BYTES + MAP_BYTES)
-        self.assertEqual(back[1][1], WINDOW + TILE_BYTES + MAP_BYTES + 4)
-        self.assertEqual(len(pages[0]), 2 * (TILE_BYTES + MAP_BYTES) + 4)
+        self.assertEqual(back[1][1], WINDOW + TILE_BYTES + MAP_BYTES + 8)
+        self.assertEqual(len(pages[0]), 2 * (TILE_BYTES + MAP_BYTES) + 8)
 
     def test_lenses_keep_picture_colours_but_share_shapes_and_repeated_masks(self):
         colors, end = rom_banks.LENS_COLORS, rom_banks.FIXED_END
@@ -180,7 +171,7 @@ class MapperPageTests(unittest.TestCase):
         self.assertEqual(at, end - len(shapes))
         self.assertEqual(places, [(1, MAP_BYTES, at), (0, MAP_BYTES, at),
                                   (1, MAP_BYTES + colors, at + len(shapes) // 2)])
-        pages, back, sil = rom_banks.pack([1, 1], offsets(1, 1), tiles(1, 1), bytes(2 * MAP_BYTES), [], b'', {},
+        pages, back, sil, _ = rom_banks.pack([1, 1], offsets(1, 1), tiles(1, 1), bytes(2 * MAP_BYTES), [], b'', {},
                                           attached=attached)
         for n, (picture, offset, _) in enumerate(places):
             bank, _, map_address, _ = back[picture]
@@ -245,22 +236,22 @@ class MapperPageTests(unittest.TestCase):
         self.assertEqual(burned[5:8] + burned[9:12], tile[5:8] + tile[9:12])
         # The stock's colour (31, 0, 31) keeps only green: grey 7 -> (0, 255, 0), nearer black than a grey ink.
         self.assertEqual(rom_banks.burn_nibbles(palette[1], 1, 31775)[7], 0)
-        pages, back, sil = rom_banks.pack([1], [0], tile, bytes(tile_map), [1], mask, {0: {0}}, {0: (0, burned)})
+        pages, back, sil, _ = rom_banks.pack([1], [0], tile, bytes(tile_map), [1], mask, {0: {0}}, {0: (0, burned)})
         page = pages[0]
         # The picture keeps the burned tile after its map, on a long word; the word right before the mask
         # numbers the cell's tile there (main.c finds it back from the mask's address).
         pool = back[0][3] - WINDOW
-        self.assertEqual(pool, 8 + TILE_BYTES + MAP_BYTES)            # after the rows, the picture's tile and map
+        self.assertEqual(pool, TILE_BYTES + MAP_BYTES)
         self.assertEqual(bytes(page[pool:pool + 32]), burned)
         start = sil[0][1] - WINDOW
-        self.assertEqual(bytes(page[start - 2:start + 4]), bytes(2) + mask[:2] + bytes(2))
+        self.assertEqual(bytes(page[start - 2:start + 6]), bytes(2) + rom_banks.pack_mask(mask, {}))
         self.assertEqual(pool % 4, 0)
 
     def test_burned_tiles_are_kept_once_for_their_picture(self):
         rows = [0xF0] * 8
         t1, t2, t3 = (bytes([n]) * TILE_BYTES for n in (1, 2, 3))
         masks = cells(rows, rows, first=1) + cells(rows, rows, first=2)
-        pages, back, sil = rom_banks.pack([1], [0], tiles(1), bytes(MAP_BYTES), [2, 2], masks, {0: {0, 1}},
+        pages, back, sil, _ = rom_banks.pack([1], [0], tiles(1), bytes(MAP_BYTES), [2, 2], masks, {0: {0, 1}},
                                           {0: (0, t1 + t2), 1: (0, t2 + t3)})
         page, pool = pages[0], back[0][3] - WINDOW
         self.assertEqual(bytes(page[pool:pool + 3 * TILE_BYTES]), t1 + t2 + t3)
@@ -284,9 +275,9 @@ class MapperPageTests(unittest.TestCase):
         self.assertEqual(back, [(F, W, W + 4), (rom_banks.FIXED_PAGE, 0x1F0004, 0x1F0006), (F + 1, W, W + 2)])
         self.assertEqual(sil, [None, (rom_banks.FIXED_PAGE, 0x1F0000)])
         self.assertEqual(placed, dict(T=(F + 1, W + 4)))
-        # The kept page's masks number their rows in the table at its start (main.c silRowsOf).
-        header, _ = rom_banks.sources('bank_img.h', [e + (e[1],) for e in back], sil, fixed_at=0x1F0000)
-        self.assertIn('#define BANK_FIXED_AT 0x1F0000UL', header)
+        header, source = rom_banks.sources('bank_img.h', [e + (e[1],) for e in back], sil, rows=bytes(range(8)))
+        self.assertIn('extern const u32 sil_rows[];', header)
+        self.assertIn('const u32 sil_rows[] = {66051,67438087};', source)
         with self.assertRaises(ValueError):
             rom_banks.keep_fixed(pages, back, sil, placed, F, (3, 0x1F0000))
         with self.assertRaises(ValueError):
@@ -306,9 +297,8 @@ class MapperPageTests(unittest.TestCase):
             (assets / 'silhouette_masks.bin').write_bytes(bytes(2 * CELL_BYTES))
             report = rom_banks.build(assets / 'manifest.json', assets / 'silhouettes.json',
                                      [OPS['BG'], 1, OPS['SILHOUETTE'], 1], OPS, [], src, out)
-            # The table of the one kind of rows, the pictures, then the mask's one cell and its rows' number.
-            self.assertEqual(report['pages'], [dict(bank=FIRST_BANK, bytes=8 + 5 * TILE_BYTES + 2 * MAP_BYTES + 4)])
-            self.assertEqual(report['mask_rows'], {str(FIRST_BANK): 1})
+            self.assertEqual(report['pages'], [dict(bank=FIRST_BANK, bytes=5 * TILE_BYTES + 2 * MAP_BYTES + 6)])
+            self.assertEqual(report['shared_mask_rows'], 1)
             self.assertEqual(report['undrawn_masks'], [0])
             self.assertEqual(len((out / 'banks.bin').read_bytes()), PAGE_BYTES)
             source = (src / 'bank_img.c').read_text()
@@ -316,7 +306,7 @@ class MapperPageTests(unittest.TestCase):
             self.assertIn('const u16 *const sil_cells[SIL_COUNT] = {0,(const u16 *)0x', source)
             self.assertIn('const u32 *const back_burned[BACK_IMAGES] = {', source)
             self.assertIn('#define BANK_REGISTER 0xA130FF', (src / 'bank_img.h').read_text())
-            self.assertIn(f'#define BANK_FIXED_AT 0x{WINDOW:06X}UL', (src / 'bank_img.h').read_text())
+            self.assertIn('const u32 sil_rows[] = {0,0};', source)
             table = bytes(range(16)) * 4
             report = rom_banks.build(assets / 'manifest.json', assets / 'silhouettes.json',
                                      [OPS['BG'], 1], OPS, [], src, out, dict(KANJI_GRID=table))
@@ -389,7 +379,7 @@ class CompressedPictureTests(unittest.TestCase):
             self.assertEqual(rom_banks.lz4w.unpack(packed[start:]), data[k * tile:(k + 1) * tile])
         self.assertLess(len(packed), len(data))
 
-    def test_build_compresses_the_loaded_pictures_and_keeps_their_maps(self):
+    def test_build_compresses_the_loaded_pictures_and_both_halves_of_their_maps(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             assets, src, out = root / 'assets', root / 'src', root / 'out'
@@ -413,9 +403,25 @@ class CompressedPictureTests(unittest.TestCase):
             page = (out / 'banks.bin').read_bytes()
             self.assertEqual(page[:len(packed)], packed)
             map_at = rom_banks.aligned(len(packed))
-            self.assertEqual(page[map_at:map_at + MAP_BYTES], maps)
+            self.assertEqual(report['compressed_maps'], [0])
+            self.assertIn('const u8 back_map_packed[BACK_IMAGES] = {1,0};', source)
+            start, mid = struct.unpack_from('>2H', page, map_at)
+            end = report['map_bytes']['compressed']
+            restored = bytearray()
+            for lo, hi in ((start, mid), (mid, end)):
+                block = rom_banks.lz4w.unpack(page[map_at + lo:map_at + hi])
+                word = 0
+                for diff, in struct.iter_unpack('>H', block):
+                    word = (word + diff) & 0xffff
+                    restored.extend(struct.pack('>H', word))
+            self.assertEqual(restored, maps)
             self.assertIn(f'(const u16 *)0x{rom_banks.WINDOW + map_at:06X}UL', source)
             self.assertIn('#define BACK_CHUNK_TILES 32', (src / 'bank_img.h').read_text())
+
+    def test_map_effects_follow_both_branches_to_the_next_load_only(self):
+        ops = dict(OPS, PORT_SLIT=80)
+        program = [0, 0, 80, 0x8000, 44, 0, 18, 12, 0, 1, 23, 0, 0, 2, 0, 3, 23, 0]
+        self.assertEqual(rom_banks.compressed_maps(program, ops, range(4)), {3})
 
 
 if __name__ == '__main__':

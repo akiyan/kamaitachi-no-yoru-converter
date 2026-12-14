@@ -5,8 +5,8 @@ The cartridge keeps $000000-$1FFFFF fixed. This 512 KB window,
 $380000-$3FFFFF, is switched through $A130FF; the $200000, $280000 and $300000 ones hold
 the story, ambiences and one-shots. A background, its map and every
 mask drawn on it share one page, with the lenses' colour tables and the burned people's
-tiles, so drawing never needs two pages at once. A page starts with the table of the rows of its
-masks' cells (pack, pack_mask). The lens shapes are shared in the fixed area (lens_blocks).
+tiles, so drawing never needs two pages at once. All pages share the masks' row dictionary
+(pack_mask) and the lens shapes (lens_blocks) in the fixed area.
 Independent tables (such as the name entry's kanji) can fill the other windows' pages too:
 the CPU still reads them through this window, leaving the Z80's pages alone.
 One page can be kept in the fixed area instead, where the link leaves room for it
@@ -33,10 +33,7 @@ MAP_BYTES = 32 * 28 * 2
 LENS_COLORS = 2 * 4 * 256           # background_lens.block: left and right, four palettes each
 CELL_BYTES = 10                     # SilCell {u16 cell; u8 rows[8]}, as the assets hold a mask
 ROWS_BYTES = 8
-# In the pages a cell the mask fills (half of all of them) is its number alone, with this bit set:
-# the runtime walks a mask with main.c silSkip and silRowsOf. Any other is its number and the number
-# of its eight rows in the table at the start of its page (pack_mask, pack).
-SIL_CELL_FULL = 0x8000
+SIL_RUN = 0x8000                    # bit 15: an absolute position and a run of 0..31 full cells
 SIL_ID_MASK = 0x3FFF
 # The silhouette burn copies a tile with long moves only when the source is
 # long aligned (otherwise byte by byte, about 9% slower per cell), so every
@@ -82,11 +79,11 @@ LEAVES_PICTURE = frozenset({
     'PORT_SET_WORK', 'PORT_CLEAR_WORK'})
 
 
-def walk(program, ops, background=None):
+def walk(program, ops, background=None, *, start=0, until_load=False):
     """Every (pc, background) the runtime can reach: GOTO jumps, and PORT_ON_CHOICE, PORT_IF_FLAG and
     the working-flag conditions may skip the next command; END stops. background is the picture of the
     latest BG (`background`, None by default, before one)."""
-    seen, work = set(), [(0, background)]
+    seen, work = set(), [(start, background)]
     skips = {ops.get(name) for name in
              ('PORT_ON_CHOICE', 'PORT_IF_FLAG', 'PORT_IF_WORK', 'PORT_IF_NOT_WORK')} - {None}
     while work:
@@ -96,6 +93,7 @@ def walk(program, ops, background=None):
             yield pc, background
             op, arg = program[pc], program[pc + 1]
             if op == ops['BG']:
+                if until_load: break
                 background = arg
             elif op == ops['GOTO']:
                 pc = arg
@@ -123,14 +121,28 @@ def compressed_pictures(program, ops, entries, drawn):
             if not e['own_tiles'] and e['md_id'] not in read and not drawn.get(e['md_id'])}
 
 
-def compress_tiles(data):
-    """A picture's patterns as LZ4W blocks: a big-endian u16 offset of each block from the start,
+def compressed_maps(program, ops, compressed):
+    """Some effects need the map even without the patterns. Keep both the current map and
+    every possible next one plain: an effect can arm an opening for the next load, across jumps.
+    """
+    readers = {ops.get(name) for name in ('PORT_SLIT', 'PORT_BAND', 'PORT_TV_OFF', 'PORT_STATIC',
+                                         'PORT_IRIS', 'PORT_BLADES')} - {None}
+    plain = set()
+    for pc, bg in walk(program, ops):
+        if program[pc] in readers:
+            plain.add(bg)
+            plain.update(program[q + 1] for q, _ in walk(program, ops, start=pc + 2, until_load=True)
+                         if program[q] == ops['BG'])
+    return set(compressed) - plain
+
+
+def compress_blocks(data, size):
+    """LZ4W blocks: a big-endian u16 offset of each block from the start,
     then the blocks (word aligned; lz4w_unpack reads words)."""
-    blocks = [lz4w.pack(data[k:k + CHUNK_TILES * TILE_BYTES])
-              for k in range(0, len(data), CHUNK_TILES * TILE_BYTES)]
+    blocks = [lz4w.pack(data[k:k + size]) for k in range(0, len(data), size)]
     for k, block in enumerate(blocks):
-        if lz4w.unpack(block) != data[k * CHUNK_TILES * TILE_BYTES:(k + 1) * CHUNK_TILES * TILE_BYTES]:
-            raise ValueError('An LZ4W block does not unpack to its tiles')
+        if lz4w.unpack(block) != data[k * size:(k + 1) * size]:
+            raise ValueError('An LZ4W block does not unpack to the original data')
     out = bytearray(2 * len(blocks))
     for k, block in enumerate(blocks):
         out[2 * k:2 * k + 2] = len(out).to_bytes(2, 'big')
@@ -138,6 +150,25 @@ def compress_tiles(data):
     if len(out) > 0xFFFF:
         raise ValueError('Compressed tiles exceed the u16 offsets')
     return bytes(out)
+
+
+def compress_tiles(data):
+    return compress_blocks(data, CHUNK_TILES * TILE_BYTES)
+
+
+def compress_map(data):
+    """Two halves, each expanded into the tiles' 1 KiB buffer. New tiles are numbered in order,
+    so differences of adjacent map words (including palette bits) have long runs of 0 and 1.
+    """
+    if len(data) != MAP_BYTES:
+        raise ValueError('Expected one complete map')
+    diffs = bytearray()
+    for start in (0, MAP_BYTES // 2):
+        prev = 0
+        for word, in struct.iter_unpack('>H', data[start:start + MAP_BYTES // 2]):
+            diffs.extend(struct.pack('>H', (word - prev) & 0xffff))
+            prev = word
+    return compress_blocks(bytes(diffs), MAP_BYTES // 2)
 
 
 def drawn_masks(program, ops, scenes=()):
@@ -233,39 +264,34 @@ def burned_step(made, color):
 FULL_ROWS = b'\xff' * ROWS_BYTES
 
 
-def mask_rows(mask):
-    """The rows of the cells a mask does not fill, each once, in the order they come."""
-    if len(mask) % CELL_BYTES:
-        raise ValueError('A silhouette mask is not whole cells')
-    rows = (mask[i + 2:i + CELL_BYTES] for i in range(0, len(mask), CELL_BYTES))
-    return list(dict.fromkeys(r for r in rows if r != FULL_ROWS))
-
-
 def pack_mask(mask, rows_at):
-    """The page's form of a mask (SilCell after SilCell): each cell's number as a big-endian word;
-    a cell whose eight rows are all set is that word alone with SIL_CELL_FULL, any other is followed
-    by the number its rows have in the page's table (rows_at: rows -> number). The table holds a few
-    thousand kinds of rows for the 70,000 such cells: 1,392,610 bytes of masks were 846,594 with the
-    rows in the masks (2026-12-09), and with more ways 919,242 became 699,430 (241,360 of them the
-    pages' tables) on 2026-12-10."""
+    """A run word sets the absolute cell (low ten bits) and fills 0..31 cells (bits 10..14).
+    Other words give the next cell's rows in the common dictionary. A zero-length run always
+    precedes a row word. Leave a guard for silSkip's lookahead, even at the end of a page.
+    """
     if len(mask) % CELL_BYTES:
         raise ValueError('A silhouette mask is not whole cells')
-    out = bytearray()
-    for i in range(0, len(mask), CELL_BYTES):
-        cell = int.from_bytes(mask[i:i + 2], 'big')
-        if cell & SIL_CELL_FULL:
-            raise ValueError(f'Silhouette cell {cell} collides with the full-cell bit')
-        rows = mask[i + 2:i + CELL_BYTES]
+    words, prev, full = [], -2, 0
+    for cell, rows in struct.iter_unpack('>H8s', mask):
+        if not prev < cell < MAP_BYTES // 2:
+            raise ValueError(f'Silhouette cell {cell} out of order or outside the picture')
         if rows == FULL_ROWS:
-            out += (cell | SIL_CELL_FULL).to_bytes(2, 'big')
+            if not full or full == 31 or cell != prev + 1:
+                words.append(SIL_RUN | cell)
+                full = 0
+            words[-1] += 1 << 10
+            full += 1
         else:
-            out += mask[i:i + 2] + rows_at[rows].to_bytes(2, 'big')
-    return bytes(out)
-
-
-def packed_mask_bytes(mask):
-    """len(pack_mask(mask, ...)): two bytes a full cell, four any other."""
-    return sum(2 if mask[i + 2:i + CELL_BYTES] == FULL_ROWS else 4 for i in range(0, len(mask), CELL_BYTES))
+            if cell != prev + 1:
+                words.append(SIL_RUN | cell)
+            index = rows_at.setdefault(rows, len(rows_at))
+            if index >= SIL_RUN:
+                raise ValueError('Too many kinds of silhouette rows for the 15-bit dictionary')
+            words.append(index)
+            full = 0
+        prev = cell
+    words.append(0xffff)
+    return struct.pack(f'>{len(words)}H', *words)
 
 
 def burn_tiles(tile_data, tile_map, palette, nsil, mask, color=SIL_COLOR_BASE, made=None):
@@ -298,12 +324,11 @@ def burn_tiles(tile_data, tile_map, palette, nsil, mask, color=SIL_COLOR_BASE, m
 
 
 def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burned=None, attached=None,
-         first_bank=FIRST_BANK, compressed=None):
+         first_bank=FIRST_BANK, compressed=None, packed_maps=None):
     """Lay the groups out in pages (first fit). Return pages and window addresses: back has
-    (bank, tiles, map, burned tiles) a picture, sil (bank, mask) a mask drawn.
+    (bank, tiles, map, burned tiles) a picture, sil (bank, mask) a mask drawn, plus the fixed
+    dictionary of the masks' rows across all pages.
 
-    A page starts with the table of the rows of its masks' cells, each kind once, and the masks go
-    in their page's form (pack_mask), which numbers them in it.
     burned: {mask: (picture, tiles)} of masks drawn on one picture. The picture keeps each tile of its
     burned people once, after its map and lenses (the figures of an animation share most of theirs);
     before each mask, a big-endian word for each of its cells is the number of the cell's tile there,
@@ -311,8 +336,11 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burne
     attached: {picture: bytes} that are read while drawing the picture (its lenses), stored
     right after its map.
     compressed: {picture: its compressed tiles (compress_tiles)}, stored in place of its tiles; the map
-    follows on a long word."""
+    follows on a long word (compress_map if also in packed_maps)."""
     burned, attached, compressed = burned or {}, attached or {}, compressed or {}
+    packed_maps = packed_maps or {}
+    if set(packed_maps) - set(compressed):
+        raise ValueError('A packed map requires a load-only picture')
     if len(maps) != MAP_BYTES * len(tile_counts):
         raise ValueError('Background maps do not match the manifest')
     mask_offsets = [0]
@@ -327,9 +355,8 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burne
     def mask_of(m):
         return masks[mask_offsets[m]:mask_offsets[m + 1]]
 
-    # Each group's parts, with its masks' rows still to number: a page's table grows by the rows of
-    # the groups it takes, less those it holds already.
-    planned = []
+    pages, back, sil = [], [None] * len(tile_counts), [None] * len(mask_cells)
+    rows_at = {}
     for picture_ids, mask_ids in groups(len(tile_counts), drawn):
         pools, numbers = {}, {}
         for m in mask_ids:
@@ -350,57 +377,35 @@ def pack(tile_counts, tile_offsets, tiles, maps, mask_cells, masks, drawn, burne
                 pattern = compressed[i] + bytes(aligned(len(compressed[i])) - len(compressed[i]))
             else:
                 pattern = tiles[start:start + tile_counts[i] * TILE_BYTES]
-            data = pattern + maps[i * MAP_BYTES:(i + 1) * MAP_BYTES] + attached.get(i, b'')
+            data = pattern + packed_maps.get(i, maps[i * MAP_BYTES:(i + 1) * MAP_BYTES]) + attached.get(i, b'')
             data += bytes(aligned(len(data)) - len(data))
             parts.append(('back', i, data + b''.join(pools.get(i, {})), len(pattern), len(data)))
-        rows = []
         for m in mask_ids:
             prefix = b''.join(n.to_bytes(2, 'big') for n in numbers.get(m, ()))
-            parts.append(('sil', m, prefix, packed_mask_bytes(mask_of(m))))
-            rows += mask_rows(mask_of(m))
-        size = sum(aligned(len(p[2]) if p[0] == 'back' else len(p[2]) + p[3]) for p in parts)
-        planned.append((picture_ids, parts, size, list(dict.fromkeys(rows))))
-
-    pages = []                          # [rows -> number, bytes of the parts, the groups' parts]
-    for picture_ids, parts, size, rows in planned:
-        if len(rows) * ROWS_BYTES + size > PAGE_BYTES:
+            parts.append(('sil', m, prefix + pack_mask(mask_of(m), rows_at), len(prefix), None))
+        size = sum(aligned(len(p[2])) for p in parts)
+        if size > PAGE_BYTES:
             raise ValueError(f'Backgrounds {picture_ids} and their masks exceed one mapper page')
-        for page in pages:
-            more = sum(r not in page[0] for r in rows)
-            if (len(page[0]) + more) * ROWS_BYTES + page[1] + size <= PAGE_BYTES:
+        for number, page in enumerate(pages):
+            if aligned(len(page)) + size <= PAGE_BYTES:
                 break
         else:
-            page = [{}, 0, []]
+            number, page = len(pages), bytearray()
             pages.append(page)
-        for r in rows:
-            page[0].setdefault(r, len(page[0]))
-        page[1] += size
-        page[2] += parts
-    if first_bank + len(pages) - 1 > MAX_BANK:
-        raise ValueError('Mapper pages exceed the six-bit page registers')
-    if any(len(rows_at) > 0x10000 for rows_at, _, _ in pages):
-        raise ValueError('A page has more kinds of mask rows than a word numbers')
-
-    out, back, sil = [], [None] * len(tile_counts), [None] * len(mask_cells)
-    for number, (rows_at, _, parts) in enumerate(pages):
-        bank, page = first_bank + number, bytearray(b''.join(rows_at))
-        for part in parts:
+        bank = first_bank + number
+        if bank > MAX_BANK:
+            raise ValueError('Mapper pages exceed the six-bit page registers')
+        for kind, index, data, offset, pool_at in parts:
             page.extend(bytes(aligned(len(page)) - len(page)))
             address = WINDOW + len(page)
-            if part[0] == 'back':
-                _, index, data, map_at, pool_at = part
-                page.extend(data)
-                back[index] = (bank, address, address + map_at, address + pool_at)
+            page.extend(data)
+            if kind == 'back':
+                back[index] = (bank, address, address + offset, address + pool_at)
             else:
-                _, index, prefix, _ = part
-                page.extend(prefix + pack_mask(mask_of(index), rows_at))
-                sil[index] = (bank, address + len(prefix))   # the mask, after its tiles' numbers
+                sil[index] = (bank, address + offset)   # the mask, after its tiles' numbers
         if len(page) > PAGE_BYTES:
             raise ValueError('A background page outgrew its plan')
-        out.append(page)
-    if not out:
-        out.append(bytearray())
-    return out, back, sil
+    return pages or [bytearray()], back, sil, b''.join(rows_at)
 
 
 def place_tables(pages, tables, first_bank=FIRST_BANK, grow=True):
@@ -497,19 +502,17 @@ def lens_blocks(lenses, data, layers=(FIXED_END, 0)):
 
 
 def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=None, steps=None,
-            first_bank=FIRST_BANK, chunks=None, fixed_at=None):
+            first_bank=FIRST_BANK, chunks=None, rows=b'', packed_maps=()):
     """C tables for the window addresses; sil entries are None for masks never drawn.
     burned_on: {mask: picture} of masks stored with their burned tiles.
     lenses: (picture, offset from its map, fixed cell address) of each lens (lens_blocks).
-    fixed_at: the address of the page kept in the fixed area (keep_fixed), where its masks' rows are."""
+    rows: the masks' common dictionary (two longs per pattern)."""
     burned_on = burned_on or {}
     h = ['#ifndef _BANK_IMG_H_', '#define _BANK_IMG_H_', '#include <genesis.h>', '#include "back_img.h"',
          '#include "silhouette_img.h"',
          f'#define BANK_WINDOW 0x{WINDOW:06X}UL', '#define BANK_REGISTER 0xA130FF',
          f'#define BANK_FIRST {first_bank}', f'#define BANK_NONE 0x{NO_BANK:02X}',
          f'#define BANK_FIXED 0x{FIXED_PAGE:02X}',
-         '// Where the page kept in the fixed area starts (BANK_WINDOW if none): a page starts with its rows.',
-         f'#define BANK_FIXED_AT 0x{fixed_at if fixed_at is not None else WINDOW:06X}UL',
          'extern const u8 back_bank[BACK_IMAGES];',
          'extern const u8 *const back_tile_data[BACK_IMAGES];',
          'extern const u16 *const back_map[BACK_IMAGES];',
@@ -519,10 +522,12 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=No
          '// tiles their patterns are kept in, 0 for plain patterns (not BACK_PACKED_TILES: those share tiles).',
          f'#define BACK_CHUNK_TILES {CHUNK_TILES}',
          'extern const u8 back_tile_chunks[BACK_IMAGES];',
+         'extern const u8 back_map_packed[BACK_IMAGES];',
          '#if SIL_COUNT > 0',
          'extern const u8 sil_bank[SIL_COUNT];',
          '// Each mask in its page (rom_banks.pack_mask; main.c silSkip walks it).',
-         f'#define SIL_CELL_FULL 0x{SIL_CELL_FULL:04X}',
+         f'#define SIL_RUN 0x{SIL_RUN:04X}',
+         'extern const u32 sil_rows[];',
          'extern const u16 *const sil_cells[SIL_COUNT];',
          '// The picture whose burned tiles the words right before the mask number, a word a cell, BANK_NONE if none.',
          'extern const u8 sil_burned_on[SIL_COUNT];',
@@ -543,13 +548,16 @@ def sources(header, back, sil, burned_on=None, tables=None, lenses=(), colors=No
          'const u8 *const back_tile_data[BACK_IMAGES] = {' + ','.join(f'(const u8 *)0x{e[1]:06X}UL' for e in back) + '};',
          'const u16 *const back_map[BACK_IMAGES] = {' + ','.join(f'(const u16 *)0x{e[2]:06X}UL' for e in back) + '};',
          'const u32 *const back_burned[BACK_IMAGES] = {' + ','.join(f'(const u32 *)0x{e[3]:06X}UL' for e in back) + '};',
-         'const u8 back_tile_chunks[BACK_IMAGES] = {' + ','.join(str((chunks or {}).get(i, 0)) for i in range(len(back))) + '};']
+         'const u8 back_tile_chunks[BACK_IMAGES] = {' + ','.join(str((chunks or {}).get(i, 0)) for i in range(len(back))) + '};',
+         'const u8 back_map_packed[BACK_IMAGES] = {' + ','.join(str(int(i in packed_maps)) for i in range(len(back))) + '};']
     if lenses:
         c.append(f'const u8 *const back_lens_data[{len(lenses)}] = ' + '{' + ','.join(
             f'(const u8 *)0x{back[picture][2] + offset:06X}UL' for picture, offset, _ in lenses) + '};')
         c.append(f'const u16 *const back_lens_cells[{len(lenses)}] = ' + '{' + ','.join(
             f'(const u16 *)0x{address:06X}UL' for _, _, address in lenses) + '};')
     if sil:
+        words = ','.join(str(w) for w, in struct.iter_unpack('>I', rows)) or '0'
+        c.append('const u32 sil_rows[] = {' + words + '};')
         c += ['const u8 sil_bank[SIL_COUNT] = {' + ','.join(str(e[0]) if e else str(NO_BANK) for e in sil) + '};',
               'const u16 *const sil_cells[SIL_COUNT] = {' + ','.join(f'(const u16 *)0x{e[1]:06X}UL' if e else '0' for e in sil) + '};',
               'const u8 sil_burned_on[SIL_COUNT] = {' + ','.join(str(burned_on.get(i, NO_BANK)) for i in range(len(sil))) + '};',
@@ -614,25 +622,24 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
     compressed = {i: compress_tiles(tiles[entries[i]['tile_offset'] * TILE_BYTES:
                                   (entries[i]['tile_offset'] + entries[i]['tiles']) * TILE_BYTES]) for i in sorted(packable)}
     chunks = {i: -(-entries[i]['tiles'] // CHUNK_TILES) for i in compressed}
-    pages, back, sil = pack([e['tiles'] for e in entries], [e['tile_offset'] for e in entries],
-                            tiles, maps, silhouettes['mask_cells'], masks, drawn, burned, attached, first_bank, compressed)
+    packed_maps = {i: compress_map(maps[i * MAP_BYTES:(i + 1) * MAP_BYTES])
+                   for i in sorted(compressed_maps(program, ops, compressed))}
+    pages, back, sil, rows = pack([e['tiles'] for e in entries], [e['tile_offset'] for e in entries],
+                                  tiles, maps, silhouettes['mask_cells'], masks, drawn, burned, attached,
+                                  first_bank, compressed, packed_maps)
     tables = tables or {}
     earlier = place_tables(earlier_pages, tables, first_bank - len(earlier_pages), grow=False)
     placed = place_tables(pages, {k: v for k, v in tables.items() if k not in earlier}, first_bank)
     pages, back, sil, placed, kept = keep_fixed(pages, back, sil, placed, first_bank, fixed)
     placed.update(earlier)
     header, source = sources('bank_img.h', back, sil, burned_on, placed, lenses, colors, burned_steps, first_bank,
-                             chunks, fixed[1] if fixed is not None else None)
+                             chunks, rows, packed_maps)
     (src / 'bank_img.h').write_text(header)
     (src / 'bank_img.c').write_text(source)
     (out / 'banks.bin').write_bytes(b''.join(bytes(p) + b'\xff' * (PAGE_BYTES - len(p)) for p in pages))
     pools = {}
     for picture, data in burned.values():
         pools.setdefault(picture, set()).update(data[k:k + TILE_BYTES] for k in range(0, len(data), TILE_BYTES))
-    page_rows = {}
-    for m, entry in enumerate(sil):
-        if entry:
-            page_rows.setdefault(entry[0], set()).update(mask_rows(masks[offsets[m]:offsets[m + 1]]))
     if fixed is not None:
         (out / 'banks_fixed.bin').write_bytes(kept)
     report = dict(window=WINDOW, page_bytes=PAGE_BYTES, first_bank=first_bank,
@@ -641,7 +648,9 @@ def build(manifest_path, silhouettes_path, program, ops, scenes, src, out, table
                   burned_masks={str(m): p for m, p in burned_on.items()},
                   burned_tiles=dict(cells=sum(len(data) for _, data in burned.values()) // TILE_BYTES,
                                     kept=sum(len(kinds) for kinds in pools.values())),
-                  mask_rows={str(bank): len(rows) for bank, rows in sorted(page_rows.items())},
+                  shared_mask_rows=len(rows) // ROWS_BYTES,
+                  compressed_maps=sorted(packed_maps),
+                  map_bytes=dict(plain=len(packed_maps) * MAP_BYTES, compressed=sum(map(len, packed_maps.values()))),
                   compressed_pictures=sorted(compressed),
                   compressed_bytes=dict(plain=sum(entries[i]['tiles'] * TILE_BYTES for i in compressed),
                                     compressed=sum(len(data) for data in compressed.values())))
