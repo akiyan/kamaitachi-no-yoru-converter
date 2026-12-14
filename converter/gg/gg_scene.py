@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 import gg_picture as picture  # noqa: E402
 import gg_profile  # noqa: E402
 import gg_video as video  # noqa: E402
+import noise_texture  # noqa: E402
 import route_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -95,14 +96,11 @@ def allocation_blocks(rom, number):
 # Curtain cels of picture effect $30 (decoder tools/picture_effect_30.py): blank, first, second.
 CURTAIN_LEFT, CURTAIN_RIGHT = (None, 0, 1), (None, 3, 4)
 EFFECT_CURTAINS, EFFECT_SNOW, EFFECT_STOP = 0x30, (0x08, 0x09), 0x00
-# $1D dissolves from black into red noise with the figures loaded meanwhile as dark shapes on it (stands
-# until the next fade; the text goes over it). A procedural noise in the colors of the source's screen
-# stands for the source's: a state of its own background number, and it comes as a fade.
+# $1D: the picture's record marks a turning palette, also when loaded from a bookmark.
 EFFECT_RED_NOISE, RED_NOISE = 0x1D, 0x100 | 0x1D
-RED_GROUND = (7, 1, 4)                                  # 5-bit, as the next
-RED_SPECKS = ((10, 2, 6), (13, 3, 7), (4, 1, 2), (2, 0, 1), (0, 0, 0))
-RED_SHAPES = (0, 0, 3)
-RED_LOAD = 40                                           # frames before it starts to come
+NOISE_FLAG = POOL + 1
+NOISE_SLOTS = SLOT_SELECTED - 1                         # ground 0, trails 1-12, text 13-15
+NOISE_OFFSETS = np.rint(np.linspace(0, noise_texture.TRAIL_COLOURS - 1, NOISE_SLOTS)).astype(int)
 # $0E lets blood run down from the top of the black screen until it is flat red (216 frames, measured;
 # the text of the ending goes over it). Stages of a procedural picture stand for the source's: the
 # band and its drips over the first 100 frames, then the gaps fill and the screen turns red.
@@ -509,7 +507,7 @@ def plan(tokens, source, rom, states=None):
             command = dict(steps=next(steps))
             if token[0] == 'effect' and token[1] == EFFECT_RED_NOISE:
                 current = RED_NOISE
-                command.update(maximum=largest(current, rom, found), load=RED_LOAD)
+                command.update(maximum=largest(current, rom, found), load=0)
             elif token[0] == 'effect' and token[1] == EFFECT_BLOOD:
                 current = BLOOD
                 command.update(maximum=largest(current, rom, found), load=0)
@@ -524,7 +522,7 @@ def plan(tokens, source, rom, states=None):
 def largest(background, rom, found):
     """fade_maximum of a background, also of the effects' pictures."""
     if background == RED_NOISE:
-        return max(max(RED_GROUND), *map(max, RED_SPECKS))
+        return max(map(max, noise_texture.colours(rom)))
     if background == BLOOD:
         return 31                       # the glyph on it is white
     return fade_maximum(rom, found[background])
@@ -619,13 +617,31 @@ def end_glyph(rom, step):
     return dots & (np.random.default_rng(EFFECT_END_GLYPH).random((32, 32)) < END_GLYPH_STEPS[step][0])
 
 
-def red_noise():
-    """$1D's ground at the source's size (224, 256, 3), 5-bit: noise mirrored in both directions, as it is."""
-    rng = np.random.default_rng(EFFECT_RED_NOISE)
-    colors = np.array([RED_GROUND, *RED_SPECKS])
-    quarter = colors[rng.choice(len(colors), (56, 64), p=(.6, .1, .06, .1, .08, .06))].repeat(2, 0).repeat(2, 1)
-    half = np.concatenate((quarter, quarter[:, ::-1]), axis=1)
-    return np.concatenate((half, half[::-1]))
+def noise_indices(source, sets, figures, rom):
+    """Source colour numbers, with the figures in black (0)."""
+    from PIL import Image
+    numbers = noise_texture.screen(rom, noise_texture.walk())
+    for figure, frame in figures:
+        if figure & TINT:
+            continue
+        entry = next(f for f in sets[figure]['frames'] if f['frame_id'] == frame)
+        numbers[np.asarray(Image.open(source / entry['output']).convert('RGBA'))[:224, :, 3] > 0] = 0
+    return numbers
+
+
+def fit_noise(numbers, colors):
+    """Keep the trails' phases: neither average pixels nor merge equal RGBs at phase zero."""
+    from PIL import Image
+    places = np.rint(np.linspace(1, NOISE_SLOTS, noise_texture.TRAIL_COLOURS)).astype(int)
+    lookup = np.array([SLOT_SHADOW, 0, *places], dtype=np.uint8)
+    slots = lookup[np.asarray(Image.fromarray(numbers).resize((video.WIDTH, video.HEIGHT), Image.NEAREST))]
+    levels = np.zeros((32, 3), dtype=int)
+    levels[0] = colors[0]
+    levels[1:SLOT_SELECTED] = np.asarray(colors)[1 + NOISE_OFFSETS]
+    for s, rgb in TEXT_COLORS.items():
+        levels[s] = levels[16 + s] = rgb
+    return (video.color_word(video.quantize(levels)).tolist(), levels, slots,
+            np.zeros((video.HEIGHT // 8, video.WIDTH // 8), dtype=np.uint8))
 
 
 def render(source, found, sets, state, rom=None):
@@ -645,12 +661,7 @@ def render(source, found, sets, state, rom=None):
             five[y:y + 32, x:x + 32][end_glyph(rom, marks[END_GLYPH])] = (31, 31, 31)
         return Image.fromarray(video.sfc_8bit(five).astype(np.uint8))
     if background == RED_NOISE:
-        five = red_noise()
-        for figure, frame in figures:
-            if figure & TINT:
-                continue
-            entry = next(f for f in sets[figure]['frames'] if f['frame_id'] == frame)
-            five[np.asarray(Image.open(source / entry['output']).convert('RGBA'))[:224, :, 3] > 0] = RED_SHAPES
+        five = np.array([(0, 0, 0), *noise_texture.colours(rom)])[noise_indices(source, sets, figures, rom)]
         return Image.fromarray(video.sfc_8bit(five).astype(np.uint8))
     five = FIVE_OF_8BIT[np.asarray(source_image(source, found[background]).convert('RGB'))[:224]]
     covered = np.zeros(five.shape[:2], dtype=bool)
@@ -755,7 +766,7 @@ def pack(fitted, backgrounds=None):
         # 360 entries; a picture with a wide band saves that band's cells.
         shared = [value for value, count in collections.Counter(cells).most_common(SHARED_TILES)
                   if count >= SHARED_LEAST]
-        record += bytes(1) + b''.join(value.to_bytes(2, 'little')
+        record += bytes((int(backgrounds[k] == RED_NOISE),)) + b''.join(value.to_bytes(2, 'little')
                                       for value in (shared + [0xFFFF] * SHARED_TILES)[:SHARED_TILES])
         records += record + bytes(RECORD - len(record))
         if len(records) % 0x4000 == PER_BANK * RECORD:      # the next record starts a bank
@@ -795,6 +806,10 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
         waiting = []
         for background in dict.fromkeys(b for b, _, _ in states):
             members = [k for k, (b, _, _) in enumerate(states) if b == background]
+            if background == RED_NOISE:
+                for k in members:
+                    fitted[k] = fit_noise(noise_indices(source, sets, states[k][1], rom), noise_texture.colours(rom))
+                continue
             # A background of the route has the route's states' palettes; its states on other ways and its
             # states in the lens keep to them.
             first = [k for k in members if k < route_states and not lensed(states[k])]
@@ -832,7 +847,8 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
                         **{f'palette_{k}': f[3] for k, f in enumerate(fitted)},
                         **{f'cram_{k}': np.array(f[0]) for k, f in enumerate(fitted)})
     script = curtain_effect(source).load(rom)['script'] if any(c for _, _, c in states) else []
-    report = dict(format='kamaitachi-gg-scene', version=3, curtain_script=[list(p) for p in script],
+    report = dict(format='kamaitachi-gg-scene', version=4, curtain_script=[list(p) for p in script],
+                  noise_colors=noise_texture.colours(rom),
                   states=[[b, [list(f) for f in figs], list(cels) if cels else None] for b, figs, cels in states],
                   snowy=sorted(snowy), backgrounds=len({b for b, _, _ in states}), tiles=count, tile_bytes=len(tiles),
                   scene_bytes=len(records), record=RECORD, per_bank=PER_BANK, stretched=stretched)
@@ -857,6 +873,10 @@ def defines(report):
                    SCENE_STRETCH_END=STRETCH_END)
     return dict(**stretch, SCENE_RECORD=report['record'], SCENE_POOL=POOL, SCENE_SHARED=SHARED, SCENE_SHARED_TILES=SHARED_TILES, SCENE_PER_BANK=report['per_bank'], SCENE_CELL_ROWS=rows,
                 SCENE_NT_ADDRESSES=names, SCENE_SHADOW_CELL=SHADOW_CELL,
+                NOISE_FLAG=NOISE_FLAG, NOISE_BRIGHTEN=noise_texture.BRIGHTEN,
+                NOISE_SLOTS=NOISE_SLOTS, NOISE_RAMP=noise_texture.TRAIL_COLOURS,
+                NOISE_OFFSETS='{' + ','.join(map(str, NOISE_OFFSETS)) + '}',
+                NOISE_COLORS='{' + ','.join('{%d,%d,%d}' % tuple(c) for c in report['noise_colors']) + '}',
                 SCENE_BLADES='{' + ','.join(map(str, blades())) + '}', SCENE_BLADE_CLOSE_LEAD=BLADE_LEADS[0],
                 SCENE_IRIS_LEAD=IRIS_LEAD, SCENE_WAVE_TABLES=len(WAVE_AMPLITUDES),
                 SCENE_SHUTTER_FIRST=SHUTTER_FIRST, SCENE_SHUTTER_TABLES=SHUTTER_FIRST - SHUTTER_LAST + 1,

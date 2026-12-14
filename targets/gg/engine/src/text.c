@@ -159,6 +159,7 @@ const unsigned char row_of[CELLS] = SCENE_CELL_ROWS;      /* draw.s refresh_cell
 unsigned char black = 1;                        /* the background colors are black */
 
 static unsigned char fade_active, fade_in;
+static unsigned char noise_on;
 unsigned char cram_due;
 unsigned char text_dark;                 /* the text's colors are black (after DARKEN, until a picture) */
 static const unsigned char text_levels[9] = SCENE_TEXT_LEVELS;  /* 5-bit levels of slots 13, 14, 15 */
@@ -326,7 +327,10 @@ static void fade_frame(void)
     if (fade_in) {
         loss = done >= fade_maximum ? 0 : fade_maximum - done;
         black = 0;
-        fade_colors(loss);
+        if (noise_on) {
+            SLOT1 = 1;
+            noise_frame(fade_step);
+        } else fade_colors(loss);
     } else if (fade_step + 1 >= fade_count) {
         black = 1;
         fade_colors(0);
@@ -541,6 +545,10 @@ static void frame(void)
     }
     queue_dirty();
     fade_frame();
+    if (noise_on && !black && !cram_due && !fade_active) {
+        SLOT1 = 1;
+        noise_frame(NOISE_BRIGHTEN);
+    }
     refresh(0);
     wait_vblank();
     __asm__("di");
@@ -694,6 +702,7 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
     memcpy(pic_levels, record + 64, sizeof(pic_levels));
     memcpy(pic_cells, record + 160, sizeof(pic_cells));
     tiles_bank = TILES_BANK + record[SCENE_POOL];
+    noise_on = record[NOISE_FLAG];
     for (k = 0; k < SCENE_SHARED_TILES; k++) {
         /* The tiles this picture's cells share, each into its own place in VRAM once, so that those
          * cells are drawn by their name table entry alone. Slot 1 goes back to the record's bank,
@@ -752,6 +761,7 @@ static void picture(unsigned int index, unsigned char load, unsigned char speed,
         blade_clock = blade_iris ? -1 : elapsed >= SCENE_BLADE_OPEN_LEAD ? 0 : (signed char)elapsed - SCENE_BLADE_OPEN_LEAD;
     }
     start_fade(1, speed, arg & 0x7F, elapsed >= load ? 0 : load - elapsed);
+    if (noise_on) fade_count = NOISE_BRIGHTEN;
     if (arg & 0x80) while (fade_active) frame();        /* not the blades: they go on with the text */
 }
 
@@ -873,6 +883,7 @@ static void blades(unsigned char arg)
 /* $00: the snow stops; after the curtains the source blanks the picture (the text stays). */
 static void still(void)
 {
+    noise_on = 0;
     if (wave_on) {
         *(volatile unsigned char *)0xFFFE = 1;
         wave_stop();
