@@ -139,8 +139,12 @@ def _segments(part, pitch, moves, start, end, psg=False):
     """[(clock, key, shift)] of a note: its pitch at the key-on and after each move of it. The shift is the
     YM2413's f-number (up is higher) or, on the PSG, its tone period (up is lower)."""
     out = []
+    # A slide can land on the release tick. Write that pitch on the last sounding
+    # tick so the tail rings there, without extending the gate or retriggering.
     for at, value in [(start, pitch)] + [(clock(t), p) for t, p in moves]:
-        at = max(start, min(at, end))
+        if at > end:
+            break
+        at = max(start, min(at, end - 1))
         heard = rom_song.semitones(part, value)
         key = round(heard)
         if out and abs(heard - out[0][1]) < 1.0:
@@ -609,8 +613,10 @@ def _part(song, name, line, parts, total, voices, used_voices, on_noise, rom, cu
                 rate_now = rate
         # The noise has no pitch of its own: a hit is a note at its rate, so only a tone takes the segments
         # of the source's pitch (and its moves: the driver's vibrato and slides).
-        pitch = [] if drum_part else _segments(part, note[4], (note[8] or {}).get('moves', ()),
-                                               start, start + length, psg=psg)
+        # notes() keeps the pitch history separately from the ADSR and release in note[8].
+        # Enable it as each arrangement is checked for playback and bank size.
+        moves = ((t, p) for t, p in note[6] if t <= audible_of(note)) if song.get('msx_pitch_moves') else ()
+        pitch = [] if drum_part else _segments(part, note[4], moves, start, start + length, psg=psg)
         if not curves:
             step, _ = volume(level_of(note, part))
             if step != volume_now:

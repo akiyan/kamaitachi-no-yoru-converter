@@ -594,9 +594,15 @@
         "1": 14,
         "2": 2
       },
+      "msx_pitch_moves": true,
       "msx_gains": {
-        "3": -2.3,
-        "4": -4.7
+        "0": 3.5,
+        "1": -2.6,
+        "2": 1.1,
+        "3": -1.1,
+        "4": 1.0,
+        "5": 2.0,
+        "6": -1.7
       },
       "msx_notes": "MSX2 (2026-11-29): the flute-like melody (voices 0 and 1, which play one line in turn) on one FM channel as the organ, the bass (voice 3) on the acoustic bass, the guitar's two strings (voices 4 and 5) on the guitar, and the drums (voice 2) on the chip's own five: the kick on the BD tuned to its 55 Hz, the toms on the TOM tuned by pitch, the hi-hat on the HH and the snare on the SD. The AY's noise reaches no lower than 1441 Hz, where this song's kick sits at 55 and its toms at 71-169, so the rhythm block plays them instead (its channels 7 to 9 leave F1 to F6 for the melody, which is one more than this song needs).",
       "md_parts": {
