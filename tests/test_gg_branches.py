@@ -187,7 +187,10 @@ def run(program, options):
     at, taken, out, chosen = 0, None, [], iter(options)
     while True:
         op = program[at]
-        if op & 0x80:
+        if op >= gg_text.SHORT_GLYPH:
+            out.append(op - gg_text.SHORT_GLYPH)
+            at += 1
+        elif op & 0x80:
             out.append((op & 0x7F) << 8 | program[at + 1])
             at += 2
         elif op == gg_text.END:
@@ -240,7 +243,7 @@ class ProgramTests(unittest.TestCase):
     def test_a_way_that_rejoins_the_route_jumps_back(self):
         route = self.route + [('glyph', 4), ('glyph', 6)]
         back = route_text.Way(route[:2] + [('glyph', 3), ('glyph', 6)], 0, 2, 1, merge=3, rejoin=4)
-        long = [('glyph', 9)] * (gg_text.BANK // 2 + 100)  # the route's rest past a bank
+        long = [('glyph', 9)] * (gg_text.BANK + 100)  # the route's rest past a bank
         data = gg_text.program(route + long, self.font,
                                branches=[(back._replace(tokens=back.tokens + long), [], [])])
         g = self.glyph
@@ -261,14 +264,14 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(run(data, [2]), [g(1), ('choice', 3, 2), g(3), g(6)])
         self.assertEqual(run(data, [1]), [g(1), ('choice', 3, 1), g(4), g(3), g(6)])
         # Each way carries only its own: one glyph for way 2, and the shared ending once.
-        self.assertEqual(data.count(bytes([gg_text.GLYPH | g(6) >> 8, g(6) & 0xFF])), 2)
+        self.assertEqual(data.count(gg_text.SHORT_GLYPH + g(6)), 2)  # the choice and the ending
 
     def test_choice_names_the_alternatives_that_leave(self):
         data = gg_text.program(self.route, self.font, branches=[(self.one, [], [])])
-        self.assertEqual(list(data[2:5]), [gg_text.CHOICE, 3, 0 | 1 << (gg_text.SELECTED_BITS + 2)])
+        self.assertEqual(list(data[1:4]), [gg_text.CHOICE, 3, 0 | 1 << (gg_text.SELECTED_BITS + 2)])
 
     def test_ways_in_later_banks(self):
-        long = [('glyph', 1)] * (gg_text.BANK // 2 + 100)
+        long = [('glyph', 1)] * (gg_text.BANK + 100)
         data = gg_text.program(self.route + long, self.font, branches=[(self.one, [], [])])
         g = self.glyph
         self.assertGreater(len(data), gg_text.BANK)

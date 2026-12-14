@@ -7,6 +7,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/gg')]
 import route_text  # noqa: E402
+import gg_rom  # noqa: E402
+import gg_save  # noqa: E402
 import gg_text  # noqa: E402
 
 PUNCT = {token: 0x6E0 + token - 0x1058 for token in range(0x1058, 0x1062)}
@@ -110,18 +112,48 @@ class TokenTests(unittest.TestCase):
 
 
 class ProgramTests(unittest.TestCase):
-    def test_encoding_and_bank_boundary(self):
-        f = font({5: 10, 6: 10})
-        data = gg_text.program([('glyph', 6), ('name', 1), ('sync', 2), ('para',), ('clear',)], f)
-        index = f.index[6]
-        self.assertEqual(data, bytes([0x80, index, gg_text.NAME, 1, gg_text.SYNC, 2, gg_text.PARA, gg_text.CLEAR,
-                                      gg_text.END]))
-        data = gg_text.program([('choice', 1, [(5, [('glyph', 6), ('lf',)]), (6, [('name', 0)])])], f)
-        self.assertEqual(data, bytes([gg_text.CHOICE, 2, 1, gg_text.OPTION, 0, f.index[5], 0x80, index, gg_text.LF,
-                                      gg_text.OPTION, 0, index, gg_text.NAME, 0, gg_text.CHOOSE, gg_text.END]))
-        long = gg_text.program([('glyph', 5)] * 8200, f)
-        self.assertEqual(long[gg_text.BANK - 2], gg_text.NEXT_BANK)
-        self.assertEqual(long[gg_text.BANK:gg_text.BANK + 2], bytes([0x80, f.index[5]]))
+    def test_short_codes_follow_the_glyph_ops_actually_emitted(self):
+        prefix = [('glyph', 2), ('choice', 1, [(0, [('glyph', 9), ('name', 0), ('lf',)]),
+                                               (1, [('glyph', 9), ('glyph', 5)])])]
+        tail = [('glyph', 3)] * 2
+        ways = [route_text.Way(prefix + [('glyph', 4)] + tail),
+                route_text.Way(prefix + [('glyph', 9)] + tail, 0, 2, 0)]
+        counts = gg_text.glyph_counts(ways, [None, (0, 3, 3)])
+        self.assertEqual(counts, {9: 3, 3: 2, 2: 1, 4: 1, 5: 1})
+        f = font({n: n + 3 for n in range(10)})
+        f.order(counts)
+        # Ties are in source code order. The font and bookmark table use the new indices too.
+        self.assertEqual(f.codes[:7], [9, 3, 2, 4, 5, 0, 1])
+        self.assertEqual(f.index[9], 0)
+        self.assertEqual(f.data()[0] & 0x3F, f.width[9])
+        self.assertEqual(gg_save.codes_table(f.codes)[:4], bytes([9, 0, 3, 0]))
+
+    def test_glyph_encoding_in_text_and_choices(self):
+        f = font({n: 10 for n in range(0x701)})
+        glyphs = [('glyph', n) for n in (0, 120, 121, 0x6FF)]
+        encoded = [0x87, 0xFF, 0x80, 121, 0x86, 0xFF]
+        data = gg_text.program(glyphs + [('name', 1), ('sync', 2), ('para',), ('clear',)], f)
+        self.assertEqual(list(data), encoded + [gg_text.NAME, 1, gg_text.SYNC, 2, gg_text.PARA, gg_text.CLEAR,
+                                                gg_text.END])
+        data = gg_text.program([('choice', 1, [(5, glyphs + [('lf',)]), (0x6FF, [('name', 0)])])], f)
+        self.assertEqual(list(data), [gg_text.CHOICE, 2, 1, gg_text.OPTION, 0, 5, *encoded, gg_text.LF,
+                                      gg_text.OPTION, 6, 0xFF, gg_text.NAME, 0, gg_text.CHOOSE, gg_text.END])
+        with self.assertRaisesRegex(ValueError, '0x700'):
+            gg_text.program([('glyph', 0x700)], f)
+
+    def test_neither_form_crosses_a_bank_boundary(self):
+        f = font({n: 10 for n in range(122)})
+        for n, encoded in [(120, [0xFF]), (121, [0x80, 121])]:
+            at = gg_text.BANK - len(encoded)
+            data = gg_text.program([('glyph', 0)] * at + [('glyph', n)], f)
+            self.assertEqual(data[at], gg_text.NEXT_BANK)
+            self.assertEqual(list(data[gg_text.BANK:]), encoded + [gg_text.END])
+
+    def test_only_new_text_reports_enable_short_glyphs(self):
+        report = dict(names=[[1], [2]], cursors=[3, 4], ellipsis=5, glyphs=6)
+        self.assertEqual(gg_rom.text_defines(report)['TEXT_SHORT_GLYPH'], 0x100)
+        report['short_glyph'] = gg_text.SHORT_GLYPH
+        self.assertEqual(gg_rom.text_defines(report)['TEXT_SHORT_GLYPH'], 0x87)
 
 
 class LayoutTests(unittest.TestCase):

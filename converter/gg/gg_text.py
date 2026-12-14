@@ -31,6 +31,7 @@ color) starts on the first alternative, as the source's, and moves with up and d
 alternatives as it reaches them; only the fixed route's and those with a branch go on.
 """
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 import sys
@@ -93,7 +94,9 @@ EFFECT_CURTAINS, EFFECT_SNOW, EFFECT_STOP = 0x30, (0x08, 0x09), 0x00
 # black, route_text 'morph'). The story starts at MORPH_FULL, which the pictures' colors are: only steps
 # below it change them (as the Mega Drive's PORT_MORPH).
 MORPH_FULL = 30
-GLYPH = 0x80                    # 0x80 | index >> 8, index & 0xFF
+GLYPH = 0x80                    # $80-$86: 0x80 | index >> 8, index & 0xFF
+SHORT_GLYPH = 0x87              # $87-$FF: SHORT_GLYPH + index, no second byte
+SHORT_COUNT = 256 - SHORT_GLYPH
 RECORD = 32                     # bytes per glyph in the font banks: width | class << 6, 0, 14 rows of 2 bytes
 TEXT_KINDS = ('glyph', 'name', 'lf', 'para', 'wait', 'clear', 'choice')
 BANK = 0x4000
@@ -130,20 +133,38 @@ def codes(tokens, names):
     return used
 
 
+def glyph_counts(ways, shares):
+    """Count only glyph ops that reach the ROM: no repeated prefixes or shared tails, and no OPTION
+    labels (a word even for a frequent glyph), cursors or glyphs filled in by NAME."""
+    counts = Counter()
+    for way, share in zip(ways, shares):
+        for token in way.tokens[way.start:share[2] if share else None]:
+            if token[0] == 'glyph':
+                counts[token[1]] += 1
+            elif token[0] == 'choice':
+                counts.update(t[1] for _, body in token[2] for t in body if t[0] == 'glyph')
+    return counts
+
+
 def layout_class(code):
     return 1 if code in SOURCE_OPEN else 0 if code in SOURCE_CLOSE else 2
 
 
 class Font:
     def __init__(self, glyphs, codes):
-        self.codes = sorted(codes)
-        self.index = {c: k for k, c in enumerate(self.codes)}
+        self.codes = list(codes)
+        self.order(Counter())
         self.width, self.rows = {}, {}
         for c in self.codes:
             width, rows = glyphs[c]
             if any(rows[:2]) or any(r & 1 for r in rows):
                 raise ValueError(f'Glyph {c:#x} leaves the 14-row box or its shadow column')
             self.width[c], self.rows[c] = width, rows[2:]
+
+    def order(self, counts):
+        """Put the most frequent glyphs first so their short ops need no lookup table in the runtime."""
+        self.codes.sort(key=lambda c: (-counts[c], c))
+        self.index = {c: k for k, c in enumerate(self.codes)}
 
     def data(self):
         out = bytearray()
@@ -240,6 +261,15 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
             out.extend(bytes(-len(out) % BANK))
         out.extend(values)
 
+    def emit_glyph(code):
+        index = font.index[code]
+        if index < SHORT_COUNT:
+            emit(SHORT_GLYPH + index)
+        elif index < (SHORT_GLYPH - GLYPH) << 8:
+            emit(GLYPH | index >> 8, index & 0xFF)
+        else:
+            raise ValueError(f'Glyph index {index:#x} reaches the short glyph ops')
+
     def lower(number, tokens, start, scene, music, share=None):
         """Way `number`'s own tokens; scene and music are its whole tokens' commands. One that shares a
         tail (partner, the partner's token, its own) stops there and jumps into the partner's code."""
@@ -271,8 +301,7 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
                     next(music, None)
                 continue
             if kind == 'glyph':
-                code = font.index[token[1]]
-                emit(GLYPH | code >> 8, code & 0xFF)
+                emit_glyph(token[1])
             elif kind == 'name':
                 emit(NAME, token[1])
             elif kind == 'choice':
@@ -284,8 +313,7 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
                     emit(OPTION, font.index[label] >> 8, font.index[label] & 0xFF)
                     for part in body:
                         if part[0] == 'glyph':
-                            code = font.index[part[1]]
-                            emit(GLYPH | code >> 8, code & 0xFF)
+                            emit_glyph(part[1])
                         elif part[0] == 'name':
                             emit(NAME, part[1])
                         else:
@@ -815,6 +843,8 @@ def build(source, output, rom, music=None, sfx=None):
     shares = route_text.shared_tails(json.loads((source / 'route/route.json').read_text()), ways,
                                      route_text.punctuation_glyphs(ROOT), carried)
     ways = [way._replace(tokens=own) for way, own in zip(ways, carried)]
+    counts = glyph_counts(ways, shares)
+    font.order(counts)
     tokens = ways[0].tokens
     sounds = []
     for way in ways:
@@ -857,7 +887,8 @@ def build(source, output, rom, music=None, sfx=None):
     (output / 'save-pages.bin').write_bytes(save_table)
     (output / 'save-codes.bin').write_bytes(gg_save.codes_table(font.codes))
     (output / 'save-pages.json').write_text(json.dumps(save_pages) + '\n')
-    result = dict(format='kamaitachi-gg-text', version=3,
+    result = dict(format='kamaitachi-gg-text', version=4, short_glyph=SHORT_GLYPH,
+                  glyph_ops=sum(counts.values()), short_glyph_ops=sum(counts[c] for c in font.codes[:SHORT_COUNT]),
                   cursors=[font.index[CURSOR_ARROW], font.index[CURSOR_PAGE]], ellipsis=font.index[ELLIPSIS],
                   glyphs=len(font.codes), font_bytes=len(data),
                   program_bytes=len(text), tokens=len(tokens), names=[[font.index[c] for c in n] for n in names],

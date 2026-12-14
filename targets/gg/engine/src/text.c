@@ -1003,7 +1003,14 @@ static void name(unsigned char which, unsigned char typing)
     }
 }
 
-/* The next op, past a bank's end. */
+/* A glyph op, already read. The most frequent glyphs come first in the font, so the
+ * short form needs neither another byte nor a table. OP_OPTION's label stays a word. */
+static unsigned int glyph_index(unsigned char op)
+{
+    if (op >= TEXT_SHORT_GLYPH) return op - TEXT_SHORT_GLYPH;
+    return ((op & 0x7F) << 8) | next_byte();
+}
+
 /* OP_JUMP's bytes: a way that rejoins the route goes on at the route's code (bank from TEXT_BANK, address). */
 static void jump(void)
 {
@@ -1015,6 +1022,7 @@ static void jump(void)
     text_ptr = (const unsigned char *)to;
 }
 
+/* The next op, past a bank's end or a jump. */
 static unsigned char peek(void)
 {
     for (;;) {
@@ -1061,7 +1069,7 @@ static void option(unsigned char typing)
         unsigned char op = peek();
         if (op & 0x80) {
             text_ptr++;
-            glyph(((op & 0x7F) << 8) | next_byte());
+            glyph(glyph_index(op));
             if (typing) frame();
         } else if (op == OP_NAME) {
             text_ptr++;
@@ -1131,7 +1139,7 @@ static unsigned char fits(unsigned char to_line_feed)
     for (;;) {
         unsigned char op = next_byte();
         if (op & 0x80) {
-            glyph(((op & 0x7F) << 8) | next_byte());
+            glyph(glyph_index(op));
             continue;
         }
         if (op == OP_NAME) name(next_byte(), 0);
@@ -1227,7 +1235,7 @@ static void option_short(unsigned char typing)
         const unsigned int *p;
         if (op & 0x80) {
             text_ptr++;
-            one[0] = ((op & 0x7F) << 8) | next_byte();
+            one[0] = glyph_index(op);
             p = one;
         } else if (op == OP_NAME) {
             text_ptr++;
@@ -1496,7 +1504,7 @@ void text_run(void)
     for (;;) {
         unsigned char op = next_byte();
         if (op & 0x80) {
-            glyph(((op & 0x7F) << 8) | next_byte());
+            glyph(glyph_index(op));
             frame();
             for (k = glyph_delay; k; k--) frame();
             continue;

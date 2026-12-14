@@ -119,6 +119,7 @@ def text_defines(text):
     arrow, page = text['cursors']
     maps = text.get('morph_maps') or [list(range(32))]     # (one map: C has no empty arrays)
     return {'TEXT_NAMES': '{' + names + '}', 'TEXT_CURSOR_ARROW': arrow, 'TEXT_CURSOR_PAGE': page,
+            'TEXT_SHORT_GLYPH': text.get('short_glyph', 0x100),
             'TEXT_ELLIPSIS': text['ellipsis'], 'TEXT_MORPH_COUNT': len(maps), 'SAVE_PAGES': text.get('save_pages', 0),
             'SAVE_CODES': text['glyphs'], 'SAVE_CRC_TABLE': gg_save.crc_table(),
             'TEXT_MORPH_MAPS': '{' + ','.join('{' + ','.join(map(str, m)) + '}' for m in maps) + '}'}
