@@ -603,6 +603,44 @@ _clear_stale::
 	pop	ix
 	ret
 
+; void unpack_cells(const unsigned int *runs): HL = gg_scene.cell_runs. Only at picture load;
+; figures and the opening effects need random access and keep uncompressed maps.
+_unpack_cells::
+	ld	de, #_pic_cells
+1$:	ld	a, (hl)
+	or	a
+	ret	z
+	jp	m, 2$
+	inc	hl
+	add	a, a			; 1..127 literal words
+	ld	c, a
+	ld	b, #0
+	ldir
+	jr	1$
+2$:	and	#0x3f
+	add	a, #2
+	ld	b, a
+	bit	6, (hl)			; Z: repeat, NZ: count up (kept through each word)
+	inc	hl
+	ld	c, (hl)
+	inc	hl
+	ld	a, (hl)
+	inc	hl
+	push	hl
+	ld	h, a
+	ld	l, c
+3$:	ld	a, l
+	ld	(de), a
+	inc	de
+	ld	a, h
+	ld	(de), a
+	inc	de
+	jr	z, 4$
+	inc	hl
+4$:	djnz	3$
+	pop	hl
+	jr	1$
+
 ; void mark_changes(const unsigned int *cells): HL = another state's 360 cells.
 ; Copies the cells that differ into _pic_cells and marks them stale (counting
 ; _text_stale for each newly stale cell).

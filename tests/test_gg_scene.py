@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
@@ -200,18 +201,58 @@ class SceneTests(unittest.TestCase):
         palette[0, 1] = 1
         cram = list(range(32))
         levels = np.full((32, 3), 7)
-        fitted = [(cram, levels, slots, palette)] * (gg_scene.PER_BANK + 1)
+        fitted = [(cram, levels, slots, palette)]
         records, tiles, count = gg_scene.pack(fitted)
         self.assertEqual(count, 3)                              # the blank tile, the shadow's and color 3
         self.assertEqual(tiles[32:64], bytes([0, 0xFF, 0xFF, 0xFF] * 8))     # slot 14 in every pixel
         self.assertEqual(tiles[64:96], bytes([0xFF, 0xFF, 0, 0] * 8))
-        self.assertEqual(len(records), 0x4000 + gg_scene.RECORD)  # the last record starts a new bank
-        first = records[:gg_scene.RECORD]
-        self.assertEqual(int.from_bytes(first[2:4], 'little'), 1)
-        self.assertEqual(first[64:67], bytes([7, 7, 7]))
-        cells = [int.from_bytes(first[160 + 2 * k:162 + 2 * k], 'little') for k in range(360)]
+        (colors, shared, cells), = records
+        self.assertEqual(int.from_bytes(colors[2:4], 'little'), 1)
+        self.assertEqual(colors[64:67], bytes([7, 7, 7]))
+        self.assertEqual(shared, bytes(2) + b'\xff' * 6)
         self.assertEqual(cells[:3], [0, 2 | 0x8000, 0])
-        self.assertEqual(records[0x4000:0x4000 + gg_scene.RECORD], first)
+
+    def test_cell_runs(self):
+        # The literal count is in words; a run's length is its low six bits plus two.
+        literal = list(range(0, 256, 2))
+        cells = literal + [0x8123] * 65 + list(range(0x80fe, 0x813f)) + [5, 6, 7 | 0x8000, 7 | 0x8000]
+        self.assertEqual(gg_scene.cell_runs(cells),
+                         b'\x7f' + struct.pack('<127H', *literal[:127]) + b'\x01\xfe\x00'
+                         b'\xbf\x23\x81\xff\xfe\x80\xc0\x05\x00\x80\x07\x80\x00')
+
+    def test_compact(self):
+        colors, other = bytes(162), bytes(161) + b'\x01'
+        shared = struct.pack('<4H', 0x8001, 2, 0xffff, 0xffff)
+        flat = (colors, shared, [2] * 360)
+        records = [flat, flat, (other, *flat[1:]), flat]
+        # Incompressible maps, including ones that must start in the next bank.
+        records += [(colors, shared, list(range(k, k + 720, 2))) for k in range(30)]
+        data, stats = gg_scene.compact(records, {3})
+        self.assertEqual(stats, dict(palettes=2, run_maps=3))
+        self.assertGreater(len(data), 0x4000)
+        for index, (palette, tiles, cells) in enumerate(records):
+            address, bank, runs, color, color_bank = struct.unpack_from('<HBBHB', data, 7 * index)
+            self.assertEqual(runs, index < 3)
+            mapping = tiles + (gg_scene.cell_runs(cells) if runs else struct.pack('<360H', *cells))
+            for block, at, number in ((mapping, address, bank), (palette, color, color_bank)):
+                self.assertTrue(0x4000 <= at <= 0x8000 - len(block))
+                start = number * 0x4000 + at - 0x4000
+                self.assertEqual(data[start:start + len(block)], block)
+        self.assertEqual(data[:7], data[7:14])        # identical state
+        self.assertEqual(data[:3], data[14:17])      # same map but different colors
+        self.assertEqual(data[4:7], data[25:28])     # same colors but a direct map
+        with self.assertRaisesRegex(ValueError, 'directory'):
+            gg_scene.compact([flat] * (0x4000 // 7 + 1), set())
+
+    def test_direct_maps_on_any_way(self):
+        tokens = [('bg', 1), ('effect', gg_scene.EFFECT_CURTAINS), ('effect', gg_scene.EFFECT_BLADES_OPEN),
+                  ('bg_out',), ('bg', 2), ('bg', 3), ('bg', 4), ('effect', gg_scene.EFFECT_IRIS_OPEN), ('bg', 5)]
+        commands = [dict(load=1, steps=[(0, 0)]), dict(steps=[(1, 0)]), dict(steps=[]), dict(maximum=0),
+                    dict(load=1, steps=[(10, 0)]), dict(load=1, steps=[(11, 0), (12, 1)]),
+                    dict(load=1, steps=[(13, 3)]), dict(steps=[]), dict(load=1, steps=[(14, 0)])]
+        ways = [route_text.Way(tokens), route_text.Way([('figure', 1, True)])]
+        direct = gg_scene.direct_states(ways, [commands, [dict(steps=[(0, 0)])]])
+        self.assertEqual(direct, set(range(15)) - {11})
 
     def test_blades(self):
         order = gg_scene.blades()
@@ -318,8 +359,11 @@ class SceneTests(unittest.TestCase):
         self.assertLess(columns.max() - columns.min(), 130)  # 240 of 256 at 5/6 of the usual 160
 
     def test_defines(self):
-        values = gg_scene.defines(dict(record=gg_scene.RECORD, per_bank=gg_scene.PER_BANK,
-                                       curtain_script=[[2, 0], [4, 1]], noise_colors=[[i, 0, 1] for i in range(15)]))
+        with self.assertRaisesRegex(ValueError, 'Rebuild'):
+            gg_scene.defines(dict(version=4))
+        values = gg_scene.defines(dict(version=5, curtain_script=[[2, 0], [4, 1]],
+                                       noise_colors=[[i, 0, 1] for i in range(15)]))
+        self.assertEqual((values['SCENE_POOL'], values['NOISE_FLAG']), (160, 161))
         self.assertEqual((values['NOISE_SLOTS'], values['NOISE_RAMP'], values['NOISE_BRIGHTEN']), (12, 14, 44))
         self.assertEqual(values['NOISE_COLORS'], '{' + ','.join('{%d,0,1}' % i for i in range(15)) + '}')
         self.assertEqual(values['NOISE_OFFSETS'], '{0,1,2,4,5,6,7,8,9,11,12,13}')
