@@ -214,6 +214,34 @@ def table(iris):
     return at, bytes(data), list(pairs)
 
 
+def flash_levels(t):
+    """The MD level each of the 8 levels becomes at the flash's blend t (0 to 31) towards white: the source
+    blends its 5-bit components linearly ($03:C97D), so the voltage is blended linearly here and the level
+    of the DAC (title_fade.DAC) nearest in lightness taken."""
+    import title_fade
+    out = []
+    for level in range(8):
+        volt = title_fade.DAC[level] + (255 - title_fade.DAC[level]) * t / 31
+        out.append(min(range(8), key=lambda k: abs(title_fade.lightness(title_fade.DAC[k]) - title_fade.lightness(volt))))
+    return out
+
+
+def flash_lines(flash):
+    """$11, the camera's flash (converter/md/iris.py flash()): each step's iris frame (the opening table's frame of
+    its radius), frames and its 8 levels' blended levels, packed a nibble each."""
+    rows = []
+    for step in flash['steps']:
+        frame = step['frame']
+        if not 0 <= frame < FRAMES - 1:
+            raise ValueError(f"The flash's step of radius {step['radius']} names iris frame {frame}")
+        levels = flash_levels(step['t'])
+        packed = sum(level << (4 * k) for k, level in enumerate(levels))
+        rows.append(f"{{{frame},{step['frames']},0x{packed:08X}}}")
+    return [f"#define PORT_CAMERA_FLASH_STEPS {len(flash['steps'])}", f"#define PORT_CAMERA_FLASH_DELAY {flash['delay']}",
+            'typedef struct { u16 frame, frames; u32 levels; } PortCameraFlashStep;',
+            'static const PortCameraFlashStep port_camera_flash_steps[PORT_CAMERA_FLASH_STEPS] = {' + ','.join(rows) + '};']
+
+
 def header_lines(iris):
     at, data, masks = table(iris)
     slots = [slot_tile(s) for s in range(POOL)]
@@ -228,4 +256,5 @@ def header_lines(iris):
             + ','.join('{' + ','.join(map(str, row)) + '}' for row in at) + '};',
             f'static const u8 port_iris_lines[{len(data)}] = {{' + ','.join(map(str, data)) + '};',
             'static const u32 port_iris_masks[][2] = {'
-            + ','.join(f'{{0x{a:08X},0x{b:08X}}}' for a, b in masks) + '};']
+            + ','.join(f'{{0x{a:08X},0x{b:08X}}}' for a, b in masks) + '};'] + \
+        (flash_lines(iris['flash']) if iris.get('flash') else [])
