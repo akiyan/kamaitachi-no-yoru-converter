@@ -1,0 +1,110 @@
+{
+  "groups": [
+    {
+      "name": "タイトル・名前入力",
+      "tracks": [
+        {"song": 348, "display": "KAMAITACHI NO YORU"},
+        {"song": 318, "display": "INTRODUCTION", "title": "Introduction（名前入力）"}
+      ]
+    },
+    {
+      "name": "ミステリー編・早期解決",
+      "tracks": [
+        {"song": 342, "display": "GERENDE NO KOIBITO TACHI", "scene": "$05:FE7E"},
+        {"song": 300, "display": "PENSION SPUR", "scene": "$06:81EA"},
+        {"song": 301, "display": "HANA NO OL 3NINGUMI", "scene": "$06:8564"},
+        {"song": 303, "display": "WASHI GA KAYAMA YA!", "scene": "$06:8B28"},
+        {"song": 345, "display": "KOHAKUIRO NO MIKAZUKI", "scene": "$08:AC0A"},
+        {"song": 368, "display": "NITSUKAWASHIKUNAI KYAKU", "scene": "$08:B07C"},
+        {"song": 309, "display": "GISHIN ANKI", "scene": "$06:99AC"},
+        {"song": 343, "display": "OKURETE KITA KYAKU MIKIMOTO", "scene": "$06:A7D8"},
+        {"song": 305, "display": "AKUMU", "scene": "$06:BB70"},
+        {"song": 308, "display": "UROTSUKU SATSUJINHAN", "scene": "$06:C6C2"},
+        {"song": 310, "display": "HENNA BAMEN", "scene": "$08:C43A"},
+        {"song": 307, "display": "HITOTSU NO SUIRI", "scene": "$09:96F8"},
+        {"song": 311, "display": "KONRAN", "scene": "$0A:A786"},
+        {"song": 351, "display": "TOSHIO NO IKARI", "scene": "$0A:AC08"},
+        {"song": 427, "display": "SUTEKINA TAKARAMONO", "title": "すてきな宝物", "intro": 327, "scene": "$0A:B574"}
+      ]
+    },
+    {
+      "name": "ミステリー編・バッドエンドの追加曲",
+      "tracks": [
+        {"song": 324, "display": "BAD END 12", "title": "結末12の曲", "scene": "$08:BF6E"},
+        {"song": 323, "display": "BAD END 3", "title": "結末3の曲", "scene": "$0A:C60A"},
+        {"song": 325, "display": "BAD END 1", "title": "結末1の曲", "scene": "$0A:B0E6"}
+      ]
+    },
+    {
+      "name": "ミステリー編・透が刺される分岐の追加曲",
+      "tracks": [
+        {"song": 320, "display": "REQUIEM", "scene": "$07:8214"},
+        {"song": 306, "display": "SEMARIKURU KYOFU", "scene": "$07:C278"},
+        {"song": 316, "display": "NAGAI YORU NO HAJIMARI", "scene": "$07:DA2E"},
+        {"song": 370, "display": "SENRITSU", "scene": "$07:DEEE"},
+        {"song": 321, "display": "TOOI HI NO GENEI", "scene": "$08:A3BA"}
+      ]
+    },
+    {
+      "name": "ミステリー編・結末4の追加曲",
+      "tracks": [
+        {"song": 350, "display": "BAD END 4", "title": "結末4の曲", "scene": "$09:DD1A"},
+        {"song": 354, "display": "BAD END 4 PART 2", "title": "結末4の第二の曲", "scene": "$09:E1F8"}
+      ]
+    },
+    {
+      "name": "ミステリー編・結末5の追加曲",
+      "tracks": [
+        {"song": 315, "display": "BAD END 5", "title": "結末5の曲", "scene": "$09:B872"}
+      ]
+    },
+    {
+      "name": "ミステリー編・結末9の追加曲",
+      "tracks": [
+        {"song": 328, "display": "ROAD TO BAD END 9", "title": "結末9の道の曲"}
+      ]
+    },
+    {
+      "name": "暗号編の追加曲",
+      "tracks": [
+        {"song": 344, "display": "CHI NO TSUITA MESSAGE", "scene": "$0D:EF14"},
+        {"song": 229, "display": "SOUND EFFECT 29", "title": "暗号編の曲（効果音29）"},
+        {"song": 352, "display": "TSUISEKI", "title": "追跡"},
+        {"song": 349, "display": "IGAI NA KETSUMATSU", "title": "意外な結末"},
+        {"song": 330, "display": "SOUND 30", "title": "暗号編の曲（音30）", "scene": "$0D:F79A"}
+      ]
+    },
+    {
+      "name": "繰り返しプレイの追加曲",
+      "tracks": [
+        {"song": 360, "display": "OTOGIRISOU NO TV", "title": "弟切草のテレビの曲", "scene": "$0D:A20E"},
+        {"song": 304, "display": "ROAD TO ENDING 21", "title": "結末21の道の曲（音4）", "scene": "$0D:CEC0"},
+        {"song": 302, "display": "ENDING 21", "title": "結末21の曲（音2）", "scene": "$0D:E66A"},
+        {"song": 326, "display": "ROAD TO BAD END 18", "title": "5つ目の周回フラグの道の曲", "scene": "$0C:B698"},
+        {"song": 319, "display": "BAD END 18", "title": "結末18の道の曲", "scene": "$0C:BE34"}
+      ]
+    },
+    {
+      "name": "繰り返しプレイ・ピアノ線の分岐の追加曲",
+      "tracks": [
+        {"song": 346, "display": "PIANO WIRE", "title": "ピアノ線の場面の曲", "scene": "$0A:E338"},
+        {"song": 356, "display": "ROAD TO BAD END 15", "title": "ピアノ線の場面へ向かう道の曲", "scene": "$0A:E73E"},
+        {"song": 355, "display": "BAD END 15", "title": "結末15の曲", "scene": "$0B:E1E8"}
+      ]
+    },
+    {
+      "name": "効果音曲",
+      "chapter": "効果音曲（お宝発見ファンファーレ・効果音12・疑問音）",
+      "tracks": [
+        {"song": 340, "display": "OTAKARA FANFARE", "scene": "$0E:91C8"},
+        {"song": 212, "display": "SOUND EFFECT 12", "title": "効果音12の曲", "scene": "$08:86D4"},
+        {"song": 358, "display": "GIMON ON", "title": "疑問音（効果音58）"}
+      ]
+    }
+  ],
+  "aliases": {
+    "327": {"song": 427, "why": "オルゴールの導入は結末曲の冒頭に含める（主題からオルゴールに戻る所も収録）。"},
+    "362": {"song": 309, "why": "初出の4秒オルゴール版は曲順の基準とし、鳴らすのは同じ旋律を使う長版のみ。"},
+    "407": {"song": 307, "why": "別ルートで同曲を途中から鳴らす制御値1の版。通常版のみにまとめる。"}
+  }
+}
