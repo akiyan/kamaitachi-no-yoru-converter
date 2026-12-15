@@ -129,6 +129,11 @@ python3 -m unittest discover -s tests
 
 ## ライセンス
 
-このリポジトリのコードはMITライセンスです（[LICENSE](LICENSE)）。ゲームROM、ROMから
-取り出したデータ、生成物には適用されません。同梱・利用する外部ソフトウェアは
-[THIRD_PARTY.md](THIRD_PARTY.md) を参照してください。
+Copyright (c) 2026 akiyan
+
+このコンバーターのコード（ブラウザ版・各機種のランタイムを含む）は、
+[GNU General Public License バージョン3](LICENSE) のみ（`GPL-3.0-only`）で提供します。
+従来のMITライセンスで提供した版は、引き続きその条件で利用できます。
+
+原作のROMやそこから取り出したデータの権利は含みません。生成したROMの配布を許可するものではありません。
+第三者のコードやフォントなどにはそれぞれのライセンスが適用されます（[第三者のライセンスと旧版の通知](THIRD_PARTY.md)）。

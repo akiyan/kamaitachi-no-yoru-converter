@@ -181,7 +181,7 @@ explain('scope', '変換対応範囲', [
   'プレイリストROMは各機種向けに変換した曲を聴くための単体の音楽プレイヤーです。',
 ]);
 explain('licenses', 'ライセンス', ['コンバーターのライセンスは原作やROMのデータには適用されません。'], {
-  'Converter ・ MIT': 'licenses/converter-MIT.txt', 'Phosphor Icons ・ MIT': 'licenses/phosphor-MIT.txt',
+  'Converter ・ GPL-3.0-only': 'licenses/converter-GPL-3.0-only.txt', 'Phosphor Icons ・ MIT': 'licenses/phosphor-MIT.txt',
   'Yuji Syuku ・ OFL': 'licenses/yuji-syuku-OFL.txt', 'Noto Serif JP ・ OFL': 'licenses/noto-serif-jp-OFL.txt',
   'Pyodide ・ Python ・ NumPy ・ Pillow': 'runtime/python/LICENSES.txt',
   'mml2vgm ・ GPL': 'runtime/mml/LICENSE-mml2vgm.txt', '.NET': 'runtime/mml/THIRD-PARTY-NOTICES.TXT',
