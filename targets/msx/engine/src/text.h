@@ -14,6 +14,9 @@ extern unsigned char text_bottom;
 /* The first row that may have text (0 but for the staff roll's page). */
 extern unsigned char text_top;
 
+/* The hero's and the heroine's names in story font indices, 0xFFFF after the last (names.c sets them). */
+extern unsigned int text_names[2][7];
+
 void text_run(void);
 /* Wait for the next frame and step the picture's fade (scene.c). */
 void text_frame(void);

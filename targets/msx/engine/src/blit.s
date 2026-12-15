@@ -22,6 +22,7 @@
         .globl  _band_recolor
         .globl  _blit_rows
         .globl  _recolor_table
+        .globl  _blit_code_masks
 
 VDP_DATA = 0x98
 VDP_CTRL = 0x99
@@ -163,6 +164,8 @@ next_row:
         ret
 
 ;; Per code (left ink, right ink, left shadow, right shadow: bits 3-0): keep, ink mask, shadow (entry 14).
+;; In RAM: names.c makes its glyphs without a shadow by keeping the shadow's nibbles here for a while.
+_blit_code_masks:
 code_masks:
         .db     0xFF,0x00,0x00, 0xF0,0x00,0x0E, 0x0F,0x00,0xE0, 0x00,0x00,0xEE
         .db     0xF0,0x0F,0x00, 0xF0,0x0F,0x00, 0x00,0x0F,0xE0, 0x00,0x0F,0xE0

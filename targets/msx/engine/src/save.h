@@ -8,6 +8,8 @@
 extern unsigned char save_bookmark;
 /* The page of the bookmark's newest record, or SAVE_NONE (no FM-PAC, no record, a key not in this ROM). */
 unsigned int save_resume_page(void);
+/* The record read or written: after save_resume_page found one, the newest (names at 44-67, big-endian codes). */
+extern unsigned char save_record[120];
 extern unsigned char working;
 void save_restore_story(void);
 void story_store(unsigned char *p) __banked;

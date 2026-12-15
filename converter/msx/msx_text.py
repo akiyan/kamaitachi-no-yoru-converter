@@ -18,7 +18,7 @@ and right-down where there is no ink.
 Program (the runtime's text.c reads it through the page 2 window; no instruction
 crosses a bank, NEXT_BANK moves to the next):
   GLYPH | index >> 8, index & 0xFF   a glyph of the font (index < 0x8000 >> 8... see GLYPH)
-  NAME n                             default name n (TEXT_NAMES)
+  NAME n                             name n: 0 and 1 the hero's and the heroine's (names.c's, in RAM), 2-4 the culprit's
   LF                                 new line
   WAIT flags                         button wait (WAIT_*): new line first, page cursor, a choice next
   CLEAR                              clear the page (the text goes back to the start)
@@ -732,12 +732,17 @@ def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, 
     leave the route; the report's 'branches': per way its parent, the number of its choice among its tokens'
     choices, the alternative, and where its own code starts)."""
     output.mkdir(parents=True, exist_ok=False)
-    extra = []
+    extra, entry = [], []
     if rom is not None:
-        import gg_text, msx_culprit, profile_source
+        import gg_text, msx_culprit, msx_names, profile_source
         extra = sorted(msx_culprit.story_codes(rom))
-    font = Font(glyphs, set(extra).union(used_codes(tokens, names), *(used_codes(b['way'].tokens, names) for b in branches)))
-    sample = names + [[max(extra, key=font.width.get)] * 6] * 3 if extra else names
+        # every glyph a name can take (the name entry's tables, its empty place: msx_names, names.c)
+        entry = msx_names.table_codes(rom) + [profile_source.table(rom)['placeholder']]
+    font = Font(glyphs, set(extra).union(entry, used_codes(tokens, names),
+                                         *(used_codes(b['way'].tokens, names) for b in branches)))
+    # the widest names the entries can make (the hero's and the heroine's since 2026-12-15) must keep the text on the screen
+    widest = [[max(set(extra) | set(entry), key=font.width.get)] * 6] if extra else []
+    sample = widest * 5 if extra else names
     for number, own in enumerate([tokens] + [b['way'].tokens[b['way'].start:] for b in branches]):
         layout = Layout(font, sample, render=False)
         layout.run(own)
@@ -749,7 +754,6 @@ def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, 
                                               fade_delays, snow_starts, branches, places, morphs, snowy, shares, links, offsets)
     (output / 'font.bin').write_bytes(data)
     (output / 'text.bin').write_bytes(text)
-    names_c = ','.join('{' + ','.join(str(font.index[c]) for c in n) + (',' if n else '') + '0xFFFF}' for n in names)
     report = dict(glyphs=len(font.codes), font_bytes=len(data), text_bytes=len(text),
                   waits=sum(1 for t in tokens if t[0] in ('para', 'wait')) + sum(1 for t in tokens if t[0] == 'choice'),
                   codes=font.codes, page_positions=positions,
@@ -767,9 +771,6 @@ def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, 
     (output / 'text.json').write_text(json.dumps(report, indent=2) + '\n')
     defines = dict(TEXT_OPTION_GAP=OPTION_GAP, TEXT_BLINK=BLINK,
                    TEXT_CURSOR_ARROW=font.index[CURSOR_ARROW], TEXT_CURSOR_PAGE=font.index[CURSOR_PAGE],
-                   TEXT_NAMES='{' + names_c + '}', TEXT_NAME_MAX=max(len(n) for n in names) + 1,
-                   TEXT_NAME_CODES='{' + ','.join('{' + ','.join(str(c) for c in (list(n) + [0xFFFF] * 6)[:6]) + '}'
-                                                  for n in names) + '}',
                    GLYPHS_PER_BANK=GLYPHS_PER_BANK, CROP_TOP=CROP_TOP)
     if extra:
         if len(extra) > 255:

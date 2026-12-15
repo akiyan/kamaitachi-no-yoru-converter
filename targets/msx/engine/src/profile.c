@@ -8,7 +8,8 @@
  * it is). An item is selected by writing its pink strip over page 1, and its cursor, which blinks
  * every PROFILE_BLINK_FRAMES, the same way; both go back by copying from page 3 (HMMM). "Start" on a
  * bookmark with a record asks where to read from; "erase the bookmark" asks first, then the bookmark
- * screen comes again. "Change the names" does nothing yet (the name entry is left out). The text
+ * screen comes again. "Change the names" opens the name entry (names.c), then the check again. The names are
+ * the bookmark's record's (the defaults without one); names.c draws them on the check screens. The text
  * goes, the pension and the song fade out and the story begins (profile_resume: from the bookmark's
  * page). The screens go on only by the buttons; profile_waits counts the times one begins to wait
  * for them, for the scripts that press them in runs and recordings. */
@@ -21,6 +22,7 @@
 #include "text.h"
 #include "vdp.h"
 #include "culprit.h"
+#include "names.h"
 
 unsigned char profile_resume;
 unsigned char profile_waits;
@@ -36,13 +38,13 @@ unsigned int culprit_names[3][CULPRIT_NAME_MAX + 1];
 #define PAGE_ROWS 256U
 #define SHOWN 1                         /* the screen of text, written over */
 #define KEPT 3                          /* ... as it was */
-#define DECIDE 1
-#define BACK 2
-#define UP 4
-#define DOWN 8
-#define LEFT 16
-#define RIGHT 32
-#define FINISH 64                       /* RETURN: the source's Start (the culprit's entry) */
+#define DECIDE PROFILE_DECIDE
+#define BACK PROFILE_BACK
+#define UP PROFILE_UP
+#define DOWN PROFILE_DOWN
+#define LEFT PROFILE_LEFT
+#define RIGHT PROFILE_RIGHT
+#define FINISH PROFILE_FINISH           /* RETURN: the source's Start (the name entries) */
 
 enum { BOOKMARK_0, BOOKMARK_1, BOOKMARK_2, PENSION, CHECK, CHECK_ERASE, WHERE, ERASE };
 enum { KIND_CHECK, KIND_CHECK_ERASE, KIND_WHERE, KIND_ERASE };
@@ -90,6 +92,14 @@ static void tick(void)
     until(now() + 1);
 }
 
+/* A direction held repeats as the source's name entries do (MesenCE): a move when it goes down, the next REPEAT_FIRST
+   frames after, then one every REPEAT_NEXT frames. */
+#define REPEAT_FIRST 10
+#define REPEAT_NEXT 5
+#define DIRECTIONS (UP | DOWN | LEFT | RIGHT)
+static unsigned int repeat_at;
+static unsigned char repeat_count, repeat_keys;
+
 /* Buttons that went down since the last call. */
 static unsigned char input(void)
 {
@@ -110,7 +120,47 @@ static unsigned char input(void)
         b |= FINISH;
     pressed = b & ~held;
     held = b;
+    if (pressed & DIRECTIONS) {
+        repeat_at = now() + REPEAT_FIRST;
+        repeat_count = 0;
+        repeat_keys = b & DIRECTIONS;
+    } else if (b & DIRECTIONS) {        /* the moves due while it is held, kept when it goes up before they are taken */
+        unsigned int t = now();
+        while ((int)(t - repeat_at) >= 0 && repeat_count < 16) {
+            repeat_count++;
+            repeat_at += REPEAT_NEXT;
+        }
+        repeat_keys = b & DIRECTIONS;
+    }
     return pressed;
+}
+
+/* The directions held long enough to move again, and in repeat_count how many times (since the last call: a caller
+   slower than a frame catches up, the name entry's table taking frames to draw). input() counts them. */
+static unsigned char repeated(void)
+{
+    return repeat_count ? repeat_keys : 0;
+}
+
+unsigned char profile_input(void) __banked
+{
+    return input();
+}
+
+unsigned char profile_repeat(unsigned char *count) __banked
+{
+    unsigned char d = repeated();
+    *count = repeat_count;
+    repeat_count = 0;
+    return d;
+}
+
+void profile_input_hold(void) __banked
+{
+    held = 0xFF;
+    input();
+    repeat_at = now() + REPEAT_FIRST;   /* a direction held from before moves after the first delay */
+    repeat_count = 0;
 }
 
 static void load(unsigned char picture, unsigned char page)
@@ -211,12 +261,26 @@ static unsigned char menu(unsigned char kind, unsigned char item, unsigned int *
     }
 }
 
-/* Put a screen of text's picture into pages SHOWN and KEPT while the bare pension (page 0) shows. */
-static void screen(unsigned char picture)
+/* A screen of text's picture in page KEPT, the names on the name check's (names.c), and the same in page SHOWN
+   (HMMM): one load from the ROM (2026-12-15: two loads and the names drawn twice took the menu past the source's
+   frames for its first press). */
+static void prepare(unsigned char picture)
 {
-    vdp_show_page(0);
     load(picture, KEPT);
-    load(picture, SHOWN);
+    if (picture == CHECK || picture == CHECK_ERASE)
+        names_check(KEPT);
+    vdp_hmmm(0, PAGE_ROWS * KEPT, 0, PAGE_ROWS * SHOWN, 256, VDP_LINES);
+    vdp_wait();
+}
+
+/* Make a screen of text while the bare pension (page 0) shows (unless it is made already) and show it at `at`. */
+static void screen(unsigned char picture, unsigned int at, unsigned char made)
+{
+    if (!made) {
+        vdp_show_page(0);
+        prepare(picture);
+    }
+    until(at);
     vdp_show_page(SHOWN);
 }
 
@@ -250,46 +314,62 @@ static unsigned int bookmarks(unsigned int show_at)
 void profile_run(void) __banked
 {
     unsigned int show_at = now() + PROFILE_BOOKMARKS_AFTER_BLACK, chosen, start;
-    unsigned char k, saved, item;
+    unsigned char k, saved, item, made;
     culprit_names[0][0] = culprit_names[1][0] = culprit_names[2][0] = CULPRIT_END;
     for (;;) {
         chosen = bookmarks(show_at);
         saved = save_resume_page() != SAVE_NONE;
+        names_from_record(saved);       /* the record's names, or (none) the defaults */
         music_play(MUSIC_PROFILE, 0);
         until(chosen + PROFILE_CUT);
         black();
         vdp_show_page(0);
         load(PENSION, 0);
+        prepare(saved ? CHECK_ERASE : CHECK);   /* behind the black and the fade-in: shown at PROFILE_TEXT */
+        made = 1;
         for (k = 0; k < PROFILE_FADE_IN_STEPS; k++) {
             until(chosen + PROFILE_FADE_IN + k);
             palette(PROFILE_FADE_IN_TABLE + 32U * k);
         }
         until(chosen + PROFILE_TEXT);
         palette(PROFILE_PALETTE_NAMES);
+        start = now();
         for (;;) {
             unsigned char kind = saved ? KIND_CHECK_ERASE : KIND_CHECK;
-            screen(saved ? CHECK_ERASE : CHECK);
+            screen(saved ? CHECK_ERASE : CHECK, start, made);
+            made = 0;
             item = menu(kind, 0, &start);
-            if (item == 0xFF || item == 1)
-                continue;                       /* "change the names": not yet */
+            if (item == 0xFF) {
+                start = now();
+                continue;
+            }
+            if (item == 1) {                    /* "change the names": the text goes at once, the entry from */
+                vdp_show_page(0);               /* PROFILE_ENTRY (names.c), the check again PROFILE_CHECK_AGAIN after */
+                start = names_entry(start) + PROFILE_CHECK_AGAIN;
+                palette(PROFILE_PALETTE_NAMES);
+                continue;
+            }
             if (item == 0) {
                 if (!saved) {
                     profile_resume = 0;
                     goto begin;
                 }
-                screen(WHERE);
+                screen(WHERE, now(), 0);
                 item = menu(KIND_WHERE, 0, &start);
-                if (item == 0xFF)
+                if (item == 0xFF) {
+                    start = now();
                     continue;
+                }
                 profile_resume = item == 0;
                 goto begin;
             }
-            screen(ERASE);
+            screen(ERASE, now(), 0);
             item = menu(KIND_ERASE, 1, &start);
             if (item == 0) {
                 save_erase();
                 break;                          /* the bookmarks again */
             }
+            start = now();
         }
         black();
         show_at = now() + PROFILE_CUT;
@@ -540,6 +620,8 @@ void profile_culprit(unsigned char list) __banked
     wait = CULPRIT_PULSE_GRAY;
     held = 0xFF;                            /* a button held from the story does not count */
     input();
+    repeat_at = now() + REPEAT_FIRST;
+    repeat_count = 0;
     for (;;) {
         until(++t);                         /* a frame each, caught up after a slow one: the pulse keeps time */
         if (!--wait) {
@@ -549,6 +631,10 @@ void profile_culprit(unsigned char list) __banked
                 step = 0;
         }
         p = input();
+        if (!(p & DIRECTIONS) && repeated()) {
+            p |= repeated();
+            repeat_count--;
+        }
         finish = (p & FINISH) != 0;
         if (finish)
             ;

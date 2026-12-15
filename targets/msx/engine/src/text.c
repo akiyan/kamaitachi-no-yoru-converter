@@ -92,7 +92,7 @@ unsigned char text_input_known;     /* 1 once there was one (the story's "start"
 volatile unsigned char text_done;
 volatile unsigned char text_resumed;    /* 1 when the text went on from a bookmark */
 
-static const unsigned int names[2][TEXT_NAME_MAX] = TEXT_NAMES;
+unsigned int text_names[2][7];    /* the hero's and the heroine's names (names.c), story font indices */
 
 unsigned char text_bank;          /* the program's bank in page 2 */
 const unsigned char *text_pc;
@@ -367,7 +367,7 @@ static void clear_page(void)
 
 static void name(unsigned char n)
 {
-    const unsigned int *c = n < 2 ? names[n] : culprit_names[n - 2];
+    const unsigned int *c = n < 2 ? text_names[n] : culprit_names[n - 2];
     while (*c != NO_GLYPH)
         glyph(*c++);
 }
