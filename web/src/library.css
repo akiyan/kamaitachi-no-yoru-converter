@@ -44,7 +44,7 @@
 #library .lead:empty { display: none; }
 
 /* Keep the native progress indicator while the worker starts up. */
-#library #progress { display: block; margin: 0; }
+#library #progress { display: block; margin: 0; min-height: 90px; }
 #library .progressline {
   display: flex;
   justify-content: space-between;
@@ -54,16 +54,19 @@
   font-size: 14px;
 }
 #library #cancel-job { min-width: 44px; justify-content: end; }
-#library #progress-bar { display: block; width: 100%; height: 6px; accent-color: var(--gold); }
-#library #progress-bar[value] {
+#detail { --fill: #91bde4; margin-top: 9px; }
+#library #detail .progressline { font-size: 13px; color: var(--muted); margin-bottom: 5px; }
+#detail-count { color: var(--fill); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#progress progress { display: block; width: 100%; height: 6px; accent-color: var(--fill, var(--gold)); }
+#progress progress[value] {
   appearance: none;
   height: 3px;
   background: #37343b;
   border: none;
 }
-#library #progress-bar[value]::-webkit-progress-bar { background: #37343b; }
-#library #progress-bar[value]::-webkit-progress-value { background: #dabb81; }
-#library #progress-bar[value]::-moz-progress-bar { background: #dabb81; }
+#progress progress[value]::-webkit-progress-bar { background: #37343b; }
+#progress progress[value]::-webkit-progress-value { background: var(--fill, #dabb81); }
+#progress progress[value]::-moz-progress-bar { background: var(--fill, #dabb81); }
 
 /* Results are grouped by machine, with one download per ROM. */
 #library #results { margin: 0; font-size: 14px; }

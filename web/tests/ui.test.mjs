@@ -102,10 +102,31 @@ async function prepareQueue(page) {
 
 test('Queue isolates each job and keeps completed links on cancellation', () => testPage(async (page, requests, errors) => {
   await prepareQueue(page);
+  await page.setViewportSize({width: 320, height: 800});
+  const send = data => page.evaluate(data => window.instances.at(-1).onmessage({data}), data);
+  const progress = {type: 'progress', label: 'GG 本編：楽曲を変換中', fraction: 0.6};
+  await send(progress);
+  const overall = await page.getAttribute('#progress-bar', 'value');
+  for (const done of [1.2, 1.3]) {
+    await send({type: 'detail', label: '音源を解析中', done, total: 120, unit: '秒'});
+    assert.equal(await page.innerText('#detail-count'), `${done} / 120.0 秒`);
+    assert.equal(await page.locator('#detail-bar').evaluate(el => el.position), done / 120);
+    assert.equal(await page.getAttribute('#progress-bar', 'value'), overall);
+  }
+  await send(progress);
+  assert.ok(await page.isHidden('#detail'));
+  await send({type: 'detail', label: '分岐を探索中', done: 300, total: 0, unit: '件'});
+  assert.equal(await page.innerText('#detail-count'), '300 件');
+  assert.equal(await page.getAttribute('#detail-bar', 'value'), null);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.evaluate(() => window.instances[0].complete());
+  assert.ok(await page.isHidden('#detail'));
+  await send({type: 'detail', label: '背景を展開中', done: 42, total: 130, unit: '枚'});
+  assert.equal(await page.innerText('#detail-count'), '42 / 130 枚');
   assert.ok(await page.isDisabled('#results .launch'));
   assert.ok(await page.isVisible('#results a'));
   await page.click('#cancel-job');
+  assert.ok(await page.isHidden('#detail'));
   await page.evaluate(() => window.instances[1].complete()); // stale message
   assert.equal(await page.locator('#results a').count(), 1);
   assert.match(await page.innerText('#error'), /中止/);

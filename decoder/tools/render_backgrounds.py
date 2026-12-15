@@ -194,8 +194,10 @@ def ptr_dict(pointer: int, normalize_low_word: bool = False) -> dict:
 
 
 def render_ids(rom: bytes, gfx_ids: list[int], refs_root: Path,
-               out_dir: Path, image_format: str, grayscale: bool) -> dict:
+               out_dir: Path, image_format: str, grayscale: bool, progress=None) -> dict:
     rows = []
+    if progress:
+        progress(0, len(gfx_ids))
     for gfx_id in gfx_ids:
         pal_ptr, map_ptr, tile_ptr = read_gfx_ptrs(rom, gfx_id)
         normalized_map_ptr = map_ptr | 0x8000
@@ -275,6 +277,8 @@ def render_ids(rom: bytes, gfx_ids: list[int], refs_root: Path,
             "variants": variants,
         }
         rows.append(row)
+        if progress:
+            progress(len(rows), len(gfx_ids))
         print(f"gfx ${gfx_id:02X}: {len(variants)} image(s), "
               f"tiles={tile_count}, palettes={pal_meta['rows']}")
     return {
@@ -296,7 +300,7 @@ def render_ids(rom: bytes, gfx_ids: list[int], refs_root: Path,
     }
 
 
-def main() -> None:
+def main(progress=None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("gfx_ids", nargs="*", type=lambda s: int(s, 16), help="graphics IDs, e.g. 00 01 08")
     ap.add_argument("--all", action="store_true", help="render all 0x82 graphics IDs")
@@ -319,7 +323,7 @@ def main() -> None:
         ap.error("gfx IDs must be 00..81")
     rom = load_rom()
     manifest = render_ids(rom, gfx_ids, args.refs_root, args.out_dir,
-                          args.format, args.grayscale)
+                          args.format, args.grayscale, progress)
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
     args.manifest.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",

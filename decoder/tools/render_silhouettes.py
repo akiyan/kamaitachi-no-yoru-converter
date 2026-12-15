@@ -141,7 +141,7 @@ def render_oam_frame(gfx: bytes, frame: dict, sprite_size: int) -> tuple[Image.I
     }
 
 
-def main() -> None:
+def main(progress=None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--input-root", type=Path, default=Path(
         "out/silhouettes/rom_decompressed_v000"))
@@ -161,6 +161,8 @@ def main() -> None:
     directories = sorted(args.input_root.glob("0x* silh code input"),
                          key=lambda path: int(path.name[2:5], 16)) if source_rows is None else []
     iterable = source_rows if source_rows is not None else directories
+    if progress:
+        progress(0, len(iterable))
     for source in iterable:
         if source_rows is not None:
             control_input = source["control_input"]
@@ -218,6 +220,8 @@ def main() -> None:
             "frames": frames,
         })
         print(f"silhouette ${control_input:03X}: {len(frames)} frame(s)")
+        if progress:
+            progress(len(sets), len(iterable))
 
     manifest = {
         "format": "kamaitachi-sfc-silhouette-manifest",

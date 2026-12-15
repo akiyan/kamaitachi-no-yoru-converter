@@ -5,7 +5,6 @@ import gc
 import importlib
 import json
 from pathlib import Path
-import runpy
 import sys
 from types import SimpleNamespace
 
@@ -54,23 +53,36 @@ class Decoder:
                'decompress_backgrounds.py': '背景', 'render_backgrounds.py': '背景画像',
                'decompress_silhouettes.py': '人物', 'render_silhouettes.py': '人物画像'}
 
-    def __init__(self, progress, keep):
-        self.progress, self.keep = progress, keep
+    def __init__(self, progress, keep, detail=None):
+        self.progress, self.keep, self.detail = progress, keep, detail
 
     def run(self, argv, *, cwd, stdout, stderr, check):
         script = Path(argv[1])
         if not check or argv[0] != sys.executable or script.parent != cwd / 'tools':
             raise ValueError('Unexpected decoder command')
         self.progress(self.scripts[script.name] + 'を読み込み中')
+
+        def report(done, total):
+            if script.name == 'export_scenario_ir.py':
+                label = 'シナリオを展開中' if total else '分岐を探索中'
+            else:
+                operation = '描画' if script.stem.startswith('render_') else '展開'
+                label = self.scripts[script.name] + 'を' + operation + '中'
+            self.detail(label, done, total, '件')
+
         # Only add this directory once prepare_source has populated it. An
         # earlier SDK import can otherwise cache a missing directory in sys.path.
         importlib.invalidate_caches()
         with decoder_workspace(script.parent), chdir(cwd), redirect_stdout(stdout), replace(sys, argv=argv[1:]):
-            if script.name != 'export_scenario_ir.py':
-                runpy.run_path(str(script), run_name='__main__')
+            tool = importlib.import_module(script.stem)
+            progress = report if self.detail is not None else None
+            if script.name == 'export_font.py':
+                tool.main()
                 return
-            from export_scenario_ir import export, load_rom
-            ir = export(load_rom(), 100000)
+            if script.name != 'export_scenario_ir.py':
+                tool.main(progress=progress)
+                return
+            ir = tool.export(tool.load_rom(), 100000, progress=progress)
             if ir['statistics']['token_limit_node_count'] or ir['validation']['missing_targets']:
                 raise ValueError('Incomplete scenario graph')
             self.ir = ir
@@ -108,7 +120,72 @@ def decoder_workspace(directory):
             sys.modules.update(previous)
 
 
-def build(rom, target, temp, compiler, notify):
+def picture_progress(target, patch, detail):
+    """Count completed picture groups, not retries, palette candidates or animation frames."""
+    label = {'md': '背景をタイル化中', 'gg': '画面の色を調整中', 'msx': '人物と背景を合成中'}[target]
+    total = done = 0
+
+    def start(size):
+        nonlocal total, done
+        total, done = size, 0
+        detail(label, done, total, '件')
+
+    def advance():
+        nonlocal done
+        done += 1
+        detail(label, done, total, '件')
+
+    def counted(fn):
+        def run(*args, **kwargs):
+            result = fn(*args, **kwargs)
+            advance()
+            return result
+        return run
+
+    if target == 'gg':
+        scene = convert.gg_scene
+        plans, build_scene = scene.plans, scene.build
+
+        def plan(*args, **kwargs):
+            states, shown, snowy = plans(*args, **kwargs)
+            # Each group except the generated noise goes through fit once.
+            start(len({b for b, _, _ in states} - {scene.RED_NOISE}))
+            return states, shown, snowy
+
+        def build(*args, **kwargs):
+            # The text stage also plans scenes, but doesn't fit them.
+            with replace(scene, plans=plan, fit=counted(scene.fit)):
+                return build_scene(*args, **kwargs)
+        patch(scene, build=build)
+    elif target == 'md':
+        import build_route_backgrounds as bg
+        backgrounds, picture_ids = convert.backgrounds, bg.picture_ids
+
+        def build(route_path, decode, output, background_art=None, extra=()):
+            def ids(route):
+                pictures = picture_ids(route)
+                start(len(pictures) + len(extra))
+                return pictures
+            # gen.process can run twice for one picture. Only the chosen tiles are deduplicated.
+            with replace(bg, picture_ids=ids), replace(bg.gen, dedup_tiles=counted(bg.gen.dedup_tiles)):
+                return backgrounds(route_path, decode, output, background_art, extra)
+        patch(convert, backgrounds=build)
+    else:
+        figures = convert.msx_scene.msx_figures
+        build_figures = figures.build
+
+        def pictures(used):
+            start(len(used))
+            for picture in used:
+                yield picture
+                advance()
+
+        def build(source, rom, ways, pictures_used, blinds=None):
+            return build_figures(source, rom, ways, pictures(pictures_used), blinds)
+        patch(figures, build=build)
+
+
+def build(rom, target, temp, compiler, notify, detail=None):
     output = temp / 'conversion'
     steps = {
         'md': [(convert, 'md_songs', '楽曲'), (convert, 'backgrounds', '背景'),
@@ -145,7 +222,7 @@ def build(rom, target, temp, compiler, notify):
 
     # Both Z80 builders can reread the scenario for route preparation and
     # coverage checks. MD only needs it when preparing the source.
-    decoder = Decoder(progress, target in ('gg', 'msx'))
+    decoder = Decoder(progress, target in ('gg', 'msx'), detail)
     with ExitStack() as stack:
         def patch(module, **bindings):
             stack.enter_context(replace(module, **bindings))
@@ -168,12 +245,10 @@ def build(rom, target, temp, compiler, notify):
         patch(convert.gg_sfx, _trace_job=numbered(convert.gg_sfx._trace_job, '効果音を解析中'))
         if target == 'msx':
             patch(convert.msx_sfx, design=numbered(convert.msx_sfx.design, '効果音を変換中'))
-        if target == 'gg':
-            patch(convert.gg_scene, fit=numbered(convert.gg_scene.fit, '画面を変換中'))
+        if detail is not None:
+            picture_progress(target, patch, detail)
         if target == 'md':
-            from build_route_backgrounds import gen
             from mdassets import build as build_md
-            patch(gen, process=numbered(gen.process, '背景を変換中'))
             # Host-only git/make/java probes are replaced by the pinned Web SDK.
             patch(convert, sgdk_problems=list, missing_tools=list, build_md=build_md)
         for module, name, label in steps:
