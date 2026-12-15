@@ -138,14 +138,23 @@ aside {
 }
 [data-video] {
   aspect-ratio: 16 / 9;
-  display: grid;
-  place-items: center;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35em;
+  margin: 0;
+  padding: 0;
   border: 1px solid #d6b77d70;
   background: #070911ba;
   color: #e0dcd5;
   font: 500 clamp(12px, 1.1vw, 16px) var(--serif);
   letter-spacing: .1em;
 }
+button[data-video] { cursor: pointer; transition: background .15s, border-color .15s; }
+button[data-video]:hover, button[data-video]:focus-visible { background: #1a1d2ce6; border-color: #ebc994; }
+button[data-video] svg { width: 1.2em; height: 1.2em; fill: #ebc994; }
+iframe[data-video] { display: block; background: #000; }
 
 /* Source and combinations. */
 main {
