@@ -109,6 +109,7 @@ node tests/cartridges.mjs /private/test-v001 msx
 
 変換器のライセンスは原作や ROM の内容には適用されません。画面の「ライセンス」から各通知を参照できます。
 フォントは Yuji Syuku と Noto Serif JP のサブセット（OFL）、アイコンの一部は Phosphor（MIT）です。
+画面左の冬の絵（`public/art/winter.webp`）は `tools/keyvisual.py` がコードで描いたもので、描き直したら `emulator/sources.py` の `ASSETS` のハッシュも更新します。
 MD・GG の起動には jgenesis（GPLv3）、MSX2 の起動には msx-rust（MIT）のフォークと同梱の C-BIOS 0.29a（BSD 2-Clause）を
 使用します。配布する版をコミットしてから `npm run emulator` と `npm run build` を実行し、`dist/emulator/` の通知と
 対応ソース（`sources.tar.gz`、`msx-sources.tar.gz`）も WASM と同じ場所で配信してください。
