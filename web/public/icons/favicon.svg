@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+ <path fill="#1a101a" d="M4 1H28L32 5V27L30 29H26V31H6V29H2L0 27V5Z"/>
+ <path fill="#db2031" d="M4.5 2H27.5L31 5.5V26L29 28H26V23H6V28H3L1 26V5.5Z"/>
+ <path stroke="#ff8990" d="M5 2.5H27"/>
+ <path stroke="#fdd283" stroke-width="3" d="M8.5 25V30M13.5 25V30M18.5 25V30M23.5 25V30"/>
+ <path fill="none" stroke="#fffafa" stroke-width="2.6" stroke-linecap="round" d="M16 5V20M9.5 8.75l13 7.5M9.5 16.25l13-7.5"/>
+ <style>@media(max-width:23px){.tips{display:none}}</style>
+ <path class="tips" fill="none" stroke="#fffafa" stroke-width="1.5" stroke-linecap="round" d="M14 6.4l2 1.7 2-1.7M14 18.6l2-1.7 2 1.7M9.6 11.2l2.6-.9-.5-2.6M22.4 11.2l-2.6-.9.5-2.6M9.6 13.8l2.6.9-.5 2.6M22.4 13.8l-2.6.9.5 2.6"/>
+</svg>

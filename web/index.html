@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0b0b0e">
+    <title>かまいたちの夜 ROMコンバーター</title>
+    <meta name="description" content="お手持ちのスーパーファミコン版『かまいたちの夜』のROMから、MD・GG・MSX2向けの本編ROMやプレイリストROMを端末内で作成する非公式ファンツールです。">
+    <link rel="icon" href="/icons/favicon.ico" sizes="16x16 32x32 48x48">
+    <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" sizes="any">
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="stylesheet" href="/src/style.css">
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <aside>
+      <div class="title">かまいたちの<b>夜</b></div>
+      <div class="product"><span>ROM</span>コンバーター</div>
+    </aside>
+    <main>
+      <header>
+        <h1>書き出し設定</h1>
+        <button type="button" id="help" aria-haspopup="dialog" aria-controls="details">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 1 1 4 3q-1 .5-1 2M12 17v.2"/>
+          </svg>
+          使い方
+        </button>
+      </header>
+      <noscript>このコンバーターを使うには、JavaScriptを有効にしてください。</noscript>
+      <div class="step">
+        <h2><span class="num">01</span>元のROM</h2>
+        <span class="hint">スーパーファミコン版</span>
+      </div>
+      <div class="file">
+        <svg viewBox="0 0 28 32" aria-hidden="true"><path d="M3 2h15l7 7v21H3zM18 2v8h7M8 17h12M8 22h8"/></svg>
+        <div class="name" role="status">
+          <span id="chosen-name" dir="auto">未選択</span>
+          <div id="info">.smc / .sfc</div>
+        </div>
+        <button type="button" id="choose" aria-haspopup="dialog" aria-controls="ownership">ROMを選択</button>
+      </div>
+
+      <div class="step">
+        <h2 id="targets-title"><span class="num">02</span>書き出す機種</h2>
+        <span class="hint">複数選択可</span>
+      </div>
+      <div class="machines" role="group" aria-labelledby="targets-title">
+        <label class="machine">
+          <input type="checkbox" name="target" value="md" checked>
+          <svg aria-hidden="true" viewBox="0 0 120 70">
+            <path d="M11 13l9-7h79l10 6 4 41-4 8H12l-5-8zM8 49l6 5h92l6-5M19 54v6m83-6v6"/>
+            <ellipse cx="59" cy="28" rx="31" ry="21"/><ellipse cx="59" cy="28" rx="26" ry="17" opacity=".6"/>
+            <path d="M38 21h43v5H38zM93 15h10m-10 4h10m-10 4h10m-10 4h11m-11 4h11M16 35h10v4H16zM15 44h8m3 0h4M27 57h14m37 0h14"/>
+            <text x="59" y="38" text-anchor="middle" fill="currentColor" stroke="none" font-size="10" font-weight="bold">16-BIT</text>
+          </svg>
+          <strong>MD</strong>
+          <span class="ext">メガドライブ<span>.bin</span></span>
+          <span class="coverage">全シナリオ<br>全27結末</span>
+        </label>
+        <label class="machine">
+          <input type="checkbox" name="target" value="gg">
+          <svg aria-hidden="true" viewBox="0 0 120 70">
+            <path d="M9 11Q60 4 111 11Q119 34 111 60Q60 66 9 60Q1 34 9 11Z"/>
+            <rect x="34" y="13" width="52" height="44" rx="4"/>
+            <path d="M42 19h36v32H42zM19 26h6v6h6v6h-6v6h-6v-6h-6v-6h6zM96 18h6M93 49h11m-11 3h11m-11 3h11"/>
+            <circle cx="95" cy="38" r="3.6"/><circle cx="105" cy="31" r="3.6"/>
+          </svg>
+          <strong>GG</strong>
+          <span class="ext">ゲームギア<span>.gg</span></span>
+          <span class="coverage">メインシナリオ<br>全13結末</span>
+        </label>
+        <label class="machine">
+          <input type="checkbox" name="target" value="msx">
+          <svg aria-hidden="true" viewBox="0 0 120 70">
+            <path d="M5 51 11 10h98l6 41v7H5zM5 51h110M12 47l3-23h89l4 23zM16 15h25m11 0h30v4H52zM88 15h14M16 19h15M15 30h90M14 36h92M13 42h93M86 24v23"/>
+            <path stroke-dasharray="1 6" stroke-width="5" d="M20 27h62M19 33h62M23 39h58M19 45h15M69 45h12M92 27h13M92 33h13M92 39h13M92 45h13"/>
+          </svg>
+          <strong>MSX2</strong>
+          <span class="ext">MSX-MUSIC<span>.rom</span></span>
+          <span class="coverage">メインシナリオ<br>全13結末</span>
+        </label>
+      </div>
+
+      <div class="step">
+        <h2 id="kinds-title"><span class="num">03</span>ROMの種類</h2>
+        <span class="hint">複数選択可</span>
+      </div>
+      <div class="formats" role="group" aria-labelledby="kinds-title">
+        <label class="out">
+          <svg aria-hidden="true" viewBox="0 0 28 28"><path d="M14 7Q9 4 2 5v17q7-1 12 2 5-3 12-2V5Q19 4 14 7v17M21 5v9l-2-2-2 2V6"/></svg>
+          <span><strong>本編ROM</strong><small>物語をプレイする</small></span>
+          <input type="checkbox" name="kind" value="main" checked>
+        </label>
+        <label class="out">
+          <svg aria-hidden="true" viewBox="0 0 28 28"><path d="M3 12v5m5-9v13m5-18v22m5-15v9m5-13v16m4-10v4"/></svg>
+          <span><strong>プレイリストROM</strong><small>曲を選んで聴く</small></span>
+          <input type="checkbox" name="kind" value="playlist">
+        </label>
+      </div>
+
+      <button type="button" id="go" disabled>ROMを1本書き出す</button>
+      <section id="progress" aria-label="書き出し状況" hidden>
+        <span id="progress-label" role="status"></span>
+        <progress id="progress-bar" aria-labelledby="progress-label"></progress>
+        <button type="button" id="cancel-job">中止</button>
+      </section>
+      <p id="error" role="alert"></p>
+      <ul id="results" aria-label="書き出したROM" aria-live="polite"></ul>
+      <div class="privacy">
+        <svg aria-hidden="true" viewBox="0 0 20 20"><rect x="3.5" y="8" width="13" height="10" rx="2"/><path d="M6 8V6a4 4 0 0 1 8 0v2M10 12v2"/></svg>
+        変換はこの端末内で行い、ROMは送信しません。
+      </div>
+
+      <footer>
+        <!-- Phosphor Icons, MIT: licenses/phosphor-MIT.txt -->
+        <nav aria-label="作者とプロジェクト">
+          <span class="credit">by akiyan.com</span>
+          <a href="https://www.akiyan.com/" aria-label="akiyan.com" title="www.akiyan.com" target="_blank" rel="noopener noreferrer">
+            <svg aria-hidden="true" viewBox="0 0 256 256"><path d="M128,24h0A104,104,0,1,0,232,128,104.12,104.12,0,0,0,128,24Zm88,104a87.61,87.61,0,0,1-3.33,24H174.16a157.44,157.44,0,0,0,0-48h38.51A87.61,87.61,0,0,1,216,128ZM102,168H154a115.11,115.11,0,0,1-26,45A115.27,115.27,0,0,1,102,168Zm-3.9-16a140.84,140.84,0,0,1,0-48h59.88a140.84,140.84,0,0,1,0,48ZM40,128a87.61,87.61,0,0,1,3.33-24H81.84a157.44,157.44,0,0,0,0,48H43.33A87.61,87.61,0,0,1,40,128ZM154,88H102a115.11,115.11,0,0,1,26-45A115.27,115.27,0,0,1,154,88Zm52.33,0H170.71a135.28,135.28,0,0,0-22.3-45.6A88.29,88.29,0,0,1,206.37,88ZM107.59,42.4A135.28,135.28,0,0,0,85.29,88H49.63A88.29,88.29,0,0,1,107.59,42.4ZM49.63,168H85.29a135.28,135.28,0,0,0,22.3,45.6A88.29,88.29,0,0,1,49.63,168Zm98.78,45.6a135.28,135.28,0,0,0,22.3-45.6h35.66A88.29,88.29,0,0,1,148.41,213.6Z"/></svg>
+          </a>
+          <a href="https://x.com/akiyan" aria-label="@akiyan on X" title="@akiyan on X" target="_blank" rel="noopener noreferrer">
+            <svg aria-hidden="true" viewBox="0 0 256 256"><path d="M214.75,211.71l-62.6-98.38,61.77-67.95a8,8,0,0,0-11.84-10.76L143.24,99.34,102.75,35.71A8,8,0,0,0,96,32H48a8,8,0,0,0-6.75,12.3l62.6,98.37-61.77,68a8,8,0,1,0,11.84,10.76l58.84-64.72,40.49,63.63A8,8,0,0,0,160,224h48a8,8,0,0,0,6.75-12.29ZM164.39,208,62.57,48h29L193.43,208Z"/></svg>
+          </a>
+          <a href="https://github.com/akiyan/kamaitachi-no-yoru-converter" aria-label="GitHub：コンバーターのソースコード" title="GitHub: akiyan/kamaitachi-no-yoru-converter" target="_blank" rel="noopener noreferrer">
+            <svg aria-hidden="true" viewBox="0 0 256 256"><path d="M216,104v8a56.06,56.06,0,0,1-48.44,55.47A39.8,39.8,0,0,1,176,192v40a8,8,0,0,1-8,8H104a8,8,0,0,1-8-8V216H72a40,40,0,0,1-40-40A24,24,0,0,0,8,152a8,8,0,0,1,0-16,40,40,0,0,1,40,40,24,24,0,0,0,24,24H96v-8a39.8,39.8,0,0,1,8.44-24.53A56.06,56.06,0,0,1,56,112v-8a58.14,58.14,0,0,1,7.69-28.32A59.78,59.78,0,0,1,69.07,28,8,8,0,0,1,76,24a59.75,59.75,0,0,1,48,24h24a59.75,59.75,0,0,1,48-24,8,8,0,0,1,6.93,4,59.74,59.74,0,0,1,5.37,47.68A58,58,0,0,1,216,104Z"/></svg>
+          </a>
+          <a id="playlist" aria-label="YouTube：通し比較プレイ動画" title="YouTube：通し比較プレイ動画" target="_blank" rel="noopener noreferrer">
+            <svg aria-hidden="true" viewBox="0 0 256 256"><path d="M234.33,69.52a24,24,0,0,0-14.49-16.4C185.56,39.88,131,40,128,40s-57.56-.12-91.84,13.12a24,24,0,0,0-14.49,16.4C19.08,79.5,16,97.74,16,128s3.08,48.5,5.67,58.48a24,24,0,0,0,14.49,16.41C69,215.56,120.4,216,127.34,216h1.32c6.94,0,58.37-.44,91.18-13.11a24,24,0,0,0,14.49-16.41c2.59-10,5.67-28.22,5.67-58.48S236.92,79.5,234.33,69.52Zm-73.74,65-40,28A8,8,0,0,1,108,156V100a8,8,0,0,1,12.59-6.55l40,28a8,8,0,0,1,0,13.1Z"/></svg>
+          </a>
+        </nav>
+        <div class="legal">
+          <span>非公式ファンツール</span>
+          <button type="button" id="scope" aria-haspopup="dialog" aria-controls="details">対応範囲</button>
+          <button type="button" id="licenses" aria-haspopup="dialog" aria-controls="details">ライセンス</button>
+        </div>
+      </footer>
+    </main>
+
+    <dialog id="ownership" aria-labelledby="ownership-title" aria-describedby="ownership-details">
+      <h2 id="ownership-title">
+        <svg aria-hidden="true" viewBox="0 0 32 32"><path d="M2 25V7l3-3h22l3 3v18h-4v-3H6v3zM7 23v5h18v-5M11 25v3m5-3v3m5-3v3M16 7v12M11 10l10 6m0-6-10 6"/></svg>
+        オリジナル版の所有確認
+      </h2>
+      <p id="ownership-details">ご自身で所有するスーパーファミコン版『かまいたちの夜』のカートリッジから読み出したROMを使用してください。</p>
+      <label><input id="owned" type="checkbox" autocomplete="off" autofocus>オリジナル版を所有しています</label>
+      <div class="actions">
+        <button type="button" id="cancel">キャンセル</button>
+        <button type="button" id="continue" disabled>ROMを選択する</button>
+      </div>
+    </dialog>
+    <dialog id="details" aria-labelledby="details-title">
+      <h2 id="details-title" tabindex="-1" autofocus></h2>
+      <div id="details-body"></div>
+      <form method="dialog"><button id="details-close">閉じる</button></form>
+    </dialog>
+  </body>
+</html>
