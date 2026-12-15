@@ -476,18 +476,16 @@ _fm_find:
         ld      (secondary), a
 2$:     ld      a, (slot)
         and     #0x80
+        ld      a, (slot)
         jr      z, 3$                   ; not expanded: the secondary slot stays 0
-        ld      a, (secondary)
+        ld      a, (secondary)          ; expanded: ExxxSSPP with this secondary slot
         rlca
         rlca
         ld      b, a
         ld      a, (slot)
         and     #0x8F
         or      b
-3$:     ld      a, (slot)
-        ld      b, #0
-        ld      hl, #0
-        ld      (probe), a
+3$:     ld      (probe), a
         ;; read the eight bytes of the ID at $4018
         ld      hl, #0x4018
         ld      de, #id
