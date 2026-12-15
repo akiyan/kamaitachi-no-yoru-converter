@@ -53,8 +53,11 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
     await page.locator('#error').filter({hasText: message}).waitFor();
     assert.ok(await disabled('go'));
   }
-  for (const value of ['md', 'gg', 'msx']) await page.click(`label:has(input[value=${value}])`);
-  assert.match(await page.textContent('#go'), /6本/);
+  // Without a verified SFC ROM the later steps stay inactive.
+  assert.equal(await page.locator('input[name=target]:disabled, input[name=kind]:disabled').count(), 5);
+  assert.ok(await page.isDisabled('#go'));
+  assert.match(await page.textContent('#go'), /まず元のSFC版ROM/);
+  assert.match(await page.textContent('.step'), /元のSFC版ROM/);
   for (const id of ['help', 'scope', 'licenses']) {
     await page.click('#' + id);
     assert.ok(await page.isVisible('#details'));
@@ -159,6 +162,59 @@ test('Queue isolates each job and keeps completed links on cancellation', () => 
     await page.setViewportSize({width, height: 800});
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
+  assert.deepEqual(errors, []);
+}));
+
+test('A dropped ROM asks for ownership first, then unlocks the steps; the PC footer stays put', () => testPage(async (page, requests, errors) => {
+  const count = requests.length;
+  await page.setViewportSize({width: 1280, height: 900});
+  await page.evaluate(() => {
+    crypto.subtle.digest = async (algorithm, input) => {
+      if (algorithm !== 'SHA-1' || input.byteLength !== 0x300000 || new Uint8Array(input)[0] !== 42) throw Error();
+      return new Uint8Array('4c8f357bd86f9ed909d6a89afb0dbe74913fb333'.match(/../g).map(x => parseInt(x, 16))).buffer;
+    };
+    window.Worker = class { postMessage() {} terminate() {} };
+  });
+  const footer = async () => (await page.locator('footer').boundingBox()).y;
+  const top = await footer();
+  const drop = async names => {
+    const data = await page.evaluateHandle(names => {
+      const transfer = new DataTransfer();
+      for (const name of names) {
+        const bytes = new Uint8Array(0x300200);
+        bytes[512] = 42;
+        transfer.items.add(new File([bytes], name));
+      }
+      return transfer;
+    }, names);
+    await page.dispatchEvent('main', 'dragenter', {dataTransfer: data});
+    await page.dispatchEvent('main', 'dragover', {dataTransfer: data});
+    assert.ok(await page.locator('#settings.dragging').count());
+    await page.dispatchEvent('main', 'drop', {dataTransfer: data});
+    assert.ok(!await page.locator('#settings.dragging').count());
+  };
+  await drop(['a.sfc', 'b.sfc']);
+  await page.locator('#error').filter({hasText: '1つだけ'}).waitFor();
+  assert.ok(!await page.isVisible('#ownership'));
+  await drop(['sample.smc']);
+  assert.ok(await page.isVisible('#ownership'));
+  assert.match(await page.innerText('#ownership-file'), /sample\.smc/);
+  assert.equal(await page.textContent('#continue'), 'このROMを使う');
+  assert.ok(await page.isDisabled('#continue'));
+  await page.click('#cancel'); // canceling forgets the dropped file
+  assert.ok(await page.isDisabled('input[name=target]'));
+  await drop(['sample.smc']);
+  await page.check('#owned');
+  await page.click('#continue');
+  await page.locator('#info').filter({hasText: '照合済み'}).waitFor();
+  assert.equal(await page.textContent('#chosen-name'), 'sample.smc');
+  for (const value of ['md', 'gg', 'msx']) await page.click(`label:has(input[value=${value}])`);
+  assert.match(await page.textContent('#go'), /6本/);
+  assert.equal(await footer(), top);
+  await page.click('#go');
+  await page.locator('#library').waitFor();
+  assert.equal(await footer(), top); // the results view does not move it either
+  assert.equal(requests.length, count);
   assert.deepEqual(errors, []);
 }));
 
