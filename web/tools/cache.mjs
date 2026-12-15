@@ -1,6 +1,6 @@
 // Use the same immutable asset set online and offline. Never cache user requests.
 import {createHash} from 'node:crypto';
-import {readFile, readdir, writeFile} from 'node:fs/promises';
+import {readFile, readdir, stat, writeFile} from 'node:fs/promises';
 
 const hash = createHash('sha256');
 const files = [];
@@ -8,8 +8,11 @@ for (const entry of (await readdir('dist', {recursive: true, withFileTypes: true
   if (!entry.isFile()) continue;
   const path = `${entry.parentPath}/${entry.name}`.replaceAll('\\', '/').slice(5);
   if (/\.(smc|sfc|bin|gg|rom|srm|sav|vgm|xgm|mid|wav|bdf|pcm|mp4)$/i.test(path)) throw Error(`Unexpected file: ${path}`);
-  if (path === 'sw.js' || path.startsWith('runtime/sdcc/sources/')) continue;
+  if (path === 'sw.js' || path.startsWith('runtime/sdcc/sources/') || path === 'emulator/sources.tar.gz') continue;
   files.push(path);
+}
+for (const name of ['player.wasm', 'NOTICE.txt', 'sources.tar.gz']) {
+  if (!(await stat(`dist/emulator/${name}`).catch(() => null))?.size) throw Error('Run npm run emulator before building');
 }
 for (const path of files.sort()) hash.update(path).update('\0').update(await readFile(`dist/${path}`));
 const worker = `const root = self.registration.scope;

@@ -1,6 +1,8 @@
 /node_modules/
 /dist/
 /public/runtime/
+/emulator/target/
+/public/emulator/
 /public/icons/*.png
 /test-results/
 /.env*.local
