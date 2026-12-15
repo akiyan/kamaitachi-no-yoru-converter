@@ -43,33 +43,30 @@ blastem/blastem --record out/check/run 2400 out/conversion-001/build/rom.bin
 
 READMEの手順だけで、何も入っていない環境から利用者のROMを変換できるかを確かめる。
 コンテナは公式の最小ルートファイルシステム（`ubuntu-base-26.04.1-base-amd64.tar.gz`）を
-`systemd-nspawn` で動かした（`--timezone=off`。既定では `/etc/localtime` を差し込むので、tzdataの設定が失敗する）。
+`systemd-nspawn` で動かす（`--timezone=off`。既定では `/etc/localtime` を差し込むので、tzdataの設定が失敗する）。
 コンテナの中ではREADMEの「必要なもの」のaptパッケージだけを入れ（`python3 python3-venv ffmpeg git ca-certificates
-curl xz-utils sudo dotnet-sdk-10.0`）、READMEの「使い方」をそのまま実行した。Javaと `build-essential` は
-`setup-sgdk-linux.sh` が入れる。converterはこのリポジトリのcloneを使い、ROMは読み出し専用で渡した。
+curl xz-utils sudo dotnet-sdk-10.0`）、READMEの「使い方」をそのまま実行する。Javaと `build-essential` は
+`setup-sgdk-linux.sh` が入れる。converterはこのリポジトリのcloneを使い、ROMは読み出し専用で渡す。
 
-2026-12-12（converter e0885e8）の結果：
+確認の結果（converter e0885e8）：
 
 - 変換は通り、32分（`--jobs 4`、`nice -n 15`）。ROMは64 Mbit、SHA-256 `89c7b830…ab043`。
 - 開発機で同じcommitを変換したROMと**バイト単位で一致**した。`songs/` と `assets/` も一致し、違ったのはビルドログの中のパスだけ。
   開発機はトレースのキャッシュを使い、Javaは21（コンテナは25）、marsdevは別の場所に展開したもの。
   numpy 2.5.5、Pillow 13.0.0、ffmpeg 8.0.1、m68k-elf-gcc 13.1.0、SGDKのフォーク 77a495b、mml2vgm 6ea4f62は両方で同じ。
-- テストは812件で、開発機と同じく `test_msx` の1件だけが落ちる（前からある失敗）。スキップは、rsyncとの突き合わせ、
+- テストは812件で、開発機と同じく `test_msx` の1件だけが落ちる。スキップは、rsyncとの突き合わせ、
   SDCCの要るMSXのビルド、手元の原典フォントの3件。
 
-途中で見つかって直したもの：
+クリーンな環境で通すための仕組み：
 
-- `setup-sgdk-linux.sh` と `build.sh` がgitで実行属性を持たず、READMEどおりに呼ぶと止まった（6811379）。
-- ビルドの段がエンジンを `rsync` で写していて、rsyncの無い環境では変換の最後で止まった。Pythonで同じ除外の規則で写す
-  （`build_rom.copy_engine`、e0885e8）。
-- コンパイラやJavaが無いことが、30分ほど変換した後のビルドの段で初めて分かった。変換の最初に確かめて、
-  出力ディレクトリを作る前に止まる（`build_rom.missing_tools`・`sgdk_problems`、a9a5712）。
-- READMEに無かった、marsdevの入手先と版、`./setup-mml2vgm-linux.sh` の手順、.NET 10 SDK、`git`・`curl`・`xz-utils` を書いた。
+- `setup-sgdk-linux.sh` と `build.sh` はgitで実行属性を持つ。
+- ビルドの段はエンジンを、rsyncを使わずPythonで同じ除外の規則で写す（`build_rom.copy_engine`）。
+- コンパイラやJavaが無いことは変換の最初に確かめ、出力ディレクトリを作る前に止まる（`build_rom.missing_tools`・`sgdk_problems`）。
+  無いと、30分ほど変換した後のビルドの段で初めて分かるため。
+- SGDKのフォークは `targets/md/engine/sgdk.json` のcommitを取り出し、ビルドはそのcommitでなければ止まる。
+  numpyとPillowは `requirements.txt` で版を固定する。
 
-同日、残っていた2つの固定を入れた：SGDKのフォークは `targets/md/engine/sgdk.json` のcommitを取り出し
-（それまでは `akiyan` ブランチの先端）、ビルドはそのcommitでなければ止まる。numpyとPillowは `requirements.txt` で版を固定した。
-
-残っていること：
+既知の制限：
 
 - mml2vgmは、`~/.config` の無い環境では出力の `songs/KumaApp/` に自分のログ（12 KB）を置く。
 - ゲームギア版とMSX版（SDCC）は、この確認に入れていない。

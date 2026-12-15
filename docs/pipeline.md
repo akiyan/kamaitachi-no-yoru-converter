@@ -1,8 +1,7 @@
 # 変換の流れ
 
-`convert.py ROM OUTPUT` は利用者のSFC ROMを入力にし、早期解決ルートのメガドライブ用ROMを
-`OUTPUT/build/` に生成します。音楽も含めて、すべてその場でROMから取り出します（2026-11-29に
-ファンメイドMIDIを全機種で廃止したので、変換は外部から何も取得しません）。
+`convert.py ROM OUTPUT` は利用者のSFC ROMを入力にし、ルート定義のすべての道を持つメガドライブ用ROMを
+`OUTPUT/build/` に生成します。音楽も含めて、すべてその場でROMから取り出し、変換は外部から何も取得しません。
 事前に抽出したデータ、録音、エミュレーターの実行には依存しません。
 
 ```sh
@@ -25,7 +24,7 @@ ROMは3 MiB、SHA-1 `4c8f357bd86f9ed909d6a89afb0dbe74913fb333` の版に対応�
 | 2. 音楽 | ROMの曲データをドライバ上でトレースし、mml2vgmのMMLを書いてXGM2へ変換する（全曲。`md_parts` のない曲が道に出たらビルドを止める） | `converter/md/md_music.py`、`converter/common/rom_mml.py` |
 | 3. しおりと名前 | 既定の名前、名前入力の文字表、メニューの文字の帯、しおりとペンションの絵をROMから取り出す | `converter/md/build_profile.py` |
 | 4. スタッフロール | 行の並び、文字列、24×24の字をbank `$5E` から取り出し、8×8の1bppタイルにする | `converter/common/staff_roll.py` |
-| 5. 背景 | 39背景、著作権表示、名前の画面のペンションをMDのタイル・パレットへ変換する（[backgrounds.md](backgrounds.md)） | `converter/md/build_route_backgrounds.py` |
+| 5. 背景 | 道で使う背景、著作権表示、名前の画面のペンションをMDのタイル・パレットへ変換する（[backgrounds.md](backgrounds.md)） | `converter/md/build_route_backgrounds.py` |
 | 6. タイトル | 血文字演出のタイルと段階ごとのパレットを作る。起動時のロゴは、ROMのロゴの処理をPythonの65816で実行して作る（[boot-sequence.md](boot-sequence.md)） | `converter/md/build_title.py`、`converter/common/boot_logo.py`、`converter/md/build_logo.py` |
 | 7. 人物 | OAMのシルエットをMDのマスクへ変換する | `converter/md/build_route_silhouettes.py` |
 | 8. 効果音 | ROMのサウンドドライバをPythonのSPC700/S-DSPで動かして合成し、MDのPCMへ変換する | `converter/common/render_route_sfx.py`、`converter/md/build_route_sfx.py` |
