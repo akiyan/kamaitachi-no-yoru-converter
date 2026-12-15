@@ -22,7 +22,7 @@ sh emulator/build.sh
 ```sh
 tar -xzf sources.tar.gz
 cd converter/web/emulator
-export RUSTFLAGS='--cfg getrandom_backend="unsupported"'
+export CARGO_ENCODED_RUSTFLAGS="--cfg=getrandom_backend=\"unsupported\"$(printf '\037')--remap-path-prefix=$(pwd -P)/vendor=vendor"
 cargo build --frozen --target wasm32-unknown-unknown --release -j 4
 mkdir -p ../public/emulator
 cp target/wasm32-unknown-unknown/release/sega_player.wasm ../public/emulator/player.wasm
