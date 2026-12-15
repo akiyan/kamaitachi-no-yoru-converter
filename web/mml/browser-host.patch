@@ -1,0 +1,56 @@
+Adapt the pinned mvcx64 after mml2vgm-xgm2-pcm.patch (GPL-3.0, 2026-12-15).
+WASM assemblies have no disk path. Use the files embedded by Mml.csproj.
+The console compiler must return or throw rather than terminate the Worker.
+
+--- a/mml2vgm/Corex64/message.cs
++++ b/mml2vgm/Corex64/message.cs
+@@ -12,5 +12,4 @@
+         static Msg()
+         {
+-            Assembly myAssembly = Assembly.GetEntryAssembly();
+-            string path = Path.GetDirectoryName(myAssembly.Location);
++            string path = "/mml";
+             string lang = System.Globalization.CultureInfo.CurrentCulture.Name;
+--- a/mml2vgm/mvcx64/mvc.cs
++++ b/mml2vgm/mvcx64/mvc.cs
+@@ -31,4 +31,4 @@
+                 //disp usage
+                 Console.WriteLine(Msg.get("I07000"));
+-                Environment.Exit(0);
++                throw new ArgumentException("Missing mvc arguments");
+             }
+@@ -66,4 +66,4 @@
+             {
+                 Console.WriteLine(Msg.get("E0000"));
+-                Environment.Exit(0);
++                throw;
+             }
+@@ -74,4 +74,4 @@
+                 //disp usage
+                 Console.WriteLine(Msg.get("I07000"));
+-                Environment.Exit(0);
++                throw new ArgumentException("Missing source file");
+             }
+@@ -103,10 +103,3 @@
+-            Assembly? myAssembly = Assembly.GetEntryAssembly();
+-            if(myAssembly == null)
+-            {
+-                Console.WriteLine("The assembly could not be retrieved.");
+-                Environment.Exit(0);
+-            }
+-            string? path = System.IO.Path.GetDirectoryName(myAssembly.Location);
+-            path = string.IsNullOrEmpty(path1) ? myAssembly.Location : path;
+-
++            string path = "/mml";
++
+             Mml2vgm mv = new Mml2vgm(null, srcFn, desFn, path, Disp);
+@@ -231,7 +224,3 @@
+-            if (msgBox.getErr().Length > 0)
+-            {
+-                Environment.Exit(msgBox.getErr().Length);
+-            }
+-
+-            Environment.Exit(ret);
++            if (ret != 0 || msgBox.getErr().Length > 0)
++                throw new InvalidOperationException("Compilation failed");
+         }

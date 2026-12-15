@@ -1,0 +1,18 @@
+{
+  "name": "kamaitachi-rom-converter",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && node tools/cache.mjs",
+    "preview": "vite preview",
+    "runtime": "python3 tools/runtime.py && node tools/icons.mjs",
+    "test": "node --test --test-concurrency=1 tests/*.test.mjs pcm/*.test.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.64.0",
+    "pyodide": "314.0.8",
+    "typescript": "7.0.2",
+    "vite": "8.4.3"
+  }
+}

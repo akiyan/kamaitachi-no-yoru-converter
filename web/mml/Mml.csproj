@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <WasmBuildNative>false</WasmBuildNative>
+    <CompressionEnabled>false</CompressionEnabled>
+    <PublishTrimmed>true</PublishTrimmed>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../mml2vgm/Corex64/Corex64.csproj" />
+    <Compile Include="../mml2vgm/mvcx64/mvc.cs" />
+    <EmbeddedResource Include="../mml2vgm/Corex64/fnum/*.txt" LogicalName="fnum/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../mml2vgm/Corex64/lang/message.txt" LogicalName="lang/message.txt" />
+  </ItemGroup>
+  <Target Name="IncludeRuntimeLicenses" AfterTargets="Publish">
+    <Copy SourceFiles="%(ResolvedRuntimePack.PackageDirectory)/LICENSE.TXT;%(ResolvedRuntimePack.PackageDirectory)/THIRD-PARTY-NOTICES.TXT"
+          DestinationFolder="$(PublishDir)wwwroot/" />
+  </Target>
+</Project>
