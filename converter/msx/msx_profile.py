@@ -7,11 +7,13 @@ wide as the source, so its rows CROP_TOP.. show, each colour at 3 bits (msx_fron
 - Bookmarks: the source's three screens, one per selected card (the selected card bright); the
   runtime loads them into pages 1-3 and shows the selected one, as the source changes in a frame.
 - Name screens: the pension at night (darkened by the source's morph) with the source's menu strips
-  at their tiles (BG3 one line down), the default names in the source's font after their strips
-  (cyan, shadowed as the story's text), every item in white. Name entry is left out for now (the
-  user's choice of 2026-11-24): "change the names" shows but does nothing. Each screen keeps, per
-  item, its strip in the selected pink and the source's cursor left of it; the runtime writes them
-  over the screen and restores the screen from a pristine copy.
+  at their tiles (BG3 one line down), every item in white. The names and the strips after them are
+  the runtime's (names.c, 2026-12-15: the names can change, msx_names): it draws each name from the
+  tile after its strip in the story font (cyan, shadowed as the story's text: glyph_blit's entry 14
+  is the shadow's black here) and lays the strip after it ("様。", "様ですね。") over the page from the
+  tile after the name, as the source does (SUFFIXES: their pixels, 0 clear, for page 2 and TIMP).
+  Each screen keeps, per item, its strip in the selected pink and the source's cursor left of it; the
+  runtime writes them over the screen and restores the screen from a pristine copy.
   - check: the welcome, the names, "start" / "change the names" (+ "erase the bookmark" when the
     bookmark has a record);
   - where: "where do you read from?", "go on" / "from the start" (a bookmark with a record);
@@ -21,7 +23,8 @@ wide as the source, so its rows CROP_TOP.. show, each colour at 3 bits (msx_fron
 
 The data (stream 'profile'): the pictures, each in two banks (PICTURE_BYTES), then a bank of
 tables: the palettes (32 bytes each: bookmarks, name screens, the fade-in's and the fade-out's
-steps) and the items' rectangles (x/2, y, bytes, rows, then their pink pixels as SCREEN5 bytes).
+steps), the items' rectangles (x/2, y, bytes, rows, then their pink pixels as SCREEN5 bytes) and the
+strips after the names (bytes a row, rows, SCREEN5 bytes).
 """
 from pathlib import Path
 import sys
@@ -40,6 +43,10 @@ BANK = 0x4000
 PICTURE_BYTES = video.WIDTH // 2 * video.HEIGHT
 TOP = msx_front.TOP
 WHITE, SHADOW, PINK, CYAN = (31, 31, 31), (0, 0, 0), (27, 15, 19), (16, 29, 28)   # docs/profile.md
+# The name screens' entries after the pension's twelve: glyph_blit draws the names' shadow in entry 14.
+E_WHITE, E_PINK, E_SHADOW, E_CYAN = 12, 13, 14, 15
+SUFFIXES = ('guest_suffix', 'companion_suffix')
+PEOPLE = ('guest', 'companion')
 CURSOR_TILES = 2                    # the cursor sits two tiles left of its item
 TEXT_ROW_DOWN = 1                   # BG3 shows a line down (profile_source.PENSION_OFFSET)
 SCREENS = {
@@ -96,25 +103,36 @@ def strip_place(name, strips, after=None):
     return x, row * 8 + TEXT_ROW_DOWN - TOP
 
 
-def screen(base, strips, values, glyphs, names, kind):
-    """The screen (5-bit RGB) with its strips and names, and per item (strip box, cursor box)."""
+def name_pens(strips, values):
+    """Per person (x, y) where the name starts (the tile after the strip before it) and the y of the strip after it."""
+    out = []
+    for name in PEOPLE:
+        x, y = strip_place(name, strips)
+        _, sy = strip_place(f'{name}_suffix', strips, 0)
+        out.append(((x + values[name].shape[1] + 7) & ~7, y, sy))
+    return out
+
+
+def named(rgb, strips, values, glyphs, names):
+    """A check screen with the names drawn as the runtime draws them (for the checks)."""
+    canvas = Canvas(rgb)
+    for (pen, y, sy), name, suffix in zip(name_pens(strips, values), names, SUFFIXES):
+        for code in name:
+            width, rows = glyphs[code]
+            canvas.glyph(rows, pen, y, CYAN)
+            pen += width + 2
+        canvas.strip(values[suffix], (pen + 7) & ~7, sy)            # from the tile after the name
+    return canvas.rgb
+
+
+def screen(base, strips, values, kind):
+    """The screen (5-bit RGB) with its strips (not the names, nor the strips after them), and per item (strip box,
+    cursor box)."""
     canvas = Canvas(base)
     texts, items = SCREENS[kind]
     for name in texts:
-        if name in ('guest', 'companion'):
-            x, y = strip_place(name, strips)
-            canvas.strip(values[name], x, y)
-            pen = ((x + values[name].shape[1] + 7) & ~7)            # the name: from the strip's next tile
-            for code in names[0 if name == 'guest' else 1]:
-                width, rows = glyphs[code]
-                canvas.glyph(rows, pen, y, CYAN)
-                pen += width + 2
-            suffix = f'{name}_suffix'
-            sx, sy = strip_place(suffix, strips, (pen + 7) & ~7)    # ... and the strip after it
-            canvas.strip(values[suffix], sx, sy)
-        else:
-            x, y = strip_place(name, strips)
-            canvas.strip(values[name], x, y)
+        x, y = strip_place(name, strips)
+        canvas.strip(values[name], x, y)
     boxes = []
     for name in items:
         x, y = strip_place(name, strips)
@@ -156,7 +174,7 @@ def even_box(x, w):
     return x0, x1 - x0
 
 
-def build(source, glyphs, names):
+def build(source, glyphs):
     """(data, defines, report) of the bookmark and name screens."""
     rom = (source / 'original.smc').read_bytes()
     strips = profile_source.strips(rom)
@@ -166,16 +184,19 @@ def build(source, glyphs, names):
     pension = five_bit(profile_source.pension_screen(rom, source))
     screens, boxes = {}, {}
     for kind in SCREENS:
-        screens[kind], boxes[kind] = screen(pension, strips, values, glyphs, names, kind)
+        screens[kind], boxes[kind] = screen(pension, strips, values, kind)
     # Palettes: the bookmarks' colours; the pension's then the text's four.
     book_codes = np.unique(np.concatenate([to_codes(b).ravel() for b in bookmarks]))
     pension_codes = [int(c) for c in np.unique(to_codes(pension))]
     text_codes = [int(c) for c in video.codes(msx_front.THREE[np.array([WHITE, SHADOW, PINK, CYAN])])]
-    name_codes = pension_codes + [c for c in dict.fromkeys(text_codes) if c not in pension_codes]
-    if len(book_codes) > 16 or len(name_codes) > 16:
+    white, shadow, pink, cyan = text_codes
+    if len(pension_codes) != E_WHITE:
+        raise ValueError(f'The pension has {len(pension_codes)} colours: the name screens keep entries 12-15 for the text')
+    name_codes = pension_codes + [white, pink, shadow, cyan]             # E_WHITE, E_PINK, E_SHADOW, E_CYAN
+    if len(book_codes) > 16:
         raise ValueError('A profile screen needs more than 16 colours')
     book_entry = {int(c): k for k, c in enumerate(book_codes)}
-    name_entry = {c: k for k, c in enumerate(name_codes)}
+    name_entry = {c: k for k, c in reversed(list(enumerate(name_codes)))}   # the pension's black: entry 0
 
     def indices(rgb5, entry):
         codes = to_codes(rgb5)
@@ -205,10 +226,10 @@ def build(source, glyphs, names):
     fade_out = fade_palettes(pension_by_entry, gg_profile.fade_out_accumulators())
     offsets['fade_in'] = len(tables)
     for step in fade_in:
-        tables.extend(palette_bytes(list(to_codes(np.array(step))) + text_codes[:16 - len(step)]))
+        tables.extend(palette_bytes(list(to_codes(np.array(step))) + name_codes[len(step):]))
     offsets['fade_out'] = len(tables)
     for step in fade_out:
-        tables.extend(palette_bytes(list(to_codes(np.array(step))) + text_codes[:16 - len(step)]))
+        tables.extend(palette_bytes(list(to_codes(np.array(step))) + name_codes[len(step):]))
     items = {}
     for kind in SCREENS:
         items[kind] = len(tables)
@@ -219,8 +240,15 @@ def build(source, glyphs, names):
             full[:, x - x0:x - x0 + w] = rgb5
             raw = video.packed(indices(full, name_entry))
             tables += bytes([x0 // 2]) + y.to_bytes(2, 'little') + bytes([width // 2, h]) + raw
+    suffixes = []
+    for name in SUFFIXES:
+        suffixes.append(len(tables))
+        part = values[name]
+        pixels = np.where(part == 1, E_WHITE, np.where(part == 2, E_SHADOW, 0))
+        tables += bytes([part.shape[1] // 2, part.shape[0]]) + video.packed(pixels)
     if len(tables) > BANK:
         raise ValueError('The profile tables do not fit a bank')
+    pens = name_pens(strips, values)
     data += tables
     defines = dict(PROFILE_PICTURES=len(pictures), PROFILE_TABLES=len(pictures) * 2,
                    PROFILE_PALETTE_BOOKMARKS=offsets['bookmarks'], PROFILE_PALETTE_NAMES=offsets['names'],
@@ -229,7 +257,13 @@ def build(source, glyphs, names):
                    PROFILE_ITEMS='{' + ','.join(str(items[k]) for k in SCREENS) + '}',
                    PROFILE_ITEM_COUNTS='{' + ','.join(str(len(SCREENS[k][1])) for k in SCREENS) + '}',
                    **{f'PROFILE_{name.upper()}': value for name, value in gg_profile.FRAMES.items()},
-                   PROFILE_BLINK_FRAMES=gg_profile.BLINK_FRAMES)
+                   PROFILE_BLINK_FRAMES=gg_profile.BLINK_FRAMES,
+                   PROFILE_SUFFIXES='{' + ','.join(map(str, suffixes)) + '}',
+                   PROFILE_NAME_PENS='{' + ','.join(str(x) for x, _, _ in pens) + '}',
+                   PROFILE_NAME_ROWS='{' + ','.join(str(y + 2) for _, y, _ in pens) + '}',   # the font's first row
+                   PROFILE_SUFFIX_ROWS='{' + ','.join(str(sy) for _, _, sy in pens) + '}',
+                   PROFILE_NAME_INK=E_CYAN, PROFILE_NAME_SHADOW=E_SHADOW,
+                   PROFILE_NAMED='{' + ','.join('1' if k.startswith('check') else '0' for k in SCREENS) + '}')
     report = dict(pictures=list(PICTURES), bytes=len(data), bookmark_colours=len(book_codes),
                   name_colours=len(name_codes), fade_in_steps=len(fade_in), fade_out_steps=len(fade_out),
                   table_bytes=len(tables))

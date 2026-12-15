@@ -20,7 +20,7 @@
 CODE_REGISTER = 0x6000
 
         .area   _DATA
-_code_bank_now: .ds 1                   ; the bank in page 1 (0 or 1)
+_code_bank_now: .ds 1                   ; the bank in page 1 (0, 1 or 2: msx_rom.CODE_BANKS)
 
         .area   RAMCODE
 

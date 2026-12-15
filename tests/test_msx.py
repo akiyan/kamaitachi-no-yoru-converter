@@ -1351,7 +1351,7 @@ class RomTest(unittest.TestCase):
             image = msx_rom.read_ihx(ihx)
         self.assertEqual(image[0x4018], 0x41)
         self.assertEqual(image[0xCD00], 0xC9)
-        bank, size = msx_rom.code1_bank(image)
+        bank, size = msx_rom.banked_code(image, 1)
         self.assertEqual((bank[:3], size, len(bank)), (b'\1\2\3', 3, msx_rom.BANK))
         self.assertEqual(msx_rom.stream_order({'text': b'', 'pictures': b'', 'code1': b'', 'font': b''}),
                          ['code1', 'text', 'font', 'pictures'])
@@ -1365,7 +1365,7 @@ class RomTest(unittest.TestCase):
             names = {'_near': 0x4100, 'b_near': 0, '_helper': 0x4200, '_there': 0x14000, 'b_there': 1,
                      '_there2': 0x14010, '_ram': 0xC000}
             objects = {tmp / 'far.rel': 'c', tmp / 'code1.rel': 'code1'}
-            with self.assertRaisesRegex(ValueError, '_there2 in the second code bank'):
+            with self.assertRaisesRegex(ValueError, '_there2 in code bank 1'):
                 msx_rom.check_banks(objects, names)
             names['b_there2'] = 1
             with self.assertRaisesRegex(ValueError, '_helper in bank 0'):

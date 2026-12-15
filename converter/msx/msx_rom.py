@@ -32,7 +32,8 @@ CODE_LIMIT = 0x8000                 # page 2 is the data window
 FIRST_DATA_BANK = 1
 ASM_SOURCES = ('crt0.s', 'far.s', 'blit.s', 'fm.s', 'out.s', 'figure.s', 'flakes.s', 'particles_s.s', 'wave.s')
 C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front.c', 'profile.c', 'snow.c', 'tones.c',
-             'credits.c', 'particles.c', 'shutter.c', 'stretch.c', 'wave_c.c', 'culprit.c', 'music_turn.c', 'story.c')
+             'credits.c', 'particles.c', 'shutter.c', 'stretch.c', 'wave_c.c', 'culprit.c', 'music_turn.c', 'story.c',
+             'names.c')
 # The culprit's name check is the Mega Drive runtime's culprit.c (with the Game Gear's), from there.
 SHARED_SOURCES = ROOT / 'targets/md/engine/src'
 # Code that runs only before the story (the screens before it), rarely (the staff roll, the curtains' snow, the
@@ -53,9 +54,14 @@ RAM_CODE, RAM_CODE_BYTES = 0xD000, 0x2000
 # routine (multiplication, division: they are in bank 0): check_banks().
 BANK1_C_SOURCES = ('front.c', 'profile.c', 'credits.c', 'particles.c', 'stretch.c', 'culprit.c', 'tones.c',
                    'music_turn.c', 'story.c')
+# The third (2026-12-15, bank 1 had about 3 KB left): the name entry (names.c), area CODE2 in the ROM's bank 2,
+# under the same rules as the second's (a code bank may call its own code, RAM and the other banks' __banked
+# functions only).
+BANK2_C_SOURCES = ('names.c',)
+CODE_BANKS = {1: BANK1_C_SOURCES, 2: BANK2_C_SOURCES}     # the ROM's bank: its sources (area CODE<bank>)
 CODE1_BANK = 1
 CODE1_BASE = CODE1_BANK << 16 | CODE_START
-FIRST_STREAMS = ('code1',)
+FIRST_STREAMS = tuple(f'code{bank}' for bank in CODE_BANKS)
 ROM_NAME = 'rom.rom'
 # runtime variables the checks read (build.json symbols)
 WATCHED = {'_frames': 2, '_ready': 1, '_text_waits': 2, '_text_done': 1, '_fm_kind': 1, '_fm_slot': 1,
@@ -91,15 +97,16 @@ def read_ihx(path):
     return image
 
 
-def code1_bank(image):
-    """The second code bank's bytes (linked from CODE1_BASE) and their count."""
-    used = [a for a in image if a >> 16 == CODE1_BANK]
-    if used and max(used) >= CODE1_BASE + BANK:
-        raise ValueError(f'The second code bank takes {max(used) + 1 - CODE1_BASE} bytes, more than {BANK}')
+def banked_code(image, bank):
+    """A code bank's bytes (linked from bank << 16 | CODE_START) and their count."""
+    base = bank << 16 | CODE_START
+    used = [a for a in image if a >> 16 == bank]
+    if used and max(used) >= base + BANK:
+        raise ValueError(f'Code bank {bank} takes {max(used) + 1 - base} bytes, more than {BANK}')
     out = bytearray(BANK)
     for address in used:
-        out[address - CODE1_BASE] = image[address]
-    return bytes(out), (max(used) + 1 - CODE1_BASE) if used else 0
+        out[address - base] = image[address]
+    return bytes(out), (max(used) + 1 - base) if used else 0
 
 
 def references(rel):
@@ -113,29 +120,32 @@ def references(rel):
 
 
 def check_banks(objects, names):
-    """Stop when code would call into a bank that is not in page 1 then. objects: {object file: 'code1' | 'ram'
-    | other}; names: symbols(). The second bank's code may refer to RAM, to itself, to constants and to bank 0's
-    __banked functions (those with a b_ symbol: SDCC calls them through far.s); other code to the second
-    bank's __banked functions only. The C code in RAM runs under either bank: it may not refer to bank 0
+    """Stop when code would call into a bank that is not in page 1 then. objects: {object file: 'code1' | 'code2'
+    | 'ram' | other}; names: symbols(). A code bank's code may refer to RAM, to itself, to constants and to the
+    other banks' __banked functions (those with a b_ symbol: SDCC calls them through far.s); bank 0's code to
+    the code banks' __banked functions only. The C code in RAM runs under any bank: it may not refer to bank 0
     but for its __banked functions (2026-11-25: save.c's division, SDCC's library, and its SRAM copy, under
     the second bank)."""
     tables = {rel: references(rel) for rel in objects}
     ours = set().union(*(defined for defined, _ in tables.values()))
     for rel, (_, referred) in tables.items():
-        inside = objects[rel] == 'code1'
+        kind = objects[rel]
+        own = int(kind[4:]) if kind.startswith('code') else 0
         for name in sorted(referred):
             if name not in names:
                 continue                    # an area's symbol the linker resolves (s__, l__)
             address = names[name]
-            other = address >> 16 == CODE1_BANK
+            bank = address >> 16 if address >> 16 in CODE_BANKS else 0
             if name.startswith('b_') or f'b{name}' in names:
                 continue                    # a bank number; a __banked function
-            if inside and CODE_START <= address < CODE_LIMIT:
-                raise ValueError(f'{rel.name} (second code bank) refers to {name} in bank 0: make it __banked '
+            if not CODE_START <= address & 0xFFFF < CODE_LIMIT or bank == own and (own or kind != 'ram'):
+                continue                    # RAM, constants in the data window's place, its own bank
+            if own:
+                raise ValueError(f'{rel.name} (code bank {own}) refers to {name} in bank {bank}: make it __banked '
                                  'or move it to RAM')
-            if not inside and other:
-                raise ValueError(f'{rel.name} refers to {name} in the second code bank: make it __banked')
-            if objects[rel] == 'ram' and CODE_START <= address < CODE_LIMIT:
+            if bank:
+                raise ValueError(f'{rel.name} refers to {name} in code bank {bank}: make it __banked')
+            if kind == 'ram':
                 raise ValueError(f'{rel.name} (in RAM) refers to {name} in bank 0'
                                  + ('' if name in ours else ' (SDCC\'s library)'))
 
@@ -155,7 +165,7 @@ def code_bank(image):
     """Bank 0 from the linked image: $4000-$7FFF. RAM areas (>= $C000) carry no bytes; the code linked to
     RAM is ram_code's."""
     outside = [a for a in image if not CODE_START <= a < CODE_LIMIT and not RAM_CODE <= a < RAM_CODE + RAM_CODE_BYTES
-               and a >> 16 != CODE1_BANK]
+               and a >> 16 not in CODE_BANKS]
     if outside:
         raise ValueError(f'The runtime has bytes outside bank 0 at ${min(outside):04X}')
     bank = bytearray(BANK)
@@ -229,10 +239,10 @@ def build(output, streams, defines=None):
     output.mkdir(parents=True, exist_ok=False)
     work = output / 'obj'
     work.mkdir()
-    streams = dict(streams, ramcode=bytes(RAM_CODE_BYTES), code1=bytes(BANK))     # filled after the link
+    streams = dict(streams, ramcode=bytes(RAM_CODE_BYTES), **{f'code{b}': bytes(BANK) for b in CODE_BANKS})  # after the link
     values, banks = layout(streams, dict(defines or {}, RAM_CODE=RAM_CODE, RAM_CODE_BYTES=RAM_CODE_BYTES))
-    if values['CODE1_BANK'] != CODE1_BANK:
-        raise ValueError('The second code bank is not the ROM\'s bank 1')
+    if any(values[f'CODE{b}_BANK'] != b for b in CODE_BANKS):
+        raise ValueError('The code banks are not the ROM\'s banks after bank 0')
     (work / 'layout.h').write_text('/* Generated by converter/msx/msx_rom.py. */\n'
                                    + ''.join(f'#define {k} {c_value(v)}\n' for k, v in values.items()))
     asm, cc = tool('sdasz80'), tool('sdcc')
@@ -243,19 +253,21 @@ def build(output, streams, defines=None):
         objects[target] = 'asm'
     for source in C_SOURCES:
         target = work / source.replace('.c', '.rel')
-        area = 'RAMCODE' if source in RAM_C_SOURCES else 'CODE1' if source in BANK1_C_SOURCES else None
+        area = 'RAMCODE' if source in RAM_C_SOURCES else next(
+            (f'CODE{b}' for b, sources in CODE_BANKS.items() if source in sources), None)
         path = SHARED_SOURCES / source if source == 'culprit.c' else ENGINE / 'src' / source
         subprocess.run([cc, '-mz80', '-c', '--opt-code-speed', *(['--codeseg', area] if area else []), '-I', str(work),
                         '-I', str(SHARED_SOURCES), '-o', str(target), str(path)], check=True)
-        objects[target] = {'CODE1': 'code1', 'RAMCODE': 'ram'}.get(area, 'c')
+        objects[target] = 'ram' if area == 'RAMCODE' else area.lower() if area else 'c'
     ihx = work / 'rom.ihx'
     subprocess.run([cc, '-mz80', '--no-std-crt0', '--code-loc', f'{CODE_LOC:#x}', '--data-loc', '0xC000',
-                    f'-Wl-bRAMCODE={RAM_CODE:#x}', f'-Wl-b_CODE1={CODE1_BASE:#x}', '-o', str(ihx)]
+                    f'-Wl-bRAMCODE={RAM_CODE:#x}', *(f'-Wl-b_CODE{b}={b << 16 | CODE_START:#x}' for b in CODE_BANKS),
+                    '-o', str(ihx)]
                    + [str(o) for o in objects], check=True)
     image = read_ihx(ihx)
     code, code_bytes = code_bank(image)
     ram, ram_bytes = ram_code(image)
-    code1, code1_bytes = code1_bank(image)
+    coded = {b: banked_code(image, b) for b in CODE_BANKS}
     names = symbols(work / 'rom.noi')
     check_banks(objects, names)
     ends = [names[f's__{area}'] + names.get(f'l__{area}', 0) for area in ('DATA', 'INITIALIZED', 'BSS')
@@ -263,12 +275,13 @@ def build(output, streams, defines=None):
     if max(ends, default=0) > RAM_CODE:
         raise ValueError(f'The variables reach the code in RAM (${max(ends):04X})')
     banks[stream_order(streams).index('ramcode')] = ram + bytes(BANK - len(ram))
-    banks[stream_order(streams).index('code1')] = code1
+    for b, (data, _) in coded.items():
+        banks[stream_order(streams).index(f'code{b}')] = data
     rom = assemble(code, banks, stream_order(streams))
     (output / ROM_NAME).write_bytes(rom)
     (output / 'symbols.txt').write_text(''.join(f'{a:08x} D {n}\n' for n, a in sorted(names.items(), key=lambda x: x[1])))
     report = dict(format='kamaitachi-msx-build', version=1, rom=ROM_NAME, mapper=MAPPER, rom_bytes=len(rom), rom_mbit=mbit(len(rom)),
-                  code_bytes=code_bytes, ram_code_bytes=ram_bytes, code1_bytes=code1_bytes, data_banks=sum(len(b) for b in banks) // BANK, defines=values,
+                  code_bytes=code_bytes, ram_code_bytes=ram_bytes, code1_bytes=coded[1][1], code2_bytes=coded[2][1], data_banks=sum(len(b) for b in banks) // BANK, defines=values,
                   symbols={k: dict(address=names[k], bytes=n) for k, n in WATCHED.items() if k in names})
     (output / 'build.json').write_text(json.dumps(report, indent=2) + '\n')
     return report

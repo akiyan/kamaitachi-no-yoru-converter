@@ -26,9 +26,10 @@ extern unsigned int copy_src, copy_dst, copy_len;
 
 volatile unsigned int save_count;
 unsigned char save_bookmark;
+#include "names.h"
 
-static const unsigned int name_codes[2][6] = TEXT_NAME_CODES;
-static unsigned char record[SIZE];
+unsigned char save_record[SIZE];      /* the record read or written */
+#define record save_record
 static unsigned char newest_slot = 0xFF;
 static unsigned long sequence;
 
@@ -140,6 +141,7 @@ unsigned int save_resume_page(void)
     sequence = best_sequence;
     if (best == 0xFF)
         return SAVE_NONE;
+    load_slot(best);                    /* the newest in save_record (its names: names.c) */
     {
         /* the table's keys in the window, from their last byte (the first ones are the same for most pages) */
         unsigned int bank = PAGES_BANK, left = PAGES_PER_BANK;
@@ -189,7 +191,7 @@ void save_page(unsigned int n)
     put32(record + 40, 1);
     for (name = 0; name < 2; name++)
         for (k = 0; k < 6; k++) {
-            record[44 + name * 12 + k * 2] = name_codes[name][k] >> 8;
+            record[44 + name * 12 + k * 2] = name_codes[name][k] >> 8;     /* names.c's, the source's codes */
             record[45 + name * 12 + k * 2] = name_codes[name][k];
         }
     story_store(record + 88);

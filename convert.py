@@ -56,6 +56,7 @@ import msx_scene  # noqa: E402
 import msx_sfx  # noqa: E402
 import msx_front  # noqa: E402
 import msx_profile  # noqa: E402
+import msx_names  # noqa: E402
 import msx_culprit  # noqa: E402
 import profile_source  # noqa: E402
 import msx_text  # noqa: E402
@@ -306,7 +307,9 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
         press = report['front']['title']
         defines.update(FRONT_TITLE_READY=press['ready'], FRONT_TITLE_FADE=press['fade'],
                        FRONT_TITLE_FADE_BANK=press['fade_bank'], FRONT_TITLE_FADE_ADDRESS=0x8000 + press['fade_address'])
-        streams['profile'], profile_defines, report['profile'] = msx_profile.build(source, glyphs, names)
+        streams['profile'], profile_defines, report['profile'] = msx_profile.build(source, glyphs)
+        streams['names'], names_defines, report['names'] = msx_names.build(rom, source, glyphs, text['codes'], names)
+        defines.update(names_defines)
         streams['culprit'], culprit_defines, report['culprit'] = msx_culprit.build(
             rom, glyphs, msx_picture.TEXT_PALETTE, text['codes'])
         defines.update(culprit_defines)
