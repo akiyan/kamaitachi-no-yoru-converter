@@ -380,6 +380,7 @@ class Entry:
         self.name = list(name) + [None] * (NAME_PLACES - len(name))
         self.place = self.mode = self.top = self.row = self.column = self.side = 0
         self.table_row = self.table_column = 0
+        self.fresh = True       # the name it began with: the first glyph replaces it, "back" keeps it (the source's)
         if culprit:
             self.mode = 1
 
@@ -398,11 +399,16 @@ class Entry:
         return True
 
     def put(self, code):
+        if self.fresh:
+            self.fresh = False
+            self.name[1:] = [None] * (NAME_PLACES - 1)
         self.name[self.place] = code
         if self.place + 1 < NAME_PLACES:
             self.place += 1
 
     def back(self):
+        if self.fresh:
+            return
         if self.name[self.place] is None and self.place > 0:
             self.place -= 1
         self.name[self.place] = None
@@ -439,7 +445,7 @@ class Entry:
                 elif self.side == 1:
                     self.back()
                 elif self.side == 2:
-                    self.name, self.place = [None] * NAME_PLACES, 0
+                    self.name, self.place, self.fresh = [None] * NAME_PLACES, 0, False
                 else:
                     return self.end()
         else:

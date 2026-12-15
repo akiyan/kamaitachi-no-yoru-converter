@@ -92,6 +92,18 @@ static const unsigned char row_of[CELLS] = PROFILE_CELL_ROWS;
 static const unsigned char screen_banks[] = PROFILE_SCREEN_BANKS;
 static const unsigned int screen_addresses[] = PROFILE_SCREEN_ADDRESSES;
 static unsigned char pad_before, pressed_since;
+/* A direction held in a name entry repeats as the source's (MesenCE): a move as it goes down, the next REPEAT_FIRST
+   frames after, then one every REPEAT_NEXT frames. poll() counts the moves due (also during long work: the table's
+   scrolling), tick() hands them all out at once (profile_repeats of repeat_keys, before the frame's new presses);
+   repeat_on only in the entries (the menus do not repeat). */
+#define REPEAT_FIRST 10
+#define REPEAT_NEXT 5
+#define DIRECTIONS (UP | DOWN | LEFT | RIGHT)
+static unsigned char repeat_on, repeat_count, repeat_keys, profile_repeats;
+static unsigned int repeat_at;
+/* The name is still the one the entry began with: the source's first glyph typed replaces all of it and "back" keeps
+   it ("真理" and a glyph give that glyph alone; MesenCE). */
+static unsigned char fresh;
 static unsigned char compose_mode;
 static unsigned char blank;                     /* the display is off: step() uploads everything at once */
 static unsigned char composed[32];
@@ -445,9 +457,20 @@ static void sprites(void)
 /* Buttons newly pressed since the last tick, also read during long work (the name entry's table). */
 static void poll(void)
 {
-    unsigned char now = (~pad_port & 0x3F) | (~start_port & 0x80);
-    pressed_since |= now & ~pad_before;
+    unsigned char now = (~pad_port & 0x3F) | (~start_port & 0x80), edge = now & ~pad_before;
+    pressed_since |= edge;
     pad_before = now;
+    if (edge & DIRECTIONS) {
+        repeat_at = vblank_count + REPEAT_FIRST;
+        repeat_count = 0;
+        repeat_keys = now & DIRECTIONS;
+    } else if (now & DIRECTIONS) {
+        while ((int)(vblank_count - repeat_at) >= 0 && repeat_count < 16) {
+            repeat_count++;
+            repeat_at += REPEAT_NEXT;
+        }
+        repeat_keys = now & DIRECTIONS;
+    }
 }
 
 /* One frame: wait for VBlank, the cursor's color and the arrows, upload screen changes, read the buttons. */
@@ -460,6 +483,11 @@ static void tick(void)
     poll();
     profile_pressed = pressed_since;
     pressed_since = 0;
+    profile_repeats = 0;
+    if (repeat_on && repeat_count) {
+        profile_repeats = repeat_count;     /* all the moves due, taken before the frame's new presses */
+        repeat_count = 0;
+    }
 }
 
 /* Run frames until changes made now become visible on power-on frame `frame` (16 bits: the frames wrap every
@@ -824,6 +852,15 @@ static unsigned char name_empty(void)
 
 static void put_glyph(unsigned int glyph)
 {
+    if (fresh) {
+        unsigned char k;
+        fresh = 0;
+        for (k = 1; k < NAME_MAX; k++)
+            if (entry_name[k] != END) {
+                entry_name[k] = END;
+                draw_place(k);
+            }
+    }
     sound_play(SFX_MENU_DECIDE);
     entry_name[place] = glyph;
     draw_place(place);
@@ -832,6 +869,7 @@ static void put_glyph(unsigned int glyph)
 
 static void backspace(void)
 {
+    if (fresh) return;
     if (entry_name[place] != END || place > 0) sound_play(SFX_MENU_SWITCH);
     if (entry_name[place] == END && place > 0) place--;
     entry_name[place] = END;
@@ -984,6 +1022,7 @@ static void check_culprit(unsigned char list)
 static void clear_name(void)
 {
     unsigned char k;
+    fresh = 0;
     for (k = 0; k < NAME_MAX; k++) {
         entry_name[k] = END;
         draw_place(k);
@@ -991,72 +1030,87 @@ static void clear_name(void)
     place = 0;
 }
 
+/* One frame's keys in the entry (a mask: a held direction's repeat, or the presses); 1 when the name ends. */
+static unsigned char keys(unsigned char e)
+{
+    if (e & TWO) backspace();
+    if (column == MODES) {
+        /* The table changes as the cursor moves onto its label (the source). */
+        if ((e & LEFT) && side > 0) set_mode(--side);
+        else if ((e & RIGHT) && side < 2) set_mode(++side);
+        else if (e & (DOWN | ONE)) {
+            column = table_column;
+            row = table_row;
+        }
+    } else if (column == BUTTONS) {
+        if ((e & LEFT) && side > 0) side--;
+        else if ((e & RIGHT) && side < 3) side++;
+        else if (e & UP) {
+            column = table_column;
+            row = table_row;
+        } else if (e & ONE) {
+            if (side == BUTTON_SPACE) put_glyph(ENTRY_SPACE);
+            else if (side == BUTTON_BACK) backspace();
+            else if (side == BUTTON_CLEAR) {
+                sound_play(SFX_MENU_SWITCH);         /* even on an empty name (the source) */
+                clear_name();
+            } else return 1;
+        }
+    } else {
+        /* Past the table's left or top edge: the tables' labels; right or bottom: the buttons. */
+        unsigned char leave = 0;
+        if (e & UP) {
+            if (row > 0) row--;
+            else if (top > 0) scroll(-1);
+            else if (!culprit) leave = MODES;
+        } else if (e & DOWN) {
+            if (row + 1 < ENTRY_ROWS_SHOWN) row++;
+            else if (top + ENTRY_ROWS_SHOWN < table_rows()) scroll(1);
+            else leave = BUTTONS;
+        } else if (e & LEFT) {
+            if (column > 0) column--;
+            else if (!culprit) leave = MODES;
+        } else if (e & RIGHT) {
+            if (column + 1 < 10) column++;
+            else leave = BUTTONS;
+        } else if (e & ONE) {
+            put_glyph(cell_glyph(row, column));     /* an empty cell types a space, as the button */
+        }
+        if (leave) {
+            table_row = row;
+            table_column = column;
+            /* The source's buttons are beside the table's rows: the nearest one for the row. */
+            side = leave == MODES ? mode : row * 4 / ENTRY_ROWS_SHOWN;
+            column = leave;
+        }
+    }
+    return 0;
+}
+
 /* Edit one name until "end" (Start, or the button); returns the frame the button went down. */
 static unsigned int edit_name(unsigned char who, unsigned int shown)
 {
     unsigned char k, n;
     open_entry(who, shown);
+    fresh = 1;
+    repeat_on = 1;
+    repeat_count = 0;
+    repeat_at = vblank_count + REPEAT_FIRST;
     for (;;) {
         unsigned char e, old_row, old_column;
         tick();
         e = profile_pressed;
+        n = profile_repeats;
         if (culprit && bare_place != place && change_next == change_count) bare_tiles();
-        if (!e) continue;
+        if (!e && !n) continue;
         if (e & START) break;
         old_row = row;
         old_column = column;
         mark_cursors();
-        if (e & TWO) backspace();
-        if (column == MODES) {
-            /* The table changes as the cursor moves onto its label (the source). */
-            if ((e & LEFT) && side > 0) set_mode(--side);
-            else if ((e & RIGHT) && side < 2) set_mode(++side);
-            else if (e & (DOWN | ONE)) {
-                column = table_column;
-                row = table_row;
-            }
-        } else if (column == BUTTONS) {
-            if ((e & LEFT) && side > 0) side--;
-            else if ((e & RIGHT) && side < 3) side++;
-            else if (e & UP) {
-                column = table_column;
-                row = table_row;
-            } else if (e & ONE) {
-                if (side == BUTTON_SPACE) put_glyph(ENTRY_SPACE);
-                else if (side == BUTTON_BACK) backspace();
-                else if (side == BUTTON_CLEAR) {
-                    sound_play(SFX_MENU_SWITCH);         /* even on an empty name (the source) */
-                    clear_name();
-                } else break;
-            }
-        } else {
-            /* Past the table's left or top edge: the tables' labels; right or bottom: the buttons. */
-            unsigned char leave = 0;
-            if (e & UP) {
-                if (row > 0) row--;
-                else if (top > 0) scroll(-1);
-                else if (!culprit) leave = MODES;
-            } else if (e & DOWN) {
-                if (row + 1 < ENTRY_ROWS_SHOWN) row++;
-                else if (top + ENTRY_ROWS_SHOWN < table_rows()) scroll(1);
-                else leave = BUTTONS;
-            } else if (e & LEFT) {
-                if (column > 0) column--;
-                else if (!culprit) leave = MODES;
-            } else if (e & RIGHT) {
-                if (column + 1 < 10) column++;
-                else leave = BUTTONS;
-            } else if (e & ONE) {
-                put_glyph(cell_glyph(row, column));     /* an empty cell types a space, as the button */
-            }
-            if (leave) {
-                table_row = row;
-                table_column = column;
-                /* The source's buttons are beside the table's rows: the nearest one for the row. */
-                side = leave == MODES ? mode : row * 4 / ENTRY_ROWS_SHOWN;
-                column = leave;
-            }
-        }
+        while (n--)
+            keys(repeat_keys);            /* a held direction's moves due, then the new presses */
+        if (e && keys(e))
+            break;
         bare_place = 0xFF;                      /* the name or its place may have changed */
         build_boxes();
         if (old_column < BUTTONS && (old_column != column || old_row != row)) write_table_cell(old_row, old_column);
@@ -1064,6 +1118,7 @@ static unsigned int edit_name(unsigned char who, unsigned int shown)
         mark_cursors();
         rescan();
     }
+    repeat_on = 0;
     if (!name_empty()) sound_play(SFX_MENU_DECIDE);
     if (culprit) return power_on_frame();
     /* Keep the glyphs in order; an empty name is the default again. */
