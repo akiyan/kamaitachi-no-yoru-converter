@@ -130,7 +130,52 @@ class IrisTest(unittest.TestCase):
             return [dict(event=dict(op='control', token=0x103A, arguments=[dict(value=effect)]))]
         self.assertTrue(iris.used(events(12)))
         self.assertTrue(iris.used(events(13)))
+        self.assertTrue(iris.used(events(0x11)))           # the camera's flash draws with the iris's circle
         self.assertFalse(iris.used(events(14)))
+
+
+def flash_rom(radii, blends):
+    """A ROM holding the flash's two tables ($03:B8A5 radii, $03:B8BF blends, a negative word ending them)."""
+    rom = bytearray(0x20000)
+    for table, words in ((iris.FLASH_RADII, radii), (iris.FLASH_BLENDS, blends)):
+        at = table[0] * 0x8000 + table[1] - 0x8000
+        for k, word in enumerate(words):
+            rom[at + 2 * k:at + 2 * k + 2] = word.to_bytes(2, 'little')
+    return bytes(rom)
+
+
+class CameraFlashTest(unittest.TestCase):
+    RADII = [104, 80, 56, 32, 8, 0, 16, 32, 48, 64, 80, 96, 112]
+    BLENDS = [0, 0, 0, 0xFF, 0xFF, 0xD0, 0xC0, 0x90, 0x60, 0x40, 0x20, 0x10, 0, 0x8000]
+
+    def test_steps_come_from_the_rom(self):
+        # The blend word is byte-swapped into $1CA8, whose top 5 bits are t: $00FF is white (31), $00D0 26.
+        flash = iris.flash(flash_rom(self.RADII, self.BLENDS))
+        steps = flash['steps']
+        self.assertEqual(flash['delay'], 18)             # the ROM's 12 and the handler's setup, measured
+        self.assertEqual([s['radius'] for s in steps], self.RADII)
+        self.assertEqual([s['t'] for s in steps], [0, 0, 0, 31, 31, 26, 24, 18, 12, 8, 4, 2, 0])
+        self.assertEqual([s['frame'] for s in steps], [r // 4 for r in self.RADII])   # the opening table's frames
+        self.assertEqual(sum(s['frames'] for s in steps), 22)
+
+    def test_a_radius_the_iris_lacks_or_a_step_count_unmeasured_stops_the_build(self):
+        with self.assertRaisesRegex(ValueError, 'none of the iris'):
+            iris.flash(flash_rom([105] + self.RADII[1:], self.BLENDS))
+        with self.assertRaisesRegex(ValueError, 'measured frame counts'):
+            iris.flash(flash_rom(self.RADII[:12], self.BLENDS[:12] + [0x8000]))
+
+    def test_blended_levels_go_from_the_picture_to_white(self):
+        self.assertEqual(iris_tables.flash_levels(0), list(range(8)))
+        self.assertEqual(iris_tables.flash_levels(31), [7] * 8)
+        for t in range(31):
+            now, then = iris_tables.flash_levels(t), iris_tables.flash_levels(t + 1)
+            self.assertTrue(all(a <= b for a, b in zip(now, then)), t)       # never darker as t grows
+            self.assertEqual(now, sorted(now))                              # levels keep their order
+
+    def test_the_header_names_each_steps_frame_and_levels(self):
+        lines = iris_tables.flash_lines(iris.flash(flash_rom(self.RADII, self.BLENDS)))
+        self.assertIn('#define PORT_CAMERA_FLASH_STEPS 13', lines)
+        self.assertIn('{8,1,0x77777777}', lines[-1])                       # radius 32 in white
 
 
 if __name__ == '__main__':

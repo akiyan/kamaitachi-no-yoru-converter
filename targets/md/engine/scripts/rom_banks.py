@@ -58,7 +58,8 @@ CHUNK_TILES = 32
 # needs its own pattern in every cell (people, a lens, the curtain, an overlay: the manifest's
 # own_tiles) is plain whatever runs on it.
 READS_PICTURE = frozenset({'SILHOUETTE', 'UNSILHOUETTE', 'PORT_SIL_BLIND', 'PORT_LENS', 'PORT_BLADES',
-                           'PORT_IRIS', 'PORT_CURTAIN'})
+                           'PORT_IRIS', 'PORT_CURTAIN', 'PORT_FLASH'})
+# PORT_FLASH: the camera's flash draws its shutter with the iris's frames (main.c portFlash, 2026-12-15).
 # The ops checked not to: their handlers reach those readers only through the frame loop, where the
 # burn, the blades and the iris read only after the ops above (the collapse, the noise and the red
 # wipe draw their own tiles and read the people's masks; the slit and the band read the map).
@@ -67,7 +68,7 @@ LEAVES_PICTURE = frozenset({
     'BG', 'FADEIN', 'CUT', 'FADEOUT', 'BGM', 'BGMSTOP', 'BGMFADE', 'WAIT', 'TEXT', 'RESTART', 'LABEL',
     'CLEAR', 'ONTYPED', 'SNOWSTART', 'SNOWSTOP', 'SFX', 'GOTO', 'TEXTCONT', 'SFX_SYNC', 'KEYWAIT', 'END',
     'BGMFADEIN_FRAMES', 'BGMFADEOUT_FRAMES', 'PORT_SFX_PLAY', 'PORT_SFX_STOP', 'PORT_CURY',
-    'PORT_FLASH', 'PORT_LUMA', 'PORT_SFX_WAIT', 'PORT_CHOICE', 'PORT_BGM_LEVEL', 'PORT_BGM_TARGET',
+    'PORT_LUMA', 'PORT_SFX_WAIT', 'PORT_CHOICE', 'PORT_BGM_LEVEL', 'PORT_BGM_TARGET',
     'PORT_BGM_RAMP', 'PORT_BLANK', 'PORT_STRETCH', 'PORT_CREDITS', 'PORT_BG_LATENCY', 'PORT_CULPRIT',
     'PORT_INPUT_DELAY', 'PORT_ON_CHOICE', 'PORT_RED', 'PORT_SIL_COLOR', 'PORT_MORPH', 'PORT_SHUTTER',
     'PORT_WAVE', 'PORT_NOISE', 'PORT_END_GLYPH', 'PORT_BGM_WAIT', 'PORT_COUNT_ENDING',
@@ -127,8 +128,11 @@ def compressed_maps(program, ops, compressed):
     """
     readers = {ops.get(name) for name in ('PORT_SLIT', 'PORT_BAND', 'PORT_TV_OFF', 'PORT_STATIC',
                                          'PORT_IRIS', 'PORT_BLADES')} - {None}
+    shown = {ops.get('PORT_FLASH')} - {None}       # the flash reads the picture on screen, never a next one
     plain = set()
     for pc, bg in walk(program, ops):
+        if program[pc] in shown:
+            plain.add(bg)
         if program[pc] in readers:
             plain.add(bg)
             plain.update(program[q + 1] for q, _ in walk(program, ops, start=pc + 2, until_load=True)

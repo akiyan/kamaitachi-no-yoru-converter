@@ -1064,8 +1064,8 @@ def compile_ir(ir_path, header, used_path, prefix=False, backgrounds=None, silho
         blood = json.loads(Path(backgrounds).read_text())['blood_fall']
         banked['BLOOD'] = blood_tables.table(blood)
         lines += blood_tables.header_lines(blood)
-    if OPS['PORT_IRIS'] in program[::2]:
-        # Picture effects $0C/$0D (iris_tables.py): the circle's lines, the same for every picture; the
+    if OPS['PORT_IRIS'] in program[::2] or OPS['PORT_FLASH'] in program[::2]:
+        # Picture effects $0C/$0D and the flash $11 (iris_tables.py): the circle's lines, the same for every picture; the
         # runtime makes each frame from them and the picture on the screen (iris_a.s).
         import iris_tables
         iris_tables.check_unflipped((Path(backgrounds).parent / 'back_maps.bin').read_bytes())

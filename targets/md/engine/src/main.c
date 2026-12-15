@@ -4138,6 +4138,8 @@ static void portLineEffect(void (*table)(s16 *, s16), s16 step, s16 last, u16 ho
     port_stretch_active = 0;
 }
 static void portStretch(void) { portLineEffect(portStretchTable, 2, -63, 1); }
+#ifndef PORT_CAMERA_FLASH_STEPS
+// Without the iris's tables (a route with no flash), a white flash fading back (the old approximation).
 static void portFlash(void)
 {
     u16 *original = gPalKept, *palette = gPalWork;
@@ -4161,6 +4163,9 @@ static void portFlash(void)
     }
     port_flash_active = 0;
 }
+#else
+static void portFlash(void);
+#endif
 
 #ifdef PORT_SHAKE_STEPS
 // The shakes of the picture: $3F ($03:8A0A) the earthquake, $21 ($03:8AF5) the car and $4F
@@ -6405,6 +6410,74 @@ static void irisClose(void)
     while (gIrisOn) { updateSfxAdvanceBlock(); bgFadeTick(); snowTick(FALSE); doVBlankFrame(); }
     doVBlankFrame();                          // the last frame goes out
 }
+
+#ifdef PORT_CAMERA_FLASH_STEPS
+// $11, the camera's flash ($03:B82E; converter/md/iris.py flash()): after its wait, each step shows the picture
+// inside the circle of the step's radius, the backdrop outside it (the iris's frames of its opening table), and
+// every colour blended towards white by the step's t (port_camera_flash_steps: the MD level each of the 8 becomes, the
+// voltage blended as the source blends its 5-bit components). Colour 0 is the backdrop, so the outside goes from
+// black to white to a gray that darkens as the circle opens, as on the source; the people are burned into the
+// picture and whiten with it (the source subtracts them from the gray, a blue-purple meanwhile). At the end the
+// whole picture and the scene's palette come back. The text waits for it, as on the source. Until 2026-12-15
+// the MD only flashed white and faded back in 16 frames, with no shutter.
+static void flashFrames(u16 frames)
+{
+    for (u16 i = 0; i < frames; i++) { updateSfxAdvanceBlock(); snowTick(FALSE); doVBlankFrame(); }
+}
+
+// Wait until `frames` VBlanks have passed since `since` (vtimer), the time the step's frame went out.
+static void flashUntil(u32 since, u16 frames)
+{
+    while ((u32)(vtimer - since) < frames) flashFrames(1);
+}
+
+// The step's colours: each of the 64 blended by the step's levels (a nibble each, by the original level).
+static void flashColors(const u16 *original, u16 *palette, u32 levels)
+{
+    for (u16 i = 0; i < 64; i++)
+    {
+        u16 color = 0;
+        for (u16 shift = 1; shift <= 9; shift += 4)
+            color |= (u16)((levels >> (4 * ((original[i] >> shift) & 7))) & 7) << shift;
+        palette[i] = color;
+    }
+}
+
+static void portFlash(void)
+{
+    u16 *original = gPalKept, *palette = gPalWork;
+    if (gFadeActive) bgFadeRun();
+    readBackgroundPalette(original);
+    port_flash_active = 1; port_flash_count++;
+    u32 start = vtimer;
+    // The circle needs the picture's tiles by number and the iris's RAM; else only the colours change.
+    bool circle = bgLoaded && !gScreenBlack && !gSnowActive;
+    if (circle) { plainTiles(curBg); circle = irisScene(TRUE); }
+    // A wide circle's frame takes the 68000 more than a frame to make (irisRows), so each step's frame is made
+    // while the step before shows, and each step lasts its frames from the VBlank that sent it: the source's
+    // timing, not the time a frame takes (until 2026-12-15 the wide steps took a frame more each).
+    if (circle) { irisBegin(port_camera_flash_steps[0].frame); irisRows(BACK_H); }
+    flashUntil(start, PORT_CAMERA_FLASH_DELAY - 1);
+    for (u16 s = 0; s <= PORT_CAMERA_FLASH_STEPS; s++)
+    {
+        bool last = s == PORT_CAMERA_FLASH_STEPS;               // the whole picture and the scene's colours
+        if (last) memcpy(palette, original, 64 * 2);
+        else flashColors(original, palette, port_camera_flash_steps[s].levels);
+        PAL_setColors(0, palette, 64, DMA_QUEUE);
+        if (circle) irisSendFrame();
+        flashFrames(1);                                         // the step shows from this VBlank
+        u32 shown = vtimer;
+        if (last) break;
+        if (circle)
+        {
+            irisBegin(s + 1 < PORT_CAMERA_FLASH_STEPS ? port_camera_flash_steps[s + 1].frame : PORT_IRIS_FRAMES - 1);
+            irisRows(BACK_H);
+        }
+        flashUntil(shown, port_camera_flash_steps[s].frames - 1);
+    }
+    port_flash_active = 0;
+}
+#endif
 
 // Called by the loader: a picture that $0D opens is hidden behind the blank tile until then.
 static void irisArm(u16 picture)
