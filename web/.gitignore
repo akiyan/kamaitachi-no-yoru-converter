@@ -1,0 +1,13 @@
+/node_modules/
+/dist/
+/public/runtime/
+/public/icons/*.png
+/test-results/
+/.env*.local
+/.local/
+*.rom
+*.gg
+*.bin
+*.xgm
+*.pickle
+*.gwi
