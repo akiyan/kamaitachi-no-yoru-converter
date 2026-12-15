@@ -82,7 +82,7 @@ function showResults(index = -1) {
   byId('status-title').textContent = index >= 0 ? '書き出し中' : '書き出したROM';
   byId('lead').textContent = index >= 0 ? 'このタブを閉じずに、別のタブに切り替えられます。完成したROMから保存できます。'
     : !outputs.size ? '設定に戻って、もう一度書き出してください。'
-    : queue.some(job => job.target !== 'msx' && outputs.has(filename(job)))
+    : queue.some(job => outputs.has(filename(job)))
       ? '「起動」でこのままプレイできます。ROMを手元に残すには「保存」を選んでください。'
       : '「保存」でROMを端末にダウンロードできます。';
   renderLibrary(queue, outputs, index, player.suspended(), play);
@@ -113,7 +113,7 @@ function confirmEnd(rebuild: boolean, proceed: () => void) {
 function play(job: Job) {
   const name = filename(job);
   const blob = outputs.get(name);
-  if (worker || !blob || job.target === 'msx') return;
+  if (worker || !blob) return;
   const launch = () => void player.play(job, blob);
   if (player.suspended() && player.suspended() !== name) confirmEnd(false, launch);
   else launch();
@@ -286,8 +286,8 @@ explain('help', '使い方', [
   'ご自身のカートリッジから読み出したSFC版のROM（.smc / .sfc）を選択します。512バイトのヘッダーにも対応します。',
   '機種と種類を選んで書き出し、完成したROMを1本ずつ保存できます。別のタブに切り替えても、タブ名で工程と完了を確認できます。',
   '変換中はこのタブを閉じたり、再読み込みしたりしないでください。端末のスリープやブラウザの省電力設定で処理が休止する場合があります。',
-  'MD・GGは保存しなくても「起動」で遊べます。「一覧に戻る」で1本だけ中断でき、タブを閉じると中断は終了します。MSX2はBIOSが必要なため保存のみです。',
-  'MD・GG本編のしおりは機種別にこのブラウザに保存します。同じサイトで再び書き出して起動し、ゲーム内で続きを選んでください。サイトデータを消すとしおりも消えます。',
+  '保存しなくても「起動」で遊べます。「一覧に戻る」で1本だけ中断でき、タブを閉じると中断は終了します。MSX2は同梱のC-BIOSと、FM-PACの識別子だけを持つ空のROMで動かすため、BIOSの用意は要りません。',
+  '本編のしおり（MSX2はFM-PACのSRAM）は機種別にこのブラウザに保存します。同じサイトで再び書き出して起動し、ゲーム内で続きを選んでください。サイトデータを消すとしおりも消えます。',
   '選択したROMと変換結果はサーバーに送信せず、ページを閉じると破棄します。保存したファイルは再配布しないでください。',
 ]);
 explain('scope', '変換対応範囲', [
@@ -300,6 +300,8 @@ explain('licenses', 'ライセンス', ['コンバーターのライセンスは
   'Converter ・ GPL-3.0-only': 'licenses/converter-GPL-3.0-only.txt', 'Phosphor Icons ・ MIT': 'licenses/phosphor-MIT.txt',
   'jgenesis ・ GPLv3 と依存ライセンス': 'emulator/NOTICE.txt',
   'コンバーターとプレイヤーの対応ソース（オンライン・tar.gz）': 'emulator/sources.tar.gz',
+  'msx-rust ・ MIT、C-BIOS ・ BSD-2-Clause、emu2413 ・ MIT': 'emulator/msx-NOTICE.txt',
+  'MSX2プレイヤーの対応ソース（オンライン・tar.gz）': 'emulator/msx-sources.tar.gz',
   'Yuji Syuku ・ OFL': 'licenses/yuji-syuku-OFL.txt', 'Noto Serif JP ・ OFL': 'licenses/noto-serif-jp-OFL.txt',
   'Pyodide ・ Python ・ NumPy ・ Pillow': 'runtime/python/LICENSES.txt',
   'mml2vgm ・ GPL': 'runtime/mml/LICENSE-mml2vgm.txt', '.NET': 'runtime/mml/THIRD-PARTY-NOTICES.TXT',

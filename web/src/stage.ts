@@ -83,7 +83,7 @@ export function createStage(actions: Actions) {
       <dl>
         <dt><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></dt><dd>方向キー</dd>
         <dt><kbd>Z</kbd><kbd>X</kbd><kbd id="guide-c">C</kbd></dt><dd id="guide-buttons"></dd>
-        <dt><kbd>Enter</kbd></dt><dd>START</dd>
+        <dt><kbd>Enter</kbd></dt><dd id="guide-start">START</dd>
         <dt><kbd>Space</kbd></dt><dd>一時停止・再開</dd>
         <dt><kbd>Esc</kbd></dt><dd>一覧に戻る</dd>
       </dl>
@@ -104,6 +104,7 @@ export function createStage(actions: Actions) {
   let lastScroll = 0;
   let origin: Element | null;
   let gg = false;
+  let noC = false; // GG and MSX2 have two buttons
 
   // Keep a press until at least one emulated frame sees it. Releasing one
   // finger must not release a second finger or key holding the same button.
@@ -116,7 +117,7 @@ export function createStage(actions: Actions) {
     for (const el of pad) el.classList.toggle('pressed', !!(held & bits[el.dataset.key!]));
   }
   function press(source: string | number, bit: number) {
-    if (stage.hidden || !resume.hidden || guide.open || reset.open || (gg && bit === bits.c)) return;
+    if (stage.hidden || !resume.hidden || guide.open || reset.open || (noC && bit === bits.c)) return;
     sources.set(source, bit);
     taps |= bit;
     updatePad();
@@ -255,24 +256,31 @@ export function createStage(actions: Actions) {
 
   function show({target, kind}: Job) {
     gg = target === 'gg';
+    const msx = target === 'msx';
+    noC = gg || msx;
     const title = get('#playing');
     const machine = document.querySelector(`.machine input[value="${target}"] + svg`);
     const type = document.createElement('span');
     type.textContent = `${formats[kind]}ROM`;
     title.replaceChildren(machines[target], type);
     if (machine) title.prepend(machine.cloneNode(true));
-    get('.abc').classList.toggle('gg', gg);
+    get('.abc').classList.toggle('gg', noC);
     get('[data-key="z"]').textContent = gg ? '1' : 'A';
     get('[data-key="x"]').textContent = gg ? '2' : 'B';
-    get('[data-key="c"]').hidden = get('#guide-c').hidden = gg;
-    get('#guide-buttons').textContent = gg ? '1・2 ボタン' : 'A・B・C ボタン';
+    get('[data-key="c"]').hidden = get('#guide-c').hidden = noC;
+    // MSX2: the buttons press the MSX's SPACE, ESC and RETURN keys.
+    get('#guide-buttons').textContent = gg ? '1・2 ボタン'
+      : msx ? 'A・B ボタン（MSXのスペース・ESC）' : 'A・B・C ボタン';
+    get('#guide-start').textContent = msx ? 'START（MSXのリターン）' : 'START';
     get('#reset-summary').textContent = kind === 'main'
       ? '同じROMを起動し直します。しおりは残りますが、保存していない進行は失われます。'
       : 'プレイリストを起動し直します。';
     const first = gg ? '1' : 'A';
     let help = `方向キーで選び、${first}で決定します。`;
+    if (msx && kind === 'main') help += 'Bで取り消し、名前の入力はSTARTで確定します。';
     if (kind === 'playlist') help = gg
       ? '上下で選曲、左右でページ移動。1で再生、2で停止します。'
+      : msx ? '上下で選曲、左右でページ移動。AまたはSTARTで再生、Bで停止します。'
       : '左右で前後の曲へ。Aで一時停止・再開、C長押しで早送り。Bで停止し、上下で選んでAで再生します。';
     get('#guide-summary').textContent = `${help} 画面をタップすると${first}ボタンを押せます。`;
 

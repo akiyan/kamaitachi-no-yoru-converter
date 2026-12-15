@@ -6,7 +6,7 @@
     "dev": "npm run build && vite preview",
     "build": "tsc --noEmit && vite build && node tools/cache.mjs",
     "preview": "vite preview",
-    "emulator": "sh emulator/build.sh",
+    "emulator": "sh emulator/build.sh && sh msx-emulator/build.sh",
     "runtime": "python3 tools/runtime.py && node tools/icons.mjs",
     "test": "node --test --test-concurrency=1 tests/*.test.mjs pcm/*.test.mjs"
   },

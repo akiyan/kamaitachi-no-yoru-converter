@@ -4,7 +4,7 @@ import {createStage} from './stage';
 interface Core extends WebAssembly.Exports {
   memory: WebAssembly.Memory;
   prepare(rom: number, save: number): number;
-  boot(gg: number): void;
+  boot(system: number): void;
   step(buttons: number): number;
   sram(): number;
   pixels(): number;
@@ -12,12 +12,20 @@ interface Core extends WebAssembly.Exports {
   height(): number;
   audio(): number;
   samples(): number;
+  rate(): number; // MSX2 only (44.1 kHz); MD/GG output 48 kHz
 }
+
+// The battery each cartridge keeps: MD/GG SRAM, or the MSX2 FM-PAC's 8190 bytes.
+const batteries = {md: 32768, gg: 32768, msx: 8190};
+const cores = {md: 'player', gg: 'player', msx: 'msx'};
+const systems = {md: 0, gg: 1, msx: 2};
+const rate = (core: Core) => 'rate' in core ? core.rate() : 48000;
 
 // Only store the cartridge battery, never the ROM or an emulator snapshot.
 // Keep the old value intact on a failed read or a write from a second tab.
 function battery(job: Job, warn: (message: string) => void) {
   const key = `kamaitachi:sram:${job.target}`;
+  const size = batteries[job.target];
   let previous: string | null = null;
   let latest = new Uint8Array();
   let enabled = job.kind === 'main';
@@ -30,7 +38,7 @@ function battery(job: Job, warn: (message: string) => void) {
       previous = localStorage.getItem(key);
       if (previous !== null) {
         const bytes = atob(previous);
-        if (bytes.length !== 32768) throw Error();
+        if (bytes.length !== size) throw Error();
         latest = Uint8Array.from(bytes, c => c.charCodeAt(0));
       }
     } catch { disable(); }
@@ -38,10 +46,10 @@ function battery(job: Job, warn: (message: string) => void) {
   function write(bytes: Uint8Array) {
     // Keep this cartridge's battery across resets even when persistence is
     // blocked. Don't re-read another tab's save or keep a view into old WASM.
-    if (job.kind === 'main' && bytes.length === 32768) latest = bytes.slice();
+    if (job.kind === 'main' && bytes.length === size) latest = bytes.slice();
     if (!enabled) return;
     try {
-      if (bytes.length !== 32768 || localStorage.getItem(key) !== previous) throw Error();
+      if (bytes.length !== size || localStorage.getItem(key) !== previous) throw Error();
       const next = btoa(String.fromCharCode(...bytes));
       localStorage.setItem(key, next);
       previous = next;
@@ -62,7 +70,7 @@ function sound() {
       const count = core.samples();
       if (!count || context.state !== 'running') return;
       const samples = new Float32Array(core.memory.buffer, core.audio(), count * 2);
-      const buffer = context.createBuffer(2, count, 48000);
+      const buffer = context.createBuffer(2, count, rate(core));
       for (let channel = 0; channel < 2; channel++) {
         const out = buffer.getChannelData(channel);
         for (let i = 0; i < count; i++) out[i] = samples[2 * i + channel];
@@ -75,13 +83,16 @@ function sound() {
   };
 }
 
-let compiled: WebAssembly.Module | undefined;
-async function loadModule() {
-  if (compiled) return compiled;
-  const response = await fetch('./emulator/player.wasm');
+const compiled = new Map<string, WebAssembly.Module>();
+async function loadModule(job: Job) {
+  const name = cores[job.target];
+  const cached = compiled.get(name);
+  if (cached) return cached;
+  const response = await fetch(`./emulator/${name}.wasm`);
   if (!response.ok) throw Error();
-  compiled = await WebAssembly.compile(await response.arrayBuffer());
-  return compiled;
+  const module = await WebAssembly.compile(await response.arrayBuffer());
+  compiled.set(name, module);
+  return module;
 }
 
 function boot(module: WebAssembly.Module, job: Job, bytes: ArrayBuffer, save: Uint8Array) {
@@ -89,7 +100,7 @@ function boot(module: WebAssembly.Module, job: Job, bytes: ArrayBuffer, save: Ui
   const ptr = core.prepare(bytes.byteLength, save.length);
   new Uint8Array(core.memory.buffer, ptr, bytes.byteLength).set(new Uint8Array(bytes));
   new Uint8Array(core.memory.buffer, core.sram(), save.length).set(save);
-  core.boot(Number(job.target === 'gg'));
+  core.boot(systems[job.target]);
   return core;
 }
 
@@ -130,7 +141,7 @@ export function createPlayer(onBack: (error?: string) => void, download: (job: J
         const dirty = core.step(stage.input());
         if (dirty) save.write(new Uint8Array(core.memory.buffer, core.sram(), dirty));
         audio?.enqueue(core, next);
-        next += core.samples() / 48000 || 1 / 60;
+        next += core.samples() / rate(core) || 1 / 60;
         changed = true;
       }
       if (changed) {
@@ -206,7 +217,7 @@ export function createPlayer(onBack: (error?: string) => void, download: (job: J
     back('ブラウザで再生できませんでした。ROMは一覧から保存できます。');
   }
   async function play(job: Job, blob: Blob) {
-    if (active || job.target === 'msx') return;
+    if (active) return;
     if (session && filename(session.job) !== filename(job)) stop();
     active = true;
     current = job;
@@ -222,7 +233,7 @@ export function createPlayer(onBack: (error?: string) => void, download: (job: J
       stage.notice(text);
     });
     try {
-      const [module, bytes] = await Promise.all([loadModule(), blob.arrayBuffer()]);
+      const [module, bytes] = await Promise.all([loadModule(job), blob.arrayBuffer()]);
       if (token !== generation) return;
       const powerOn = () => boot(module, job, bytes, save.read());
       session = {job, core: powerOn(), boot: powerOn, save, warning};

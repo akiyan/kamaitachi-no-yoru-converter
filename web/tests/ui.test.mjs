@@ -59,7 +59,7 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
     await page.click('#' + id);
     assert.ok(await page.isVisible('#details'));
     if (id === 'scope') assert.match(await page.innerText('#details-body'), /全27結末[\s\S]*メインシナリオの全選択肢と全13結末/);
-    if (id === 'licenses') assert.equal(await page.locator('#details a[href^="emulator/"]').count(), 2);
+    if (id === 'licenses') assert.equal(await page.locator('#details a[href^="emulator/"]').count(), 4);
     await page.click('#details-close');
   }
   assert.equal(requests.length, count);
@@ -90,7 +90,7 @@ async function prepareQueue(page) {
       }
       terminate() { this.stopped = true; }
     };
-  }, {md: probe('md'), gg: probe('gg')});
+  }, {md: probe('md'), gg: probe('gg'), msx: probe('msx')});
   const buffer = Buffer.alloc(0x300200);
   buffer[512] = 42;
   await select(page, {name: 'sample.smc', mimeType: 'application/octet-stream', buffer});
@@ -153,8 +153,8 @@ test('Queue isolates each job and keeps completed links on cancellation', () => 
     plan(['md', 'gg', 'msx'], ['main', 'playlist']).map(filename));
   assert.ok(await page.evaluate(() => window.instances.length === 8 && window.instances.every(w => w.stopped)));
   assert.ok(!await page.isDisabled('#go'));
-  assert.equal(await page.locator('#results .launch').count(), 4);
-  assert.match(await page.innerText('.bios'), /BIOS.*保存のみ/);
+  assert.equal(await page.locator('#results .launch').count(), 6); // MD, GG and MSX2 boot in the browser
+  assert.equal(await page.locator('.bios').count(), 0);
   for (const width of [320, 390, 768, 1360]) {
     await page.setViewportSize({width, height: 800});
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -270,6 +270,21 @@ test('Offline play, keyboard and touch, one suspended ROM and per-machine batter
   await page.locator('#stage-notice').filter({hasText:'保存できません'}).waitFor();
   await page.keyboard.up('x');
   assert.equal(await page.evaluate(() => localStorage.getItem('kamaitachi:sram:gg')), 'other');
+  await button('back');
+  // MSX2: C-BIOS boots the cartridge, A presses SPACE, and the FM-PAC's SRAM is kept per machine.
+  await launch('msx2.rom');
+  await page.click('#replace');
+  await saved('msx', 0, 0);
+  assert.ok(await page.isHidden('#stage [data-key=c]'));
+  assert.match(await page.textContent('#guide-buttons'), /スペース・ESC/);
+  await page.keyboard.down('z');
+  await saved('msx', 1, 0xfe);
+  await page.keyboard.up('z');
+  await saved('msx', 1, 0xff);
+  assert.equal(await page.evaluate(() => atob(localStorage.getItem('kamaitachi:sram:msx')).length), 8190);
+  await button('back');
+  await launch('msx2.rom');
+  await saved('msx', 0, 0); // resumed, not powered on again
   await button('back');
   await page.click('#settings-back');
   await page.click('#go');
