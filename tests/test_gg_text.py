@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'converter/common'), str(ROOT / 'converter/gg')]
 import route_text  # noqa: E402
 import gg_rom  # noqa: E402
+import gg_route  # noqa: E402
 import gg_save  # noqa: E402
 import gg_text  # noqa: E402
 
@@ -102,6 +103,14 @@ class TokenTests(unittest.TestCase):
         self.assertEqual(list(program), [gg_text.CULPRIT, 1, 1, gg_text.END])
         self.assertEqual(places, [('culprit', 0)])
 
+    def test_hidden_answer_after_the_entry(self):
+        event = choice_event(1, [], [])
+        route = dict(events=[control(0x103B, 4), control(0x103B, 0x22), control(0x1031, 64),
+                             event, control(0x101D), control(0x101E), control(0x101F)], branches=[])
+        gg_route.mark(route, {})
+        self.assertEqual(route_text.tokens(route, PUNCT), [('culprit', 2, 1), ('figure', 64, True),
+                         ('answer', 1, 2), ('name', 2), ('name', 3), ('name', 4)])
+
     def test_default_names(self):
         rom = bytearray(0x20000)
         offset = 0xAC6D                                  # LoROM $01:AC6D
@@ -112,6 +121,30 @@ class TokenTests(unittest.TestCase):
 
 
 class ProgramTests(unittest.TestCase):
+    def test_link_across_occurrences_and_banks(self):
+        # Both paths meet the same question. The second must be able to take the first's answer,
+        # even though it has no child path of its own in the examples.
+        def question(selected):
+            return dict(choice_event(selected, [], []), node='q', event_index=0, automatic=True)
+        route = dict(events=[dict(question(0), node='start'), question(0)],
+                     branches=[dict(choice=dict(index=0), option=1, events=[question(1)])])
+        ways = route_text.ways(route, PUNCT)
+        with self.assertRaisesRegex(ValueError, 'Incomplete answer'):
+            gg_route.links(route, ways[:1], PUNCT, [None])
+        links = gg_route.links(route, ways, PUNCT, [None, None])
+        self.assertEqual(links[1, 1], {0: (0, 2), 1: (1, 2)})
+        offsets = []
+        first = ways[0].tokens + [('lf',)] * gg_text.BANK
+        data = gg_text.program(first, font({}), branches=[(ways[1], [], [])], links=links, offsets=offsets)
+        at = offsets[1][1]
+        self.assertEqual(list(data[7:14]), [gg_text.ANSWER, 2, gg_text.BRANCH, 1, 1, 0x80, at % 256 + 7])
+        self.assertEqual(list(data[at:at + 7]), [gg_text.ANSWER, 2, gg_text.BRANCH, 0, 0, 0x80, 14])
+
+    def test_flags_and_automatic_branch(self):
+        data = gg_text.program([('working', 2, 1), ('working', 1, 0), ('gate', 0, 2, 2)], font({}))
+        self.assertEqual(list(data), [gg_text.WORKING, 2, 2, gg_text.WORKING, 1, 0,
+                                      gg_text.GATE, 2, gg_text.END])
+
     def test_short_codes_follow_the_glyph_ops_actually_emitted(self):
         prefix = [('glyph', 2), ('choice', 1, [(0, [('glyph', 9), ('name', 0), ('lf',)]),
                                                (1, [('glyph', 9), ('glyph', 5)])])]

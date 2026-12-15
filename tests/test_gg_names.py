@@ -96,9 +96,10 @@ class EntryTest(unittest.TestCase):
         for button in ('down', 'down', 'down', 'down', 'down', 'one'):      # 150: another person's name
             entry.press(button)
         self.assertEqual(entry.name[0], 150)
-        self.assertFalse(entry.press('pause'))                              # cleared for another try
-        self.assertEqual((entry.name, entry.place, entry.row), ([None] * 6, 0, 5))
-        for button in ('up',) * 5 + ('one', 'right', 'one'):
+        self.assertTrue(entry.press('pause'))
+        self.assertEqual(entry.answer, 2)
+        entry = gg_names.Entry(data, [], self.culprit())
+        for button in ('one', 'right', 'one'):
             entry.press(button)
         self.assertEqual(entry.name[:3], [100, 101, None])
         for _ in range(8):
@@ -109,12 +110,14 @@ class EntryTest(unittest.TestCase):
         entry.press('right')
         entry.press('right')
         self.assertTrue(entry.press('one'))                                 # "end" with the route's name
+        self.assertEqual(entry.answer, 1)
 
     def test_culprit_keys(self):
         self.assertEqual(gg_names.culprit_keys(self.data(), *self.culprit()), ['one', 'right', 'one', 'pause'])
         check, _, _ = self.culprit()
         self.assertEqual(gg_names.culprit_keys(self.data(), check, 0, 2), ['down'] * 5 + ['one', 'pause'])
         self.assertEqual(gg_names.culprit_keys(self.data(), check, 0, 3), [])
+        self.assertEqual(gg_names.culprit_keys(self.data(), check, 0, 9), ['one', 'pause'])
 
     def test_culprit_screen_has_no_tables_labels(self):
         glyphs = {c: glyph(8) for group in gg_names.MODES + gg_names.BUTTONS for c in group}

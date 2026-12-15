@@ -1,6 +1,6 @@
 /* Game Gear runtime: parts of text.c that run from bank 1, as slot 0 is nearly full (2026-11-25): the
- * staff roll's pages, the fades' colors and the palette morph. The caller maps bank 1 into slot 1; they map
- * nothing there themselves (credits_frame reads its pages through slot 2). */
+ * staff roll's pages, the text dissolve, the fades' colors and the palette morph. The caller maps bank 1
+ * into slot 1; they map nothing there themselves (credits_frame reads its pages through slot 2). */
 #include "layout.h"
 #include "text_shared.h"
 
@@ -14,6 +14,31 @@ static unsigned int credits_left;              /* cells of that page still to pu
 static const unsigned char *credits_ptr;
 /* $103F below the story's step: a 5-bit level's level at each step used (gg_text.morph_maps). */
 static const unsigned char morph_maps[TEXT_MORPH_COUNT][32] = TEXT_MORPH_MAPS;
+
+/* $51: SHOW has already marked the cells of the dissolving end glyph. Take the same dots from the
+ * ink (gg_scene.dissolve_masks), then have refresh() rewrite the ink and shadow over the picture. */
+static const unsigned char dissolve_masks[DISSOLVE_STEPS][8] = DISSOLVE_MASKS;
+static unsigned int dissolve_until;
+
+unsigned int dissolve_step(unsigned char step)
+{
+    const unsigned char *rows = dissolve_masks[step];
+    unsigned char y, k;
+    if (!step) dissolve_until = vblank_count;
+    dissolve_until += DISSOLVE_STAY;            /* include the cost of each rewrite in its time */
+    for (y = 0; y < HEIGHT; y++) {
+        unsigned char mask = rows[y & 7], *p = ink[y];
+        if (mask != 255) for (k = COLUMNS; k; k--) *p++ &= mask;
+    }
+    for (k = 0; k < sizeof(inked); k++) {
+        unsigned char b = inked[k] & ~stale[k];
+        for (; b; b &= b - 1) text_stale++;
+        stale[k] |= inked[k];
+        if (step == DISSOLVE_STEPS - 1) inked[k] = 0;
+    }
+    stale_next = 0;
+    return dissolve_until;
+}
 
 /* $1D: the ground stays in slot 0. Each of slots 1-12 follows the entire source ramp,
  * starting at its own offset. Keep the full levels for a later fade from this phase. */

@@ -39,6 +39,7 @@ import gg_boot  # noqa: E402
 import gg_credits  # noqa: E402
 import gg_music  # noqa: E402
 import gg_profile  # noqa: E402
+import gg_route  # noqa: E402
 import gg_scene  # noqa: E402
 import gg_sfx  # noqa: E402
 import gg_snow  # noqa: E402
@@ -151,6 +152,7 @@ def convert_gg(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
     the songs from the ROM's sequences on the PSG (docs/gg.md)."""
     try:
         left_out = []
+        gg_route.prepare(source)
         ways = route_text.load_ways(source, ROOT, left_out)
         report['left_out_ways'] = left_ways(json.loads((source / 'route/route.json').read_text()), left_out)
         # The songs from the SFC ROM's own sequences, through mml2vgm (2026-11-27; the fan-made MIDI before),
@@ -161,7 +163,7 @@ def convert_gg(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
                                    played=route_text.songs_played(way.tokens for way in ways),
                                    left_out=left_out_songs)
         report['left_out_songs'] = [dict(logical=logical, title=title) for logical, title in left_out_songs]
-        sfx = gg_sfx.build(source, output / 'assets/sfx', ways[0].tokens,
+        sfx = gg_sfx.build(source, output / 'assets/sfx', ways[0].tokens, jobs=jobs,
                            others=[way.tokens for way in ways[1:]])
         credits = gg_credits.build(source, output / 'assets/credits')
         snow = gg_snow.build(output / 'assets/snow', gg_snow.snow_wind.table((source / 'original.smc').read_bytes()))

@@ -194,6 +194,46 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(states[last[0][0]][1], ((5, 0), (gg_scene.COLLAPSE, gg_scene.COLLAPSE_STAY)))
         self.assertEqual(states[last[-1][0]][:2], (3, ()))
 
+    def test_dissolve(self):
+        # $51 removes the glyph but leaves the picture and its figure. With no glyph, only the runtime
+        # ink changes.
+        tokens = [('bg', 3), ('figure', 5, True), ('effect', 0x4B), ('effect', 0x51), ('effect', 0x51)]
+        states, steps, _ = gg_scene.scenes(tokens, {5: [(0, 2)]}, {5: 1})
+        self.assertEqual(steps[-1], [])
+        self.assertEqual(steps[-2][-1][0], steps[1][0][0])
+        self.assertEqual(sum(stay for _, stay in steps[-2]), 256)  # source: 32 rewrites, 8 frames apart
+        self.assertEqual(len(steps[-2]), gg_scene.DISSOLVE_STEPS)
+        self.assertEqual(gg_scene.dissolve_masks()[0], [255, 245, 255, 251, 255, 255, 110, 159])
+        # Even a picture loaded by PICTURE needs a direct map if the last SHOW restores it.
+        way = route_text.Way([('bg', 3), ('effect', 0x4B), ('effect', 0x51)])
+        plain, sequence, _ = gg_scene.scenes(way.tokens, {}, {})
+        commands = [dict(steps=sequence[0], load=1), dict(steps=sequence[1]), dict(steps=sequence[2])]
+        self.assertEqual(gg_scene.direct_states([way], [commands]), set(range(len(plain))))
+        # All dots set in the synthetic glyph. At each step the very same rows get masked as for
+        # the engine's text, and each dot goes exactly once.
+        rom = bytes(gg_scene.END_GLYPH_DATA) + bytes([255]) * 256
+        rows = np.full(8, 255, np.uint8)
+        for i, (mask, (state, _)) in enumerate(zip(gg_scene.dissolve_masks(), steps[-2], strict=True)):
+            rows &= np.array(mask, np.uint8)
+            self.assertEqual(np.unpackbits(rows).sum(), 64 - 8 * (i + 1))
+            if rows.any():
+                marks = dict(states[state][1])
+                dots = gg_scene.end_glyph(rom, marks[gg_scene.END_GLYPH])
+                np.testing.assert_array_equal(dots, np.tile(np.unpackbits(rows).reshape(8, 8), (4, 4)))
+
+    def test_white_end_mark_on_a_uniform_background(self):
+        rom = bytes(gg_scene.END_GLYPH_DATA) + bytes([255]) * 256
+        base = np.full((video.HEIGHT, video.WIDTH), 3)
+        full = len(gg_scene.END_GLYPH_STEPS) - 1
+        counts = []
+        for step in range(full, full + gg_scene.DISSOLVE_STEPS + 1):
+            slots = gg_scene.ending_slots(base, rom, step)
+            self.assertTrue(np.isin(slots, [3, gg_scene.SLOT_TEXT]).all())
+            counts.append(np.count_nonzero(slots == gg_scene.SLOT_TEXT))
+        self.assertGreater(counts[0], 350)
+        self.assertEqual(counts[-1], 0)
+        self.assertTrue(all(a > b for a, b in zip(counts, counts[1:])))
+
     def test_records_and_tiles(self):
         slots = np.zeros((video.HEIGHT, video.WIDTH), dtype=np.int64)
         slots[:8, 8:16] = 3                     # cell (0, 1): a tile of color 3
