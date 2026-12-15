@@ -5,6 +5,7 @@ type Actions = {
   back(): void;
   save(): void;
   pause(): void;
+  reset(): void;
   volume(value: number): void;
 };
 
@@ -13,6 +14,7 @@ const paths = {
   save: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
   play: 'M5 3L21 12 5 21Z',
   pause: 'M6 4h4v16H6zM14 4h4v16h-4z',
+  reset: 'M3 4v6h6M3.4 10a9 9 0 1 1 .8 6',
   mute: 'M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8m3-11q7 7 0 14',
   silent: 'M3 9h4l5-5v16l-5-5H3zM16 9l6 6m0-6-6 6',
   expand: 'M3 9V3h6M15 3h6v6M3 15v6h6M15 21h6v-6',
@@ -50,6 +52,7 @@ export function createStage(actions: Actions) {
         <button data-act="pause"></button>
         <button data-act="mute"></button>
         <input id="volume" aria-label="音量" type="range" min="0" max="100" value="60">
+        <button data-act="reset" title="リセット" aria-haspopup="dialog" aria-controls="stage-reset" disabled>${icon('reset')}リセット</button>
         <button data-act="keys" title="操作方法" aria-haspopup="dialog" aria-controls="stage-guide">${icon('keys')}操作方法</button>
         <button data-act="expand"></button>
       </div>
@@ -66,6 +69,14 @@ export function createStage(actions: Actions) {
         <button data-key="Enter" class="start">START</button>
       </div>
     </div>
+    <dialog id="stage-reset" aria-labelledby="reset-title" aria-describedby="reset-summary">
+      <h2 id="reset-title">${icon('reset')}リセットしますか？</h2>
+      <p id="reset-summary"></p>
+      <div class="actions">
+        <button autofocus>キャンセル</button>
+        <button id="confirm-reset">リセットする</button>
+      </div>
+    </dialog>
     <dialog id="stage-guide" aria-labelledby="guide-title">
       <h2 id="guide-title" tabindex="-1" autofocus>${icon('keys')}操作方法</h2>
       <p id="guide-summary"></p>
@@ -85,6 +96,7 @@ export function createStage(actions: Actions) {
   const button = (act: string) => get<HTMLButtonElement>(`button[data-act="${act}"]:not(#resume)`);
   const canvas = get<HTMLCanvasElement>('#game');
   const guide = get<HTMLDialogElement>('#stage-guide');
+  const reset = get<HTMLDialogElement>('#stage-reset');
   const volume = get<HTMLInputElement>('#volume');
   const resume = get<HTMLButtonElement>('#resume');
   const pad = [...stage.querySelectorAll<HTMLButtonElement>('[data-key]')];
@@ -104,7 +116,7 @@ export function createStage(actions: Actions) {
     for (const el of pad) el.classList.toggle('pressed', !!(held & bits[el.dataset.key!]));
   }
   function press(source: string | number, bit: number) {
-    if (stage.hidden || !resume.hidden || guide.open || (gg && bit === bits.c)) return;
+    if (stage.hidden || !resume.hidden || guide.open || reset.open || (gg && bit === bits.c)) return;
     sources.set(source, bit);
     taps |= bit;
     updatePad();
@@ -144,7 +156,7 @@ export function createStage(actions: Actions) {
     return e.key.length === 1 ? e.key.toLowerCase() : e.key;
   }
   document.addEventListener('keydown', e => {
-    if (stage.hidden || guide.open || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return;
+    if (stage.hidden || guide.open || reset.open || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return;
     const key = keyName(e);
     if (e.target === volume && key.startsWith('Arrow')) return;
     if (e.target instanceof HTMLButtonElement && (key === 'Enter' || key === ' ')) return;
@@ -183,6 +195,24 @@ export function createStage(actions: Actions) {
   button('back').onclick = () => actions.back();
   button('save').onclick = () => actions.save();
   resume.onclick = button('pause').onclick = () => actions.pause();
+  let wasPlaying = false;
+  function allowReset(value: boolean) { button('reset').disabled = !value; }
+  button('reset').onclick = () => {
+    wasPlaying = !!resume.hidden;
+    if (wasPlaying) actions.pause();
+    reset.showModal();
+  };
+  function cancelReset() {
+    reset.close();
+    if (wasPlaying && !document.hidden) actions.pause();
+    else resume.focus({preventScroll: true});
+  }
+  get('#stage-reset button').onclick = cancelReset;
+  reset.oncancel = e => { e.preventDefault(); cancelReset(); };
+  get('#confirm-reset').onclick = () => {
+    reset.close();
+    actions.reset();
+  };
   button('keys').onclick = () => {
     if (resume.hidden) actions.pause();
     guide.showModal();
@@ -236,6 +266,9 @@ export function createStage(actions: Actions) {
     get('[data-key="x"]').textContent = gg ? '2' : 'B';
     get('[data-key="c"]').hidden = get('#guide-c').hidden = gg;
     get('#guide-buttons').textContent = gg ? '1・2 ボタン' : 'A・B・C ボタン';
+    get('#reset-summary').textContent = kind === 'main'
+      ? '同じROMを起動し直します。しおりは残りますが、保存していない進行は失われます。'
+      : 'プレイリストを起動し直します。';
     const first = gg ? '1' : 'A';
     let help = `方向キーで選び、${first}で決定します。`;
     if (kind === 'playlist') help = gg
@@ -253,6 +286,7 @@ export function createStage(actions: Actions) {
   function hide() {
     if (stage.hidden) return;
     if (guide.open) guide.close();
+    if (reset.open) reset.close();
     if (document.fullscreenElement === stage) void document.exitFullscreen().catch(() => {});
     clearInput();
     notice('');
@@ -261,5 +295,5 @@ export function createStage(actions: Actions) {
     window.scrollTo(0, lastScroll);
     if (origin instanceof HTMLElement) origin.focus({preventScroll: true});
   }
-  return {canvas, show, hide, paused, input, notice};
+  return {canvas, show, hide, paused, input, notice, allowReset};
 }

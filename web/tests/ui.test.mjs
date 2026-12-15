@@ -283,6 +283,72 @@ test('Offline play, keyboard and touch, one suspended ROM and per-machine batter
   assert.deepEqual(errors, []);
 }));
 
+test('Reset power-cycles the same offline cartridge, keeping its battery and player settings', () => testPage(async (page, requests, errors) => {
+  const count = requests.length;
+  const button = act => page.click(`#stage [data-act=${act}]:not(#resume)`);
+  const boots = (target, expected) => page.waitForFunction(([id, n]) =>
+    atob(localStorage.getItem('kamaitachi:sram:' + id) ?? '').charCodeAt(0) === n,
+    [target, expected], {timeout: 5000});
+  await prepareQueue(page);
+  await page.evaluate(() => { for (let i = 0; i < 6; ++i) window.instances[i].complete(); });
+  await page.click('[data-filename="kamaitachi-md.bin"]');
+  await boots('md', 1);
+  await button('reset');
+  assert.match(await page.innerText('#stage-reset'), /しおり/);
+  await page.keyboard.press('Escape');
+  assert.ok(await page.isHidden('#resume'));
+  assert.ok(await page.isVisible('#game'));
+  await button('pause');
+  await button('reset');
+  await page.click('#stage-reset button:first-child');
+  assert.ok(await page.isVisible('#resume'));
+  await boots('md', 1);
+
+  await button('mute');
+  const full = await page.evaluate(() => document.fullscreenEnabled);
+  if (full) {
+    await button('expand');
+    await page.waitForFunction(() => document.fullscreenElement?.id === 'stage');
+  }
+  await button('reset');
+  await page.click('#confirm-reset');
+  await boots('md', 2);
+  assert.ok(await page.isHidden('#resume'));
+  assert.equal(await page.inputValue('#volume'), '0');
+  if (full) {
+    assert.equal(await page.evaluate(() => document.fullscreenElement?.id), 'stage');
+    await button('expand');
+    await page.waitForFunction(() => !document.fullscreenElement);
+  }
+  await button('back');
+  await page.click('[data-filename="kamaitachi-gg.gg"]');
+  await page.click('#replace');
+  await boots('gg', 1);
+  for (const [width, height, expected] of [[568, 320, 2], [320, 568, 3]]) {
+    await page.setViewportSize({width, height});
+    assert.ok(await page.locator('#stage .tray').evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.left >= -1 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1;
+    }));
+    await button('reset');
+    await page.click('#confirm-reset');
+    await boots('gg', expected);
+    await boots('md', 2);
+  }
+  await button('back');
+  await page.click('[data-filename="kamaitachi-gg-playlist.gg"]');
+  await page.click('#replace');
+  await button('reset');
+  assert.match(await page.innerText('#stage-reset'), /プレイリスト/);
+  await page.click('#confirm-reset');
+  await page.waitForFunction(() => document.querySelector('#game').width === 160);
+  await boots('gg', 3);
+  await button('back');
+  assert.equal(await page.locator('a.save').count(), 6);
+  assert.equal(requests.length, count);
+  assert.deepEqual(errors, []);
+}));
+
 test('Leaving during boot, player failure and retry do not lose downloads', () => testPage(async (page, requests, errors) => {
   const count = requests.length;
   await prepareQueue(page);
@@ -298,6 +364,7 @@ test('Leaving during boot, player failure and retry do not lose downloads', () =
   });
   const start = page.locator('.launch').first();
   await start.click();
+  assert.ok(await page.isDisabled('#stage [data-act=reset]'));
   await page.click('#stage [data-act=back]');
   await start.click();
   await page.locator('#error').filter({hasText: '再生できません'}).waitFor();

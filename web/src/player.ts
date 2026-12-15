@@ -19,7 +19,7 @@ interface Core extends WebAssembly.Exports {
 function battery(job: Job, warn: (message: string) => void) {
   const key = `kamaitachi:sram:${job.target}`;
   let previous: string | null = null;
-  let initial = new Uint8Array();
+  let latest = new Uint8Array();
   let enabled = job.kind === 'main';
   function disable() {
     enabled = false;
@@ -31,11 +31,14 @@ function battery(job: Job, warn: (message: string) => void) {
       if (previous !== null) {
         const bytes = atob(previous);
         if (bytes.length !== 32768) throw Error();
-        initial = Uint8Array.from(bytes, c => c.charCodeAt(0));
+        latest = Uint8Array.from(bytes, c => c.charCodeAt(0));
       }
     } catch { disable(); }
   }
   function write(bytes: Uint8Array) {
+    // Keep this cartridge's battery across resets even when persistence is
+    // blocked. Don't re-read another tab's save or keep a view into old WASM.
+    if (job.kind === 'main' && bytes.length === 32768) latest = bytes.slice();
     if (!enabled) return;
     try {
       if (bytes.length !== 32768 || localStorage.getItem(key) !== previous) throw Error();
@@ -44,7 +47,7 @@ function battery(job: Job, warn: (message: string) => void) {
       previous = next;
     } catch { disable(); }
   }
-  return {initial, write};
+  return {read: () => latest, write};
 }
 
 // Schedule the actual number of samples emitted by each frame. The hardware's
@@ -90,7 +93,7 @@ function boot(module: WebAssembly.Module, job: Job, bytes: ArrayBuffer, save: Ui
   return core;
 }
 
-type Session = {job: Job; core: Core; save: ReturnType<typeof battery>; warning: string};
+type Session = {job: Job; core: Core; boot: () => Core; save: ReturnType<typeof battery>; warning: string};
 
 export function createPlayer(onBack: (error?: string) => void, download: (job: Job) => void) {
   let session: Session | undefined;
@@ -102,7 +105,7 @@ export function createPlayer(onBack: (error?: string) => void, download: (job: J
   let volume = 0.6;
   let audio: ReturnType<typeof sound> | undefined;
   const stage = createStage({
-    back, save() { if (current) download(current); },
+    back, reset, save() { if (current) download(current); },
     pause() { paused ? resume() : pause(); },
     volume(value) {
       volume = value;
@@ -168,15 +171,28 @@ export function createPlayer(onBack: (error?: string) => void, download: (job: J
     stage.paused(true);
     void audio?.context.suspend().catch(() => {});
   }
-  function stop() {
+  function clearPlayback() {
     generation++;
     pause();
     void audio?.context.close().catch(() => {});
     audio = undefined;
-    current = undefined;
-    session = undefined;
     next = 0;
     screen?.clearRect(0, 0, canvas.width, canvas.height);
+  }
+  function reset() {
+    if (!active || !session) return;
+    clearPlayback(); // discard queued sound and held inputs, not the cartridge
+    try {
+      session.core = session.boot();
+      stage.notice(session.warning);
+      resume();
+    } catch { failed(); }
+  }
+  function stop() {
+    clearPlayback();
+    stage.allowReset(false);
+    current = undefined;
+    session = undefined;
   }
   function back(message?: string) {
     if (!active) return;
@@ -208,8 +224,9 @@ export function createPlayer(onBack: (error?: string) => void, download: (job: J
     try {
       const [module, bytes] = await Promise.all([loadModule(), blob.arrayBuffer()]);
       if (token !== generation) return;
-      const core = boot(module, job, bytes, save.initial);
-      session = {job, core, save, warning};
+      const powerOn = () => boot(module, job, bytes, save.read());
+      session = {job, core: powerOn(), boot: powerOn, save, warning};
+      stage.allowReset(true);
       stage.notice(warning || (audio ? '' : 'このブラウザでは音声を再生できません。'));
       if (document.hidden) pause();
       if (!paused) frame = requestAnimationFrame(tick);
