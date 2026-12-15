@@ -25,7 +25,8 @@ part is a channel of the sound chip and plays one note at a time as well:
   note's gate time: the key-off only comes just before the voice's next note), and released at the
   YM2612 rate that falls about as fast;
 - a note's volume is its output under the song's loudest note, 0.75 dB a step as the YM2612's
-  total level (2 dB on the PSG), plus the part's `gain`;
+  total level (2 dB on the PSG), plus the part's `gain`; a Mega Drive jingle's is under the effects'
+  scale instead (`top_db`, MD_JINGLE_UNITY_DB);
 - the pitch moves the driver makes within a note (vibrato, slides) are tied notes with a pitch
   shift, which mml2vgm writes as frequency changes without a key-off;
 - time is 5 ms clocks (ClockCount 192, tempo 250); the conductor part holds the song's length and
@@ -88,6 +89,19 @@ NOISE_PERIODS = ((1, 10325.0), (2, 9456.0), (4, 6838.0), (8, 4168.0), (16, 2498.
 # song that goes over it is reported (levels['over']), not left to clip unseen.
 GG_TOP_DB = -18.0
 PSG_LEVEL_DB = -6.0           # a square wave stands out against an FM voice at the same level: the PSG plays this much lower
+# A Mega Drive jingle (a short song the story starts as a sound effect, played in place of that effect's PCM
+# where no BGM plays: md_music, the table's `jingles`) is not scaled to its own loudest note but put on the
+# effects' scale: where a BGM plays the same sound is its PCM, and the two are one sound of the source, so they
+# should be as loud as each other. This level of a note, on the trace's scale, plays at the YM2612's top volume
+# when the effects' PCM has no gain; the PCM's gain (data/audio/pcm-levels.json `gain_db`) comes off it, so the
+# jingle moves with the effects (md_music.jingle_top_db: a gain of 9 dB puts the top at -16 dB).
+# Measured 2026-12-15 on 58 疑問音 with ops scripts/md_jingle_levels.py, which plays a build's jingle song and
+# its PCM through XGM2 in BlastEM (akiyan/kamaitachi-ops#83): scaled to its own loudest note (-24.6 dB) the song
+# was 8.8 LU louder than its PCM (the loudest 400 ms: -16.7 against -25.5 LUFS; the peak -5.8 against
+# -17.8 dBFS), and in the two scenes where it plays with no BGM it stood 4-5 dB over everything else the Mega
+# Drive plays, where the source's stays under its other loud sounds. On this scale the song is 0.8 LU over its
+# PCM (-24.8 LUFS, the peak -14.4 dBFS): as near as the total level's 0.75 dB steps come.
+MD_JINGLE_UNITY_DB = -7.0
 
 
 def clock(at):
@@ -515,14 +529,18 @@ SILENT_DB = 20.0              # a drum hit this far under the part's loudest hit
 
 
 def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=None, left_out=None,
-        levels=None, title=None):
+        levels=None, title=None, top_db=None):
     """The MML text of a table entry (rom_songs, with its parts by sample) from its trace.
 
     output: 'VGM', 'XGM' or 'XGM2' (mml2vgm's Format). drums: a list that receives the PCM instruments
     the text names: (number, sample ID, pitch, dB under the song's loudest note, file name); compile_vgm()
     renders them from the ROM. lifted: a dict that receives the octaves a PSG part plays up (PSG_LOWEST).
     left_out: a list that receives a line for whatever this format has no channel for (the second PCM line
-    in a VGM) or merges into one note (a line the driver doubles on two voices, on the one noise)."""
+    in a VGM) or merges into one note (a line the driver doubles on two voices, on the one noise).
+    top_db: the level, on the trace's scale, that plays at the chips' top volume, in place of the song's own
+    loudest note (a Mega Drive jingle on the effects' scale: MD_JINGLE_UNITY_DB); notes over it play at the
+    top, and left_out says so. levels: a dict that receives the song's loudest moment and how far it goes
+    over the scale's top, where the song has one (GG_TOP_DB, top_db)."""
     voices = voices or json.loads(VOICES.read_text())['voices']
     form = FORMATS[output]
     parts = song['parts']
@@ -561,6 +579,17 @@ def gwi(events, song, voices=None, output='VGM', drums=None, rom=None, lifted=No
     def peak_of(note):
         return max(note[5], note[7]) if note[7] > -100 else note[5]
     loudest = top_level = max(peak_of(note) for note in played)
+    if top_db is not None:
+        if form.get('parts'):
+            raise ValueError(f'Sound {song["logical"]}: the Game Gear\'s songs share GG_TOP_DB; top_db is the '
+                             'Mega Drive\'s')
+        over = max(0.0, loudest - top_db)
+        if levels is not None:
+            levels.update(loudest=loudest, over=over)
+        if over > 0.01 and left_out is not None:
+            left_out.append(f'the loudest note ({loudest:.1f} dB) is {over:.1f} dB over the top of the song\'s '
+                            f'scale ({top_db:.1f} dB): those notes play at the top volume, that much short')
+        loudest = top_db
     # "F6" takes the drum notes of its voices (the PCM); the other parts take their voices' other notes, so a
     # voice that plays drums and, now and then, a melodic sample is named in both.
     # A song's `pcm_samples` play on a PCM line as the drums do, at their own pitch: for a sample no FM

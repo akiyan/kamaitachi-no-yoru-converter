@@ -61,6 +61,28 @@ class RomMmlTest(unittest.TestCase):
         self.assertIn("'@ 031,018,018,011,003,012,000,015,000", text)   # the one that falls keeps its own
         self.assertIn("'@ 031,008,004,010,000,020,000,001,000", text)   # a modulator is left alone
 
+    def test_a_song_on_a_given_scale_plays_under_its_top_and_says_what_goes_over(self):
+        # A Mega Drive jingle is put on the effects' scale (md_music.jingle_top_db), not under its own
+        # loudest note: its volumes stand under top_db, 0.75 dB a step, and what goes over plays at the top.
+        events = sorted(note(0, R, 0, 1, 1000))
+        levels = {}
+        rom_mml.gwi(events, song(), VOICES, levels=levels, top_db=0.0)
+        loudest = levels['loudest']
+        part = lambda text: ''.join(line for line in text.splitlines() if line.startswith("'F1 ") and 'T250' not in line)
+        self.assertIn('v127', part(rom_mml.gwi(events, song(), VOICES)))
+        left_out, levels = [], {}
+        quieter = rom_mml.gwi(events, song(), VOICES, left_out=left_out, levels=levels, top_db=loudest + 7.5)
+        self.assertIn('v117', part(quieter))
+        self.assertEqual((left_out, levels['over']), ([], 0.0))
+        left_out, levels = [], {}
+        over = rom_mml.gwi(events, song(), VOICES, left_out=left_out, levels=levels, top_db=loudest - 3.0)
+        self.assertIn('v127', part(over))
+        self.assertAlmostEqual(levels['over'], 3.0)
+        self.assertEqual(len(left_out), 1)
+        self.assertIn('3.0 dB over the top', left_out[0])
+        with self.assertRaisesRegex(ValueError, 'GG_TOP_DB'):
+            rom_mml.gwi(events, song(gg_parts={'S1': [0]}), VOICES, output='GG', top_db=0.0)
+
     def test_a_second_pcm_line_plays_under_the_xgm_drivers_but_not_in_a_vgm(self):
         # The XGM drivers mix several PCM channels on the Z80 (mml2vgm's E10 and up), so a pitchless sample
         # can sound beside the drums; a plain VGM is the chip alone, which has one DAC.
