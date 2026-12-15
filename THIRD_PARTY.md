@@ -1,6 +1,8 @@
 # License scope and third-party notices
 
-Original converter, runtime, extraction tools and orchestration code authored by akiyan are licensed under MIT; see LICENSE. This grant does not cover input game ROMs, extracted game data, generated game assets, or user-selected music.
+The original converter (including the browser version), runtime, extraction tools and orchestration code by akiyan are licensed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`). This grant does not cover input game ROMs, extracted game data, generated game assets, or user-selected music.
+
+Earlier versions distributed under MIT remain available under those terms. The [browser license notice](web/public/licenses/converter-GPL-3.0-only.txt) preserves the original MIT notice after the GPL text. Third-party components retain their own terms.
 
 - SGDK v2.11 is a separate dependency. Its MIT notice is preserved in licenses/SGDK-MIT.txt, including for the SGDK-derived ROM header and build scaffolding. SGDK bundled components retain their individual notices.
 - The GCC runtime has its own license and exception; licenses/GCC-RUNTIME-EXCEPTION.txt preserves the exception text. Compiler/toolchain dependencies are installed separately.
