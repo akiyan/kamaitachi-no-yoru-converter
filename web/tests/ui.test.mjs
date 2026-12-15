@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {testPage, select} from './serve.mjs';
 import {filename, plan, verify} from '../src/jobs.ts';
+import {probe} from './probe.mjs';
 
 test('Cartesian queue, stable unique filenames and invalid input', async () => {
   const all = plan(['gg', 'md', 'gg', 'msx'], ['main', 'playlist']);
@@ -18,6 +19,8 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
   const count = requests.length;
   const disabled = id => page.isDisabled('#' + id);
   assert.ok(await disabled('go'));
+  assert.equal(await page.locator('[name=target]:checked').count(), 0);
+  assert.equal(await page.locator('[name=kind]:checked').count(), 2);
   assert.deepEqual(await page.locator('.machine .coverage').allInnerTexts(), [
     '全シナリオ\n全27結末', 'メインシナリオ\n全13結末', 'メインシナリオ\n全13結末',
   ]);
@@ -38,12 +41,13 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
     await page.locator('#error').filter({hasText: message}).waitFor();
     assert.ok(await disabled('go'));
   }
-  for (const value of ['gg', 'msx', 'playlist']) await page.click(`label:has(input[value=${value}])`);
+  for (const value of ['md', 'gg', 'msx']) await page.click(`label:has(input[value=${value}])`);
   assert.match(await page.textContent('#go'), /6本/);
   for (const id of ['help', 'scope', 'licenses']) {
     await page.click('#' + id);
     assert.ok(await page.isVisible('#details'));
     if (id === 'scope') assert.match(await page.innerText('#details-body'), /全27結末[\s\S]*メインシナリオの全選択肢と全13結末/);
+    if (id === 'licenses') assert.equal(await page.locator('#details a[href^="emulator/"]').count(), 2);
     await page.click('#details-close');
   }
   assert.equal(requests.length, count);
@@ -51,10 +55,10 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
   assert.ok(requests.every(([method]) => method === 'GET'));
 }));
 
-test('Queue isolates each job and keeps completed links on cancellation', () => testPage(async (page, requests, errors) => {
+async function prepareQueue(page) {
   // Only this page uses a synthetic digest and a controllable worker. No real
   // input, compiler or conversion is needed to exercise the queue lifecycle.
-  await page.evaluate(() => {
+  await page.evaluate(probes => {
     crypto.subtle.digest = async (algorithm, input) => {
       if (algorithm !== 'SHA-1' || input.byteLength !== 0x300000 || new Uint8Array(input)[0] !== 42) throw Error();
       return new Uint8Array('4c8f357bd86f9ed909d6a89afb0dbe74913fb333'.match(/../g).map(x => parseInt(x, 16))).buffer;
@@ -68,23 +72,36 @@ test('Queue isolates each job and keeps completed links on cancellation', () => 
         this.onmessage({data: {type: 'ready'}});
       }
       complete() {
-        this.onmessage({data: {type: 'output', job: this.job, data: new Uint8Array(131072)}});
+        const data = new Uint8Array(probes[this.job.target] ?? 131072);
+        this.onmessage({data: {type: 'output', job: this.job, data}});
         this.onmessage({data: {type: 'done'}});
       }
       terminate() { this.stopped = true; }
     };
-  });
+  }, {md: probe('md'), gg: probe('gg')});
   const buffer = Buffer.alloc(0x300200);
   buffer[512] = 42;
   await select(page, {name: 'sample.smc', mimeType: 'application/octet-stream', buffer});
   await page.locator('#info').filter({hasText: '照合済み'}).waitFor();
-  for (const value of ['gg', 'msx', 'playlist']) await page.click(`label:has(input[value=${value}])`);
+  assert.ok(await page.isDisabled('#go'));
+  for (const value of ['md', 'gg', 'msx']) await page.click(`label:has(input[value=${value}])`);
   await page.click('#go');
+}
+
+test('Queue isolates each job and keeps completed links on cancellation', () => testPage(async (page, requests, errors) => {
+  await prepareQueue(page);
   await page.evaluate(() => window.instances[0].complete());
+  assert.ok(await page.isDisabled('#results .launch'));
+  assert.ok(await page.isVisible('#results a'));
   await page.click('#cancel-job');
   await page.evaluate(() => window.instances[1].complete()); // stale message
   assert.equal(await page.locator('#results a').count(), 1);
   assert.match(await page.innerText('#error'), /中止/);
+  assert.ok(!await page.isDisabled('#results .launch'));
+  await page.click('#settings-back');
+  await page.click('#toList');
+  assert.equal(await page.locator('#results a').count(), 1);
+  await page.click('#settings-back');
   await page.click('#go');
   assert.equal(await page.locator('#results a').count(), 0);
   await page.evaluate(() => { for (let i = 2; i < 8; ++i) window.instances[i].complete(); });
@@ -92,5 +109,126 @@ test('Queue isolates each job and keeps completed links on cancellation', () => 
     plan(['md', 'gg', 'msx'], ['main', 'playlist']).map(filename));
   assert.ok(await page.evaluate(() => window.instances.length === 8 && window.instances.every(w => w.stopped)));
   assert.ok(!await page.isDisabled('#go'));
+  assert.equal(await page.locator('#results .launch').count(), 4);
+  assert.match(await page.innerText('.bios'), /BIOS.*保存のみ/);
+  for (const width of [320, 390, 768, 1360]) {
+    await page.setViewportSize({width, height: 800});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  assert.deepEqual(errors, []);
+}));
+
+test('Offline play, keyboard and touch, one suspended ROM and per-machine battery', () => testPage(async (page, requests, errors) => {
+  const count = requests.length;
+  const launch = target => page.click(`[data-filename="kamaitachi-${target}"]`);
+  const button = act => page.click(`#stage [data-act=${act}]:not(#resume)`);
+  const saved = (target, offset, value) => page.waitForFunction(([id, i, byte]) =>
+    atob(localStorage.getItem('kamaitachi:sram:' + id) ?? '').charCodeAt(i) === byte,
+    [target, offset, value], {timeout: 5000});
+  await prepareQueue(page);
+  await page.evaluate(() => { for (let i = 0; i < 6; i++) window.instances[i].complete(); });
+  await launch('md.bin');
+  await saved('md', 0, 1);
+  if (await page.evaluate(() => document.fullscreenEnabled)) {
+    await button('expand');
+    await page.waitForFunction(() => document.fullscreenElement?.id === 'stage');
+    await button('expand');
+    await page.waitForFunction(() => !document.fullscreenElement);
+  }
+  await button('keys');
+  assert.ok(await page.isVisible('#stage-guide'));
+  await page.click('#stage-guide button');
+  await page.click('#resume');
+  await button('mute');
+  assert.equal(await page.inputValue('#volume'), '0');
+  await button('mute');
+  assert.equal(await page.inputValue('#volume'), '60');
+  const download = page.waitForEvent('download');
+  await button('save');
+  assert.equal((await download).suggestedFilename(), 'kamaitachi-md.bin');
+  await button('back');
+  assert.match(await page.locator('.launch').first().innerText(), /再開/);
+  await launch('gg.gg');
+  await page.keyboard.press('Escape');
+  await launch('md.bin');
+  await page.keyboard.press('Space');
+  await page.locator('#resume').waitFor();
+  await saved('md', 0, 1);
+  await button('back');
+  await launch('gg.gg');
+  await page.click('#replace');
+  await saved('gg', 0, 1);
+  await page.keyboard.down('z');
+  await saved('gg', 1, 47);
+  await page.keyboard.up('z');
+  await saved('gg', 1, 63);
+  for (const [width, height] of [[390, 844], [844, 390], [320, 568]]) {
+    await page.setViewportSize({width, height});
+    const pad = page.locator('#stage [data-key=x]');
+    const rect = await pad.boundingBox();
+    assert.ok(rect && rect.x > 0 && rect.y > 0 && rect.x + rect.width <= width && rect.y + rect.height <= height, JSON.stringify({width, height, rect}));
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await page.mouse.down();
+    await saved('gg', 1, 31);
+    await page.mouse.up();
+    await saved('gg', 1, 63);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await button('back');
+  await launch('gg-playlist.gg');
+  await page.click('#replace');
+  await page.waitForFunction(() => document.querySelector('#game').width === 160 && !document.querySelector('#stage-notice').textContent);
+  await saved('gg', 0, 1);
+  await button('back');
+  await launch('gg.gg');
+  await page.click('#replace');
+  await saved('gg', 0, 2);
+  await saved('md', 0, 1);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.click('#resume');
+  // Simulate a second tab writing to the same cartridge while we play.
+  await page.evaluate(() => localStorage.setItem('kamaitachi:sram:gg', 'other'));
+  await page.keyboard.down('x');
+  await page.locator('#stage-notice').filter({hasText:'保存できません'}).waitFor();
+  await page.keyboard.up('x');
+  assert.equal(await page.evaluate(() => localStorage.getItem('kamaitachi:sram:gg')), 'other');
+  await button('back');
+  await page.click('#settings-back');
+  await page.click('#go');
+  await page.click('#swap button:first-child');
+  assert.ok(await page.isVisible('#toList'));
+  await page.click('#go');
+  await page.click('#replace');
+  assert.equal(await page.locator('#results a').count(), 0);
+  await page.click('#cancel-job');
+  assert.equal(requests.length, count);
+  assert.deepEqual(errors, []);
+}));
+
+test('Leaving during boot, player failure and retry do not lose downloads', () => testPage(async (page, requests, errors) => {
+  const count = requests.length;
+  await prepareQueue(page);
+  await page.evaluate(() => {
+    for (let i = 0; i < 6; i++) window.instances[i].complete();
+    const fetch = window.fetch;
+    let calls = 0;
+    window.fetch = (...args) => {
+      if (calls++ === 0) return new Promise(resolve => { window.finishOldLoad = () => resolve(new Response('', {status: 503})); });
+      if (calls === 2) return Promise.resolve(new Response('', {status: 404}));
+      return fetch(...args);
+    };
+  });
+  const start = page.locator('.launch').first();
+  await start.click();
+  await page.click('#stage [data-act=back]');
+  await start.click();
+  await page.locator('#error').filter({hasText: '再生できません'}).waitFor();
+  assert.equal(await page.locator('a.save').count(), 6);
+  await start.click();
+  await page.waitForFunction(() => localStorage.getItem('kamaitachi:sram:md'));
+  await page.evaluate(() => window.finishOldLoad());
+  await page.click('#stage [data-act=back]');
+  assert.match(await start.innerText(), /再開/);
+  assert.equal(requests.length, count);
   assert.deepEqual(errors, []);
 }));

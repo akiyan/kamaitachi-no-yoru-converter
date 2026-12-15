@@ -19,8 +19,10 @@
       <div class="product"><span>ROM</span>コンバーター</div>
     </aside>
     <main>
+      <section id="settings">
       <header>
-        <h1>書き出し設定</h1>
+        <h1 tabindex="-1">書き出し設定</h1>
+        <button type="button" id="toList" hidden>結果を見る →</button>
         <button type="button" id="help" aria-haspopup="dialog" aria-controls="details">
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 1 1 4 3q-1 .5-1 2M12 17v.2"/>
@@ -48,7 +50,7 @@
       </div>
       <div class="machines" role="group" aria-labelledby="targets-title">
         <label class="machine">
-          <input type="checkbox" name="target" value="md" checked>
+          <input type="checkbox" name="target" value="md">
           <svg aria-hidden="true" viewBox="0 0 120 70">
             <path d="M11 13l9-7h79l10 6 4 41-4 8H12l-5-8zM8 49l6 5h92l6-5M19 54v6m83-6v6"/>
             <ellipse cx="59" cy="28" rx="31" ry="21"/><ellipse cx="59" cy="28" rx="26" ry="17" opacity=".6"/>
@@ -96,22 +98,33 @@
         <label class="out">
           <svg aria-hidden="true" viewBox="0 0 28 28"><path d="M3 12v5m5-9v13m5-18v22m5-15v9m5-13v16m4-10v4"/></svg>
           <span><strong>プレイリストROM</strong><small>曲を選んで聴く</small></span>
-          <input type="checkbox" name="kind" value="playlist">
+          <input type="checkbox" name="kind" value="playlist" checked>
         </label>
       </div>
 
-      <button type="button" id="go" disabled>ROMを1本書き出す</button>
-      <section id="progress" aria-label="書き出し状況" hidden>
-        <span id="progress-label" role="status"></span>
-        <progress id="progress-bar" aria-labelledby="progress-label"></progress>
-        <button type="button" id="cancel-job">中止</button>
-      </section>
-      <p id="error" role="alert"></p>
-      <ul id="results" aria-label="書き出したROM" aria-live="polite"></ul>
+      <button type="button" id="go" disabled>機種を選択してください</button>
       <div class="privacy">
         <svg aria-hidden="true" viewBox="0 0 20 20"><rect x="3.5" y="8" width="13" height="10" rx="2"/><path d="M6 8V6a4 4 0 0 1 8 0v2M10 12v2"/></svg>
         変換はこの端末内で行い、ROMは送信しません。
       </div>
+      </section>
+      <section id="library" hidden>
+        <header>
+          <h1 id="status-title" tabindex="-1"></h1>
+          <button type="button" id="settings-back" data-act="settings">設定に戻る</button>
+        </header>
+        <p id="lead" class="lead"></p>
+        <div id="progress" aria-label="書き出し状況" hidden>
+          <div class="progressline">
+            <span id="progress-label" role="status"></span>
+            <button type="button" id="cancel-job">中止</button>
+          </div>
+          <progress id="progress-bar" max="1" aria-labelledby="progress-label"></progress>
+        </div>
+        <div id="results" aria-label="書き出したROM" aria-live="polite"></div>
+        <p class="reminder">タブを閉じると、書き出したROMは消えます。</p>
+      </section>
+      <p id="error" role="alert"></p>
 
       <footer>
         <!-- Phosphor Icons, MIT: licenses/phosphor-MIT.txt -->
@@ -149,6 +162,13 @@
         <button type="button" id="cancel">キャンセル</button>
         <button type="button" id="continue" disabled>ROMを選択する</button>
       </div>
+    </dialog>
+    <dialog id="swap" aria-labelledby="swap-title" aria-describedby="swap-message">
+      <h2 id="swap-title"></h2>
+      <p id="swap-message"></p>
+      <form method="dialog" class="actions">
+        <button autofocus>キャンセル</button><button id="replace">終了して起動</button>
+      </form>
     </dialog>
     <dialog id="details" aria-labelledby="details-title">
       <h2 id="details-title" tabindex="-1" autofocus></h2>
