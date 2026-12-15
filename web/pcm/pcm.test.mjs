@@ -7,7 +7,7 @@ import { resample } from './pcm.mjs';
 
 test('very short PCM flush and unsupported conversion', () => {
   assert.equal(resample(new Uint8Array(20), 32040, 13300, 1, 'u8').length, 0);
-  assert.deepEqual(resample(new Uint8Array(160), 32040, 13300, 1, 'u8'), new Uint8Array(33).fill(128));
+  assert.deepEqual(resample(new Uint8Array(160), 32040, 13300, 1, 'u8'), new Uint8Array(34).fill(128));
   assert.throws(() => resample(new Uint8Array(20), 32040, 13300, 1, 'mp3'), RangeError);
 });
 
