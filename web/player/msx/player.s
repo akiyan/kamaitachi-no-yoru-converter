@@ -8,7 +8,8 @@
 ;; bank 0 is the code in page 1 ($4000-$7FFF), and the song's stream sits in the banks from 1, switched
 ;; into page 2 ($8000-$BFFF) by writing the bank to $7000. INIT:
 ;; - refuses MSX1 machines (the SCREEN 5 display uses the V9938),
-;; - selects the cartridge's slot for page 2 (ENASLT), so the data window reads the ROM,
+;; - selects the cartridge's slot for page 2, so the data window reads the ROM (not through the BIOS's
+;;   ENASLT, which C-BIOS 0.29a gets wrong for subslots 1-3: the game's crt0.s does the same),
 ;; - zeroes SDCC's variables and copies its initialised data,
 ;; - hooks H.TIMI for the song's frame, and calls main() with interrupts on.
 ;;
@@ -60,11 +61,11 @@
         .globl  l__DATA
 
 RSLREG  = 0x0138
-ENASLT  = 0x0024
 RDSLT   = 0x000C
 WRSLT   = 0x0014
 MSXVER  = 0x002D
 EXPTBL  = 0xFCC1
+SLTTBL  = 0xFCC5
 H_TIMI  = 0xFD9F
 INITXT  = 0x006C
 LDIRVM  = 0x005C
@@ -125,7 +126,7 @@ init:
         ld      sp, #0xF380             ; below the system work area
         ld      a, (MSXVER)
         or      a
-        jr      z, unsupported          ; MSX1
+        jp      z, unsupported          ; MSX1
 
         ;; The slot of page 1 (the cartridge), as the BIOS left it: F000SSPP
         call    RSLREG
@@ -143,25 +144,64 @@ init:
         inc     hl
         inc     hl
         inc     hl
-        inc     hl                      ; EXPTBL+4: the secondary slot register's copy
+        inc     hl                      ; SLTTBL = EXPTBL+4: the secondary slot registers' copies
         ld      a, c
         and     #0x80
         jr      z, page1_plain
-        ld      a, (0xFFFF)             ; the expanded slot's register reads inverted
-        cpl
-        rrca
-        rrca
-        and     #0x03
-        rlca
-        rlca
+        ld      a, (hl)                 ; not $FFFF: that is the register of page 3's slot (RAM)
+        and     #0x0C                   ; page 1's secondary slot
         or      c
         ld      c, a
 page1_plain:
         ld      a, c
         ld      (slot), a
-        ;; Page 2 on the same slot, so that $8000-$BFFF reads the cartridge
-        ld      h, #0x80
-        call    ENASLT
+
+        ;; Page 2 on the same slot, so that $8000-$BFFF reads the cartridge. An expanded slot's secondary
+        ;; register ($FFFF) answers only with that slot in page 3, where RAM and the stack are: this code is in
+        ;; page 1, whose bits stay, and uses no stack meanwhile. Keeps SLTTBL as ENASLT does.
+        ld      d, a                    ; D = the slot ID
+        and     #0x03
+        ld      e, a                    ; E = its primary slot
+        in      a, (0xA8)
+        ld      c, a                    ; C = the primary slot register now
+        bit     7, d
+        jr      z, page2_primary
+        ld      a, e
+        rrca
+        rrca
+        ld      b, a                    ; B = PP000000
+        ld      a, c
+        and     #0x3F
+        or      b
+        out     (0xA8), a               ; page 3: that primary slot (no RAM)
+        ld      a, (0xFFFF)
+        cpl                             ; the secondary register reads back inverted
+        and     #0xCF                   ; pages 0, 1 and 3 keep their secondary slots
+        ld      b, a
+        ld      a, d
+        rlca
+        rlca
+        and     #0x30                   ; page 2's: SS << 4
+        or      b
+        ld      (0xFFFF), a
+        ld      b, a
+        ld      a, c
+        out     (0xA8), a               ; page 3: RAM again
+        ld      hl, #SLTTBL
+        ld      d, #0
+        add     hl, de
+        ld      (hl), b
+page2_primary:
+        ld      a, e
+        rrca
+        rrca
+        rrca
+        rrca
+        ld      b, a                    ; B = 00PP0000
+        ld      a, c
+        and     #0xCF
+        or      b
+        out     (0xA8), a               ; page 2: that primary slot
 
         ;; Bank 0 in page 1 is where the BIOS left it; bank 1 into page 2
         ld      a, #1

@@ -1075,6 +1075,14 @@ class SaveTest(unittest.TestCase):
         save = (msx_rom.ENGINE / 'src/save.c').read_text()
         self.assertRegex(save, r'data_bank\(RAMCODE_BANK\);\s*sram_copy\(\);\s*data_bank\(window\);')
 
+    def test_start_up_selects_page_2_without_enaslt(self):
+        # the game's and the playlist's start-up put page 2 on their cartridge's slot themselves (subslots 1-3)
+        for path in (msx_rom.ENGINE / 'src/crt0.s', ROOT / 'web/player/msx/player.s'):
+            code = ' '.join(line.split(';')[0] for line in path.read_text().splitlines())
+            self.assertNotIn('ENASLT', code, path.name)
+            self.assertIn('(0xFFFF)', code, path.name)
+            self.assertIn('SLTTBL', code, path.name)
+
     def test_program_marks_pages(self):
         tokens = [('clear',), ('glyph', 1), ('para',), ('clear',)]
         font = msx_text.Font(TextTest.GLYPHS, {1, msx_text.CURSOR_ARROW, msx_text.CURSOR_PAGE})

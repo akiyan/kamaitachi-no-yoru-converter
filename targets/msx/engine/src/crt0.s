@@ -3,8 +3,10 @@
 ;; The BIOS finds the "AB" header at $4000 and calls INIT with page 1 on the
 ;; cartridge, page 0 on the main ROM, pages 2-3 on RAM. INIT:
 ;; - refuses MSX1 machines (SCREEN5 needs the V9938),
-;; - selects the cartridge's slot for page 2 too (ENASLT), so the data window
-;;   ($8000-$BFFF, ASCII16-X register $7000 + the bank's high 4 bits x $100) reads the ROM,
+;; - selects the cartridge's slot for page 2 too, so the data window ($8000-$BFFF, ASCII16-X register
+;;   $7000 + the bank's high 4 bits x $100) reads the ROM. Not through the BIOS's ENASLT: C-BIOS 0.29a's
+;;   writes slot 3's secondary register when RAM is in primary slot 3, so a cartridge in subslot 1-3 of
+;;   slot 1 or 2 would get the window in subslot 0 (fm.s's slot1 has the same code for page 1),
 ;; - maps bank 0 to page 1 and bank 1 to page 2,
 ;; - zeroes SDCC's variables, copies its initialised data, hooks H.TIMI for the frame count and
 ;;   calls main() with interrupts on. It never returns to the BIOS.
@@ -24,9 +26,9 @@
         .globl  l__DATA
 
 RSLREG  = 0x0138
-ENASLT  = 0x0024
 MSXVER  = 0x002D
 EXPTBL  = 0xFCC1
+SLTTBL  = 0xFCC5
 H_TIMI  = 0xFD9F
 
         .area   _HEADER (ABS)
@@ -56,7 +58,7 @@ init:
         ld      sp, #0xF380             ; below the system work area
         ld      a, (MSXVER)
         or      a
-        jr      z, unsupported          ; MSX1: no V9938
+        jp      z, unsupported          ; MSX1: no V9938
 
         ;; Slot ID of page 1 (the cartridge): F000SSPP
         call    RSLREG
@@ -81,9 +83,52 @@ init:
         or      c
 1$:     or      c
         push    af                      ; the slot ID, stored once the variables are zeroed
-        ld      h, #0x80                ; page 2
-        call    ENASLT
-        di
+
+        ;; Page 2: the same slot. An expanded slot's secondary register ($FFFF) answers only with that slot
+        ;; in page 3, where RAM and the stack are: this code is in page 1, whose bits stay, and uses no stack
+        ;; meanwhile. Keeps SLTTBL as ENASLT does.
+        ld      d, a                    ; D = the slot ID
+        and     #0x03
+        ld      e, a                    ; E = its primary slot
+        in      a, (0xA8)
+        ld      c, a                    ; C = the primary slot register now
+        bit     7, d
+        jr      z, 2$
+        ld      a, e
+        rrca
+        rrca
+        ld      b, a                    ; B = PP000000
+        ld      a, c
+        and     #0x3F
+        or      b
+        out     (0xA8), a               ; page 3: that primary slot (no RAM)
+        ld      a, (0xFFFF)
+        cpl                             ; the secondary register reads back inverted
+        and     #0xCF                   ; pages 0, 1 and 3 keep their secondary slots
+        ld      b, a
+        ld      a, d
+        rlca
+        rlca
+        and     #0x30                   ; page 2's: SS << 4
+        or      b
+        ld      (0xFFFF), a
+        ld      b, a
+        ld      a, c
+        out     (0xA8), a               ; page 3: RAM again
+        ld      hl, #SLTTBL
+        ld      d, #0
+        add     hl, de
+        ld      (hl), b
+2$:     ld      a, e
+        rrca
+        rrca
+        rrca
+        rrca
+        ld      b, a                    ; B = 00PP0000
+        ld      a, c
+        and     #0xCF
+        or      b
+        out     (0xA8), a               ; page 2: that primary slot
 
         xor     a
         ld      (0x6000), a             ; page 1 <- bank 0 (code)
