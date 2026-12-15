@@ -28,7 +28,7 @@
  * The background colors fade like the source's (CRAM computed every frame); the
  * text's colors (slots 13-15 of both palettes) never fade. The blades ($1E, $14)
  * turn cells to the pool's tile of the shadow's black, or back to the picture.
- * The culprit's name entry (OP_CULPRIT) runs in profile.c from bank 1, mapped into slot 1 for it.
+ * The culprit's name entry (OP_CULPRIT) runs in profile.c from bank 2, mapped into slot 1 for it.
  */
 #include "layout.h"
 #include "text.h"
@@ -61,7 +61,7 @@ enum { OP_END, OP_LF, OP_PARA, OP_WAIT, OP_CLEAR, OP_SYNC, OP_NAME, OP_NEXT_BANK
        OP_FLASH, OP_GRAY, OP_DARKEN, OP_CURTAINS, OP_SNOW, OP_STILL, OP_CHOICE, OP_OPTION, OP_CHOOSE, OP_MUSIC,
        OP_MUSIC_FADE, OP_SOUND, OP_SOUND_STOP, OP_SOUND_WAIT, OP_CREDITS, OP_CULPRIT, OP_HELD,
        OP_BRANCH, OP_DELAY, OP_LINE, OP_BLADES, OP_JUMP, OP_TOP, OP_STRETCH, OP_INPUT_DELAY, OP_MORPH, OP_WAVE,
-       OP_SOUND_SWITCH, OP_MUSIC_SECTION, OP_ROLL_AT, OP_SAVE };
+       OP_SOUND_SWITCH, OP_MUSIC_SECTION, OP_ROLL_AT, OP_SAVE, OP_ANSWER, OP_WORKING, OP_GATE, OP_DISSOLVE };
 #define CURSOR_X 0
 #define LABEL_X 8
 #define OPTION_X 20
@@ -1006,7 +1006,7 @@ static void flush(unsigned char new_line_first)
 static void name(unsigned char which, unsigned char typing)
 {
     const unsigned int *p;
-    for (p = text_names[which]; *p != 0xFFFF; p++) {
+    for (p = which < 2 ? text_names[which] : culprit_names[which - 2]; *p != 0xFFFF; p++) {
         glyph(*p);
         if (typing) {
             unsigned char k;
@@ -1052,19 +1052,19 @@ static unsigned char peek(void)
     }
 }
 
-/* The bytes of the ops that change no text, with the op, by op up to OP_MUSIC_SECTION (0: an op that
+/* The bytes of the ops that change no layout, with the op, by op up to OP_DISSOLVE (0: an op that
  * changes the text, or a glyph). A table: slot 0 is nearly full. */
 static const unsigned char skip_sizes[] = {
     0, 0, 0, 0, 0, 2, 0, 0, 6, 3,       /* END LF PARA WAIT CLEAR SYNC NAME NEXT_BANK PICTURE FADE_OUT */
     4, 1, 1, 2, 3, 4, 1, 0, 0, 0,       /* SHOW FLASH GRAY DARKEN CURTAINS SNOW STILL CHOICE OPTION CHOOSE */
     4, 5, 2, 2, 4, 1, 3, 1, 5, 2,       /* MUSIC MUSIC_FADE SOUND SOUND_STOP SOUND_WAIT CREDITS CULPRIT HELD BRANCH DELAY */
     0, 2, 0, 2, 2, 3, 2, 1, 9, 6,       /* LINE BLADES JUMP TOP STRETCH INPUT_DELAY MORPH WAVE SOUND_SWITCH MUSIC_SECTION */
-    3, 3                                /* ROLL_AT SAVE */
+    3, 3, 2, 3, 2, 2                    /* ROLL_AT SAVE ANSWER WORKING GATE DISSOLVE */
 };
 
 static unsigned char skip_size(unsigned char op)
 {
-    return op <= OP_SAVE ? skip_sizes[op] : 0;
+    return op <= OP_DISSOLVE ? skip_sizes[op] : 0;
 }
 
 /* An alternative (text_ptr past its OP_OPTION): the label at LABEL_X, the text from OPTION_X up to the
@@ -1226,7 +1226,7 @@ static void choice_page(void)
 static unsigned char option_bank[OPTIONS], option_lines[OPTIONS];
 static const unsigned char *option_ptr[OPTIONS];
 static unsigned char choice_count, choice_short, choice_top, choice_cursor;
-static unsigned char choice_ways;               /* the alternatives that leave the route (bit n: n) */
+static unsigned char working, remaining;        /* first-play flags and the rest of a name's answer */
 static unsigned char cursor_due;                /* a cut choice's arrow: choose() shows it when all is drawn */
 
 /* An alternative cut to one line (text_ptr past its OP_OPTION): its label, its glyphs while they and the
@@ -1393,7 +1393,7 @@ static void move_cursor(unsigned char to)
 /* The choice's wait: the arrow left of the cursor's label, blinking as wait_button's (after a move in a cut
  * choice hidden until refresh() has written the last cell, the buttons read meanwhile); up and down move the
  * cursor, and 1, 2 or Start go on from the fixed route's alternative or one with a branch. */
-static void choose(unsigned char selected)
+static void choose(void)
 {
     unsigned char blink = 16;
     cursor_glyph = TEXT_CURSOR_ARROW;
@@ -1420,7 +1420,7 @@ static void choose(unsigned char selected)
         frame();
         {
             unsigned char pressed = taken_presses();
-            if ((pressed & GO) && (choice_cursor == selected || (choice_ways & bit_of[choice_cursor]))) break;
+            if (pressed & GO) break;             /* the compiler requires every option */
             if ((pressed & UP) && choice_cursor > 0) {
                 move_cursor(choice_cursor - 1);
                 blink = 16;
@@ -1434,14 +1434,13 @@ static void choose(unsigned char selected)
     text_waiting = 0;
 }
 
-/* A choice (text_ptr past OP_CHOICE): every alternative (cut when they do not fit a screen), the fixed
- * route's under the cursor in the selected color with the arrow left of its label, the wait, and a clear. */
+/* A choice (text_ptr past OP_CHOICE): every alternative (cut when they do not fit a screen), the first
+ * under the cursor in the selected color with the arrow left of its label, the wait, and a clear. */
 static void choice(void)
 {
-    unsigned char count = next_byte(), selected = next_byte(), k, total = 0, longest = 0, size, bank;
+    unsigned char count = next_byte(), k, total = 0, longest = 0, size, bank;
     const unsigned char *ptr;
-    choice_ways = selected >> 3;                /* gg_text SELECTED_BITS */
-    selected &= 7;
+    text_ptr++;                                 /* example choice and branch mask (verification) */
     start_choice();
     /* Every alternative's text and its lines in full (measured), then past OP_CHOOSE. */
     save();
@@ -1482,19 +1481,21 @@ static void choice(void)
     cursor_rows();
     recolor(select_top, select_bottom, 1);
     frame();
-    choose(selected);
+    choose();
     cursor_hide();
     select_top = select_bottom = 0;
     clear_screen();
 }
 
-/* The culprit's name entry (text_ptr past OP_CULPRIT: the check's list and the route's branch):
+/* The culprit's name entry (text_ptr past OP_CULPRIT: the check's list and example answer):
  * profile.c, from bank 2 (PROFILE_CODE_BANK). The screen is black before and after it. */
 static void culprit(void)
 {
-    unsigned char list = next_byte(), branch = next_byte();
+    unsigned char list = next_byte();
+    text_ptr++;
     *(volatile unsigned char *)0xFFFE = PROFILE_CODE_BANK;
-    profile_culprit(list, branch);              /* it sets text_input_at to its end key's frame */
+    profile_culprit(list);
+    remaining = culprit_answer;
     map_text();
 }
 
@@ -1503,6 +1504,7 @@ void text_run(void)
     unsigned char k;
     /* Blank the window first (from the next VBlank): the last power-on frame is still on screen. */
     write_names = 1;
+    working = 0;
     clear_screen();
     /* Black background colors, the text's colors in both palettes; sprite patterns from $2000. */
     fade_colors(0);
@@ -1691,6 +1693,25 @@ void text_run(void)
             /* A page the source writes below its picture: from this line (gg_text.tops). */
             line = end_line = next_byte();
             break;
+        case OP_ANSWER:
+            k = next_byte();
+            choice_cursor = remaining < k ? remaining : k - 1;
+            remaining -= choice_cursor + 1;      /* overflow answers the next hidden choice */
+            break;
+        case OP_WORKING:
+            k = next_byte();
+            working = (working & ~k) | next_byte();
+            break;
+        case OP_GATE:
+            choice_cursor = !!(working & next_byte());
+            break;
+        case OP_DISSOLVE: {
+            unsigned int until;
+            SLOT1 = 1;
+            until = dissolve_step(next_byte());
+            while ((int)(vblank_count - until) < 0 || text_stale) frame();
+            break;
+        }
         case OP_BRANCH: {
             /* After a choice: the alternative taken goes on in its own code. */
             unsigned char option = next_byte(), bank = next_byte();

@@ -16,8 +16,8 @@
  * check, white on the name entry. A change of those marks the cells it reaches
  * as not shown, so the next scan uploads them.
  *
- * This file is code and constants in bank 1, which main.c maps into slot 1
- * (gg_rom.BANKED_SOURCES): it reads its data through slot 2 only and calls
+ * This file is code and constants in bank 2, which main.c maps into slot 1
+ * (gg_rom.PROFILE_SOURCES): it reads its data through slot 2 only and calls
  * nothing that maps slot 1.
  *
  * The screens follow the source's frames after the title's black frame (layout.h:
@@ -28,10 +28,10 @@
  * names, and "start" asks where to read from: "go on" fades the pension out and the
  * story goes on at the saved page, "from the beginning" goes on as "start".
  *
- * The story's culprit entry (profile_culprit, called by text.c with bank 1 mapped into slot 1) is the
+ * The story's culprit entry (profile_culprit, called by text.c with bank 2 mapped into slot 1) is the
  * name entry with the hiragana table only, drawn while the colors are black and shown on the source's
- * frame; "end" goes on only with a name the source's check (culprit.c, shared with the Mega Drive)
- * takes to the route's branch, another is cleared for another try. It leaves the screen black, the ink
+ * frame; "end" returns the source's answer and stored name (culprit.c, shared with the Mega Drive)
+ * for the story to branch on and print. It leaves the screen black, the ink
  * clear and the window's name table on the cells' own tiles, as text.c had them.
  */
 #include "layout.h"
@@ -602,7 +602,7 @@ static const unsigned char button_x[] = ENTRY_BUTTONS_X;
 static const unsigned int table_offsets[3] = {PROFILE_DATA_KANJI, PROFILE_DATA_HIRAGANA, PROFILE_DATA_KATAKANA};
 enum { BUTTON_SPACE, BUTTON_BACK, BUTTON_CLEAR, BUTTON_END };
 
-static unsigned int entry_name[NAME_MAX];
+static unsigned short entry_name[NAME_MAX];
 static unsigned char place, mode, top, row, column, side, table_row, table_column;
 static unsigned char culprit;                   /* the culprit's entry: hiragana only, no tables' labels */
 static unsigned char cursors;                   /* the cursors show (not after the culprit's name ended) */
@@ -963,19 +963,22 @@ static void open_entry(unsigned char who, unsigned int shown)
         write_table_row(k, slot_of_row(k));
 }
 
-/* The culprit's check (culprit.c on the tables in font indices, gg_profile.culprit_tables) and what the
- * route takes. */
-static unsigned char culprit_list, culprit_route;
+/* The check stores the matched group's first name or, without a match, the typed name. The text's
+ * name reader also needs a terminator after a full six places. */
+unsigned char culprit_answer;
+unsigned short culprit_names[3][NAME_MAX + 1];
 
-static unsigned char culprit_takes(void)
+static void check_culprit(unsigned char list)
 {
     CulpritCheck check;
+    unsigned short *name = culprit_names[list];
     check.drop = (const unsigned short *)data(PROFILE_DATA_CULPRIT_DROP);
     check.suffixes = (const unsigned short *)data(PROFILE_DATA_CULPRIT_SUFFIXES);
     check.names = (const unsigned short *)data(PROFILE_DATA_CULPRIT_NAMES);
     check.separator = CULPRIT_SEPARATOR;
-    check.results = data(PROFILE_DATA_CULPRIT_RESULTS) + culprit_list * CULPRIT_RESULTS;
-    return culprit_branch(&check, (const unsigned short *)entry_name) == culprit_route;
+    check.results = data(PROFILE_DATA_CULPRIT_RESULTS) + list * CULPRIT_RESULTS;
+    culprit_answer = (unsigned char)culprit_check(&check, entry_name, name);
+    name[NAME_MAX] = CULPRIT_END;
 }
 
 static void clear_name(void)
@@ -994,21 +997,17 @@ static unsigned int edit_name(unsigned char who, unsigned int shown)
     unsigned char k, n;
     open_entry(who, shown);
     for (;;) {
-        unsigned char e, old_row, old_column, end;
+        unsigned char e, old_row, old_column;
         tick();
         e = profile_pressed;
         if (culprit && bare_place != place && change_next == change_count) bare_tiles();
         if (!e) continue;
-        end = e & START;
-        if (end && !name_empty()) sound_play(SFX_MENU_DECIDE);
-        if (end && !culprit) break;
+        if (e & START) break;
         old_row = row;
         old_column = column;
         mark_cursors();
-        if (end) {
-        } else if (e & TWO) backspace();
-        if (end) {
-        } else if (column == MODES) {
+        if (e & TWO) backspace();
+        if (column == MODES) {
             /* The table changes as the cursor moves onto its label (the source). */
             if ((e & LEFT) && side > 0) set_mode(--side);
             else if ((e & RIGHT) && side < 2) set_mode(++side);
@@ -1028,11 +1027,7 @@ static unsigned int edit_name(unsigned char who, unsigned int shown)
                 else if (side == BUTTON_CLEAR) {
                     sound_play(SFX_MENU_SWITCH);         /* even on an empty name (the source) */
                     clear_name();
-                } else {
-                    if (!name_empty()) sound_play(SFX_MENU_DECIDE);
-                    if (culprit) end = 1;
-                    else break;
-                }
+                } else break;
             }
         } else {
             /* Past the table's left or top edge: the tables' labels; right or bottom: the buttons. */
@@ -1062,11 +1057,6 @@ static unsigned int edit_name(unsigned char who, unsigned int shown)
                 column = leave;
             }
         }
-        if (end) {
-            /* The route's name goes on; another is cleared for another try. */
-            if (culprit_takes()) break;
-            clear_name();
-        }
         bare_place = 0xFF;                      /* the name or its place may have changed */
         build_boxes();
         if (old_column < BUTTONS && (old_column != column || old_row != row)) write_table_cell(old_row, old_column);
@@ -1074,6 +1064,7 @@ static unsigned int edit_name(unsigned char who, unsigned int shown)
         mark_cursors();
         rescan();
     }
+    if (!name_empty()) sound_play(SFX_MENU_DECIDE);
     if (culprit) return power_on_frame();
     /* Keep the glyphs in order; an empty name is the default again. */
     for (k = n = 0; k < NAME_MAX; k++)
@@ -1129,18 +1120,16 @@ static unsigned int rename(unsigned int chosen)
 }
 
 /* The story's culprit entry (text.c, engine service $04 of the source) on frame `start`: shown at
- * start + PROFILE_CULPRIT; "end" at E with the route's name takes the cursors away at E +
+ * start + PROFILE_CULPRIT; "end" at E takes the cursors away at E +
  * PROFILE_CULPRIT_CURSORS and the screen to black at E + PROFILE_CULPRIT_BLACK; returns on frame E +
  * PROFILE_CULPRIT_RESUME, when the source goes on with the story. */
-void profile_culprit(unsigned char list, unsigned char branch)
+void profile_culprit(unsigned char list)
 {
     unsigned int start = power_on_frame() + 1, ended;
     unsigned char r, k;
     profile_culprit_frame = start;
     uc_pool_bank = PROFILE_BANK + PROFILE_POOL_BANK;
     uc_data_bank = PROFILE_BANK + PROFILE_DATA_BANK;
-    culprit_list = list;
-    culprit_route = branch;
     cram(PROFILE_CRAM_BLACK);                   /* the source's screen is black: the entry is drawn unseen */
     display(0);
     blank = 1;
@@ -1172,6 +1161,7 @@ void profile_culprit(unsigned char list, unsigned char branch)
                (unsigned char)(ENTRY_BUTTON_Y + 15));
     until(ended + PROFILE_CULPRIT_BLACK);
     cram(PROFILE_CRAM_BLACK);
+    check_culprit(list);
     /* What text.c had: no ink, the window's cells on their own tiles. */
     memset(ink, 0, sizeof(ink));
     compose_mode = PLAIN;
@@ -1224,6 +1214,7 @@ void profile_run(unsigned int bookmarks)
     uc_data_bank = PROFILE_BANK + PROFILE_DATA_BANK;
 
     memcpy(text_names, text_default_names, sizeof(text_names));
+    memset(culprit_names, 0xFF, sizeof(culprit_names));
     /* Bookmarks: loaded with the display off, shown on the source's frame. */
     display(0);
     load(BOOKMARK_0);

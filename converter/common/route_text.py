@@ -183,11 +183,18 @@ def tokens(route, punctuation, origins=None):
         if echo or event.get('token') == ECHO:
             echo = event.get('token') != ECHO_END
             continue
+        if 'working_write' in item:
+            out.append(('working', *item['working_write']))
+        if 'working_gate' in item:
+            flag, selected = item['working_gate']
+            out.append(('gate', selected, 2, flag))
         if event['op'] == 'choice':
             options = event.get('options', [])
             if options and all(o.get('preview') for o in options) and not hidden:
                 out.append(('choice', event['selected_option'],
                             [(CHOICE_LABELS[o['option_index']], preview(o['preview'], punctuation)) for o in options]))
+            elif item.get('automatic'):
+                out.append(('answer', event['selected_option'], len(options)))
             continue
         if event['op'] == 'text':
             if not hidden:
@@ -207,7 +214,7 @@ def tokens(route, punctuation, origins=None):
             continue
         if hidden:
             continue
-        if token in (NAME_0, NAME_1):
+        if NAME_0 <= token <= NAME_1 + 3:
             out.append(('name', token - NAME_0))
         elif token in punctuation:
             if token == 0x1059: quote &= ~1
@@ -296,8 +303,7 @@ def ways(route, punctuation, left_out=None):
 
     A branch at a choice the culprit's name entry answers (the source draws no alternatives there: the
     name's check picks one, and may go on to pick the next choices too; docs/branches.md) is left out with
-    the branches under it: these ports have no entry that leads anywhere but the route's own branch (the
-    Game Gear's takes only the names that give it, the MSX2 has none yet). Each is named in `left_out`,
+    the branches under it unless prepared as an automatic choice (gg_route). Each is named in `left_out`,
     when a list is given, as (branch number, reason), so that a build can report what it does not carry."""
     out, numbers = [Way(tokens(route, punctuation))], {None: 0}
     for number, branch in enumerate(route.get('branches', [])):
@@ -307,8 +313,7 @@ def ways(route, punctuation, left_out=None):
                 left_out.append((number, f'under branch {parent}, left out'))
             continue
         if branch.get('runtime_working'):
-            # Only the Mega Drive keeps a working flag at runtime (port_route.py runtime_working), so
-            # a way that brings one into the route's code cannot be compiled for these ports.
+            # The MD-specific merge recipe is not a GG working_gate or an MSX instruction.
             raise ValueError('A branch rejoins the route with working flags of its own: '
                              f'{branch["choice"]}')
         before = branch_prefix(route, branch)
@@ -317,14 +322,15 @@ def ways(route, punctuation, left_out=None):
         up = out[numbers[parent]]
         kinds = [token[0] for token in head]
         drawn = max((k for k, kind in enumerate(kinds) if kind == 'choice'), default=-1)
-        if kinds[-1:] != ['choice'] and 'culprit' in kinds[drawn + 1:]:
+        if kinds[-1:] not in (['choice'], ['answer'], ['gate']) and 'culprit' in kinds[drawn + 1:]:
             if left_out is not None:
                 left_out.append((number, "answered by the culprit's name entry"))
             continue
-        if (not head or head[-1][0] != 'choice' or len(head) <= up.start
+        if (not head or head[-1][0] not in ('choice', 'answer', 'gate') or len(head) <= up.start
                 or whole[:len(head)] != head or up.tokens[:len(head)] != head):
             raise ValueError(f'A branch does not start at a text choice of its way: {branch["choice"]}')
-        option = [o['option_index'] for o in before[-1]['event']['options']].index(branch['option'])
+        option = (branch['option'] if head[-1][0] == 'gate' else
+                  [o['option_index'] for o in before[-1]['event']['options']].index(branch['option']))
         merge = rejoin = None
         if branch.get('merge'):
             # Its own tokens, then the route's from the merge: the tokens of both runs must agree there.

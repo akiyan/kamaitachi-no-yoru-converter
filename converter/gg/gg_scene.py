@@ -115,6 +115,11 @@ BLOOD_DARK, BLOOD_BAND, BLOOD_FULL, BLOOD_RED = (8, 0, 2), (11, 0, 3), (17, 0, 1
 EFFECT_END_GLYPH, END_GLYPH = 0x4B, 0x10000 | 0x4B      # END_GLYPH: in a state's figures (with its step)
 END_GLYPH_DATA, END_GLYPH_AT = 4 * 0x8000 + 0x3F04, (208, 168)
 END_GLYPH_STEPS = ((.2, 18), (.55, 18), (1, 30))        # the part of its dots, frames it stands
+# $51 dissolves both the text and the end glyph. The source actually takes 8 frames per pair of
+# dots including the rewrite (256 frames measured on the glyph, not just the 6-frame wait).
+# Group four rewrites together. The glyph's steps continue after END_GLYPH_STEPS.
+EFFECT_DISSOLVE, DISSOLVE_STEPS = 0x51, 8
+DISSOLVE_STAY = 32 * 8 // DISSOLVE_STEPS
 # $0B and $37 (the flashbacks) subtract a round gray overlay from the picture, but not from its figures
 # (decoder tools/picture_effect_0b.py, variants 0 and 1): black outside, a ramp at the rim. The source
 # starts one while the screen is black and stops it ($00) after the picture faded out. Its states keep to
@@ -444,6 +449,12 @@ def scenes(tokens, animations, blocks, states=None):
                 for step, (_, stay) in enumerate(END_GLYPH_STEPS):
                     active[END_GLYPH] = step
                     steps.append((state(), stay))
+            elif token[1] == EFFECT_DISSOLVE and END_GLYPH in active and not black:
+                for step in range(DISSOLVE_STEPS - 1):
+                    active[END_GLYPH] = len(END_GLYPH_STEPS) + step
+                    steps.append((state(), DISSOLVE_STAY))
+                del active[END_GLYPH]
+                steps.append((state(), DISSOLVE_STAY))
             out.append(steps)
         elif kind == 'bg_out':
             black, slots = True, [None] * 4
@@ -634,10 +645,28 @@ def blood(stage):
     return five
 
 
+def dissolve_masks():
+    """$03:8602: the bits to keep at each step, one byte per row of an 8x8 tile. Apply in order to
+    the ink left by the preceding steps. As in the MD's end_glyph_tables.dissolve_lines, the sequence
+    is the one for writing the glyph with the rows shifted up by one."""
+    s, masks = 0, []
+    for _ in range(DISSOLVE_STEPS):
+        rows = [255] * 8
+        for _ in range(64 // DISSOLVE_STEPS):
+            s = (13 * s + 5) & 63
+            rows[((s >> 3) - 1) & 7] &= ~(1 << (s & 7))
+        masks.append(rows)
+    return masks
+
+
 def end_glyph(rom, step):
     """(32, 32) whether a dot of the end's glyph shows at a step."""
     data = np.frombuffer(rom[END_GLYPH_DATA:END_GLYPH_DATA + 256], np.uint8).reshape(4, 4, 8, 2)
     dots = np.unpackbits(data.max(axis=3)[..., None], axis=3).transpose(0, 2, 1, 3).reshape(32, 32).astype(bool)
+    if step >= len(END_GLYPH_STEPS):
+        masks = dissolve_masks()[:step - len(END_GLYPH_STEPS) + 1]
+        rows = np.bitwise_and.reduce(np.asarray(masks, np.uint8))
+        return dots & np.tile(np.unpackbits(rows).reshape(8, 8).astype(bool), (4, 4))
     return dots & (np.random.default_rng(EFFECT_END_GLYPH).random((32, 32)) < END_GLYPH_STEPS[step][0])
 
 
@@ -862,6 +891,16 @@ def lowered(image, y, rows):
     return np.asarray(screen, dtype=np.float64)
 
 
+def ending_slots(slots, rom, step, layout=None):
+    """Keep the white end mark out of the background's palette fit. Some backgrounds have
+    no light colors at all; use the text slot shared by both palettes for the surviving dots."""
+    from PIL import Image
+    mask = Image.new('L', (256, 224))
+    mask.paste(Image.fromarray(end_glyph(rom, step).astype(np.uint8) * 255), END_GLYPH_AT)
+    ink = lowered(mask, layout['y'], layout['rows']) if layout else picture.shrink(mask)
+    return np.where(ink[:, :, 0] >= 128, SLOT_TEXT, slots)
+
+
 def build(source, output, rom, tokens=None, jobs=None, low=None):
     """low: {background: dict(y, rows)} of the pictures whose pages start lower (gg_text's 'lowered')."""
     ways = route_text.load_ways(source, ROOT) if tokens is None else [route_text.Way(tokens)]
@@ -889,9 +928,13 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
             own = len(first) or sum(1 for k in members if k < route_states) or len(members)
             # The cells the figures leave alone keep the tiles of the background alone (or of its first state).
             reference = next((i for i, k in enumerate(members[:own]) if not states[k][1] and states[k][2] is None), 0)
-            images = [picture.shrink(render(source, found, sets, states[k], rom)) if background not in (low or {})
-                      else lowered(render(source, found, sets, states[k], rom), low[background]['y'],
-                                   low[background]['rows']) for k in members]
+            images = []
+            layout = (low or {}).get(background)
+            for k in members:
+                b, figures, cels = states[k]
+                scene = (b, tuple(f for f in figures if f[0] != END_GLYPH), cels)
+                image = render(source, found, sets, scene, rom)
+                images.append(lowered(image, layout['y'], layout['rows']) if layout else picture.shrink(image))
             if background in single and background in gray:
                 # Shown gray at once: its one palette from the gray picture (the runtime's luma).
                 images = [np.repeat((i @ [77, 150, 29] / 256)[..., None], 3, axis=-1) for i in images]
@@ -902,6 +945,10 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
         for members, future in waiting:
             cram, levels, shown = future.result()
             for k, (slots, palette) in zip(members, shown):
+                b, figures, _ = states[k]
+                step = dict(figures).get(END_GLYPH)
+                if step is not None:
+                    slots = ending_slots(slots, rom, step, (low or {}).get(b))
                 fitted[k] = (cram, levels, slots, palette)
     records, tiles, count = pack(fitted, [b for b, _, _ in states])
     data, stats = compact(records, direct)
@@ -947,6 +994,8 @@ def defines(report):
                    SCENE_STRETCH_END=STRETCH_END)
     return dict(**stretch, SCENE_POOL=POOL, SCENE_SHARED_TILES=SHARED_TILES, SCENE_CELL_ROWS=rows,
                 SCENE_NT_ADDRESSES=names, SCENE_SHADOW_CELL=SHADOW_CELL,
+                DISSOLVE_STEPS=DISSOLVE_STEPS, DISSOLVE_STAY=DISSOLVE_STAY,
+                DISSOLVE_MASKS='{' + ','.join('{' + ','.join(map(str, m)) + '}' for m in dissolve_masks()) + '}',
                 NOISE_FLAG=NOISE_FLAG, NOISE_BRIGHTEN=noise_texture.BRIGHTEN,
                 NOISE_SLOTS=NOISE_SLOTS, NOISE_RAMP=noise_texture.TRAIL_COLOURS,
                 NOISE_OFFSETS='{' + ','.join(map(str, NOISE_OFFSETS)) + '}',

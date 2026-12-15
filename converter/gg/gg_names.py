@@ -370,8 +370,8 @@ def check_screen(base, glyphs, strips, names, name_slot):
 class Entry:
     """The name entry's state as the runtime (profile.c edit_name) moves it, for the checks. Buttons: up,
     down, left, right, one (A), two (back) and pause (Start, end). culprit: (check, list, branch) for the
-    culprit's entry (profile_source.culprit and the route's 'culprit' token): hiragana only, and "end"
-    goes on only with a name the check takes to `branch` (another is cleared)."""
+    culprit's entry (profile_source.culprit and the route's 'culprit' token): hiragana only. The result
+    is recorded on "end" even when it differs from the example branch."""
     MODES_SIDE, BUTTONS_SIDE = -1, TABLE_COLUMNS
 
     def __init__(self, data, name, culprit=None):
@@ -391,15 +391,11 @@ class Entry:
                     column=self.column, side=self.side, culprit=bool(self.culprit))
 
     def end(self):
-        """True when the name ends here; the culprit's name is cleared instead unless it takes the branch."""
-        if not self.culprit:
-            return True
-        check, list_index, branch = self.culprit
-        typed = [source_data.CULPRIT_END if c is None else c for c in self.name]
-        if source_data.culprit_branch(check, list_index, typed) == branch:
-            return True
-        self.name, self.place = [None] * NAME_PLACES, 0
-        return False
+        if self.culprit:
+            check, list_index, _ = self.culprit
+            typed = [source_data.CULPRIT_END if c is None else c for c in self.name]
+            self.answer = source_data.culprit_branch(check, list_index, typed)
+        return True
 
     def put(self, code):
         self.name[self.place] = code
@@ -492,8 +488,8 @@ def culprit_keys(data, check, list_index, branch):
     hiragana table can type and that the check takes there, then end it (pause); [] when there is none.
     The cursor moves down or up to the name's glyph's row, then left or right."""
     cells = {code: (r, c) for r, row in enumerate(data['hiragana']) for c, code in enumerate(row) if code}
-    for person, names in enumerate(check['people']):
-        if check['results'][list_index][person + 1] != branch:
+    for person, names in enumerate([[[code] for code in cells], *check['people']]):
+        if check['results'][list_index][person] != branch:
             continue
         for name in names:
             if len(name) > NAME_PLACES or any(code not in cells for code in name):
@@ -509,6 +505,6 @@ def culprit_keys(data, check, list_index, branch):
                     entry.press(keys[-1])
                 keys.append('one')
                 entry.press('one')
-            if entry.press('pause'):
+            if entry.press('pause') and entry.answer == branch:
                 return keys + ['pause']
     return []

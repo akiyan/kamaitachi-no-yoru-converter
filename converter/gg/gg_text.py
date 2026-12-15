@@ -44,6 +44,7 @@ import route_text  # noqa: E402
 import gg_credits  # noqa: E402
 import gg_music  # noqa: E402
 import gg_roll  # noqa: E402
+import gg_route  # noqa: E402
 import gg_names  # noqa: E402
 import gg_scene  # noqa: E402
 import gg_sfx  # noqa: E402
@@ -65,7 +66,7 @@ SOURCE_CLOSE = {0x6E0, 0x6DF, 0x6EC, 0x6DC, 0x6EE, 0x6F0}
 END, LF, PARA, WAIT, CLEAR, SYNC, NAME, NEXT_BANK, PICTURE, FADE_OUT, SHOW, FLASH, GRAY, DARKEN, CURTAINS, SNOW, \
     STILL, CHOICE, OPTION, CHOOSE, MUSIC, MUSIC_FADE, SOUND, SOUND_STOP, SOUND_WAIT, CREDITS, CULPRIT, HELD, \
     BRANCH, DELAY, LINE, BLADES, JUMP, TOP, STRETCH, INPUT_DELAY, MORPH, WAVE, SOUND_SWITCH, MUSIC_SECTION, \
-    ROLL_AT, SAVE = range(42)
+    ROLL_AT, SAVE, ANSWER, WORKING, GATE, DISSOLVE = range(46)
 SELECTED_BITS = 3               # of a CHOICE's second byte; the alternatives with a branch above them
 LINE_PAUSE = 100                # frames before a LINE's page clears by itself (text.c)
 SOUND_HOLD = 0x1046             # the source's wait for a sound effect's end or next marker
@@ -199,7 +200,7 @@ def input_delays(tokens, measured=None):
 
 
 def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs=(), snowy=(), roll_pages=None,
-            forest_starts=(), positions=None, saves=None, shares=()):
+            forest_starts=(), positions=None, saves=None, shares=(), links=None, offsets=None):
     """Text program bytes, no instruction across a bank boundary. scene: gg_scene.commands(), one per
     'bg' / 'bg_out' / 'figure' token: PICTURE state (2 bytes), load frames, speed, maximum | sync << 7;
     FADE_OUT speed, maximum | sync << 7; SHOW state (2 bytes), frames to stay; FLASH; GRAY; DARKEN frames;
@@ -214,7 +215,9 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
     effect; SOUND_WAIT effect, frames (2 bytes); SOUND_SWITCH loop, ending, period, point, first (2 bytes
     each, gg_sfx.switch_turns); a pause as SYNC); without it the sounds are left out.
     HELD comes with every $1046, whatever becomes of its sound (Layout: the text may page by itself).
-    CREDITS starts the staff roll (gg_credits). CULPRIT list, branch: the culprit's name entry (profile.c).
+    CREDITS starts the staff roll (gg_credits). CULPRIT list, example: the culprit's name entry (profile.c).
+    ANSWER count and GATE mask set the cursor for BRANCH without drawing a menu. WORKING mask, value
+    updates a first-play flag. DISSOLVE step removes a fraction of the text, keeping the background.
     places: gets (kind, offset) of every CHOICE and CULPRIT (where a check can start the text,
     scripts/verify_gg_culprit.py and verify_gg_choice.py).
     branches: [(way, scene, music)] of the ways that leave the route (route_text.Way; the commands of
@@ -250,8 +253,8 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
     for number, (way, _, _) in enumerate(branches, 1):
         if way.option >> 8 - SELECTED_BITS:
             raise ValueError('An alternative does not fit the choice\'s byte')
-        leaving.setdefault((way.parent, way.start - 1), []).append((way.option, number))
-    jumps = {}                          # way: where its BRANCH has the bank and the address
+        leaving.setdefault((way.parent, way.start - 1), []).append((way.option, (number, way.start)))
+    jumps = []                          # forward and backward references, fixed after lowering all ways
     at_of = [{} for _ in range(len(branches) + 1)]      # way: its token -> where its code starts (JUMP)
     route_at = at_of[0]                 # the route's, which a bookmark's prologue jumps into
 
@@ -281,12 +284,12 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
         paging = False                  # Layout.paging
         morph = MORPH_FULL
         for index, token in enumerate(tokens):
+            if index >= start:
+                at_of[number][index] = len(out)
             if share is not None and index == share[2]:
                 at = at_of[share[0]][share[1]]
                 emit(JUMP, at // BANK, (0x8000 + at % BANK) >> 8, at & 0xFF)
                 return
-            if index >= start:
-                at_of[number][index] = len(out)
             kind = token[0]
             if kind == 'bg':
                 paging = False
@@ -304,24 +307,33 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
                 emit_glyph(token[1])
             elif kind == 'name':
                 emit(NAME, token[1])
-            elif kind == 'choice':
-                left = leaving.get((number, index), [])
-                emit(CHOICE, len(token[2]), token[1] | sum(1 << SELECTED_BITS + option for option, _ in left))
-                if places is not None:
-                    places.append(('choice', len(out) - 3))
-                for label, body in token[2]:
-                    emit(OPTION, font.index[label] >> 8, font.index[label] & 0xFF)
-                    for part in body:
-                        if part[0] == 'glyph':
-                            emit_glyph(part[1])
-                        elif part[0] == 'name':
-                            emit(NAME, part[1])
-                        else:
-                            emit(LF)
-                emit(CHOOSE)
+            elif kind == 'working':
+                emit(WORKING, token[1], token[1] * token[2])
+            elif kind in ('choice', 'answer', 'gate'):
+                here = number, index
+                left = (leaving.get(here, []) if links is None else
+                        [(o, dest) for o, dest in links[here].items() if o != token[1]])
+                if kind == 'answer':
+                    emit(ANSWER, token[2])
+                elif kind == 'gate':
+                    emit(GATE, token[3])
+                else:
+                    emit(CHOICE, len(token[2]), token[1] | sum(1 << SELECTED_BITS + option for option, _ in left))
+                    if places is not None:
+                        places.append(('choice', len(out) - 3))
+                    for label, body in token[2]:
+                        emit(OPTION, font.index[label] >> 8, font.index[label] & 0xFF)
+                        for part in body:
+                            if part[0] == 'glyph':
+                                emit_glyph(part[1])
+                            elif part[0] == 'name':
+                                emit(NAME, part[1])
+                            else:
+                                emit(LF)
+                    emit(CHOOSE)
                 for option, taken in left:
                     emit(BRANCH, option, 0, 0, 0)
-                    jumps[taken] = len(out) - 3
+                    jumps.append((len(out) - 3, taken))
             elif kind == 'top':
                 emit(TOP, token[2])
             elif kind == 'sync' and index in moved:
@@ -381,6 +393,12 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
                     emit(PICTURE, state >> 8, state & 0xFF, command['load'], 122, command['maximum'] | 0x80)
                     for state, stay in ([(state, stay)] if stay else []) + rest:
                         emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))
+                elif token[1] == gg_scene.EFFECT_DISSOLVE:
+                    for k in range(gg_scene.DISSOLVE_STEPS):
+                        if command and command['steps']:
+                            state = command['steps'][k][0]
+                            emit(SHOW, state >> 8, state & 0xFF, 0)
+                        emit(DISSOLVE, k)
                 elif token[1] in (gg_scene.EFFECT_END_GLYPH, gg_scene.EFFECT_COLLAPSE) and command and command['steps']:
                     for state, stay in command['steps']:
                         emit(SHOW, state >> 8, state & 0xFF, min(stay, 255))
@@ -421,19 +439,21 @@ def program(tokens, font, scene=(), music=None, places=None, branches=(), morphs
                 emit(dict(lf=LF, para=PARA, wait=WAIT, clear=CLEAR)[kind])
                 if kind == 'clear' and number == 0 and saves and index in saves:
                     emit(SAVE, saves[index] >> 8, saves[index] & 0xFF)
+        at_of[number][len(tokens)] = len(out)
         emit(END)
 
     lower(0, tokens, 0, scene, music)
     if positions is not None:
         positions.update(route_at)
     for number, (way, scenes_, sounds) in enumerate(branches, 1):
-        if number not in jumps:
-            raise ValueError('A branch\'s choice is not in the program before it')
-        at, bank = jumps.pop(number), len(out) // BANK
-        address = 0x8000 + len(out) % BANK
-        out[at:at + 3] = bytes((bank, address >> 8, address & 0xFF))
         share = shares[number] if shares else None if way.merge is None else (0, way.rejoin, way.merge)
         lower(number, way.tokens, way.start, scenes_, sounds, share)
+    for at, (number, index) in jumps:
+        target = at_of[number][index]
+        address = 0x8000 + target % BANK
+        out[at:at + 3] = bytes((target // BANK, address >> 8, address & 0xFF))
+    if offsets is not None:
+        offsets.extend(at_of)
     return bytes(out)
 
 
@@ -823,14 +843,46 @@ def forest_snow_starts(source):
             for k, token in enumerate(plain) if token == ('effect', gg_snow.FOREST_KIND)]
 
 
+def answer_paths(ways, offsets, links, tables, check, text):
+    """A typeable example and the first instruction after the last automatic choice for each result."""
+    for number, (way, positions) in enumerate(zip(ways, offsets)):
+        for i, at in positions.items():
+            if i == len(way.tokens) or way.tokens[i][0] != 'culprit':
+                continue
+            _, table, example = way.tokens[i]
+            first = next(k for k in range(i + 1, len(way.tokens)) if way.tokens[k][0] == 'answer')
+            answers = []
+            for result in sorted(set(check['results'][table])):
+                keys = gg_names.culprit_keys(tables, check, table, result)
+                if not keys:
+                    raise ValueError(f'No keys for name check {table}, result {result}')
+                n, k, remaining = number, first, result
+                while True:
+                    count = ways[n].tokens[k][2]
+                    n, k = links[n, k][min(remaining, count - 1)]
+                    remaining -= count
+                    if remaining < 0:
+                        break
+                    if ways[n].tokens[k][0] != 'answer':
+                        raise ValueError('No automatic choice for the rest of the name result')
+                answers.append(dict(result=result, keys=keys, offset=offsets[n][k]))
+            yield dict(list=table, branch=example, keys=next(a['keys'] for a in answers if a['result'] == example),
+                       offset=at if text[at] != NEXT_BANK else (at // BANK + 1) * BANK, answers=answers)
+
+
 def build(source, output, rom, music=None, sfx=None):
     """music, sfx: gg_music.build()'s and gg_sfx.build()'s reports (the sounds are left out without them)."""
     ways = route_text.load_ways(source, ROOT)
     tokens = ways[0].tokens
-    names = route_text.default_names(rom)
+    check, tables = profile_source.culprit(rom), gg_names.tables(rom)
+    # Reserve room for a long normalized name in the offline layout. At runtime
+    # the three slots are filled by the actual answers, not by this estimate.
+    normalized = [group[0] for group in check['people']]
+    names = route_text.default_names(rom) + [max(normalized, key=len)] * 3
     # The font also holds every glyph the name entry can type or shows (gg_names), as the names go into the text.
     glyphs = gg_names.glyphs_with_labels(rom, bdf(source / 'out/gfx/font/kamaitachi_rom_font.bdf'))
-    font = Font(glyphs, set().union(*(codes(way.tokens, names) for way in ways)) | gg_names.codes(rom))
+    font = Font(glyphs, set().union(*(codes(way.tokens, names) for way in ways)) | gg_names.codes(rom)
+                | {c for name in normalized for c in name})
     lines = {}
     for way in ways:
         for picture, (y, line) in tops(way.tokens, font, names).items():
@@ -840,8 +892,13 @@ def build(source, output, rom, music=None, sfx=None):
     carried = [with_tops(way.tokens, lines) for way in ways]
     # Where each way's code can jump into a way compiled before it instead of carrying the rest of the
     # story again (route_text.shared_tails): on the ways' own tokens, which with_tops only rewrote.
-    shares = route_text.shared_tails(json.loads((source / 'route/route.json').read_text()), ways,
-                                     route_text.punctuation_glyphs(ROOT), carried)
+    route = json.loads((source / 'route/route.json').read_text())
+    punctuation = route_text.punctuation_glyphs(ROOT)
+    shares = route_text.shared_tails(route, ways, punctuation, carried)
+    sites = {}
+    links = gg_route.links(route, ways, punctuation, shares, sites)
+    coverage = gg_route.verify(json.loads((source / 'docs/scenario/scenario_ir_v000.json').read_text()),
+                               route, ways, shares, links, sites)
     ways = [way._replace(tokens=own) for way, own in zip(ways, carried)]
     counts = glyph_counts(ways, shares)
     font.order(counts)
@@ -852,11 +909,6 @@ def build(source, output, rom, music=None, sfx=None):
         songs = gg_music.commands(way.tokens, music) if music else [None] * count
         effects = gg_sfx.commands(way.tokens, sfx) if sfx else [None] * count
         sounds.append([a or b for a, b in zip(songs, effects)])
-    own = [t for way in ways for t in way.tokens[way.start:]]
-    check, tables = profile_source.culprit(rom), gg_names.tables(rom)
-    culprit = {t[1:]: gg_names.culprit_keys(tables, check, *t[1:]) for t in own if t[0] == 'culprit'}
-    if not all(culprit.values()):
-        raise ValueError('No name the hiragana table can type takes the route\'s branch of the culprit\'s entry')
     _, shown, snowy = gg_scene.plans(ways, source, rom)
     morphs = morph_steps(ways)
     places, positions = [], {}
@@ -864,14 +916,13 @@ def build(source, output, rom, music=None, sfx=None):
     forest = forest_snow_starts(source)
     # The bookmarks' pages: each saves itself after its clear, and a prologue after the program resumes it (gg_save).
     import gg_save
-    route = json.loads((source / 'route/route.json').read_text())
-    origins = []
+    origins, offsets = [], []
     if len(route_text.tokens(route, route_text.punctuation_glyphs(ROOT), origins)) != len(tokens):
         raise ValueError('The route\'s tokens and their events do not line up')
     saves = {index: n for n, (index, _) in enumerate(gg_save.pages(tokens, origins, route['events']))}
     text = program(tokens, font, shown[0], sounds[0], places,
                    list(zip(ways[1:], shown[1:], sounds[1:])), morphs, snowy,
-                   gg_credits.page_frames(rom), forest, positions, saves, shares)
+                   gg_credits.page_frames(rom), forest, positions, saves, shares, links, offsets)
     prologues, save_table, save_pages = gg_save.build(tokens, origins, route['events'], shown[0], sounds[0], morphs,
                                                       snowy, forest, positions, len(text))
     text += prologues
@@ -887,16 +938,14 @@ def build(source, output, rom, music=None, sfx=None):
     (output / 'save-pages.bin').write_bytes(save_table)
     (output / 'save-codes.bin').write_bytes(gg_save.codes_table(font.codes))
     (output / 'save-pages.json').write_text(json.dumps(save_pages) + '\n')
-    result = dict(format='kamaitachi-gg-text', version=4, short_glyph=SHORT_GLYPH,
+    result = dict(format='kamaitachi-gg-text', version=5, coverage=coverage, short_glyph=SHORT_GLYPH,
                   glyph_ops=sum(counts.values()), short_glyph_ops=sum(counts[c] for c in font.codes[:SHORT_COUNT]),
                   cursors=[font.index[CURSOR_ARROW], font.index[CURSOR_PAGE]], ellipsis=font.index[ELLIPSIS],
                   glyphs=len(font.codes), font_bytes=len(data),
-                  program_bytes=len(text), tokens=len(tokens), names=[[font.index[c] for c in n] for n in names],
+                  program_bytes=len(text), tokens=len(tokens), names=[[font.index[c] for c in n] for n in names[:2]],
                   save_pages=len(save_pages), prologue_bytes=len(prologues),
                   pages=sum(1 for t in tokens if t[0] == 'clear'), codes=font.codes,
-                  culprit=[dict(list=t[1], branch=t[2], keys=culprit[t[1:]], offset=offset)
-                           for t, offset in zip((t for t in own if t[0] == 'culprit'),
-                                                (o for kind, o in places if kind == 'culprit'))],
+                  culprit=list(answer_paths(ways, offsets, links, tables, check, text)),
                   choice_offsets=[o for kind, o in places if kind == 'choice'], branches=branches,
                   morphs=morphs, morph_maps=morph_maps(rom, morphs),
                   lowered={p: dict(y=y, line=line, rows=Y0 + PITCH * line - 1) for p, (y, line) in lines.items()},

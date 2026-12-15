@@ -371,6 +371,10 @@ def entry_data(rom, source, index):
         add(name, planes)
     add('arrows', b''.join(arrow_tiles(names_layout.ui_tiles(rom))))
     check = source_data.culprit(rom)
+    # The text prints each group's first name on a match; unlike untypable aliases it needs real glyphs.
+    missing = {c for group in check['people'] for c in group[0]} - index.keys()
+    if missing:
+        raise ValueError(f'The font lacks stored culprit name glyphs: {sorted(missing)}')
     for name, data in culprit_tables(check, index).items():
         add(name, data)
     ink = {name: int(np.nonzero(strips[name].any(axis=0))[0][-1]) + 1 for name in CHECK_STRIPS}
