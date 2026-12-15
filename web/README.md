@@ -1,0 +1,90 @@
+# ブラウザ版 ROM コンバーター
+
+ご自身のカートリッジから読み出した SFC 版の ROM を、端末内で変換します。
+ファイル選択前に所有を確認し、24 Mbit の `.smc` / `.sfc` を SHA-1 で照合します。
+先頭に 512 バイトのコピー機ヘッダーがある場合は除いて照合します。
+
+1. 「ROMを選択」から入力を指定します。変更時にも所有確認が必要です。
+2. 機種と種類を選びます。例えば 2 機種で本編とプレイリストの両方を選ぶと 4 本です。
+3. 書き出しを開始し、このタブを開いたままにします。完成したものから個別に保存できます。
+   中止すると処理中のデータを破棄します。完成分の保存リンクは次の書き出し、入力の変更、
+   またはページを閉じるまで有効です。生成した ROM を再配布しないでください。
+
+| 機種 | 拡張子 | プレイリストの操作 |
+| --- | --- | --- |
+| メガドライブ | `.bin` | 上下で選曲、左右で 8 曲移動、A / START で一時停止・再開、B で停止、C でリピート |
+| ゲームギア | `.gg` | 上下で選曲、左右でページ移動、1 で再生、2 で停止 |
+| MSX2（MSX-MUSIC） | `.rom` | 上下で選曲、左右でページ移動、Return / Space で再生、Esc で停止 |
+
+プレイリストは本編と別に起動できる音楽プレイヤーです。収録順は [曲目表](player/album.json)、
+曲データは入力 ROM から作ります。本編の分岐は CLI と同じ変換器に従います。
+画面には MD は全シナリオ・全 27 結末、GG・MSX2 はメインシナリオ・全 13 結末と表示します。
+GG・MSX2 の表示はメインシナリオ全選択肢への対応を前提としています。
+各版の実装状況は [MD](../docs/branches.md)・[GG](../docs/gg.md)・[MSX2](../docs/msx.md) を参照してください。
+
+## ローカルで作る
+
+ROM を用意するのは変換時だけです。ビルドではツールと依存パッケージの取得に通信します。
+Linux、Git、Python、Node.js と npm（動作確認は Node.js 26）、ネイティブ SDCC 4.5.0、
+リポジトリの Python 依存パッケージに加えて、次の手順で事前にツールを用意します。
+
+- [音楽コンパイラ](mml/README.md)：.NET 10 SDK と指定版の mml2vgm。CLI と同じ PCM パッチを適用します。
+- [Z80 コンパイラ](sdcc/README.md)：emsdk 6.0.12、Boost など。PATH に `emcc` が必要です。
+- [68000 コンパイラと SDK](megadrive/README.md)：MARSDEV と指定版の SGDK。`MARSDEV` は `mars` ディレクトリの絶対パスです。
+
+リポジトリの `web/` で実行します。プレイヤーの事前ビルドにはゲームの画像や楽曲を使いません。
+
+```sh
+npm ci
+npx playwright install chromium
+python3 mml/build.py
+python3 sdcc/build.py
+python3 megadrive/build.py
+python3 player/gg/build.py
+python3 player/msx/build.py
+python3 player/md/build.py
+npm run runtime
+npm run build
+npm run preview
+```
+
+表示された localhost の URL を開きます。`file://` からは実行できません。
+変換器、対応表、エンジンを変更したら該当する事前ビルドと `npm run runtime`、`npm run build` を再実行します。
+通し比較動画はビルド時の `VITE_YOUTUBE_PLAYLIST` に YouTube の再生リスト URL を指定します。
+
+## 変換とオフライン動作
+
+配信するのは `dist/` の静的ファイルだけです。HTTPS または localhost で同一オリジンから配信し、
+`.wasm` を `application/wasm`、`.mjs` を JavaScript として返してください。サブディレクトリにも配置できます。
+初回に Service Worker がアプリと変換環境を保存します。保存完了後は配信を止めても再読み込み・変換できます。
+ブラウザがキャッシュを消去した場合は再取得が必要です。入力、出力、所有確認は永続化しません。
+
+変換は 1 本ずつ実行し、出力ごとに専用 Worker を終了して一時データを解放します。
+Pyodide 上で CLI の変換処理を呼び、
+SPC700 / S-DSP と PCM 変換は JavaScript、コンパイルとリンクは WebAssembly で行います。
+本編は処理に数分以上、メモリに数 GiB を要することがあります。空きメモリの多い PC を推奨します。
+本編は CLI と同じ処理を使いますが、コンパイラや数値計算・画像処理の環境が異なります。
+比較時には MD の実行コードや背景、GG の一部の曲の PSG レジスタ値、MSX2 の人物描画や
+効果音に差がありました。ROM 全体のバイト一致は保証しません。
+
+## 検証
+
+```sh
+npm test
+npx playwright install webkit
+BROWSER=webkit node --test tests/ui.test.mjs
+# 実 ROM を使う任意の確認。入出力は配信ディレクトリの外に置くこと。
+node tests/local.mjs /private/input.sfc /private/test-v001 md,gg,msx main,playlist
+```
+
+ブラウザ試験では localhost の一時配信を停止してオフラインに切り替えてから入力を選択します。
+実 ROM の試験は中止と再実行、通信の有無、出力本数、個別ダウンロードまでを確認します。
+引数の末尾 2 つは機種と種類のカンマ区切りです。省略時は 3 機種のプレイリストです。
+
+## ライセンスと配布前の確認
+
+変換器のライセンスは原作や ROM の内容には適用されません。画面の「ライセンス」から各通知を参照できます。
+フォントは Yuji Syuku と Noto Serif JP のサブセット（OFL）、アイコンの一部は Phosphor（MIT）です。
+公開時は [SDCC のソース](sdcc/README.md) を含めて配信し、[mml2vgm](mml/README.md) と
+[GCC・binutils](megadrive/SOURCES.txt) についても、実際に配布するバイナリに対応するソースと変更・ビルド手順を
+各ライセンスに従って入手可能にしてください。`dist/` だけでは全ツールの対応ソースは揃いません。
