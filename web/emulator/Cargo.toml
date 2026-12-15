@@ -1,0 +1,23 @@
+[package]
+name = "sega-player"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+bincode = "=2.0.1"
+jgenesis-common = { path = "target/jgenesis/common/jgenesis-common" }
+genesis-config = { path = "target/jgenesis/config/genesis-config" }
+genesis-core = { path = "target/jgenesis/backend/genesis-core" }
+smsgg-config = { path = "target/jgenesis/config/smsgg-config" }
+smsgg-core = { path = "target/jgenesis/backend/smsgg-core" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

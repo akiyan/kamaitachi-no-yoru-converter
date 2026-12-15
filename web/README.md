@@ -31,6 +31,7 @@ Linux、Git、Python、Node.js と npm（動作確認は Node.js 26）、ネイ�
 - [音楽コンパイラ](mml/README.md)：.NET 10 SDK と指定版の mml2vgm。CLI と同じ PCM パッチを適用します。
 - [Z80 コンパイラ](sdcc/README.md)：emsdk 6.0.12、Boost など。PATH に `emcc` が必要です。
 - [68000 コンパイラと SDK](megadrive/README.md)：MARSDEV と指定版の SGDK。`MARSDEV` は `mars` ディレクトリの絶対パスです。
+- [ブラウザ再生用の jgenesis](emulator/README.md)：Rust と `wasm32-unknown-unknown` ターゲット、Cargo。変換には使いません。
 
 リポジトリの `web/` で実行します。プレイヤーの事前ビルドにはゲームの画像や楽曲を使いません。
 
@@ -44,6 +45,7 @@ python3 player/gg/build.py
 python3 player/msx/build.py
 python3 player/md/build.py
 npm run runtime
+npm run emulator
 npm run build
 npm run preview
 ```
@@ -75,16 +77,22 @@ npx playwright install webkit
 BROWSER=webkit node --test tests/ui.test.mjs
 # 実 ROM を使う任意の確認。入出力は配信ディレクトリの外に置くこと。
 node tests/local.mjs /private/input.sfc /private/test-v001 md,gg,msx main,playlist
+node tests/cartridges.mjs /private/test-v001
 ```
 
 ブラウザ試験では localhost の一時配信を停止してオフラインに切り替えてから入力を選択します。
 実 ROM の試験は中止と再実行、通信の有無、出力本数、個別ダウンロードまでを確認します。
 引数の末尾 2 つは機種と種類のカンマ区切りです。省略時は 3 機種のプレイリストです。
+`cartridges.mjs` は MD・GG の本編・プレイリストの 4 本が必要です。ネットワークを切ったブラウザで
+描画と音声、入力による選曲の変化、本編のしおりを別インスタンスで読み込んで同じ位置に戻れることを確かめます。
 
 ## ライセンスと配布前の確認
 
 変換器のライセンスは原作や ROM の内容には適用されません。画面の「ライセンス」から各通知を参照できます。
 フォントは Yuji Syuku と Noto Serif JP のサブセット（OFL）、アイコンの一部は Phosphor（MIT）です。
+MD・GG の起動には jgenesis（GPLv3）を使用します。配布する版をコミットしてから `npm run emulator` と
+`npm run build` を実行し、`dist/emulator/` の通知と対応ソースも WASM と同じ場所で配信してください。
+対応ソースのアーカイブは初回のオフライン保存対象外です。
 公開時は [SDCC のソース](sdcc/README.md) を含めて配信し、[mml2vgm](mml/README.md) と
 [GCC・binutils](megadrive/SOURCES.txt) についても、実際に配布するバイナリに対応するソースと変更・ビルド手順を
 各ライセンスに従って入手可能にしてください。`dist/` だけでは全ツールの対応ソースは揃いません。
