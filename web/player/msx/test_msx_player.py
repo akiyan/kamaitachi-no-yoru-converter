@@ -8,6 +8,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[2] / 'converter/msx')]
 import msx_player  # noqa: E402
+from build import check_layout  # noqa: E402
 
 
 class MSXPlayer(unittest.TestCase):
@@ -33,6 +34,12 @@ class MSXPlayer(unittest.TestCase):
             if k == 0:
                 self.assertEqual(offset, 0)
                 self.assertEqual(rom[0x4000:0x4006], b'\x48\x09\x20\x03\xbc\xff')
+
+    def test_prebuilt_catalog_matches_current_album(self):
+        check_layout(self.layout)
+        for key in ('count', 'title_bytes'):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'player/msx/build.py'):
+                check_layout({**self.layout, key: self.layout[key] - 1})
 
     def test_table_bounds(self):
         with self.assertRaisesRegex(ValueError, 'tracks'):
