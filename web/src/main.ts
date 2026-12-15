@@ -362,6 +362,20 @@ explain('licenses', 'ライセンス', ['コンバーターのライセンスは
   'SDCC ・ mcpp': 'runtime/sdcc/LICENSES.txt', 'SDCC ・ mcpp ソース': 'runtime/sdcc/sources/README.md',
   'SGDK': 'runtime/megadrive/SGDK-LICENSE.txt', 'GCC ・ binutils': 'runtime/megadrive/SOURCES.txt',
 });
+// The comparison videos load from YouTube only when their slot is pressed (the page makes no request before).
+for (const slot of document.querySelectorAll<HTMLButtonElement>('button[data-youtube]')) {
+  slot.addEventListener('click', () => {
+    const frame = document.createElement('iframe');
+    frame.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(slot.dataset.youtube!)}?autoplay=1&rel=0`;
+    frame.title = slot.title.replace('を再生', '');
+    frame.dataset.video = slot.dataset.video;
+    frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+    frame.allowFullscreen = true;
+    frame.referrerPolicy = 'strict-origin-when-cross-origin';
+    slot.replaceWith(frame);
+    frame.focus();
+  });
+}
 const playlist = import.meta.env.VITE_YOUTUBE_PLAYLIST;
 if (playlist && /^https:\/\/(www\.)?youtube\.com\/playlist\?list=/.test(playlist)) byId<HTMLAnchorElement>('playlist').href = playlist;
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

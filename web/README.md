@@ -66,6 +66,8 @@ npm run preview
 変換器、対応表、エンジンを変更したら該当する事前ビルドと `npm run runtime`、`npm run build` を再実行します。
 MSX2 は曲数と曲名の領域をコンパイル時に確保します。曲目を変更したら `python3 player/msx/build.py` からやり直してください。領域の不一致は `npm run runtime` で検出します。
 通し比較動画はビルド時の `VITE_YOUTUBE_PLAYLIST` に YouTube の再生リスト URL を指定します。
+左の欄の MD・GG・MSX2 の枠は、SFC版と各機種の出力を並べた通し比較プレイ動画（YouTube、`index.html` の `data-youtube`）です。
+枠を押したときに初めて youtube-nocookie.com のプレイヤーをその枠に読み込みます。押すまでは外部に接続しません。
 
 ## 変換とオフライン動作
 

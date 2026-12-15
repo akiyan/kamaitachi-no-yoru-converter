@@ -17,10 +17,12 @@
     <aside>
       <div class="title">かまいたちの<b>夜</b></div>
       <div class="product"><span>ROM</span>コンバーター</div>
-      <div class="videos" role="group" aria-label="機種別の動画（準備中）">
-        <div data-video="md">MD</div>
-        <div data-video="gg">GG</div>
-        <div data-video="msx">MSX2</div>
+      <!-- The SFC original and each machine's converted ROM side by side, power-on to the staff roll (YouTube).
+           Nothing is loaded from YouTube until a slot is pressed (main.ts): the page stays offline-safe. -->
+      <div class="videos" role="group" aria-label="機種別の通し比較プレイ動画（YouTube）">
+        <button type="button" data-video="md" data-youtube="6roX-d8pgVI" title="MD版とSFC原典の通し比較プレイ動画を再生（YouTube）"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>MD</button>
+        <button type="button" data-video="gg" data-youtube="w7l3mVpWIxA" title="GG版とSFC原典の通し比較プレイ動画を再生（YouTube）"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>GG</button>
+        <button type="button" data-video="msx" data-youtube="FA0VRiWBoc0" title="MSX2版とSFC原典の通し比較プレイ動画を再生（YouTube）"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>MSX2</button>
       </div>
     </aside>
     <main>
