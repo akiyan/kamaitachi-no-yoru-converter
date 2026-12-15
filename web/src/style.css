@@ -263,22 +263,17 @@ main label:has(:enabled):hover { border-color: #efd4a4; }
   width: 27px;
   background: center / contain no-repeat url("data:image/svg+xml,%3Csvg viewBox='0 0 26 26' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='none' stroke='white' stroke-width='1.55' d='M2 13h21m-7-7 7 7-7 7'/%3E%3C/svg%3E");
 }
-#go:enabled:hover, #continue:enabled:hover { filter: brightness(1.15); }
-#progress, #error, #results {
+#go:enabled:hover, #continue:enabled:hover, #replace:hover { filter: brightness(1.15); }
+#settings header { flex-wrap: wrap; gap: 8px; }
+#toList { margin-left: auto; }
+#replace { background: #a8151d; border-color: #be3035; }
+#swap-message { margin-top: 16px; line-height: 1.8; }
+#error {
   margin: 16px 0 0;
   overflow-wrap: anywhere;
   font-size: 14px;
 }
-#progress {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 6px 16px;
-  color: #ffe3ae;
-}
-#progress-bar { width: 100%; height: 10px; accent-color: var(--gold); }
-#cancel-job { grid-area: 1 / 2 / 3 / 3; }
-#error:empty, #results:empty { display: none; }
+#error:empty { display: none; }
 #error {
   background: #291519;
   color: #ffc0bd;
@@ -286,18 +281,6 @@ main label:has(:enabled):hover { border-color: #efd4a4; }
   padding: 10px 14px;
   white-space: pre-line;
 }
-#results { list-style: none; padding: 0; }
-#results li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  padding: 6px 12px;
-  background: #15161b;
-  border-bottom: 1px solid var(--rule);
-}
-#results a { padding: 11px 0; }
 .privacy { justify-content: center; margin-top: 14px; gap: 8px; }
 .privacy svg { width: 16px; height: 16px; }
 
@@ -367,12 +350,12 @@ dialog label { gap: 12px; min-height: 48px; color: #ffdfa5; font-weight: 500; }
 #owned { width: 21px; height: 21px; border-color: #c7b089; }
 #owned:checked::after { width: 6px; height: 11px; }
 .actions { display: grid; grid-template-columns: 1fr 1.45fr; gap: 12px; margin-top: 21px; }
-dialog button, #cancel-job, #results button {
+dialog button {
   padding: 7px 16px;
   border: 1px solid #615f67;
 }
 dialog button { min-height: 49px; padding-inline: 4px; }
-dialog button:hover, #cancel-job:enabled:hover, #results button:hover { background: #292932; }
+dialog button:hover { background: #292932; }
 #continue { background: linear-gradient(100deg, #a30f17, #c81d24); border-color: #df393c; }
 #continue:disabled { background: #28282e; border-color: #36363e; color: #aaaab4; opacity: 1; }
 

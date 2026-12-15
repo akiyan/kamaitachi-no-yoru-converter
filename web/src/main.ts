@@ -1,4 +1,6 @@
-import {filename, formats, machines, plan, verify, type Request, type Response} from './jobs';
+import {filename, plan, verify, type Job, type Request, type Response} from './jobs';
+import {renderLibrary} from './library';
+import {createPlayer} from './player';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => byId<HTMLButtonElement>(id);
@@ -10,7 +12,14 @@ const jobs = () => plan(values('target'), values('kind'));
 const bar = byId<HTMLProgressElement>('progress-bar');
 const results = byId('results');
 const error = byId('error');
-const urls: string[] = [];
+const outputs = new Map<string, Blob>();
+let queue: Job[] = [];
+let resultError = '';
+const player = createPlayer(message => {
+  showResults();
+  if (message) error.textContent = message;
+  results.querySelector<HTMLButtonElement>(`[data-filename="${player.suspended()}"]`)?.focus();
+}, job => results.querySelector<HTMLAnchorElement>(`[download="${filename(job)}"]`)?.click());
 let rom: ArrayBuffer | undefined;
 let worker: Worker | undefined;
 let startup: number | undefined;
@@ -22,13 +31,55 @@ function update() {
   button('choose').disabled = busy;
   for (const c of choices) c.disabled = busy;
   button('go').disabled = busy || !rom || !count;
-  button('go').textContent = worker ? '書き出し中…' : count ? `ROMを${count}本書き出す` : '機種と種類を選択してください';
+  button('go').textContent = count ? `ROMを${count}本書き出す`
+    : values('target').length ? 'ROMの種類を選択してください' : '機種を選択してください';
   byId('progress').hidden = !worker;
+  button('settings-back').hidden = !!worker;
+  button('toList').hidden = !outputs.size || busy;
 }
 
-function clearResults() {
-  for (const url of urls.splice(0)) URL.revokeObjectURL(url);
-  results.replaceChildren();
+function showResults(index = -1) {
+  byId('settings').hidden = true;
+  byId('library').hidden = false;
+  error.textContent = resultError;
+  byId('status-title').textContent = index >= 0 ? '書き出し中' : '書き出したROM';
+  byId('lead').textContent = index >= 0 ? 'このタブを開いたままお待ちください。完成したROMから保存できます。'
+    : !outputs.size ? '設定に戻って、もう一度書き出してください。'
+    : queue.some(job => job.target !== 'msx' && outputs.has(filename(job)))
+      ? '「起動」でこのままプレイできます。ROMを手元に残すには「保存」を選んでください。'
+      : '「保存」でROMを端末にダウンロードできます。';
+  renderLibrary(queue, outputs, index, player.suspended(), play);
+}
+button('settings-back').onclick = () => {
+  if (worker) return;
+  byId('library').hidden = true;
+  byId('settings').hidden = false;
+  error.textContent = '';
+  document.querySelector<HTMLElement>('#settings h1')!.focus();
+};
+button('toList').onclick = () => { showResults(); byId('status-title').focus(); };
+
+function confirmEnd(rebuild: boolean, proceed: () => void) {
+  const dialog = byId<HTMLDialogElement>('swap');
+  byId('swap-title').textContent = rebuild ? '書き出し直しますか？' : '別のROMを起動しますか？';
+  byId('swap-message').textContent = '中断しているプレイは終了します。' + (rebuild
+    ? '今の一覧は消えます。必要なROMは先に保存してください。' : '書き出したROMは一覧に残ります。');
+  const accept = button('replace');
+  accept.textContent = rebuild ? '終了して書き出す' : '終了して起動';
+  accept.onclick = event => {
+    event.preventDefault();
+    dialog.close();
+    proceed();
+  };
+  dialog.showModal();
+}
+function play(job: Job) {
+  const name = filename(job);
+  const blob = outputs.get(name);
+  if (worker || !blob || job.target === 'msx') return;
+  const launch = () => void player.play(job, blob);
+  if (player.suspended() && player.suspended() !== name) confirmEnd(false, launch);
+  else launch();
 }
 
 button('choose').onclick = () => {
@@ -54,7 +105,6 @@ button('continue').onclick = () => {
     update();
     try {
       const data = await verify(file);
-      clearResults();
       rom = data;
       byId('chosen-name').textContent = file.name;
       button('choose').textContent = '変更';
@@ -75,26 +125,33 @@ function finish() {
   window.clearTimeout(startup);
   worker?.terminate();
   worker = undefined;
+  showResults();
   update();
-  (results.querySelector('a') ?? button('go')).focus();
+  byId('status-title').focus();
 }
 button('cancel-job').onclick = () => {
-  error.textContent = '書き出しを中止しました。';
+  resultError = '書き出しを中止しました。';
   finish();
 };
 button('go').onclick = () => {
-  const queue = jobs();
-  if (reading || worker || !rom || !queue.length) return;
-  clearResults();
-  error.textContent = '';
-  bar.removeAttribute('value');
-  start(rom, queue, 0);
+  if (reading || worker || !rom || !jobs().length) return;
+  function convert() {
+    player.stop();
+    outputs.clear();
+    resultError = '';
+    queue = jobs();
+    bar.removeAttribute('value');
+    start(rom!, 0);
+  }
+  if (player.suspended()) confirmEnd(true, convert);
+  else convert();
 };
 
 // A fresh worker releases the wasm32 heap and Python module caches between
 // outputs. Keep only the input and completed download links in the page.
-function start(input: ArrayBuffer, queue: Request['job'][], index: number) {
+function start(input: ArrayBuffer, index: number) {
   const job = queue[index];
+  showResults(index);
   const prefix = queue.length > 1 ? `${index + 1}/${queue.length} ` : '';
   byId('progress-label').textContent = prefix + '変換環境を読み込んでいます…';
   try {
@@ -102,7 +159,7 @@ function start(input: ArrayBuffer, queue: Request['job'][], index: number) {
     worker = current;
     startup = window.setTimeout(() => {
       if (current !== worker) return;
-      error.textContent = '変換環境の読み込みがタイムアウトしました。接続を確認して再読み込みしてください。';
+      resultError = '変換環境の読み込みがタイムアウトしました。接続を確認して再読み込みしてください。';
       finish();
     }, 120000);
     current.onmessage = ({data: msg}: MessageEvent<Response>) => {
@@ -114,30 +171,24 @@ function start(input: ArrayBuffer, queue: Request['job'][], index: number) {
           bar.value = (index + msg.fraction) / queue.length;
           break;
         case 'output': {
-          const a = document.createElement('a');
-          a.download = filename(msg.job);
-          a.href = URL.createObjectURL(new Blob([msg.data], {type: 'application/octet-stream'}));
-          urls.push(a.href);
-          a.textContent = `${machines[msg.job.target]} ${formats[msg.job.kind]}・${msg.data.byteLength / 131072} Mbit（保存）`;
-          const item = document.createElement('li');
-          item.append(a);
-          results.append(item);
+          outputs.set(filename(msg.job), new Blob([msg.data], {type: 'application/octet-stream'}));
+          showResults(index);
           break;
         }
-        case 'error': error.textContent += `${msg.message}\n`; break;
+        case 'error': resultError += `${msg.message}\n`; break;
         case 'done':
           if (index + 1 === queue.length) finish();
           else {
             window.clearTimeout(startup);
             current.terminate();
-            start(input, queue, index + 1);
+            start(input, index + 1);
           }
           break;
       }
     };
     current.onerror = current.onmessageerror = () => {
       if (worker !== current) return;
-      error.textContent = '変換処理が停止しました。ブラウザの空きメモリと接続を確認してください。';
+      resultError = '変換処理が停止しました。ブラウザの空きメモリと接続を確認してください。';
       finish();
     };
     const source = input.slice(0);
@@ -145,7 +196,7 @@ function start(input: ArrayBuffer, queue: Request['job'][], index: number) {
     update();
     if (!index) button('cancel-job').focus();
   } catch {
-    error.textContent += '変換用のワーカーを起動できません。';
+    resultError += '変換用のワーカーを起動できません。';
     finish();
   }
 }
@@ -171,7 +222,9 @@ function explain(id: string, title: string, lines: string[], links: Record<strin
 }
 explain('help', '使い方', [
   'ご自身のカートリッジから読み出したSFC版のROM（.smc / .sfc）を選択します。512バイトのヘッダーにも対応します。',
-  '機種と種類を選んで書き出し、完成したROMを1本ずつ保存してください。変換中はこのタブを開いたままにしてください。',
+  '機種と種類を選んで書き出し、完成したROMを1本ずつ保存できます。変換中はこのタブを開いたままにしてください。',
+  'MD・GGは保存しなくても「起動」で遊べます。「一覧に戻る」で1本だけ中断でき、タブを閉じると中断は終了します。MSX2はBIOSが必要なため保存のみです。',
+  'MD・GG本編のしおりは機種別にこのブラウザに保存します。同じサイトで再び書き出して起動し、ゲーム内で続きを選んでください。サイトデータを消すとしおりも消えます。',
   '選択したROMと変換結果はサーバーに送信せず、ページを閉じると破棄します。保存したファイルは再配布しないでください。',
 ]);
 explain('scope', '変換対応範囲', [
@@ -182,6 +235,8 @@ explain('scope', '変換対応範囲', [
 ]);
 explain('licenses', 'ライセンス', ['コンバーターのライセンスは原作やROMのデータには適用されません。'], {
   'Converter ・ GPL-3.0-only': 'licenses/converter-GPL-3.0-only.txt', 'Phosphor Icons ・ MIT': 'licenses/phosphor-MIT.txt',
+  'jgenesis ・ GPLv3 と依存ライセンス': 'emulator/NOTICE.txt',
+  'コンバーターとプレイヤーの対応ソース（オンライン・tar.gz）': 'emulator/sources.tar.gz',
   'Yuji Syuku ・ OFL': 'licenses/yuji-syuku-OFL.txt', 'Noto Serif JP ・ OFL': 'licenses/noto-serif-jp-OFL.txt',
   'Pyodide ・ Python ・ NumPy ・ Pillow': 'runtime/python/LICENSES.txt',
   'mml2vgm ・ GPL': 'runtime/mml/LICENSE-mml2vgm.txt', '.NET': 'runtime/mml/THIRD-PARTY-NOTICES.TXT',

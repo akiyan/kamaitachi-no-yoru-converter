@@ -28,6 +28,7 @@ await testPage(async (page, requests, errors) => {
   }
   await page.click('#go');
   await page.click('#cancel-job');
+  await page.click('#settings-back');
   await page.exposeFunction('report', value => console.log(new Date().toISOString(), value));
   await page.evaluate(() => {
     for (const id of ['progress-label','error']) {
@@ -45,7 +46,7 @@ await testPage(async (page, requests, errors) => {
     await a.click();
     const file = await pending;
     await file.saveAs(resolve(out, file.suggestedFilename()));
-    console.log(await a.innerText());
+    console.log(file.suggestedFilename(), await a.locator('..').locator('.item small').innerText());
   }
   assert.equal(await page.textContent('#error'), '');
   assert.equal(await page.locator('#results a').count(), targets.split(',').length * kinds.split(',').length);
