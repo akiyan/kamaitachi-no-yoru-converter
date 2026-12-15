@@ -9,7 +9,7 @@
  * Without MSX-MUSIC (fm_kind 0) the OPLL writes go nowhere and the PSG parts still play.
  *
  * The sound effects (converter/msx/msx_sfx.py) play on the PSG too, in two layers beside the song: a
- * looping effect and a one-shot. Each layer keeps the AY registers it wrote; every frame psg_update()
+ * looping effect and a one-shot (or a loop over the ambience). Each keeps the AY registers it wrote; psg_update()
  * gives each channel to the one-shot when it uses the channel, else to the looping effect, else to the
  * song, and writes what changed (the mixer's bits per channel, the noise period of the highest layer
  * whose noise sounds, the volumes lowered by the song's fade or the effect's). An effect can fade in from
@@ -28,7 +28,7 @@ __sfr __at 0xA1 PSG_DATA;
 #define NEXT_BANK 0xFE
 #define LOOP 0xFF
 #define SFX_LOOP 0xFD
-#define FULL 128
+#define FULL 128U
 
 /* fm.s */
 unsigned char fm_find(void);
@@ -40,10 +40,12 @@ static const struct song songs[MUSIC_COUNT] = MUSIC_SONGS;
 static const unsigned char atten[129] = MUSIC_ATTEN;
 
 /* requests from the main loop, taken by the next frame interrupt */
-static volatile unsigned char request;          /* 1 play, 2 fade */
-static unsigned char request_song, request_level, request_stop;
-static unsigned int request_frames;
-static unsigned int request_after;              /* frame interrupts before a fade request is taken */
+volatile unsigned char music_request;          /* 1 play, 2 fade */
+unsigned char request_song, request_level, request_stop;
+unsigned int request_frames;
+unsigned int request_after;              /* frame interrupts before a fade request is taken */
+volatile unsigned int section_left;      /* frames to the next part, plus one; zero if none */
+unsigned char section_song;
 
 volatile unsigned int music_elapsed;
 static unsigned char playing, song_bank, wait_frames, song_number;
@@ -60,26 +62,28 @@ static unsigned char rhythm;                     /* $0E as written */
 /* PSG layers: 0 the song, 1 a looping effect, 2 a one-shot effect */
 #define LAYERS 3
 static unsigned char layer_reg[LAYERS][11];      /* AY registers 0-10 as each layer wrote them */
-static unsigned char layer_mask[LAYERS] = {7, 0, 0};   /* the channels a playing layer uses */
+unsigned char layer_mask[LAYERS] = {7, 0, 0};   /* the channels a playing layer uses */
 static unsigned char ay[11];                     /* as written to the AY */
 static unsigned char ay_written;
 
 struct effect { unsigned char bank; unsigned int address; unsigned char loop_bank; unsigned int loop_address;
                 unsigned char channels; };
 static const struct effect effects[SFX_COUNT] = SFX_SOUNDS;
-static unsigned char fx_number[LAYERS], fx_bank[LAYERS], fx_wait[LAYERS];
+unsigned char fx_number[LAYERS];
+static unsigned char fx_bank[LAYERS], fx_wait[LAYERS];
 /* frames since the layer's last effect started, on after it ends (a wait lasts to the source's marker, which
    may come after the last sound); none started: 0xFFFF */
-static unsigned int fx_elapsed[LAYERS] = {0xFFFF, 0xFFFF, 0xFFFF};
+unsigned int fx_elapsed[LAYERS] = {0xFFFF, 0xFFFF, 0xFFFF};
 static const unsigned char *fx_pos[LAYERS];
 static unsigned int fx_level[LAYERS], fx_fade[LAYERS];  /* 8.8 of 0-128; frames of its fade left */
 static int fx_step[LAYERS];
 static unsigned char fx_atten[LAYERS], fx_stop_after[LAYERS];
+volatile unsigned int switch_left;       /* frames to a loop's ending, plus one */
+unsigned char switch_layer, switch_loop, switch_ending;
 
-#define SFX_QUEUE 8
-static volatile unsigned char sfx_head, sfx_tail;
-static unsigned char sfx_command[SFX_QUEUE], sfx_arg[SFX_QUEUE];   /* 1 start, 2 stop, 3 fade in, 4 fade out */
-static unsigned int sfx_frames[SFX_QUEUE];
+volatile unsigned char sfx_head, sfx_tail;
+unsigned char sfx_command[SFX_QUEUE], sfx_arg[SFX_QUEUE];   /* 1 start, 2 stop, 3 fade in, 4 fade out */
+unsigned int sfx_frames[SFX_QUEUE];
 
 static void opll(unsigned char reg, unsigned char value)
 {
@@ -251,6 +255,11 @@ static void fx_stop(unsigned char layer)
     layer_mask[layer] = 0;
 }
 
+static unsigned char effect_layer(unsigned char k)
+{
+    return effects[k].loop_bank && !(effects[k].channels & 0x80) ? 1 : 2;
+}
+
 /* One frame of an effect layer: its due group (msx_sfx's stream). */
 static void fx_frame(unsigned char layer)
 {
@@ -302,7 +311,7 @@ static void sfx_commands(void)
         unsigned int frames = sfx_frames[sfx_tail];
         sfx_tail = (sfx_tail + 1) & (SFX_QUEUE - 1);
         if (command & 1) {                      /* a start, from silence if it fades in */
-            layer = effects[k].loop_bank ? 1 : 2;
+            layer = effect_layer(k);
             fx_start(layer, k);
             if (command == 3) {
                 fx_level[layer] = 0;
@@ -323,24 +332,23 @@ static void sfx_commands(void)
                     }
                 }
     }
-}
-
-void sound_command(unsigned char command, unsigned char k, unsigned int frames) __banked
-{
-    unsigned char next = (sfx_head + 1) & (SFX_QUEUE - 1);
-    if (next == sfx_tail)
-        return;
-    sfx_command[sfx_head] = command;
-    sfx_arg[sfx_head] = k;
-    sfx_frames[sfx_head] = frames ? frames : 1;
-    sfx_head = next;
+    if (switch_left) {
+        unsigned char layer = switch_layer;
+        if (fx_number[layer] != switch_loop || !layer_mask[layer] || !--switch_left) {
+            if (fx_number[layer] == switch_loop)
+                fx_stop(layer);
+            fx_start(2, switch_ending);
+            switch_left = 0;
+        }
+    }
 }
 
 unsigned char sound_playing(unsigned char k, unsigned int frames)
 {
-    unsigned char layer = effects[k].loop_bank ? 1 : 2, playing;
+    unsigned char layer = effect_layer(k), playing;
     __asm__("di");
     playing = sfx_head != sfx_tail          /* a start the frame interrupt has not taken yet */
+              || (switch_left && switch_ending == k)
               || (fx_number[layer] == k && fx_elapsed[layer] < frames);
     __asm__("ei");
     return playing;
@@ -349,12 +357,18 @@ unsigned char sound_playing(unsigned char k, unsigned int frames)
 void music_frame(void)
 {
     unsigned int before = data_bank_now;
-    music_elapsed++;
     unsigned char old_offset = offset;
-    unsigned char waiting = request == 2 && request_after;     /* a later fade: not yet */
+    unsigned char waiting = music_request == 2 && request_after;     /* a later fade: not yet */
+    if (section_left && !--section_left && playing && !stop_after) {
+        request_song = section_song;
+        request_frames = music_elapsed = 0;
+        music_request = 1;
+        waiting = 0;
+    }
+    music_elapsed++;
     if (waiting) {
         request_after--;
-    } else if (request == 1) {
+    } else if (music_request == 1) {
         silence();
         song_number = request_song;
         song_bank = MUSIC_BANK + songs[song_number].bank;
@@ -365,7 +379,7 @@ void music_frame(void)
         wait_frames = 0;
         level = request_frames ? 0 : FULL << 8;
         start_fade(FULL, request_frames);
-    } else if (request == 2) {
+    } else if (music_request == 2) {
         stop_after = request_stop;
         start_fade(request_level, request_frames);
         if (!request_frames && stop_after && playing) {
@@ -374,7 +388,7 @@ void music_frame(void)
         }
     }
     if (!waiting)
-        request = 0;
+        music_request = 0;
     if (fade_left) {
         level += step;
         if (!--fade_left) {
@@ -402,34 +416,4 @@ void music_frame(void)
     fx_frame(2);
     psg_update();
     data_bank(before);
-}
-
-void music_play(unsigned char song, unsigned int frames) __banked
-{
-    __asm__("di");
-    music_elapsed = 0;
-    request_song = song;
-    request_frames = frames;
-    request_after = 0;
-    request = 1;
-    __asm__("ei");
-}
-
-void music_fade(unsigned char level_, unsigned int frames, unsigned char stop) __banked
-{
-    __asm__("di");
-    request_level = level_;
-    request_frames = frames;
-    request_stop = stop;
-    request_after = 0;
-    request = 2;
-    __asm__("ei");
-}
-
-void music_fade_later(unsigned char level_, unsigned int frames, unsigned char stop, unsigned int after) __banked
-{
-    music_fade(level_, frames, stop);
-    __asm__("di");
-    request_after = after;
-    __asm__("ei");
 }

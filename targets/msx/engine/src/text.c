@@ -19,8 +19,8 @@
  * choice). A choice shows every alternative, one glyph a frame and OPTION_GAP frames
  * apart, then the cursor on the first, as the source's: that alternative in the selected colour
  * and the arrow at CURSOR_X. Up and down move it (the alternatives recoloured in place);
- * the button goes on from the fixed route's and from those a way leaves the route at (BRANCH: the
- * program goes on at that way's code; a way that rejoins the route ends in a JUMP into the route's).
+ * the button takes any displayed alternative. BRANCH also follows automatic decisions
+ * (a name check or a working flag). JUMP shares a tail with another way.
  * Once it is made the page is cleared, as the source does.
  * text_waits counts the waits (and choices) once their screen is complete. */
 #include <string.h>
@@ -63,9 +63,7 @@ enum { END, NEXT_BANK, LF, WAIT, CLEAR, TOP, SYNC, DELAY, NAME, CHOICE, OPTION, 
        MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
        SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
        SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH, WAVE, MUSIC_WAIT,
-       CULPRIT };
-#define SELECTED_BITS 3             /* of CHOICE's second byte: the route's alternative; above them, bits of
-                                       the alternatives a BRANCH follows for (msx_text.program) */
+       CULPRIT, ANSWER, WORKING, GATE, MUSIC_SECTION };
 #define TEXT_PAGE_Y 512             /* page 2: the text alone, colour 0 elsewhere */
 #define CURSOR_ROW 240              /* a row of page 2 below the screen's: a wait's cursor is made there */
 #define GLYPH 0x80
@@ -96,8 +94,11 @@ volatile unsigned char text_resumed;    /* 1 when the text went on from a bookma
 
 static const unsigned int names[2][TEXT_NAME_MAX] = TEXT_NAMES;
 
-static unsigned char bank;          /* the program's bank in page 2 */
-static const unsigned char *pc;
+unsigned char text_bank;          /* the program's bank in page 2 */
+const unsigned char *text_pc;
+#define bank text_bank
+#define pc text_pc
+static unsigned char remaining;    /* name result left after the preceding automatic choice */
 
 static unsigned int pen_x, pen_y, end_x, end_y, indent;
 static unsigned char edge;
@@ -166,6 +167,12 @@ static unsigned char byte(void)
 {
     unsigned char v = *pc++;
     return v;
+}
+
+static unsigned int word(void)
+{
+    unsigned int high = byte() << 8;
+    return high | byte();
 }
 
 /* The next instruction's op, moving to the next bank at NEXT_BANK (no instruction crosses one). */
@@ -360,7 +367,7 @@ static void clear_page(void)
 
 static void name(unsigned char n)
 {
-    const unsigned int *c = names[n];
+    const unsigned int *c = n < 2 ? names[n] : culprit_names[n - 2];
     while (*c != NO_GLYPH)
         glyph(*c++);
 }
@@ -498,9 +505,8 @@ static unsigned char stick(void)
 
 /* The choice's wait: the arrow left of the cursor's label, blinking as wait_button's. Up and down (when they
    go down) move the cursor: the arrow goes, the alternative it leaves is drawn white and the new one in the
-   selected colour, then the arrow shows at it. The button (pressed after it was up) goes on from the
-   alternatives in `allowed` (a bit each: the fixed route's and those with a branch) only. Returns the one taken. */
-static unsigned char choose(unsigned char count, unsigned char allowed)
+   selected colour, then the arrow shows at it. All displayed choices are linked at build time. */
+static unsigned char choose(unsigned char count)
 {
     unsigned char cursor = 0, on = 1, blink = 16, before = 1, held = stick(), d;
     draw_arrow(option_top[0]);
@@ -518,7 +524,7 @@ static unsigned char choose(unsigned char count, unsigned char allowed)
             blink = TEXT_BLINK;
         }
         if (msx_trigger()) {
-            if (!before && (allowed >> cursor & 1)) {
+            if (!before) {
                 text_input_at = due = now();
                 text_input_known = 1;
                 break;
@@ -550,9 +556,12 @@ static unsigned char choose(unsigned char count, unsigned char allowed)
     return cursor;
 }
 
+static void branch(unsigned char k);
+
 static void choice(void)
 {
-    unsigned char count = byte(), selected = byte(), k;
+    unsigned char count = byte(), k;
+    byte();                         /* the route's example and its other options */
     flush(0);
     if (pen_x != X0)
         newline();
@@ -569,8 +578,13 @@ static void choice(void)
     op_peek();
     byte();                         /* CHOOSE */
     recolor_option(0, SELECTED);    /* the source's cursor starts on the first */
-    k = choose(count, (unsigned char)(selected >> SELECTED_BITS | 1 << (selected & ((1 << SELECTED_BITS) - 1))));
+    k = choose(count);
     clear_page();                   /* the source clears the page once a choice is made */
+    branch(k);
+}
+
+static void branch(unsigned char k)
+{
     while (op_peek() == BRANCH) {   /* the ways that leave here: the one of the alternative taken */
         if (pc[1] == k) {
             jump(pc + 2);
@@ -588,6 +602,7 @@ static void resume(void)
     unsigned int n = save_resume_page();
     if (n == SAVE_NONE)
         return;
+    save_restore_story();
     save_page_record(n, page);
     bank = TEXT_BANK + page[16];
     pc = (const unsigned char *)(page[17] | page[18] << 8);
@@ -610,6 +625,7 @@ static void resume(void)
 
 void text_run(void)
 {
+    working = 0;
     bank = TEXT_BANK;
     pc = (const unsigned char *)DATA_WINDOW;
     if (profile_resume)
@@ -732,12 +748,29 @@ void text_run(void)
 #if PROFILE
         case CULPRIT: {             /* the culprit's name entry (profile.c): the story goes on as the source's */
             unsigned char list = byte();
-            profile_culprit(list, byte());
+            byte();                 /* the example, not a restriction on input */
+            profile_culprit(list);
+            remaining = culprit_answer;
             due = now();
             data_bank(bank);
             break;
         }
 #endif
+        case ANSWER: {
+            unsigned char last = byte() - 1;
+            unsigned char option = remaining < last ? remaining : last;
+            remaining -= option + 1;
+            branch(option);
+            break;
+        }
+        case WORKING: {
+            unsigned char mask = byte();
+            working = (working & ~mask) | byte();
+            break;
+        }
+        case GATE:
+            branch((working & byte()) != 0);
+            break;
         case CURTAINS_STOP: {
             unsigned int after = byte() << 8;
             after |= byte();
@@ -799,9 +832,9 @@ void text_run(void)
             sound_stop(byte());
             break;
         case SOUND_SWITCH: {
-            unsigned char loop = byte();
-            sound_stop(loop);
-            sound_play(byte());
+            unsigned char loop = byte(), ending = byte();
+            unsigned int period = word(), point = word();
+            sound_switch(loop, ending, period, point, word());
             break;
         }
         case SOUND_FADE_IN:
@@ -840,6 +873,12 @@ void text_run(void)
             unsigned int frames_ = byte() << 8;
             frames_ |= byte();
             music_play(song, frames_);
+            break;
+        }
+        case MUSIC_SECTION: {
+            unsigned char song = byte();
+            unsigned int first = word();
+            music_section(song, first, word());
             break;
         }
         case MUSIC_FADE: {

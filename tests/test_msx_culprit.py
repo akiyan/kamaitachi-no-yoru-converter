@@ -26,8 +26,8 @@ class Parts:
             self.hiragana[row * msx_culprit.COLUMNS + column] = code
 
 
-def entry(branch=1):
-    return msx_culprit.Entry(Parts(), (CHECK, 0, branch))
+def entry():
+    return msx_culprit.Entry(Parts(), (CHECK, 0))
 
 
 def press(model, keys):
@@ -42,16 +42,40 @@ class EntryTest(unittest.TestCase):
         sounds = press(model, keys)
         self.assertTrue(model.ended)
         self.assertEqual(model.name, [0x10, 0x11, None, None, None, None])
+        self.assertEqual((model.answer, model.stored), (1, [0x80, 0x81, E, E, E, E]))
         self.assertEqual(sounds[-1], ['decide'])
         self.assertEqual(msx_culprit.culprit_keys(Parts(), CHECK, 0, 3)[-2:], ['one', 'end'])
         self.assertEqual(msx_culprit.culprit_keys(Parts(), CHECK, 0, 2), [])   # seven places: none typed
 
-    def test_another_name_is_cleared(self):
+    def test_unknown_and_empty_names_also_end(self):
         model = entry()
         self.assertEqual(press(model, ['right', 'one', 'end']), [[], ['decide'], ['decide']])
-        self.assertFalse(model.ended)
-        self.assertEqual((model.name, model.place, model.row, model.column), ([None] * 6, 0, 0, 1))
-        self.assertEqual(model.press('end'), [])            # an empty name: silent, and no further
+        self.assertTrue(model.ended)
+        self.assertEqual((model.answer, model.stored), (9, [0x10, E, E, E, E, E]))
+        model = entry()
+        self.assertEqual(model.press('end'), [])            # an empty name: silent
+        self.assertTrue(model.ended)
+        self.assertEqual((model.answer, model.stored), (9, [E] * 6))
+
+    def test_keys_and_answers_for_each_list(self):
+        check = dict(CHECK, results=[[0, 1, 3, 6], [2, 0, 1, 3], [5, 6, 3, 0]])
+        for table, results in enumerate(check['results']):
+            for person, answer in enumerate(results):
+                if person == 2:                             # not typable
+                    continue
+                model = msx_culprit.Entry(Parts(), (check, table))
+                keys = msx_culprit.culprit_keys(model.parts, check, table, answer)
+                press(model, keys)
+                self.assertTrue(model.ended)
+                self.assertEqual(model.answer, answer)
+                self.assertEqual(model.stored[0], {0: 0x100, 1: 0x80, 3: 0x30}[person])
+
+    def test_a_dropped_code_and_suffix_change_only_a_matched_name(self):
+        for second, answer, stored in [(0x11, 1, [0x80, 0x81, E, E, E, E]), (0x30, 9, [0x10, 0x50, 0x30, 0x62, E, E])]:
+            model = entry()
+            model.parts.hiragana[:4] = [0x10, 0x50, second, 0x62]
+            press(model, ['one', 'right'] * 4 + ['end'])
+            self.assertEqual((model.answer, model.stored), (answer, stored))
 
     def test_buttons_and_edges(self):
         self.assertEqual([msx_culprit.button_for_row(r) for r in range(msx_culprit.ROWS)], [0, 0, 0, 1, 1, 1, 2, 2, 3])
@@ -89,25 +113,38 @@ class EntryTest(unittest.TestCase):
         sounds = press(model, ['one'] * 7)
         self.assertEqual(sounds, [['decide']] * 6 + [[]])
         self.assertEqual((model.column, model.side, model.place), (msx_culprit.COLUMNS, msx_culprit.FINISH, 5))
-        self.assertEqual(model.press('one'), ['decide'])    # "end": the name is not the route's, cleared
-        self.assertEqual(model.name, [None] * 6)
+        self.assertEqual(model.press('one'), ['decide'])    # "end" button instead of RETURN
+        self.assertTrue(model.ended)
+        self.assertEqual((model.answer, model.stored), (9, [0x10] * 6))
 
 
 class TablesTest(unittest.TestCase):
+    INDEX = {code: k for k, code in enumerate([0x10, 0, 0x11, 0x80, 0x81, 0x30, *range(0x20, 0x27)])}
+
     def test_check_tables_are_culprit_c_s(self):
-        tables = msx_culprit.check_tables(CHECK)
+        tables = msx_culprit.check_tables(CHECK, [0, 0x10, 0x11, 0x30], self.INDEX)
 
         def words(data):
             return [int.from_bytes(data[k:k + 2], 'little') for k in range(0, len(data), 2)]
-        self.assertEqual(words(tables['drop']), [0x50, E])
-        self.assertEqual(words(tables['suffixes']), [0x60, 0x61, E, 0x62, E, E])
-        self.assertEqual(words(tables['names']), [0x80, 0x81, E, 0x10, 0x11, E, 0x12, E, 0x39,
-                                                  0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, E, 0x39, 0x30, E, E])
+        other = msx_culprit.gg_profile.CULPRIT_UNTYPED
+        sep = msx_culprit.gg_profile.CULPRIT_SEPARATOR
+        self.assertEqual(words(tables['hiragana']), [1, 0, 2, 5])
+        self.assertEqual(words(tables['drop']), [other, E])
+        self.assertEqual(words(tables['suffixes']), [other, other, E, other, E, E])
+        self.assertEqual(words(tables['names']), [3, 4, E, 0, 2, E, other, E, sep,
+                                                  6, 7, 8, 9, 10, 11, 12, E, sep, 5, E, E])
         self.assertEqual(tables['results'], bytes([9, 1, 2, 3]))
 
     def test_the_tables_reject_a_short_list(self):
         with self.assertRaises(ValueError):
-            msx_culprit.check_tables(dict(CHECK, results=[[9, 1, 2]]))
+            msx_culprit.check_tables(dict(CHECK, results=[[9, 1, 2]]), [], self.INDEX)
+
+    def test_the_font_must_have_every_stored_glyph(self):
+        for missing in (0, 0x10, 0x81):
+            index = self.INDEX.copy()
+            del index[missing]
+            with self.assertRaisesRegex(ValueError, 'font lacks'):
+                msx_culprit.check_tables(CHECK, [0x10, 0x11], index)
 
 
 class ProgramTest(unittest.TestCase):

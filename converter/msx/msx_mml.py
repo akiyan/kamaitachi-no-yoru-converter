@@ -573,8 +573,8 @@ def _part(song, name, line, parts, total, voices, used_voices, on_noise, rom, cu
         if following <= start:
             continue
         part = parts[str(note[3])]
-        if not drum_part:
-            # The sample's instrument: one of the chip's fifteen by number, or its one user instrument.
+        if not drum_part and not psg:
+            # Only an OPLL tone selects an instrument. An AY tone is always a square wave.
             chosen = song.get('msx_voices', {}).get(str(note[3]))
             if chosen is None:
                 raise ValueError(f'Sound {song["logical"]}: sample {note[3]} has no instrument in msx_voices '

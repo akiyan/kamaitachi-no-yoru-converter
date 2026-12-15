@@ -843,7 +843,7 @@ def forest_snow_starts(source):
             for k, token in enumerate(plain) if token == ('effect', gg_snow.FOREST_KIND)]
 
 
-def answer_paths(ways, offsets, links, tables, check, text):
+def answer_paths(ways, offsets, links, tables, check, text, keys_for=gg_names.culprit_keys, next_bank=NEXT_BANK):
     """A typeable example and the first instruction after the last automatic choice for each result."""
     for number, (way, positions) in enumerate(zip(ways, offsets)):
         for i, at in positions.items():
@@ -853,7 +853,7 @@ def answer_paths(ways, offsets, links, tables, check, text):
             first = next(k for k in range(i + 1, len(way.tokens)) if way.tokens[k][0] == 'answer')
             answers = []
             for result in sorted(set(check['results'][table])):
-                keys = gg_names.culprit_keys(tables, check, table, result)
+                keys = keys_for(tables, check, table, result)
                 if not keys:
                     raise ValueError(f'No keys for name check {table}, result {result}')
                 n, k, remaining = number, first, result
@@ -867,7 +867,7 @@ def answer_paths(ways, offsets, links, tables, check, text):
                         raise ValueError('No automatic choice for the rest of the name result')
                 answers.append(dict(result=result, keys=keys, offset=offsets[n][k]))
             yield dict(list=table, branch=example, keys=next(a['keys'] for a in answers if a['result'] == example),
-                       offset=at if text[at] != NEXT_BANK else (at // BANK + 1) * BANK, answers=answers)
+                       way=number, token=i, offset=at if text[at] != next_bank else (at // BANK + 1) * BANK, answers=answers)
 
 
 def build(source, output, rom, music=None, sfx=None):

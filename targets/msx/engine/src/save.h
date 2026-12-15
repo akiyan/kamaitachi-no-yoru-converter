@@ -8,6 +8,10 @@
 extern unsigned char save_bookmark;
 /* The page of the bookmark's newest record, or SAVE_NONE (no FM-PAC, no record, a key not in this ROM). */
 unsigned int save_resume_page(void);
+extern unsigned char working;
+void save_restore_story(void);
+void story_store(unsigned char *p) __banked;
+void story_load(const unsigned char *p) __banked;
 /* Save page n's key into the bookmark. */
 void save_page(unsigned int n);
 /* Clear both of the bookmark's slots ("erase the bookmark"). */

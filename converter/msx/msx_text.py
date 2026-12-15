@@ -37,7 +37,8 @@ crosses a bank, NEXT_BANK moves to the next):
   MUSIC_WAIT frames (2 bytes)         $1046 on a song: wait until it has played that long (its marker)
   PAGE n (2 bytes)                   page n starts (msx_save): save its key into bookmark 1
   SOUND k / SOUND_STOP k              start / stop effect k (msx_sfx)
-  SOUND_SWITCH loop, ending           stop the looping effect and play its ending
+  SOUND_SWITCH loop, ending, period, point, first (three words): change at the loop's next switch point
+  MUSIC_SECTION song, first, period (two words): start the second part at the next boundary
   WAIT_FRAMES n (2 bytes)             wait n frames (a pause, an animation's cel)
   SOUND_WAIT k, n (2 bytes)           $1046: wait while effect k plays, until n frames from its start (its end
                                      or its next marker; gg_sfx.commands)
@@ -58,8 +59,9 @@ crosses a bank, NEXT_BANK moves to the next):
   BLADES_CLOSE after (2) / BLADES_OPEN  $103A $1E: the blades close the picture from `after` frames after the
                                      last input; $14: the next picture opens with them (msx_blades)
   IRIS_CLOSE after (2) / IRIS_OPEN    $103A $0C / $0D: the same with the round iris (msx_blades' other tables)
-  CULPRIT list, branch                $103B $04 / $21: the culprit's name entry (msx_culprit, profile.c), its check's
-                                     list and the branch the route takes (only a name that takes it goes on)
+  CULPRIT list, example               $103B $04 / $21: store the entered name and the result of its check
+  ANSWER count                        branch on the result, carrying any remainder to another ANSWER
+  WORKING mask, bits / GATE mask      update the two working flags / branch on a flag
   SHUTTER                            $103A $07: the picture closed from the bottom in blinds, to black
   MORPH map + 1 | snow << 7           before the PICTURE of a picture loaded under a $103F step below 30: its
                                      colours go through that step's map of the source's morph from black
@@ -110,7 +112,7 @@ BLINK = 15
  MUSIC_FADE, PAGE, SOUND, SOUND_STOP, SOUND_SWITCH, WAIT_FRAMES, SHOW, SHOW_BLIND, FLASH, GRAY, DARKEN,
  SNOW, SNOW_STOP, CURTAINS, CURTAINS_STOP, STRETCH, BLADES_CLOSE, BLADES_OPEN, CREDITS, SOUND_WAIT,
  SOUND_FADE_IN, SOUND_FADE_OUT, INPUT_DELAY, BRANCH, JUMP, IRIS_CLOSE, IRIS_OPEN, SHUTTER, MORPH, WAVE, MUSIC_WAIT,
- CULPRIT) = range(47)
+ CULPRIT, ANSWER, WORKING, GATE, MUSIC_SECTION) = range(51)
 SELECTED_BITS = 3                   # of a CHOICE's second byte; the alternatives with a branch above them
 EFFECT_CURTAINS, EFFECT_STRETCH = 0x30, 0x06
 EFFECT_BLADES_CLOSE, EFFECT_BLADES_OPEN = 0x1E, 0x14
@@ -282,7 +284,8 @@ def wait_flags(tokens, index):
 
 
 def program(tokens, font, pictures=None, music=None, pages=None, positions=None, sounds=None, figures=None,
-            delays=None, fade_delays=None, snow_starts=None, branches=(), places=None, morphs=(), snowy=()):
+            delays=None, fade_delays=None, snow_starts=None, branches=(), places=None, morphs=(), snowy=(),
+            shares=None, links=None, offsets=None):
     """pictures: {picture: msx_scene record}; figures: msx_figures' commands (one per 'bg', 'bg_out',
     'figure' and 'effect' token: the changes it makes and the frames after each); music: msx_music.commands() (one per 'audio' token);
     without them the pictures or the songs are left out. pages: {clear token index: page number}
@@ -301,14 +304,15 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
     of their maps (gg_text.morph_steps); snowy: the pictures shown in snow (msx_figures' 'snowy')."""
     out = bytearray()
     pages = pages or {}
-    leaving = {}                        # (way, its choice's token): [(alternative, way leaving there)]
-    for number, branch in enumerate(branches, 1):
-        way = branch['way']
-        if way.option >> 8 - SELECTED_BITS:
-            raise ValueError('An alternative does not fit the choice\'s byte')
-        leaving.setdefault((way.parent, way.start - 1), []).append((way.option, number))
-    jumps = {}                          # way: where its BRANCH has the bank and the address
-    route_at = {}                       # the route's token: where its code starts (for JUMP)
+    if links is not None:
+        leaving = {here: [(option, dest) for option, dest in sorted(edges.items())
+                          if dest != (here[0], here[1] + 1)] for here, edges in links.items()}
+    else:
+        leaving = {}
+        for number, branch in enumerate(branches, 1):
+            way = branch['way']
+            leaving.setdefault((way.parent, way.start - 1), []).append((way.option, (number, way.start)))
+    jumps, at_of = [], []               # patch after all the ways, including forward references
     starts = {}                         # way: where its own code starts
 
     def emit(*values):
@@ -330,9 +334,10 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
         index = font.index[code]
         emit(GLYPH | index >> 8, index & 0xFF)
 
-    def lower(number, tokens, start, music, sounds, figures, delays, fade_delays, snow_starts, merge=None, rejoin=None):
+    def lower(number, tokens, start, music, sounds, figures, delays, fade_delays, snow_starts, share=None):
         """Way `number`'s own tokens (from `start`; the commands are its whole tokens'). One that rejoins the
         route stops at tokens[merge] and jumps to the route's token `rejoin`."""
+        at_of.append({})
         music = iter(music) if music is not None else None
         sounds = iter(sounds) if sounds is not None else None
         figures = iter(figures) if figures is not None else None
@@ -354,6 +359,12 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
 
         text_on = faded = False              # glyphs on the page; the picture faded out (for CULPRIT)
         for index, token in enumerate(tokens):
+            if index >= start:
+                at_of[number][index] = len(out)
+            if share and index == share[2]:
+                emit(JUMP, 0, 0, 0)
+                jumps.append((len(out) - 3, share[:2]))
+                return
             kind = token[0]
             if kind == 'morph':
                 step = token[1]
@@ -368,12 +379,6 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                 faded = True
             elif kind == 'bg':
                 faded = False
-            if index == merge:
-                at = route_at[rejoin]
-                emit(JUMP, at // BANK, at % BANK & 0xFF, 0x80 | at % BANK >> 8)
-                return
-            if number == 0:
-                route_at[index] = len(out)
             if index < start:
                 # before its own: the commands of the tokens are taken, the state they leave kept
                 if kind in ('bg', 'bg_out', 'figure', 'effect') and figures is not None:
@@ -476,6 +481,10 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                     emit(MUSIC_FADE, command[1], command[2] >> 8, command[2] & 0xFF, command[3])
                 elif command and command[0] == 'wait':
                     emit(MUSIC_WAIT, command[1] >> 8, command[1] & 0xFF)
+                elif command and command[0] == 'section':
+                    emit(MUSIC_SECTION, command[1], command[2] >> 8, command[2] & 255, command[3] >> 8, command[3] & 255)
+                elif command:
+                    raise ValueError(f'Unknown music command {command}')
                 effect = next(sounds) if sounds is not None else None
                 if command:
                     effect = None               # the songs' command: the sound is a song here, not an effect
@@ -484,7 +493,9 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                 elif effect and effect[0] == 'sound_stop':
                     emit(SOUND_STOP, effect[1])
                 elif effect and effect[0] == 'sound_switch':
-                    emit(SOUND_SWITCH, effect[1], effect[2])
+                    _, loop, ending, period, point, first = effect
+                    emit(SOUND_SWITCH, loop, ending, period >> 8, period & 255, point >> 8, point & 255,
+                         first >> 8, first & 255)
                 elif effect and effect[0] in ('sound_fade_in', 'sound_fade_out'):
                     frames = min(effect[2], 65535)
                     emit(SOUND_FADE_IN if effect[0] == 'sound_fade_in' else SOUND_FADE_OUT, effect[1], frames >> 8,
@@ -499,8 +510,16 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                 emit(CREDITS)
             elif kind == 'culprit':
                 emit(CULPRIT, token[1], token[2])
+            elif kind == 'working':
+                emit(WORKING, token[1], token[1] * token[2])
+            elif kind == 'answer':
+                emit(ANSWER, token[2])
+            elif kind == 'gate':
+                emit(GATE, token[3])
             elif kind == 'choice':
                 left = leaving.get((number, index), [])
+                if len(token[2]) > 8 - SELECTED_BITS:
+                    raise ValueError('Too many alternatives for the choice byte')
                 emit(CHOICE, len(token[2]), token[1] | sum(1 << SELECTED_BITS + option for option, _ in left))
                 for label, body in token[2]:
                     index_ = font.index[label]
@@ -513,20 +532,25 @@ def program(tokens, font, pictures=None, music=None, pages=None, positions=None,
                         else:
                             emit(LF)
                 emit(CHOOSE)
-                for option, taken in left:
+            if kind in ('choice', 'gate', 'answer'):
+                for option, taken in leaving.get((number, index), []):
                     emit(BRANCH, option, 0, 0, 0)
-                    jumps[taken] = len(out) - 3
+                    jumps.append((len(out) - 3, taken))
+        at_of[number][len(tokens)] = len(out)
         emit(END)
 
     lower(0, tokens, 0, music, sounds, figures, delays, fade_delays, snow_starts)
     for number, branch in enumerate(branches, 1):
         way = branch['way']
-        if number not in jumps:
-            raise ValueError('A branch\'s choice is not in the program before it')
-        at = starts[number] = len(out)          # (a NEXT_BANK there is followed, as anywhere)
-        out[jumps[number]:jumps[number] + 3] = bytes([at // BANK, at % BANK & 0xFF, 0x80 | at % BANK >> 8])
+        starts[number] = len(out)          # (a NEXT_BANK there is followed, as anywhere)
+        share = shares[number] if shares else (0, way.rejoin, way.merge) if way.merge is not None else None
         lower(number, way.tokens, way.start, branch.get('music'), branch.get('sounds'), branch.get('figures'),
-              branch.get('delays'), branch.get('fade_delays'), branch.get('snow_starts'), way.merge, way.rejoin)
+              branch.get('delays'), branch.get('fade_delays'), branch.get('snow_starts'), share)
+    for pos, (number, index) in jumps:
+        at = at_of[number][index]
+        out[pos:pos + 3] = bytes([at // BANK, at % BANK & 0xFF, 0x80 | at % BANK >> 8])
+    if offsets is not None:
+        offsets.extend(at_of)
     if places is not None:
         places.update(starts)
     if font.index and max(font.index.values()) >= 0x8000:
@@ -553,7 +577,8 @@ def stamp(screen, font, code, x, y, ink=TEXT_INK):
 
 class Layout:
     """The runtime's layout (text.c), giving the screen at every button wait."""
-    def __init__(self, font, names):
+    def __init__(self, font, names, render=True):
+        self.render = render
         self.font, self.names = font, names
         self.screen = {}
         self.shots = []                         # per wait: (screen copy, cursor (code, x, y))
@@ -573,7 +598,8 @@ class Layout:
 
     def put(self, code, ink=TEXT_INK):
         if self.y + 16 <= BOTTOM:
-            stamp(self.screen, self.font, code, self.x, self.y, ink)
+            if self.render:
+                stamp(self.screen, self.font, code, self.x, self.y, ink)
         else:
             self.clipped += 1
         self.x += self.font.width[code] + GAP
@@ -625,6 +651,8 @@ class Layout:
         self.flush(not flags & WAIT_LINE)
         if flags & WAIT_LINE:
             self.newline()
+        if not self.render:
+            return
         code, x, y = self.cursor(flags)
         shot = dict(self.screen)
         if y + 16 <= BOTTOM:
@@ -696,23 +724,29 @@ class Layout:
 
 
 def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, sounds=None, figures=None,
-          delays=None, fade_delays=None, snow_starts=None, branches=(), morphs=(), snowy=()):
+          delays=None, fade_delays=None, snow_starts=None, branches=(), morphs=(), snowy=(),
+          ways=None, shares=None, links=None, coverage=None, rom=None):
     """Write font.bin and text.bin into output; returns (streams, defines, report).
     pictures: {picture: msx_scene record} for PICTURE; music: msx_music.commands() for MUSIC;
     pages: msx_save.pages() for PAGE (the report's 'page_positions'); branches: program()'s (the ways that
     leave the route; the report's 'branches': per way its parent, the number of its choice among its tokens'
     choices, the alternative, and where its own code starts)."""
     output.mkdir(parents=True, exist_ok=False)
-    font = Font(glyphs, set().union(used_codes(tokens, names), *(used_codes(b['way'].tokens, names) for b in branches)))
-    for own in [tokens] + [b['way'].tokens[b['way'].start:] for b in branches]:
-        layout = Layout(font, names)
+    extra = []
+    if rom is not None:
+        import gg_text, msx_culprit, profile_source
+        extra = sorted(msx_culprit.story_codes(rom))
+    font = Font(glyphs, set(extra).union(used_codes(tokens, names), *(used_codes(b['way'].tokens, names) for b in branches)))
+    sample = names + [[max(extra, key=font.width.get)] * 6] * 3 if extra else names
+    for number, own in enumerate([tokens] + [b['way'].tokens[b['way'].start:] for b in branches]):
+        layout = Layout(font, sample, render=False)
         layout.run(own)
         if layout.clipped:
-            raise ValueError(f'{layout.clipped} glyphs fall below the screen')
-    positions, places = [], {}
+            raise ValueError(f'{layout.clipped} glyphs fall below the screen on way {number}')
+    positions, places, offsets = [], {}, []
     marks = {page[0]: n for n, page in enumerate(pages or [])}
     data, text = font.data(), program(tokens, font, pictures, music, marks, positions, sounds, figures, delays,
-                                              fade_delays, snow_starts, branches, places, morphs, snowy)
+                                              fade_delays, snow_starts, branches, places, morphs, snowy, shares, links, offsets)
     (output / 'font.bin').write_bytes(data)
     (output / 'text.bin').write_bytes(text)
     names_c = ','.join('{' + ','.join(str(font.index[c]) for c in n) + (',' if n else '') + '0xFFFF}' for n in names)
@@ -726,6 +760,10 @@ def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, 
                                  waits=sum(1 for t in b['way'].tokens[b['way'].start:b['way'].merge]
                                            if t[0] in ('para', 'wait', 'choice')))
                             for n, b in enumerate(branches, 1)])
+    if ways is not None:
+        report.update(shares=shares, coverage=coverage, culprit=list(gg_text.answer_paths(
+            ways, offsets, links, msx_culprit.Parts(rom, glyphs), profile_source.culprit(rom), text,
+            msx_culprit.culprit_keys, NEXT_BANK)))
     (output / 'text.json').write_text(json.dumps(report, indent=2) + '\n')
     defines = dict(TEXT_OPTION_GAP=OPTION_GAP, TEXT_BLINK=BLINK,
                    TEXT_CURSOR_ARROW=font.index[CURSOR_ARROW], TEXT_CURSOR_PAGE=font.index[CURSOR_PAGE],
@@ -733,4 +771,8 @@ def build(output, tokens, glyphs, names, pictures=None, music=None, pages=None, 
                    TEXT_NAME_CODES='{' + ','.join('{' + ','.join(str(c) for c in (list(n) + [0xFFFF] * 6)[:6]) + '}'
                                                   for n in names) + '}',
                    GLYPHS_PER_BANK=GLYPHS_PER_BANK, CROP_TOP=CROP_TOP)
+    if extra:
+        if len(extra) > 255:
+            raise ValueError('The bookmark needs one byte per name glyph')
+        defines['STORED_GLYPHS'] = '{65535,' + ','.join(str(font.index[c]) for c in extra) + '}'
     return {'font': data, 'text': text}, defines, report

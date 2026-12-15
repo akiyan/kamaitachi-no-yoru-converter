@@ -16,12 +16,14 @@ shadow entry, 14, is black and never fades, so figures use it). The burn map of 
 where the bare picture has that entry, matched by luminance and three times the colour difference
 (as the Mega Drive's burn tables: purple figures turned grey by the plain distance).
 On the route every figure has the same colour ($04E7), so a mask is one bit a pixel. The ways that leave
-the route (route_text.ways) have more: a figure in another colour ($103C-$103E, gg_scene.TINT), the figures
-squashed out of the screen ($4E) and the end's glyph ($4B) are states drawn as the source does
+the route (route_text.ways) have more: a figure in another colour ($103C-$103E, gg_scene.TINT) and the figures
+squashed out of the screen ($4E) are states drawn as the source does
 (gg_scene.render) and matched to their picture's entries, as the lens's (matched()); a tinted figure's
 pixels count for the picture's inks. The red noise ($1D) and the blood ($0E) are pictures of their own
 (gg_scene.RED_NOISE, BLOOD; PSEUDO): the noise is the source's texture with its colour numbers (msx_noise),
-the blood's states are fitted together.
+the blood's states are fitted together. Stamp the end's glyph ($4B) in text white even on a black picture;
+the program tags the changes that erase the text with or without it ($51/$50), those showing the two reds
+of the slanted wipe ($3A, both entries shown alike), and the white flash ($16) that needs no bitmap (scene_show and tones.c).
 
 figures.bin: per part of a change 3 bytes of index (its bank from the stream's first, its address in the
 window, | CONTINUED when the change goes on in the next part), then the parts, none across a bank. The
@@ -72,19 +74,66 @@ CHROMA = 3
 
 
 PSEUDO = (gg_scene.RED_NOISE, gg_scene.BLOOD)       # pictures an effect makes (no background of the ROM)
-DRAWN = (gg_scene.COLLAPSE, gg_scene.END_GLYPH)     # marks of a state drawn whole (matched())
+EFFECT_WHITE, EFFECT_WIPE, EFFECT_DISSOLVE_TEXT = 0x16, 0x3A, 0x50
+# SHOW's top bits are free: even an index filling its bank has only 5461 entries.
+SHOW_DISSOLVE, SHOW_WIPE, SHOW_WHITE = 0x2000, 0x4000, 0x8000
+NO_CHANGE = 0x1FFF
+WIPE_INK, WIPE_RED = 11, 12
 
 
 def plan(tokens, source, rom, states=None):
     """gg_scene.plan for a way: (states, per 'bg' / 'bg_out' / 'figure' / 'effect' token its command,
     the pictures shown while it snows). states: those of the ways before, extended."""
-    return gg_scene.plan(tokens, source, rom, states)
+    states, commands, snowy = gg_scene.plan(tokens, source, rom, states)
+    shown = None
+    for t, cmd in zip((t for t in tokens if t[0] in ('bg', 'bg_out', 'figure', 'effect')), commands):
+        if t[0] == 'effect' and not cmd['steps'] and shown is not None and t[1] in (
+                gg_scene.EFFECT_END_GLYPH, gg_scene.EFFECT_DISSOLVE):
+            # Even after a fade to black the text palette, and thus the end mark, is visible.
+            bg, figures, cels = states[shown]
+            marks = dict(figures)
+            schedule = []
+            if t[1] == gg_scene.EFFECT_END_GLYPH:
+                schedule = [(k, stay) for k, (_, stay) in enumerate(gg_scene.END_GLYPH_STEPS)]
+            elif gg_scene.END_GLYPH in marks:
+                schedule = [(len(gg_scene.END_GLYPH_STEPS) + k, gg_scene.DISSOLVE_STAY)
+                            for k in range(gg_scene.DISSOLVE_STEPS - 1)] + [(None, gg_scene.DISSOLVE_STAY)]
+            for k, stay in schedule:
+                if k is None:
+                    del marks[gg_scene.END_GLYPH]
+                else:
+                    marks[gg_scene.END_GLYPH] = k
+                state = bg, tuple(sorted(marks.items())), cels
+                if state not in states:
+                    states.append(state)
+                cmd['steps'].append((states.index(state), stay))
+        if cmd.get('steps'):
+            shown = cmd['steps'][-1][0]
+        if t[0] == 'effect' and t[1] == EFFECT_WIPE:
+            if shown is None:
+                raise ValueError('A red wipe without a picture')
+            cmd['wipe'] = shown
+    return states, commands, snowy
 
 
 def drawn(state):
-    """Whether a state on a background is drawn whole from the source's rendering: the figures squashed, the
-    end's glyph, a figure in another colour."""
-    return any(f in DRAWN or (f & gg_scene.TINT and f > 0xFFFF) for f, _ in state[1])
+    """Whether to draw a whole state from the source: squashed figures or a figure in another colour."""
+    return any(f == gg_scene.COLLAPSE or (f & gg_scene.TINT and f > 0xFFFF) for f, _ in state[1])
+
+
+def marked(indices, rom, step):
+    """Use the text's white even on a black picture, leaving the fitted pixels below it alone."""
+    x, y = gg_scene.END_GLYPH_AT
+    y -= msx_picture.CROP_TOP
+    out = indices.copy()
+    out[y:y + 32, x:x + 32][gg_scene.end_glyph(rom, step)] = msx_picture.TEXT_INK
+    return out
+
+
+def dissolve_rows():
+    """Each 8x8 AND mask packed as SCREEN5 nibbles, high bit at the left."""
+    bits = np.unpackbits(np.array(gg_scene.dissolve_masks(), np.uint8)).reshape(-1, 8, 8)
+    return ((bits[:, :, ::2] * 240) | (bits[:, :, 1::2] * 15)).tobytes()
 
 
 def blinds(tokens, origins, events, rom):
@@ -152,13 +201,15 @@ def inks(pixels, colors):
     return out[:INKS]
 
 
-def fit_picture(bare_image, burned_images, masks, snow=False):
+def fit_picture(bare_image, burned_images, masks, snow=False, wipe=False):
     """A picture and its states with figures: (indices (212, 256), its 13 entries, burn map (16), its first
     figure ink (13: none)). A picture shown while it snows keeps its last entry for the snow's colour."""
-    last = msx_picture.PICTURE_COLORS - (1 if snow else 0)
+    last = WIPE_INK if wipe else msx_picture.PICTURE_COLORS - int(snow)
+    # The wipe borrows the snow's slot (never active together) and one other.
+    extra = [(0, 0, 0)] * (msx_picture.PICTURE_COLORS - int(snow) - last)
     if not burned_images:
         indices, colors = msx_picture.fit(bare_image, last)
-        return indices, with_snow(colors, snow), list(range(16)), msx_picture.PICTURE_COLORS
+        return indices, with_snow(colors + extra, snow), list(range(16)), msx_picture.PICTURE_COLORS
     count = last - INKS
     indices, colors = msx_picture.fit(bare_image, count)
     crops = [np.asarray(image.convert('RGB'))[msx_picture.CROP_TOP:msx_picture.CROP_TOP + msx_picture.HEIGHT]
@@ -166,7 +217,7 @@ def fit_picture(bare_image, burned_images, masks, snow=False):
     under = np.concatenate([crop[covered] for crop, covered in zip(crops, masks)])
     colors = colors + inks(under, colors)
     colors += [(0, 0, 0)] * (last - len(colors))
-    colors = with_snow(colors, snow)
+    colors = with_snow(colors + extra, snow)
     candidates = list(range(msx_picture.PICTURE_COLORS)) + [BLACK]
     palette = [eight_bit(colors[c]) for c in range(msx_picture.PICTURE_COLORS)] + [eight_bit((0, 0, 0))]
     votes = np.zeros((16, len(candidates)), dtype=np.int64)
@@ -475,7 +526,10 @@ def pack(figures, ways, pages, pictures):
         resumes[picture, n] = chain
     data, firsts = stream(list(unique), list(chains), figures['report'])
     for cmd in commands:
-        cmd['steps'] = [((NONE if n == NONE else firsts[unique[records[n]]]), *rest) for n, *rest in cmd['steps']]
+        tag = cmd.get('show', 0)
+        missing = NO_CHANGE if tag else NONE
+        cmd['steps'] = [(tag | (missing if n == NONE else firsts[unique[records[n]]]), *rest)
+                        for n, *rest in cmd['steps']]
     for i, (token, key, picture, song, n, *rest) in enumerate(pages):
         change = NONE
         if picture is not None and n != NONE:
@@ -516,6 +570,8 @@ def build(source, rom, ways, pictures_used, blinds=None):
         _, steps, snow = plan(tokens, source, rom, states)
         commands.append(steps)
         snowy |= snow
+    wipes = {cmd['wipe'] for way in commands for cmd in way if 'wipe' in cmd}
+    wipe_pictures = {states[n][0] for n in wipes}
     found = gg_scene.resources(source)
     sets = gg_scene.figure_sets(source)
     # the states whose figures stand as they are: their masks, and their pixels for the picture's inks
@@ -545,21 +601,24 @@ def build(source, rom, ways, pictures_used, blinds=None):
         if cels:
             # the curtains ($30): a palette animation (curtain_fit), its last entry kept for the snow they blow
             # in (msx_particles); every state of theirs is the same bitmap
-            if own or len(cels) != 9:
-                raise ValueError(f'A picture with curtains and figures, or not their 9 states: {picture}')
+            if any(figures_of(states[n]) for n in cels) or len(cels) != 9:
+                raise ValueError(f'Figures during curtains, or not their 9 states: {picture}')
             indices, colors, sides = curtain_fit([gg_scene.render(source, found, sets, states[n], rom) for n in cels])
             pictures[picture] = (indices, with_snow(colors, True), list(range(16)), msx_picture.PICTURE_COLORS)
             images.update({n: indices for n in cels})
+            # When the curtains aren't moving, fit any people to the room's palette.
+            for n in own:
+                images[n] = matched(source, found, sets, states[n], rom, indices, pictures[picture][1])
             curtains[picture] = sides
             continue
         pictures[picture] = fit_picture(gg_scene.source_image(source, found[picture]),
                                         [gg_scene.render(source, found, sets, states[n], rom) for n in own],
-                                        [covered[n] for n in own], picture in snowy)
-    # the states drawn whole: the figures squashed, the end's glyph, a figure in another colour; then the lens
+                                        [covered[n] for n in own], picture in snowy, picture in wipe_pictures)
+    # the states drawn whole: the figures squashed, a figure in another colour; then the lens
     # ($0B / $37: its figures, if any, drawn as the source)
     images.update({n: matched(source, found, sets, state, rom, *pictures[state[0]][:2])
                    for n, state in enumerate(states) if state[0] in pictures and state[0] not in PSEUDO
-                   and state[2] is None and drawn(state)})
+                   and state[2] is None and drawn(state) and n not in images})
     images.update({n: lensed(source, found, sets, state, rom, *pictures[state[0]][:2])
                    for n, state in enumerate(states) if dict(state[1]).get(gg_scene.LENS) is not None
                    and state[0] in pictures})
@@ -570,6 +629,21 @@ def build(source, rom, ways, pictures_used, blinds=None):
         if n in images:
             return images[n]
         return burned(indices, covered[n], pictures[picture][2]) if n in covered else indices
+
+    for n, (picture, marks, _) in enumerate(states):
+        if gg_scene.END_GLYPH in dict(marks):
+            images[n] = marked(image(n, picture), rom, dict(marks)[gg_scene.END_GLYPH])
+
+    red = {}
+    for n in sorted(wipes):
+        picture = states[n][0]
+        before = image(n, picture)
+        after = np.full_like(before, WIPE_RED)
+        if n in covered:
+            after[covered[n]] = WIPE_INK
+        red[n] = len(records)
+        records.append(explicit_record(before, after, JOIN))
+        record_pictures.append(picture)
 
     def change(before, after):
         picture = states[after][0]
@@ -610,10 +684,21 @@ def build(source, rom, ways, pictures_used, blinds=None):
                 steps.append((change(shown, state), frames, blind.get(index) if k == 0 else None))
                 full.setdefault(state, change(None, state))
                 shown = state
+            if token[0] == 'effect':
+                effect = token[1]
+                if effect in (EFFECT_DISSOLVE_TEXT, gg_scene.EFFECT_DISSOLVE):
+                    entry['show'] = SHOW_DISSOLVE
+                    if not steps:       # $50, or $51 with no end mark
+                        steps = [(NONE, gg_scene.DISSOLVE_STAY, None)] * gg_scene.DISSOLVE_STEPS
+                elif effect == EFFECT_WHITE:
+                    entry['show'], steps = SHOW_WHITE, [(NONE, 0, None)]
+                elif effect == EFFECT_WIPE:
+                    entry['show'], steps = SHOW_WIPE, [(red[command['wipe']], 0, None)]
             own.append(dict(entry, token=index, steps=steps, state=shown))   # the figures stay after a fade-out
         out.append(own)
     script = gg_scene.curtain_effect(source).load(rom)['script'] if curtained else []
-    defines = dict(CURTAIN_MOST=max(CURTAIN_SPLIT[1:]), CURTAIN_STEPS=max(1, len(script)),
+    defines = dict(DISSOLVE_ROWS=list(dissolve_rows()),
+                   CURTAIN_MOST=max(CURTAIN_SPLIT[1:]), CURTAIN_STEPS=max(1, len(script)),
                    CURTAIN_SCRIPT='{' + ','.join(f'{delay},{CURTAIN_CELS[cel]}' for delay, cel in script or [(0, 0)]) + '}')
     report = dict(states=len(states), figure_states=len(with_figures),
                   pictures_with_figures=sorted({states[n][0] for n in with_figures}))

@@ -32,7 +32,7 @@ CODE_LIMIT = 0x8000                 # page 2 is the data window
 FIRST_DATA_BANK = 1
 ASM_SOURCES = ('crt0.s', 'far.s', 'blit.s', 'fm.s', 'out.s', 'figure.s', 'flakes.s', 'particles_s.s', 'wave.s')
 C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front.c', 'profile.c', 'snow.c', 'tones.c',
-             'credits.c', 'particles.c', 'shutter.c', 'stretch.c', 'wave_c.c', 'culprit.c')
+             'credits.c', 'particles.c', 'shutter.c', 'stretch.c', 'wave_c.c', 'culprit.c', 'music_turn.c', 'story.c')
 # The culprit's name check is the Mega Drive runtime's culprit.c (with the Game Gear's), from there.
 SHARED_SOURCES = ROOT / 'targets/md/engine/src'
 # Code that runs only before the story (the screens before it), rarely (the staff roll, the curtains' snow, the
@@ -51,14 +51,16 @@ RAM_CODE, RAM_CODE_BYTES = 0xD000, 0x2000
 # frame interrupt enters bank 0 through it. Code here may call only RAM (its code and variables), its own
 # bank and bank 0's __banked functions; neither it nor RAM_C_SOURCES (which it calls) may use an SDCC library
 # routine (multiplication, division: they are in bank 0): check_banks().
-BANK1_C_SOURCES = ('front.c', 'profile.c', 'credits.c', 'particles.c', 'stretch.c', 'culprit.c', 'tones.c')
+BANK1_C_SOURCES = ('front.c', 'profile.c', 'credits.c', 'particles.c', 'stretch.c', 'culprit.c', 'tones.c',
+                   'music_turn.c', 'story.c')
 CODE1_BANK = 1
 CODE1_BASE = CODE1_BANK << 16 | CODE_START
 FIRST_STREAMS = ('code1',)
 ROM_NAME = 'rom.rom'
 # runtime variables the checks read (build.json symbols)
 WATCHED = {'_frames': 2, '_ready': 1, '_text_waits': 2, '_text_done': 1, '_fm_kind': 1, '_fm_slot': 1,
-           '_save_count': 2, '_text_resumed': 1, '_profile_waits': 1, '_culprit_called': 1}
+           '_save_count': 2, '_text_resumed': 1, '_profile_waits': 1, '_culprit_called': 1,
+           '_culprit_answer': 1, '_text_pc': 2, '_text_bank': 1, '_working': 1}
 
 
 def tool(name):

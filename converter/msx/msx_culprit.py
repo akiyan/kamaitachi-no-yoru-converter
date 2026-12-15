@@ -26,13 +26,13 @@ the source; without the cursor the rectangle is copied back from the kept page. 
 table cell's rectangle laid over its place, black first. This needs every cell's glyph within its cursor's
 rectangle and nothing else there (layout_checks).
 
-"End" (the button, or RETURN for the source's Start) goes on only with a name the source's check (the
-Mega Drive runtime's culprit.c) takes to the route's branch; another is cleared for another try, as on the
-Mega Drive and the Game Gear. Entry is that state machine in Python (the source's moves as the Mega Drive's
-profile.c has them), for the checks; culprit_keys() gives the keys that type the route's name.
+"End" (the button, or RETURN for the source's Start) returns the source's answer and the name for later
+text: the person's first listed name on a match, the typed name otherwise. Entry models it in source
+codes; culprit_keys() gives the keys to reach each answer, including no match.
 
-The stream: the header (HEADER_FIELDS, words), the palettes, the pulse, the hiragana table (source codes),
-the check's tables (culprit.c's: words, then the lists' results), then the screen's codes (one bank).
+The stream: the header (HEADER_FIELDS, words), the palettes, the pulse, the hiragana table, the check's
+tables (culprit.c's: words, then the lists' results), then the screen's codes (one bank). As on the Game
+Gear, the runtime types and checks in the story font's indices so the name is ready to print.
 """
 from pathlib import Path
 import sys
@@ -47,6 +47,7 @@ import msx_picture  # noqa: E402
 import msx_runs  # noqa: E402
 import msx_video as video  # noqa: E402
 import gg_names  # noqa: E402
+import gg_profile  # noqa: E402
 
 BANK = 0x4000
 END = 0xFF                              # the codes' end (out.s's vdp_unpack)
@@ -81,7 +82,7 @@ PULSE_GRAY = 3                          # frames the cursor is gray when the scr
 # the screen shows at C + SHOW, the cursors go at E + CURSORS, black at E + BLACK, the story goes on at E + RESUME.
 SHOW, CURSORS_GO, BLACK_AT, RESUME = 40, 2, 4, 25
 HEADER_FIELDS = ('palette', 'after', 'pulse', 'pulse_steps', 'hiragana', 'drop', 'suffixes', 'names', 'separator',
-                 'results', 'lists', 'people', 'placeholder', 'screen')
+                 'results', 'lists', 'people', 'space', 'screen')
 
 
 def cell_box(row, column):
@@ -220,14 +221,15 @@ def layout_checks(parts):
 class Entry:
     """The entry's state as the runtime moves it (the source's moves, as the Mega Drive's profile.c editName
     has them for the culprit): keys up, down, left, right, one (A: space or the button), two (B: ESC, back)
-    and end (RETURN, the source's Start). culprit: (check, list, branch): "end" goes on only with a name the
-    check takes to `branch`, another is cleared. Each press returns the sounds it plays ('decide', 'switch')."""
+    and end (RETURN, the source's Start). culprit: (check, list). Each press returns the sounds it plays
+    ('decide', 'switch'). On "end", answer and stored are the result and the six codes the story keeps."""
 
     def __init__(self, parts, culprit):
         self.parts, self.culprit = parts, culprit
         self.name = [None] * PLACES
         self.place = self.row = self.column = self.side = 0
         self.ended = False
+        self.answer = self.stored = None
 
     def state(self):
         return dict(name=list(self.name), place=self.place, row=self.row, column=self.column, side=self.side,
@@ -253,12 +255,10 @@ class Entry:
     def end(self, sounds):
         if self.name[0] is not None:
             sounds.append('decide')
-        check, list_index, branch = self.culprit
+        check, list_index = self.culprit
         typed = [profile_source.CULPRIT_END if c is None else c for c in self.name]
-        if profile_source.culprit_branch(check, list_index, typed) == branch:
-            self.ended = True
-            return
-        self.name, self.place = [None] * PLACES, 0
+        self.answer, self.stored = profile_source.culprit_check(check, list_index, typed)
+        self.ended = True
 
     def press(self, key):
         sounds = []
@@ -317,13 +317,14 @@ def culprit_keys(parts, check, list_index, branch):
     can type, then end it; [] when there is none. The cursor goes down or up to the glyph's row, then left
     or right."""
     cells = {code: divmod(k, COLUMNS) for k, code in enumerate(parts.hiragana) if code != TYPED_SPACE}
-    for person, names in enumerate(check['people']):
-        if check['results'][list_index][person + 1] != branch:
+    # Result zero in the table (not necessarily branch 0) is for an unknown person.
+    for person, names in enumerate([[[code] for code in cells], *check['people']]):
+        if check['results'][list_index][person] != branch:
             continue
         for name in names:
             if len(name) > PLACES or any(code not in cells for code in name):
                 continue
-            entry, keys = Entry(parts, (check, list_index, branch)), []
+            entry, keys = Entry(parts, (check, list_index)), []
             for code in name:
                 r, c = cells[code]
                 while entry.row != r:
@@ -335,7 +336,7 @@ def culprit_keys(parts, check, list_index, branch):
                 keys.append('one')
                 entry.press('one')
             entry.press('end')
-            if entry.ended:
+            if entry.answer == branch:
                 return keys + ['end']
     return []
 
@@ -356,24 +357,31 @@ def words(values):
     return b''.join(int(v).to_bytes(2, 'little') for v in values)
 
 
-def check_tables(check):
-    """culprit.c's tables (CulpritCheck) in the source's codes: drop, suffixes and names as words ($FFFF ends
-    each; a second ends the lists), the lists' results as bytes."""
+def stored_codes(check, hiragana):
+    """Every possible stored name: typed characters (including space) and each person's first name."""
+    return {TYPED_SPACE, *hiragana, *(c for group in check['people'] for c in group[0])}
+
+
+def story_codes(rom):
+    return stored_codes(profile_source.culprit(rom), profile_source.table(rom)['hiragana'])
+
+
+def check_tables(check, hiragana, index):
+    """Build both the keyboard and culprit.c's tables with the same story font indices."""
     if any(len(results) != len(check['people']) + 1 for results in check['results']):
         raise ValueError('A list of the check\'s results is not one for no match and one per person')
-    end = [profile_source.CULPRIT_END]
-    names = []
-    for person, group in enumerate(check['people']):
-        names += ([check['separator']] if person else []) + [c for name in group for c in name + end]
-    return dict(drop=words(check['drop'] + end),
-                suffixes=words([c for suffix in check['suffixes'] for c in suffix + end] + end),
-                names=words(names + end),
-                results=bytes(b for results in check['results'] for b in results))
+    missing = stored_codes(check, hiragana) - index.keys()
+    if missing:
+        raise ValueError(f'The story font lacks stored culprit name glyphs: {sorted(missing)}')
+    tables = gg_profile.culprit_tables(check, index)
+    return dict(hiragana=words(index[c] for c in hiragana),
+                **{name.removeprefix('culprit_'): data for name, data in tables.items()})
 
 
-def build(rom, glyphs, text_palette):
+def build(rom, glyphs, text_palette, story_font):
     """(stream, defines, report). text_palette: the story's 16 entries (msx_picture.TEXT_PALETTE, RGB 3-bit
-    triples) for after the entry: the picture's black, the text's as they are."""
+    triples) for after the entry: the picture's black, the text's as they are. story_font: msx_text's
+    report['codes'], in font order."""
     parts = Parts(rom, glyphs)
     layout_checks(parts)
     if PLACES != profile_source.CULPRIT_NAME_MAX:
@@ -388,17 +396,17 @@ def build(rom, glyphs, text_palette):
     pulse = bytearray()
     for level, frames in gg_names.PULSE:
         pulse += palette_bytes([(0, level, 0)]) + bytes([frames])
-    tables = check_tables(check)
+    index = {code: i for i, code in enumerate(story_font)}
+    tables = check_tables(check, parts.hiragana, index)
     parts_ = dict(palette=palette_bytes(colours), after=bytes(after), pulse=bytes(pulse),
-                  hiragana=words(parts.hiragana), drop=tables['drop'], suffixes=tables['suffixes'],
-                  names=tables['names'], results=tables['results'], screen=codes)
+                  **tables, screen=codes)
     header = 2 * len(HEADER_FIELDS)
     data, offsets = bytearray(header), {}
     for name, blob in parts_.items():
         offsets[name] = 0x8000 + len(data)
         data += blob
-    values = dict(offsets, pulse_steps=len(gg_names.PULSE), separator=check['separator'],
-                  lists=len(check['results']), people=len(check['people']), placeholder=parts.placeholder)
+    values = dict(offsets, pulse_steps=len(gg_names.PULSE), separator=gg_profile.CULPRIT_SEPARATOR,
+                  lists=len(check['results']), people=len(check['people']), space=index[TYPED_SPACE])
     data[:header] = words(values[name] for name in HEADER_FIELDS)
     if len(data) > BANK:
         raise ValueError(f'The culprit\'s name entry takes {len(data)} bytes, more than a bank')

@@ -76,7 +76,7 @@ def pages(tokens, origins, events, pictures=None, music=None, figures=None, full
         elif kind == 'audio' and music is not None:
             command = music[audio]
             audio += 1
-            if command and command[0] == 'play':
+            if command and command[0] in ('play', 'section'):
                 song = command[1]
             elif command and command[0] == 'fade' and command[3]:
                 song = None

@@ -26,8 +26,8 @@ AY's registers from those traces itself (not from the Game Gear's PSG streams):
 - a steady noise's loop (the Game Gear's swell: the winds) keeps the trace's start, then swells slowly:
   a volume step either way and its noise a little higher as it rises.
 
-The effects that the Game Gear plays as PCM (the screams) are not played yet: their waits keep their
-length.
+For the effects the Game Gear plays as PCM (the screams), trace the same span of the original instead
+and follow it on the AY too. That keeps the wait lengths without stopping the text to play a sample.
 
 Stream (music.c plays it beside the song, a group a frame):
   0x40 | r, v    write v to AY register r (0-10; in 7 only the effect's channels' bits count)
@@ -597,23 +597,30 @@ def match_level(states_at, target):
     return best[1:]
 
 
-def build(source, output, tokens, others=()):
+def pcm_window(sound, trace):
+    """Trace matching GG's PCM render: keep its 35 ms of leading silence and its one-shot length."""
+    start = max(0, gg_sfx.first_sound(trace) - round(.035 * FPS))
+    if start + sound['frames'] > len(trace):
+        raise ValueError(f'Short source trace for sound {sound["logical"]}')
+    return dict(sound, trace=sound['logicals'], trace_start=start, swell=None)
+
+
+def build(source, output, tokens, others=(), jobs=1):
     """The route's effects as AY streams (others: the tokens of the ways that leave it, their effects too):
     gg_sfx.build() gives their traces and windows; write sfx.bin
     and sfx.json; returns the report (gg_sfx's rows, with each effect's MSX design and place)."""
     settings = json.loads(SETTINGS.read_text())
     voices = json.loads(gg_sfx.VOICES.read_text())['sounds'] if gg_sfx.VOICES.exists() else {}
-    gg = gg_sfx.build(source, output / 'gg', tokens, others=others)
+    gg = gg_sfx.build(source, output / 'gg', tokens, jobs=jobs, others=others)
     keys = {tuple(row['trace']): row['trace_start'] + row['frames'] for row in gg['sounds'] if 'trace' in row}
-    found = gg_sfx.traces(source, list(keys), lengths=keys)
+    keys.update({tuple(row['logicals']): row['frames'] for row in gg['sounds'] if 'pcm_samples' in row})
+    found = gg_sfx.traces(source, list(keys), jobs=jobs, lengths=keys)
     spectra = Spectra(gg_sfx.trace_samples(source, keys))
     offset_db = music_offset(settings)
     streams, rows = [], []
     for index, sound in enumerate(gg['sounds']):
         if 'pcm_samples' in sound:
-            streams.append([bytes([WAIT | 1, END])])
-            rows.append(dict(sound, msx_channels=0, pcm_skipped=True))
-            continue
+            sound = pcm_window(sound, found[tuple(sound['logicals'])])
         name = gg_sfx.name(sound['logicals']) + (f':{sound["switch"]}' if sound.get('switch') is not None else '')
         own = dict(voices.get(gg_sfx.name(sound['logicals']), {}))
         own = {k: v for k, v in own.items() if k in ('tones', 'partials', 'clicks', 'same_pitch')}
@@ -627,6 +634,8 @@ def build(source, output, tokens, others=()):
             body = trace[start:start + sound['frames']]
         plan, mask, family, means = design(body, spectra, options, own.get('family'),
                                            settings.get('margin_db', 2.0), seed=index)
+        if 'pcm_samples' in sound and not mask:
+            raise ValueError(f'No AY channel for sound {name}')
         loop_frame = sound['loop']
 
         def states_at(offset):
@@ -663,7 +672,7 @@ def tempo(source, rom, logical):
 
 
 def commands(tokens, report):
-    """gg_sfx.commands(): ('sound', k), ('sound_stop', k), ('sound_switch', loop, ending),
+    """gg_sfx.commands(): ('sound', k), ('sound_stop', k), ('sound_switch', loop, ending, period, point, first),
     ('sound_wait', k, frames), ('pause', frames) or None, one per 'audio' token; a start that fades in
     ($1043 rate) as ('sound_fade_in', k, frames) and a stop that fades out ($1044 rate) as
     ('sound_fade_out', k, frames), as long as the source's fade (from volume 0 to full or back:
@@ -684,11 +693,12 @@ def commands(tokens, report):
 
 def defines(report):
     """layout.h: per effect its bank (from SFX_BANK), address, loop bank + 1 (0: none), loop address and
-    channel mask; the menu sounds' effects (gg_sfx.MENU_DEFINES)."""
+    channel mask (bit 7: loop over ambience on layer 2); menu sounds (gg_sfx.MENU_DEFINES)."""
     rows = []
     for s in report['sounds']:
         loop = s['msx_loop']
+        channels = s['msx_channels'] | (0x80 if s.get('layer') else 0)
         rows.append(f'{{{s["msx_bank"]},{0x8000 + s["msx_offset"]},{loop[0] + 1 if loop else 0},'
-                    f'{0x8000 + loop[1] if loop else 0},{s["msx_channels"]}}}')
+                    f'{0x8000 + loop[1] if loop else 0},{channels}}}')
     menus = {gg_sfx.MENU_DEFINES[s['menu']]: k for k, s in enumerate(report['sounds']) if s.get('menu')}
     return dict(SFX_SOUNDS='{' + ','.join(rows) + '}', SFX_COUNT=len(rows), **menus)
