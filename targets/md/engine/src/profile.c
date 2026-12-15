@@ -489,6 +489,9 @@ static const u8 BUTTON_GRID_ROW[4] = {0, 3, 6, 8};
 
 static u16 spriteTile;                    /* green sprite patterns after the picture */
 static u16 neMode, neTop, neName[SAVE_NAME_MAX], nePos;
+/* The name is still the one the entry began with: the source's first glyph typed replaces all of it and "back" keeps
+ * it ("真理" and a glyph give that glyph alone; MesenCE). */
+static bool neFresh;
 static u16 culpritStored[SAVE_NAME_MAX];   /* the name the check left in the list's slot */
 static s16 neRow, neColumn;               /* column -1: modes, GRID_COLUMNS: buttons */
 static u16 neSide;
@@ -697,6 +700,10 @@ static void sound(u16 which) { if (host->sound) host->sound(which); }
  * returns FALSE, and the source then only moves the cursor to "end", silently. */
 static bool putCharacter(u16 raw)
 {
+    if (neFresh) {
+        neFresh = FALSE;
+        for (u16 i = 1; i < SAVE_NAME_MAX; i++) neName[i] = SAVE_NAME_END;
+    }
     if (neName[SAVE_NAME_MAX - 1] != SAVE_NAME_END) return FALSE;
     neName[nePos] = raw;
     if (nePos + 1 < SAVE_NAME_MAX) nePos++;
@@ -708,6 +715,7 @@ static bool putCharacter(u16 raw)
 /* Removes a glyph, with the source's switch sound; nothing to remove is silent. */
 static void backspace(void)
 {
+    if (neFresh) return;
     if (neName[nePos] == SAVE_NAME_END && nePos > 0) nePos--;
     if (neName[nePos] == SAVE_NAME_END) return;
     neName[nePos] = SAVE_NAME_END;
@@ -734,6 +742,36 @@ static u16 buttonForRow(s16 row)
     return BUTTON_END;
 }
 
+/* A direction held repeats as the source's name entries do (MesenCE): a move as it goes down, the next REPEAT_FIRST
+ * frames after, then one every REPEAT_NEXT frames. The moves due are counted while it is held and handed out one a
+ * frame, the last ones after it goes up (a slow frame, the grid drawn again, catches up). */
+#define REPEAT_FIRST 10
+#define REPEAT_NEXT 5
+#define DIRECTIONS (BUTTON_UP | BUTTON_DOWN | BUTTON_LEFT | BUTTON_RIGHT)
+static u32 repeatAt;
+static u16 repeatKeys, repeatPending;
+
+static u16 repeated(u16 edge)
+{
+    u16 held = joyPrevious & DIRECTIONS;
+    if (edge & DIRECTIONS) {
+        repeatAt = vtimer + REPEAT_FIRST;
+        repeatPending = 0;
+        repeatKeys = held;
+        return 0;
+    }
+    if (held) {
+        while ((s32)(vtimer - repeatAt) >= 0 && repeatPending < 16) {
+            repeatPending++;
+            repeatAt += REPEAT_NEXT;
+        }
+        repeatKeys = held;
+    }
+    if (!repeatPending) return 0;
+    repeatPending--;
+    return repeatKeys;
+}
+
 enum { WHO_HERO, WHO_HEROINE, WHO_CULPRIT };
 static const CulpritCheck *culpritCheck;
 static u16 culpritAccept;                 /* a bit per branch of the name check the build has */
@@ -743,6 +781,7 @@ static void (*culpritShow)(void);         /* shows the culprit entry once it is 
 
 static void clearName(void)
 {
+    neFresh = FALSE;
     for (u16 i = 0; i < SAVE_NAME_MAX; i++) neName[i] = SAVE_NAME_END;
     nePos = 0;
     drawName();
@@ -772,10 +811,14 @@ static void editName(u16 who)
     if (culprit) culpritShow(); else prompt(who);
     placeCursors();
     joyPrevious = JOY_readJoypad(JOY_1);
+    neFresh = TRUE;
+    repeatAt = vtimer + REPEAT_FIRST;
+    repeatPending = 0;
     port_profile_screen = culprit ? SCREEN_CULPRIT : SCREEN_NAME;
     while (TRUE) {
         host->frame();
         u16 edge = pressed();
+        edge |= repeated(edge);
         bool moved = FALSE, end = (edge & BUTTON_START) != 0;
         if (!end && (edge & BUTTON_B)) backspace();
         if (end) {
@@ -793,6 +836,7 @@ static void editName(u16 who)
                 else if (neSide == BUTTON_CLEAR) {
                     /* The source plays the switch sound, even for an empty name, and returns the
                      * cursor to the table's first cell. */
+                    neFresh = FALSE;
                     for (u16 i = 0; i < SAVE_NAME_MAX; i++) neName[i] = SAVE_NAME_END;
                     nePos = 0;
                     drawName();

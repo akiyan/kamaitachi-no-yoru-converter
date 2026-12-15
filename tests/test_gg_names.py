@@ -49,6 +49,13 @@ class EntryTest(unittest.TestCase):
         rows = lambda n, base: [[base + 10 * r + c for c in range(10)] for r in range(n)]  # noqa: E731
         return dict(kanji=rows(20, 1000), hiragana=rows(9, 100), katakana=rows(9, 300), readings=set(), placeholder=7)
 
+    def test_the_first_glyph_replaces_the_name_and_back_keeps_it(self):
+        entry = gg_names.Entry(self.data(), [55, 56])
+        entry.press('two')                                                  # the source keeps the name it began with
+        self.assertEqual(entry.name[:2], [55, 56])
+        entry.press('one')
+        self.assertEqual((entry.name[:2], entry.place), ([1000, None], 1))
+
     def test_typing_moving_and_scrolling(self):
         entry = gg_names.Entry(self.data(), [55])
         for button in ('left', 'right', 'down', 'down', 'one'):            # hiragana, back to the table, row 1
