@@ -9,12 +9,23 @@ self.onmessage = async ({data: {base, job, source}}: MessageEvent<Request>) => {
   const name = `${machines[job.target]} ${formats[job.kind]}`;
   let ready = false;
   let fraction = 0;
+  let previous = '', lastSent = 0;
+  function detail(label: string, done: number, total: number, unit: string) {
+    // Synchronous Python and SPC loops can't yield to a timer. Keep phase
+    // boundaries but don't flood the page with intermediate messages.
+    const now = performance.now();
+    if (label === previous && done > 0 && done !== total && now - lastSent < 16) return;
+    previous = label;
+    lastSent = now;
+    send({type: 'detail', label, done, total, unit});
+  }
   try {
     const {py, enableSound, prepareStory} = await engine(base, (phase, done, total) => {
       const label = `${ready ? name : '準備'}：${phase}${total > 1 ? ` ${done + 1} / ${total}` : ''}`;
       fraction = Math.max(fraction, done / total);
+      previous = '';
       send({type: 'progress', label, fraction});
-    });
+    }, detail);
     const rom = new Uint8Array(source);
     enableSound(rom);
     if (job.kind === 'main') await prepareStory(job.target, rom);

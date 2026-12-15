@@ -198,7 +198,7 @@ def frame_tilemap(
     }
 
 
-def main() -> None:
+def main(progress=None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--rom", type=Path, default=Path("original.smc"))
     ap.add_argument("--out", type=Path,
@@ -223,6 +223,8 @@ def main() -> None:
     tilemap_dir.mkdir(parents=True, exist_ok=True)
     mismatches = []
     sets = []
+    if progress:
+        progress(0, CONTROL_COUNT)
     for control in range(CONTROL_COUNT):
         gfx, gfx_meta = decompress_graphics(rom, graphics_ptrs[control])
         gfx_path = graphics_dir / f"{control:03X}_{graphics_ptrs[control]:06X}.2bpp"
@@ -267,6 +269,8 @@ def main() -> None:
         })
         if control % 0x40 == 0:
             print(f"control ${control:03X}")
+        if progress:
+            progress(len(sets), CONTROL_COUNT)
     manifest = {
         "format": "kamaitachi-sfc-silhouette-rom-decompression",
         "version": 0,

@@ -665,7 +665,7 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def main() -> None:
+def main(progress=None) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--rom", type=Path, default=Path("original.smc"))
     parser.add_argument("--out", type=Path, default=Path("out/backgrounds/rom_decompressed_v000"))
@@ -677,6 +677,9 @@ def main() -> None:
     tilemap_dir = args.out / "tilemaps"
     tilemap_dir.mkdir(parents=True, exist_ok=True)
     records = []
+    total = GFX_PTR_COUNT * (1 if args.tilemaps_only else 2)
+    if progress:
+        progress(0, total)
     for gfx_id in range(GFX_PTR_COUNT):
         for map_index, (pointer, data, metadata) in enumerate(decompress_tilemaps(rom, gfx_id)):
             path = tilemap_dir / f"{gfx_id:02X}_{map_index:02X}_{pointer:06X}.bin"
@@ -690,6 +693,8 @@ def main() -> None:
                 "sha256": sha256(data),
                 **metadata,
             })
+        if progress:
+            progress(gfx_id + 1, total)
     tileset_records = []
     if not args.tilemaps_only:
         tileset_dir = args.out / "tilesets"
@@ -706,6 +711,8 @@ def main() -> None:
                 "sha256": sha256(data),
                 **metadata,
             })
+            if progress:
+                progress(GFX_PTR_COUNT + gfx_id + 1, total)
 
     manifest = {
         "format_version": 0,

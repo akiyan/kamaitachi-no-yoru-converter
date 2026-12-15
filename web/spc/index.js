@@ -96,7 +96,7 @@ class Trace {
   }
 }
 
-export function trace(rom, logical, seconds, clock = 'render', control = null, controls = []) {
+export function trace(rom, logical, seconds, clock = 'render', control = null, controls = [], progress) {
   const [sequence, first] = soundDescriptor(rom, logical);
   const [before, after] = sampleLists(rom, sequence);
   const host = new Host(rom);
@@ -106,6 +106,8 @@ export function trace(rom, logical, seconds, clock = 'render', control = null, c
   host.play(sequence, control ?? first);
   const pending = [...controls].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   let next = 0;
+  let tenths = 1;
+  progress?.(0);
   // DSP time advances even inside play/control; render time only changes at
   // block boundaries. No PCM needs to be allocated or retained for a trace.
   while (observer.now < seconds * DSP_RATE) {
@@ -114,10 +116,14 @@ export function trace(rom, logical, seconds, clock = 'render', control = null, c
     }
     host.spc.run(STEP * SAMPLE_CYCLES);
     if (!observer.byDSP) observer.now += STEP;
+    if (progress && observer.now >= tenths * (DSP_RATE / 10) && tenths / 10 < seconds) {
+      progress(tenths++ / 10);
+    }
   }
   for (let i = 0; i < 8; i++) {
     if (observer.count[i]) observer.level(i);
   }
+  progress?.(seconds);
   return observer.events;
 }
 

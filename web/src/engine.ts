@@ -8,7 +8,8 @@ async function bytes(url: string) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-export async function engine(base: string, notify: (phase: string, done: number, total: number) => void) {
+export async function engine(base: string, notify: (phase: string, done: number, total: number) => void,
+                             detail: (label: string, done: number, total: number, unit: string) => void) {
   const load = (name: string) => import(/* @vite-ignore */ base + name);
   const [{loadPyodide}, {resample}, archive, stamp] = await Promise.all([
     load('python/pyodide.mjs'), load('pcm/pcm.mjs'),
@@ -24,13 +25,14 @@ export async function engine(base: string, notify: (phase: string, done: number,
   py.FS.writeFile('REVISION', stamp);
   notify('コンパイラの照合', 0, 1);
   py.registerJsModule('pcm_js', {resample});
-  py.registerJsModule('web_js', {notify, compile});
+  py.registerJsModule('web_js', {notify, detail, compile});
   py.runPython('import browser; browser.install()');
   const spc = await load('spc/index.js');
   return {py, enableSound(rom: Uint8Array) {
     py.registerJsModule('spc_js', {
       trace: (id: number, seconds: number, clock: string, control: number, controls: string) =>
-        JSON.stringify(spc.trace(rom, id, seconds, clock, control ?? null, JSON.parse(controls))),
+        JSON.stringify(spc.trace(rom, id, seconds, clock, control ?? null, JSON.parse(controls),
+          (elapsed: number) => detail('音源を解析中', elapsed, seconds, '秒'))),
       echo: (id: number, control: number, seconds: number) => JSON.stringify(spc.echoOf(rom, id, control ?? null, seconds)),
       sample: (id: number, pitch: number, a: number, b: number, gain: number, duration: number, echo: string) =>
         spc.renderSample(rom, id, pitch, a, b, gain, duration, JSON.parse(echo)),

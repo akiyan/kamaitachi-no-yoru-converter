@@ -251,7 +251,9 @@ def decode_node(rom: bytes, bank: int, address: int, bit_buffer: int,
     return node, targets
 
 
-def export(rom: bytes, max_tokens_per_node: int) -> dict:
+def export(rom: bytes, max_tokens_per_node: int, progress=None) -> dict:
+    if progress:
+        progress(0, 0)  # The number of branches isn't known until pass 1 ends.
     sg._train_bigram(rom)
     queue = deque()
     root_rows = []
@@ -283,6 +285,8 @@ def export(rom: bytes, max_tokens_per_node: int) -> dict:
             target_key = state_key(target_bank, target_address, target_bitbuf)
             boundaries.add(target_key)
             queue.append(target_key)
+        if progress:
+            progress(len(discovered), 0)
 
     # Pass 2: emit non-overlapping basic blocks.  Reaching any other known
     # boundary creates an explicit fallthrough edge instead of duplicating the
@@ -290,6 +294,8 @@ def export(rom: bytes, max_tokens_per_node: int) -> dict:
     nodes: dict[str, dict] = {}
     edges = []
     queue = deque(sorted(boundaries))
+    if progress:
+        progress(0, len(boundaries))
     while queue:
         bank, address, bit_buffer = queue.popleft()
         current_id = node_id(bank, address, bit_buffer)
@@ -310,6 +316,8 @@ def export(rom: bytes, max_tokens_per_node: int) -> dict:
                 edge["option_index"] = option_index
             edges.append(edge)
             queue.append((target_bank, target_address, target_bitbuf))
+        if progress:
+            progress(len(nodes), len(boundaries))
 
     adjacency = defaultdict(list)
     for edge in edges:

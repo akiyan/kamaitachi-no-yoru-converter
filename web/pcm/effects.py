@@ -3,6 +3,7 @@ import json
 
 import numpy as np
 import effects_js
+import web_js
 import gg_sfx
 import render_route_sfx
 
@@ -35,6 +36,7 @@ def trace(tools, rom, logicals, frames, switch=None):
     bounds = [round(f * gg_sfx.FRAME) for f in range(frames + 1)]
     audio = np.empty((bounds[-1], 2), dtype='<i2')
     out, samples = [], {}
+    web_js.detail('効果音を解析中', 0, frames, 'フレーム')
     for start, stop in zip(bounds, bounds[1:]):
         stereo = host.render(stop - start)
         audio[start:stop] = stereo.reshape(-1, 2)
@@ -53,6 +55,7 @@ def trace(tools, rom, logicals, frames, switch=None):
             if key and key not in samples:
                 samples[key] = gg_sfx.sample_of(host.dsp.ram.to_bytes(), int(key[:2], 16), voice['srcn'])
         out.append(frame)
+        web_js.detail('効果音を解析中', len(out), frames, 'フレーム')
     weighted = gg_sfx.loudness.k_weighted(audio.astype(np.float64) / 32768, gg_sfx.DSP_RATE)
     power = (weighted * weighted).sum(axis=1)
     for f, frame in enumerate(out):

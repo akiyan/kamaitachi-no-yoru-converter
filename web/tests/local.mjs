@@ -31,6 +31,11 @@ await testPage(async (page, requests, errors) => {
   await page.click('#settings-back');
   await page.exposeFunction('report', value => console.log(new Date().toISOString(), value));
   await page.evaluate(() => {
+    window.updates = {};
+    new MutationObserver(() => {
+      const label = document.getElementById('detail-label').textContent;
+      window.updates[label] = (window.updates[label] ?? 0) + 1;
+    }).observe(document.getElementById('detail-count'), {childList:true});
     for (const id of ['progress-label','error']) {
       const el = document.getElementById(id);
       new MutationObserver(() => window.report(el.textContent)).observe(el, {childList:true});
@@ -49,5 +54,8 @@ await testPage(async (page, requests, errors) => {
     console.log(file.suggestedFilename(), await a.locator('..').locator('.item small').innerText());
   }
   assert.equal(await page.textContent('#error'), '');
+  const updates = await page.evaluate(() => window.updates);
+  console.log('Detail updates:', updates);
+  assert.ok(updates['音源を解析中'] > 100);
   assert.equal(await page.locator('#results a').count(), targets.split(',').length * kinds.split(',').length);
 });

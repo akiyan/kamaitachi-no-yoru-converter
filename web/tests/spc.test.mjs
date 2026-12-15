@@ -85,6 +85,16 @@ test('DSP stamps count command time, and a sustained note gets its final level',
   assert.throws(() => trace(rom, 0, 0.001), /not loaded/);
 });
 
+test('trace reports elapsed source time without changing the events on either clock', () => {
+  const rom = driverRom();
+  for (const clock of ['dsp', 'render']) {
+    const times = [];
+    const events = trace(rom, 0, 0.35, clock, null, [], elapsed => times.push(elapsed));
+    assert.deepEqual(times, [0, 0.1, 0.2, 0.3, 0.35]);
+    assert.deepEqual(events, trace(rom, 0, 0.35, clock));
+  }
+});
+
 test('one-shot BRR sample and its echo tail (tests/test_spc_render.py drum_rom)', () => {
   const rom = new Uint8Array(0x80100);
   rom.set([25, 0, 0, 0, 0xff, 0xe0, 0x7f, 0, 0x10,

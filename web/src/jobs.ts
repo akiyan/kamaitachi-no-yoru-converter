@@ -8,6 +8,7 @@ export type Request = {base: string; source: ArrayBuffer; job: Job};
 export type Response =
   | {type: 'ready'}
   | {type: 'progress'; label: string; fraction: number}
+  | {type: 'detail'; label: string; done: number; total: number; unit: string}
   | {type: 'output'; job: Job; data: Uint8Array<ArrayBuffer>}
   | {type: 'error'; message: string}
   | {type: 'done'};

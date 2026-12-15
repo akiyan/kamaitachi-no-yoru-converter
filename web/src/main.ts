@@ -10,6 +10,10 @@ const choices = [...document.querySelectorAll<HTMLInputElement>('input[name=targ
 const values = (name: string) => choices.filter(c => c.name === name && c.checked).map(c => c.value);
 const jobs = () => plan(values('target'), values('kind'));
 const bar = byId<HTMLProgressElement>('progress-bar');
+const detail = byId('detail');
+const detailLabel = byId('detail-label');
+const detailCount = byId('detail-count');
+const detailBar = byId<HTMLProgressElement>('detail-bar');
 const results = byId('results');
 const error = byId('error');
 const outputs = new Map<string, Blob>();
@@ -121,7 +125,22 @@ button('continue').onclick = () => {
 };
 for (const choice of choices) choice.onchange = update;
 
+function showDetail({label, done, total, unit}: Extract<Response, {type: 'detail'}>) {
+  const format = (n: number) => unit === '秒' ? n.toFixed(1) : String(n);
+  if (detailLabel.textContent !== label) detailLabel.textContent = label;
+  if (total > 0) {
+    detailCount.textContent = `${format(done)} / ${format(total)} ${unit}`;
+    detailBar.max = total;
+    detailBar.value = done;
+  } else {
+    detailCount.textContent = unit ? `${format(done)} ${unit}` : '';
+    detailBar.removeAttribute('value');
+  }
+  detail.hidden = false;
+}
+
 function finish() {
+  detail.hidden = true;
   window.clearTimeout(startup);
   worker?.terminate();
   worker = undefined;
@@ -150,6 +169,7 @@ button('go').onclick = () => {
 // A fresh worker releases the wasm32 heap and Python module caches between
 // outputs. Keep only the input and completed download links in the page.
 function start(input: ArrayBuffer, index: number) {
+  detail.hidden = true;
   const job = queue[index];
   showResults(index);
   const prefix = queue.length > 1 ? `${index + 1}/${queue.length} ` : '';
@@ -167,9 +187,11 @@ function start(input: ArrayBuffer, index: number) {
       switch (msg.type) {
         case 'ready': window.clearTimeout(startup); break;
         case 'progress':
+          detail.hidden = true;
           byId('progress-label').textContent = prefix + msg.label;
           bar.value = (index + msg.fraction) / queue.length;
           break;
+        case 'detail': showDetail(msg); break;
         case 'output': {
           outputs.set(filename(msg.job), new Blob([msg.data], {type: 'application/octet-stream'}));
           showResults(index);
