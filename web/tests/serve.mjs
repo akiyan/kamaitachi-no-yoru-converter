@@ -31,7 +31,12 @@ export async function testPage(fn) {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    page.on('request', req => { if (!req.url().startsWith(origin + '/') && /^https?:/.test(req.url())) errors.push('External URL'); });
+    // The masthead's YouTube players are the page's only outside requests; the tests answer them with a blank page.
+    const player = /^https:\/\/www\.youtube-nocookie\.com\/embed\/[\w-]{11}\?rel=0$/;
+    await page.route(player, route => route.fulfill({contentType: 'text/html', body: ''}));
+    page.on('request', req => {
+      if (!req.url().startsWith(origin + '/') && /^https?:/.test(req.url()) && !player.test(req.url())) errors.push('External URL');
+    });
     await page.goto(origin + '/tools/kama/');
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
     // Chromium may check sw.js for updates independently of the page's offline
