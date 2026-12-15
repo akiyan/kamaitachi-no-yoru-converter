@@ -1,0 +1,18 @@
+[package]
+name = "msx-player"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+msx-core = { path = "target/msx-rust/crates/msx-core" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

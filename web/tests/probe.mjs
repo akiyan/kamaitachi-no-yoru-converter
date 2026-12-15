@@ -1,5 +1,6 @@
 // Original, asset-free CPU probes: increment the first SRAM byte at power-on.
 export function probe(target) {
+  if (target === 'msx') return msx();
   const data = new Uint8Array(0x10000);
   if (target === 'gg') {
     data.set([
@@ -24,5 +25,36 @@ export function probe(target) {
       0x60, 0xfe,                            // bra.s *
     ], 0x200);
   }
+  return data;
+}
+
+// MSX2 (C-BIOS): a 32 KiB ASCII16-X cartridge. INIT gives page 2 the cartridge's
+// slot and bank 1, whose code needs no RAM or BIOS: it selects the FM-PAC in
+// expanded slot 2-1 for page 1, unlocks its SRAM, increments byte 0, then keeps
+// keyboard row 8 (cursor keys, SPACE; a bit is 0 while held) in byte 1.
+function msx() {
+  const data = new Uint8Array(0x8000);
+  data.set([0x41, 0x42, 0x18, 0x40]); // AB, INIT = 4018h
+  data.set(new TextEncoder().encode('ASCII16X'), 0x10);
+  data.set([
+    0xf3, 0xdb, 0xa8,                         // di; in a,(A8h)
+    0x47, 0xe6, 0x0c, 0x87, 0x87, 0x4f,       // page 1's slot ...
+    0x78, 0xe6, 0xcf, 0xb1, 0xd3, 0xa8,       // ... also in page 2
+    0x3e, 0x01, 0x32, 0x00, 0x70,             // bank 1 in page 2
+    0xc3, 0x00, 0x80,                         // jp 8000h
+  ], 0x18);
+  data.set([
+    0xf3, 0xdb, 0xa8, 0x47,                   // di; in a,(A8h); ld b,a
+    0xe6, 0x3f, 0xf6, 0x80, 0xd3, 0xa8,       // page 3: primary slot 2
+    0x3e, 0x04, 0x32, 0xff, 0xff,             // its page 1: subslot 1
+    0x78, 0xe6, 0xf3, 0xf6, 0x08, 0xd3, 0xa8, // page 1: slot 2-1; page 3 back
+    0x3e, 0x4d, 0x32, 0xfe, 0x5f,             // unlock the SRAM
+    0x3e, 0x69, 0x32, 0xff, 0x5f,
+    0x21, 0x00, 0x40, 0x34,                   // inc (4000h)
+    0xdb, 0xaa, 0xe6, 0xf0, 0xf6, 0x08,       // loop: keyboard row 8
+    0xd3, 0xaa, 0xdb, 0xa9,
+    0x21, 0x01, 0x40, 0xbe, 0x28, 0xf0,       // only update on change
+    0x77, 0x18, 0xed,
+  ], 0x4000);
   return data;
 }

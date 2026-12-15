@@ -25,12 +25,6 @@ function machineGroup(target: Target) {
   const description = document.createElement('small');
   description.textContent = descriptions[target];
   heading.append(choiceIcon(target), machines[target], description);
-  if (target === 'msx') {
-    const note = document.createElement('span');
-    note.className = 'bios';
-    note.textContent = 'BIOSが必要なため保存のみ';
-    heading.append(note);
-  }
   section.append(heading);
   return section;
 }
@@ -85,18 +79,16 @@ export function renderLibrary(
     item.append(info);
 
     const label = `${machines[target]} ${title.textContent}`;
-    if (target !== 'msx') {
-      const launch = document.createElement('button');
-      const action = suspended === name ? '再開' : '起動';
-      launch.type = 'button';
-      launch.className = 'launch';
-      launch.dataset.filename = name;
-      launch.setAttribute('aria-label', `${label}を${action}`);
-      launch.disabled = current >= 0;
-      launch.append(actionIcon('M5 3L21 12 5 21Z'), action);
-      launch.onclick = () => onPlay(job);
-      row.append(launch);
-    }
+    const launch = document.createElement('button');
+    const action = suspended === name ? '再開' : '起動';
+    launch.type = 'button';
+    launch.className = 'launch';
+    launch.dataset.filename = name;
+    launch.setAttribute('aria-label', `${label}を${action}`);
+    launch.disabled = current >= 0;
+    launch.append(actionIcon('M5 3L21 12 5 21Z'), action);
+    launch.onclick = () => onPlay(job);
+    row.append(launch);
 
     const save = document.createElement('a');
     save.className = 'save';

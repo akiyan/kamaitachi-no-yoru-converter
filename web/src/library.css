@@ -82,7 +82,7 @@
   color: #e7c893;
 }
 #library .group h2 svg { width: 51px; height: 32px; stroke-width: 2.6; }
-#library .group h2 small, #library .bios {
+#library .group h2 small {
   font: 400 13px/1.5 'Noto Sans CJK JP', sans-serif;
   letter-spacing: .055em;
   color: #cfccd1;
@@ -94,7 +94,6 @@
   flex: 1;
   margin-left: 6px;
 }
-#library .bios { order: 1; font-size: 12px; letter-spacing: .01em; color: #c0bbc5; }
 #library .entry {
   display: flex;
   align-items: center;
@@ -165,7 +164,7 @@
   #library .lead { font-size: 13px; letter-spacing: 0; margin-top: 12px; }
   #library .group { margin-top: 16px; }
   #library .group h2 { font-size: 18px; gap: 8px; margin-bottom: 1px; min-height: 34px; }
-  #library .group h2 small, #library .bios { font-size: 11px; letter-spacing: 0; }
+  #library .group h2 small { font-size: 11px; letter-spacing: 0; }
   #library .group h2 svg { width: 42px; height: 28px; }
   #library .group h2::after { margin-left: 1px; }
   #library .entry { gap: 7px; min-height: 63px; padding: 8px 0; }
