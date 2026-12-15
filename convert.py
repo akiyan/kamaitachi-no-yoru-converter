@@ -70,10 +70,6 @@ import msx_credits  # noqa: E402
 import msx_shutter  # noqa: E402
 
 TARGETS = ('md', 'gg', 'msx')
-# The endings the MSX2 carries besides the main scenario (extract_route.main_scenario): the one where
-# Toru is stabbed (2026-12-13, the user: "刺されるルート再開"), by its end node. Every way that ends
-# there is kept, from the choice on the route and from the later choices alike.
-MSX_ENDINGS = ('n_08_8cce_0001',)
 
 
 def convert(rom, output, target='md', jobs=2, background_art=None, title_art=None, title=True,
@@ -96,11 +92,8 @@ def convert(rom, output, target='md', jobs=2, background_art=None, title_art=Non
     # definition has: the Mega Drive takes the ways of later plays too (a way a loop flag opens, as
     # the pink bookmark's cipher story; docs/branches.md), which only its runtime can gate, so the
     # Game Gear and the MSX take the first play's. There is no build of the first play alone for the
-    # Mega Drive any more (2026-12-09): a build carries everything that is done. The MSX takes the main
-    # scenario alone for now (2026-12-10, the user): the route and the detours that come back to it
-    # (extract_route.main_scenario), and the ways to the endings in MSX_ENDINGS, not the ways to others.
-    prepare(rom, source, ROOT / 'decoder', later_plays=target == 'md', main_only=target == 'msx',
-            endings=MSX_ENDINGS if target == 'msx' else ())
+    # Mega Drive any more (2026-12-09): a build carries everything that is done.
+    prepare(rom, source, ROOT / 'decoder', later_plays=target == 'md')
     # Every target waits for the sounds' markers from the same measured frame counts, so the table is
     # checked against the sounds' own sequences before anything is built (rom_song.check_markers).
     rom_song.check_markers((source / 'original.smc').read_bytes(),
@@ -216,11 +209,14 @@ def left_ways(route, left_out):
 
 
 def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
-    """The MSX2 ROM: the fixed route's text in the source's layout on SCREEN5 over its pictures
+    """The MSX2 ROM: the first play's text in the source's layout on SCREEN5 over its pictures
     with their fades, the mapped songs on MSX-MUSIC and the PSG, the effects on the PSG and the bookmarks
     in the FM-PAC's SRAM (docs/msx.md)."""
     try:
+        gg_route.prepare(source)
         route = json.loads((source / 'route/route.json').read_text())
+        if route['working_bits'] != [2, 3]:
+            raise ValueError('Update the MSX bookmark flag mapping in story.c')
         punctuation = route_text.punctuation_glyphs(ROOT)
         # the route and the ways that leave it (route.json's branches), each with the events of its tokens;
         # the ways this port cannot take yet are named in the report (route_text.ways)
@@ -238,7 +234,12 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
         music = msx_music.build(output / 'assets/music', rom, cache=trace_cache, mml2vgm=mml2vgm,
                                 jobs=jobs, played=route_text.songs_played(way.tokens for way in ways))
         commands = msx_music.commands(tokens, music)
-        sfx = msx_sfx.build(source, output / 'assets/sfx', tokens, [way.tokens for way in ways[1:]])
+        sfx = msx_sfx.build(source, output / 'assets/sfx', tokens, [way.tokens for way in ways[1:]], jobs=jobs)
+        shares = route_text.shared_tails(route, ways, punctuation)
+        sites = {}
+        links = gg_route.links(route, ways, punctuation, shares, sites)
+        coverage = gg_route.verify(json.loads((source / 'docs/scenario/scenario_ir_v000.json').read_text()),
+                                   route, ways, shares, links, sites)
         morphs = gg_text.morph_steps(ways)      # the $103F steps below 30: pictures loaded darker
         pages = msx_save.pages(tokens, origins, events, records, commands, figures['commands'][0],
                                figures['full'], morphs=morphs, snowy=figures['snowy'])
@@ -254,7 +255,8 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
         for number, (branch, (e, o)) in enumerate(zip(branches, sources[1:]), 1):
             way = branch['way']
             own = msx_save.pages(way.tokens, o, e, records, branch['music'], branch['figures'], figures['full'],
-                                 way.start, way.merge, extract_route.branch_context(route, route['branches'][way.branch]),
+                                 way.start, shares[number][2] if shares[number] else None,
+                                 extract_route.branch_context(route, route['branches'][way.branch]),
                                  keys, morphs, figures['snowy'])
             branch['pages'] = {page[0]: len(pages) + n for n, page in enumerate(own)}
             pages = pages + own
@@ -265,7 +267,7 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
                                                 commands, route_pages, msx_sfx.commands(tokens, sfx), figures['commands'][0],
                                                 msx_text.effect_delays(tokens, origins, events, unmeasured),
                                                 gg_text.input_delays(tokens), msx_text.snow_starts(tokens, origins, events),
-                                                branches, morphs, figures['snowy'])
+                                                branches, morphs, figures['snowy'], ways, shares, links, coverage, rom)
         defines['MORPH_MAPS'] = '{' + ','.join('{' + ','.join(map(str, row)) + '}'
                                                for row in gg_text.morph_maps(rom, morphs) or [list(range(32))]) + '}'
         # $01: the source's old-photograph tones, not a grey (luma_tone; the Mega Drive's since 2026-12-10)
@@ -304,15 +306,11 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
         defines.update(FRONT_TITLE_READY=press['ready'], FRONT_TITLE_FADE=press['fade'],
                        FRONT_TITLE_FADE_BANK=press['fade_bank'], FRONT_TITLE_FADE_ADDRESS=0x8000 + press['fade_address'])
         streams['profile'], profile_defines, report['profile'] = msx_profile.build(source, glyphs, names)
-        streams['culprit'], culprit_defines, report['culprit'] = msx_culprit.build(rom, glyphs, msx_picture.TEXT_PALETTE)
+        streams['culprit'], culprit_defines, report['culprit'] = msx_culprit.build(
+            rom, glyphs, msx_picture.TEXT_PALETTE, text['codes'])
         defines.update(culprit_defines)
-        check = profile_source.culprit(rom)
-        report['culprit']['keys'] = {f'{list_index},{branch}': msx_culprit.culprit_keys(msx_culprit.Parts(rom, glyphs), check,
-                                                                                    list_index, branch)
-                                     for list_index, branch in sorted({t[1:] for way in ways for t in way.tokens
-                                                                       if t[0] == 'culprit'})}
-        if not all(report['culprit']['keys'].values()):
-            raise ValueError('No name the hiragana table can type takes a culprit\'s entry to the route\'s branch')
+        report['culprit']['keys'] = {f"{c['list']},{a['result']}": a['keys'] for c in text['culprit'] for a in c['answers']}
+        report['coverage'] = coverage
         defines.update(profile_defines, PROFILE=1, MUSIC_PROFILE=music['screens']['profile'],
                        PROFILE_SCRIPT=msx_text.script_start(tokens, gg_text.input_delays(tokens)))
         report['sfx'] = dict(bytes=sfx['bytes'], sounds=len(sfx['sounds']),

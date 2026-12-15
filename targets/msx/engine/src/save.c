@@ -1,7 +1,7 @@
 /* MSX runtime: the three bookmarks in the FM-PAC's battery-backed SRAM (docs/msx.md,
  * docs/save-format.md). save_bookmark (0-2, the bookmark screen's choice) picks the one read and written.
  *
- * The record is the Mega Drive's format 2 (96 bytes, big-endian, CRC-32 and the COMT marker), two
+ * The record extends the Mega Drive's format 3 (120 bytes, big-endian, CRC-32 and the COMT marker), two
  * slots of 128 bytes at SRAM offsets 256 x bookmark and 128 more. A save goes to the slot that does not hold the
  * newest valid record: its markers are cleared first, then the body, then COMT, and it is read
  * back. The SRAM shows at $4000-$5FFD of the FM-PAC's slot while $5FFE/$5FFF hold $4D/$69; fm.s's
@@ -17,7 +17,7 @@
 #define BANK_BYTES 0x4000U
 #define SRAM 0x4000U
 #define SLOT_BYTES 128
-#define SIZE 96
+#define SIZE 120
 #define PAGES_PER_BANK (BANK_BYTES / PAGE_RECORD)
 
 /* fm.s */
@@ -87,13 +87,16 @@ static unsigned char same(const unsigned char *p, const char *text, unsigned cha
     return 1;
 }
 
-/* Read slot `slot` into record; 1 when it holds a valid format 2 record of this title and route. */
+/* Keep reading old format 2 bookmarks. They have no working flags or entered names. */
 static unsigned char load_slot(unsigned char slot)
 {
+    unsigned char size;
     copy(slot * SLOT_BYTES, record, SIZE, 0);
-    return same(record, "KMSV", 4) && record[4] == 0 && record[5] == 2 && record[6] == 0 && record[7] == SIZE
-        && same(record + 8, "KAMATANA", 8) && be32(record + 40) == 1 && same(record + 92, "COMT", 4)
-        && crc32(record, 88) == be32(record + 88);
+    size = record[5] == 2 ? 96 : SIZE;
+    return same(record, "KMSV", 4) && record[4] == 0 && (record[5] == 2 || record[5] == 4)
+        && record[6] == 0 && record[7] == size && same(record + 8, "KAMATANA", 8)
+        && be32(record + 40) == 1 && same(record + (size - 4), "COMT", 4)
+        && crc32(record, size - 8) == be32(record + (size - 8));
 }
 
 void save_page_record(unsigned int n, unsigned char *out)
@@ -154,6 +157,12 @@ unsigned int save_resume_page(void)
     return SAVE_NONE;
 }
 
+void save_restore_story(void)
+{
+    if (load_slot(newest_slot) && record[5] == 4)
+        story_load(record + 88);
+}
+
 void save_page(unsigned int n)
 {
     unsigned char page[PAGE_RECORD], slot, k, name;
@@ -168,7 +177,7 @@ void save_page(unsigned int n)
         record[8 + k] = "KAMA"[k];
         record[12 + k] = "TANA"[k];
     }
-    record[5] = 2;
+    record[5] = 4;
     record[7] = SIZE;
     put32(record + 16, sequence + 1);
     for (k = 0; k < 16; k++)
@@ -179,15 +188,17 @@ void save_page(unsigned int n)
             record[44 + name * 12 + k * 2] = name_codes[name][k] >> 8;
             record[45 + name * 12 + k * 2] = name_codes[name][k];
         }
-    put32(record + 88, crc32(record, 88));
+    story_store(record + 88);
+    put32(record + SIZE - 8, crc32(record, SIZE - 8));
     for (k = 0; k < 4; k++)
-        record[92 + k] = "COMT"[k];
+        record[SIZE - 4 + k] = "COMT"[k];
     slot = newest_slot == 0 ? 1 : 0;
     base = slot * SLOT_BYTES;
-    copy(base + 92, zeros, 4, 1);               /* invalidate first: this slot's markers (format 2 and 1) */
+    copy(base + SIZE - 4, zeros, 4, 1);         /* invalidate first: this slot's markers */
+    copy(base + 92, zeros, 4, 1);
     copy(base + 60, zeros, 4, 1);
-    copy(base, record, 92, 1);
-    copy(base + 92, record + 92, 4, 1);
+    copy(base, record, SIZE - 4, 1);
+    copy(base + SIZE - 4, record + SIZE - 4, 4, 1);
     copy(base, check, SIZE, 0);
     for (k = 0; k < SIZE && check[k] == record[k]; k++)
         ;

@@ -25,6 +25,8 @@
 unsigned char profile_resume;
 unsigned char profile_waits;
 unsigned char culprit_called;
+unsigned char culprit_answer;
+unsigned int culprit_names[3][CULPRIT_NAME_MAX + 1];
 
 #if PROFILE
 
@@ -249,6 +251,7 @@ void profile_run(void) __banked
 {
     unsigned int show_at = now() + PROFILE_BOOKMARKS_AFTER_BLACK, chosen, start;
     unsigned char k, saved, item;
+    culprit_names[0][0] = culprit_names[1][0] = culprit_names[2][0] = CULPRIT_END;
     for (;;) {
         chosen = bookmarks(show_at);
         saved = save_resume_page() != SAVE_NONE;
@@ -317,13 +320,13 @@ begin:
  * then the kept page's rectangle laid over it with TIMP (its background, entry 0, left out), so the glyphs
  * show over it as the source's BG3 over its sprites; without it the rectangle is the kept page's again. A
  * typed glyph is its table cell's rectangle laid over its place, black first. The cursors' entry is gray
- * for CULPRIT_PULSE_GRAY frames from the screen's showing, then goes through the source's pulse. "End" goes
- * on only with a name that culprit.c (the source's $04:9629) takes to the route's branch; another is
- * cleared for another try. Then the shown and the back page are page 1's again (the picture, faded out:
+ * for CULPRIT_PULSE_GRAY frames from the screen's showing, then goes through the source's pulse. "End"
+ * keeps the answer and name from culprit.c (the source's $04:9629), including a name with no match.
+ * Then the shown and the back page are page 1's again (the picture, faded out:
  * the screen stays black until the story's next picture, as the source's). */
 
 enum { H_PALETTE, H_AFTER, H_PULSE, H_PULSE_STEPS, H_HIRAGANA, H_DROP, H_SUFFIXES, H_NAMES, H_SEPARATOR,
-       H_RESULTS, H_LISTS, H_PEOPLE, H_PLACEHOLDER, H_SCREEN };      /* msx_culprit.HEADER_FIELDS */
+       H_RESULTS, H_LISTS, H_PEOPLE, H_SPACE, H_SCREEN };      /* msx_culprit.HEADER_FIELDS */
 enum { B_SPACE, B_BACK, B_CLEAR, B_END };
 #define NO_CELL 0xFF
 #define C_SIDE CULPRIT_COLUMNS          /* c_column there: the buttons */
@@ -334,7 +337,7 @@ static const unsigned char button_h[] = CULPRIT_BUTTON_H;
 static const unsigned char button_grid_row[] = CULPRIT_BUTTON_GRID_ROW;
 static const unsigned char button_for_row[] = CULPRIT_BUTTON_FOR_ROW;
 
-static unsigned int c_name[CULPRIT_NAME_MAX];  /* the source's codes; CULPRIT_END: empty */
+static unsigned short c_name[CULPRIT_NAME_MAX];  /* story font indices; CULPRIT_END: empty */
 static unsigned char c_cell[CULPRIT_NAME_MAX]; /* the table cell each came from, row << 4 | column */
 static unsigned char c_place, c_row, c_column, c_side, c_cursors;
 static unsigned char drawn_row = C_HIDDEN, drawn_column, drawn_side = C_HIDDEN;
@@ -481,18 +484,19 @@ static void clear(void)
     draw_name();
 }
 
-/* The table's code at the cursor (the source's: an empty cell types TYPED_SPACE, 0). */
+/* The table's font index at the cursor (an empty cell types a space). */
 static unsigned int table_code(void)
 {
     const unsigned int *table = (const unsigned int *)c_header()[H_HIRAGANA];
     return table[((unsigned int)c_row << 3) + ((unsigned int)c_row << 1) + c_column];
 }
 
-/* The branch the source's check takes for the name: list `list` of its results. */
-static unsigned int checked(unsigned char list)
+/* Save the branch and the name (matched group's first name or the actual input) for this list. */
+static void checked(unsigned char list)
 {
     const unsigned int *h = c_header();
     const unsigned char *results = (const unsigned char *)h[H_RESULTS];
+    unsigned int *name = culprit_names[list];
     CulpritCheck check;
     unsigned char k;
     for (k = 0; k < list; k++)
@@ -502,10 +506,11 @@ static unsigned int checked(unsigned char list)
     check.names = (const unsigned short *)h[H_NAMES];
     check.separator = h[H_SEPARATOR];
     check.results = results;
-    return culprit_check(&check, (const unsigned short *)c_name, 0);
+    culprit_answer = (unsigned char)culprit_check(&check, c_name, (unsigned short *)name);
+    name[CULPRIT_NAME_MAX] = CULPRIT_END;
 }
 
-void profile_culprit(unsigned char list, unsigned char route) __banked
+void profile_culprit(unsigned char list) __banked
 {
     unsigned int start = now(), ended, t;
     const unsigned int *h;
@@ -559,7 +564,7 @@ void profile_culprit(unsigned char list, unsigned char route) __banked
                 c_row = button_grid_row[c_side];
             } else if (p & DECIDE) {
                 if (c_side == B_SPACE) {
-                    if (!put(0, NO_CELL))
+                    if (!put(c_header()[H_SPACE], NO_CELL))
                         c_side = B_END;
                 } else if (c_side == B_BACK)
                     back();
@@ -597,9 +602,8 @@ void profile_culprit(unsigned char list, unsigned char route) __banked
             ended = now();
             if (c_name[0] != CULPRIT_END)
                 sound_play(SFX_MENU_DECIDE);
-            if (checked(list) == route)
-                break;
-            clear();
+            checked(list);
+            break;
         }
         place_cursor();
     }

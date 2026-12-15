@@ -162,6 +162,22 @@ class TextTest(unittest.TestCase):
                                                             msx_text.JUMP, 0, clear & 0xFF, 0x80 | clear >> 8]))
         self.assertEqual(code[places[2]:], g[0] + bytes([msx_text.END]))
 
+    def test_automatic_decisions_and_shared_tails_can_jump_forward(self):
+        import route_text
+        route = [('working', 2, 1), ('gate', 1, 2, 2), ('bg_out',), ('culprit', 0, 1), ('answer', 1, 5)]
+        other = route_text.Way(route[:2] + [('working', 2, 0), ('clear',)], 0, 2, 0, 0)
+        tail = route_text.Way(route + [('answer', 0, 2), ('clear',)], 0, 5, 4, 1)
+        offsets = []
+        code = msx_text.program(route, msx_text.Font({}, set()), branches=[dict(way=other), dict(way=tail)],
+                                links={(0, 1): {0: (1, 2), 1: (0, 2)}, (0, 4): {4: (2, 5)}},
+                                shares=[None, (2, 6, 3), None], offsets=offsets)
+        self.assertEqual(code, bytes([msx_text.WORKING, 2, 2, msx_text.GATE, 2,
+                                      msx_text.BRANCH, 0, 0, offsets[1][2], 0x80,
+                                      msx_text.CULPRIT, 0, 1, msx_text.ANSWER, 5,
+                                      msx_text.BRANCH, 4, 0, offsets[2][5], 0x80, msx_text.END,
+                                      msx_text.WORKING, 2, 0, msx_text.JUMP, 0, offsets[2][6], 0x80,
+                                      msx_text.ANSWER, 2, msx_text.CLEAR, msx_text.END]))
+
     def test_program_takes_a_branchs_commands_from_its_start(self):
         import route_text
         choice = ('choice', 0, [(1, []), (1, [])])
@@ -386,7 +402,11 @@ class SceneTest(unittest.TestCase):
         plain = (5, ((9, 0), (gg_scene.LENS, 1)), None)
         self.assertFalse(msx_figures.drawn(plain))
         self.assertEqual(msx_figures.figures_of(plain), [(9, 0)])
-        for mark in ((gg_scene.TINT | 9, (0x1234, 0x7FFF)), (gg_scene.COLLAPSE, 8), (gg_scene.END_GLYPH, 0)):
+        # The end mark gets text white on top, not a colour matched to this picture.
+        ending = (5, ((9, 0), (gg_scene.END_GLYPH, 0)), None)
+        self.assertFalse(msx_figures.drawn(ending))
+        self.assertEqual(msx_figures.figures_of(ending), [(9, 0)])
+        for mark in ((gg_scene.TINT | 9, (0x1234, 0x7FFF)), (gg_scene.COLLAPSE, 8)):
             state = (5, ((9, 0), mark), None)
             self.assertTrue(msx_figures.drawn(state))
             self.assertEqual(msx_figures.figures_of(state), [(9, 0)])
@@ -853,6 +873,25 @@ class MusicTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'ROM song 303 .* has no msx_parts'):
             msx_music.rom_plan(table, played | {3})
 
+    def test_section_uses_driver_timing_and_only_while_the_intro_plays(self):
+        timing = dict(logical=2, control=1, first_seconds=5000 / (16 * msx_music.FPS),
+                      period_seconds=3000 / (16 * msx_music.FPS))
+        table = dict(bgm={'2': 302}, sections=[dict(logical=2, control=1)],
+                     rom_songs={'302': dict(logical=2, msx_parts={}),
+                                '402': dict(logical=2, section=timing, msx_parts={})})
+        self.assertEqual(msx_music.rom_plan(table, set())[0], [])
+        order, where = msx_music.rom_plan(table, {2})
+        self.assertEqual([key for key, _ in order], ['302', '402'])
+        switch = ('audio', 0x1047, [1, 2])
+        tokens = [switch, ('audio', 0x1041, [2]), switch, ('audio', 0x1042, [2]), switch]
+        music = msx_music.commands(tokens, dict(where, controls={}, tempo={'2': 100}))
+        self.assertEqual(music, [None, ('play', 0, 0), ('section', 1, 5000, 3000), ('fade', 0, 0, 1), None])
+        code = msx_text.program(tokens, msx_text.Font({}, set()), music=music)
+        self.assertIn(bytes([msx_text.MUSIC_SECTION, 1, 19, 136, 11, 184]), code)
+        timing['period_seconds'] = 0
+        with self.assertRaisesRegex(ValueError, 'Invalid section timing'):
+            msx_music.rom_plan(table)
+
     def test_vgm_writes(self):
         data = vgm([0x51, 0x30, 0x13, 0xA0, 0x08, 0x0F, 0x61, 0xDF, 0x02, 0x62, 0x70, 0x51, 0x20, 0x15])
         writes, end = msx_music.vgm_writes(data)
@@ -1135,6 +1174,19 @@ class ProfileTest(unittest.TestCase):
 
 
 class SfxTest(unittest.TestCase):
+    def test_pcm_window_keeps_the_gg_wait_and_gets_an_ay_trace(self):
+        sound = dict(logical=44, logicals=[44], frames=5, pcm_samples=1000, loop=None)
+        trace = [{'peak': 0}] * 4 + [{'peak': 1000}] * 3
+        row = msx_sfx.pcm_window(sound, trace)
+        self.assertEqual((row['trace'], row['trace_start'], row['frames']), ([44], 2, 5))
+        with self.assertRaisesRegex(ValueError, 'Short source trace'):
+            msx_sfx.pcm_window(sound, trace[:-1])
+
+    def test_loop_over_ambience_sets_the_layer_bit(self):
+        row = dict(msx_bank=0, msx_offset=5, msx_loop=(1, 0), msx_channels=4)
+        defs = msx_sfx.defines(dict(sounds=[row, dict(row, layer=True)]))
+        self.assertEqual(defs['SFX_SOUNDS'], '{{0,32773,2,32768,4},{0,32773,2,32768,132}}')
+
     def test_fades_of_effects_last_as_the_source(self):
         from unittest import mock
         tokens = [('audio', 0x1043, [20, 74]), ('glyph', 1), ('audio', 0x1044, [127, 74]), ('audio', 0x1041, [76]),
@@ -1229,10 +1281,10 @@ class SfxTest(unittest.TestCase):
 
     def test_program_sound_ops(self):
         tokens = [('audio', 0x1040, [5]), ('audio', 0x1046, [5]), ('audio', 0x1042, [9]), ('audio', 0x1047, [3, 9])]
-        sounds = [('sound', 4), ('sound_wait', 4, 300), ('sound_stop', 2), ('sound_switch', 2, 7)]
+        sounds = [('sound', 4), ('sound_wait', 4, 300), ('sound_stop', 2), ('sound_switch', 2, 7, 501, 300, 24)]
         code = msx_text.program(tokens, msx_text.Font({}, set()), sounds=sounds)
         self.assertEqual(code, bytes([msx_text.SOUND, 4, msx_text.SOUND_WAIT, 4, 1, 44, msx_text.SOUND_STOP, 2,
-                                      msx_text.SOUND_SWITCH, 2, 7, msx_text.END]))
+                                      msx_text.SOUND_SWITCH, 2, 7, 1, 245, 1, 44, 0, 24, msx_text.END]))
         code = msx_text.program([('audio', 0x1046, [5])], msx_text.Font({}, set()), sounds=[('pause', 30)])
         self.assertEqual(code, bytes([msx_text.WAIT_FRAMES, 0, 30, msx_text.END]))
 
@@ -1314,6 +1366,7 @@ class RomTest(unittest.TestCase):
             streams['pictures'] = msx_scene.stream([msx_scene.record(bytes(128 * 212), [(0, 0, 0)] * 16)])
             streams['figures'] = msx_figures.stream([])[0]
             defines.update(CURTAIN_MOST=3, CURTAIN_STEPS=1, CURTAIN_SCRIPT='{0,0}')
+            defines['DISSOLVE_ROWS'] = list(msx_figures.dissolve_rows())
             streams['snow'] = msx_snow.build()
             defines.update(msx_snow.defines())
             streams['particles'] = bytes(msx_particles.defines()['PARTICLE_WORDS_AT']) + (0x8000).to_bytes(2, 'little')
@@ -1349,7 +1402,7 @@ class RomTest(unittest.TestCase):
         self.assertLess(report['code_bytes'], msx_rom.CODE_LIMIT - msx_rom.CODE_START)
         self.assertEqual(set(report['symbols']), {'_frames', '_ready', '_text_waits', '_text_done', '_fm_kind',
                                                   '_fm_slot', '_save_count', '_text_resumed', '_profile_waits',
-                                                  '_culprit_called'})
+                                                  '_culprit_called', '_culprit_answer', '_text_pc', '_text_bank', '_working'})
 
 
 if __name__ == '__main__':

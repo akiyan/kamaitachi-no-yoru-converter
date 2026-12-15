@@ -240,6 +240,10 @@
       "timing": "exact",
       "skip": 1.503,
       "loop_from": 1.869,
+      "msx_parts": {
+        "F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "F6": [5]
+      },
+      "msx_voices": {"10": "strings_msx", "15": 2, "23": 7, "45": 14},
       "md_parts": {
         "F1": [
           0,
@@ -287,6 +291,10 @@
       "timing": "exact",
       "skip": 0.823,
       "loop_from": 0.305,
+      "msx_parts": {
+        "F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "F6": [5], "F7": [6]
+      },
+      "msx_voices": {"8": 3, "12": "strings_msx", "44": 14},
       "md_parts": {
         "F1": [
           0,
@@ -2196,6 +2204,12 @@
       "timing": "exact",
       "skip": 0.815,
       "loop_from": 0.472,
+      "msx_parts": {
+        "F1": [2], "F2": [3], "F3": [4], "F4": [5], "F5": [6], "F6": [7],
+        "P1": [1], "R1": [0, 1]
+      },
+      "msx_voices": {"10": "strings_msx", "12": 2},
+      "msx_notes": "Voice 1 alternates the kick and snare on the rhythm block with the pitched taps (30, 31) on AY 1. Voice 0's low pulse gets its own drum; leave the choice of drums to the measured bands.",
       "md_parts": {
         "F1": [
           2,
@@ -2264,6 +2278,11 @@
       "timing": "exact",
       "skip": 1.539,
       "loop_from": 0.315,
+      "msx_parts": {
+        "F1": [0], "F2": [5], "F3": [6], "F4": [1], "F5": [2, 3], "F6": [4], "R1": [7]
+      },
+      "msx_voices": {"1": 14, "2": 2, "20": 5, "34": 4},
+      "msx_notes": "Rhythm mode leaves six melodic channels for seven voices. Share 2 and 3 (the pad and lead), the pair with the least overlap before release.",
       "md_parts": {
         "F1": [
           0
@@ -2326,6 +2345,10 @@
       "timing": "exact",
       "skip": 0.503,
       "loop_from": 11.875,
+      "msx_parts": {
+        "F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "R1": [5]
+      },
+      "msx_voices": {"1": 14, "2": 2},
       "md_parts": {
         "F1": [
           0
@@ -3554,6 +3577,10 @@
       "loop_from": 0.513,
       "evidence": "2026-12-03: on the ROM's driver (420 s from the play command) the key-ons repeat every 36.1287 s (1157565 DSP samples, the same turn as sound 27); the first note comes 0.097 s after the command, and every later turn has the notes from 0.600 s on.",
       "skip": 0.077,
+      "msx_parts": {
+        "F1": [0], "F2": [1], "F3": [2], "F4": [3], "F5": [4], "F6": [5]
+      },
+      "msx_voices": {"19": 2},
       "md_parts": {
         "F1": [
           0,

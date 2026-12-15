@@ -70,6 +70,8 @@ static unsigned char blades_opening, blades_pending;   /* $14 (scene_blades_open
 static unsigned int blades_start, blades_next;
 
 static unsigned char flash_frame(void);
+static void wait_fade(void);
+static void picture_palette(unsigned int loss);
 
 extern volatile unsigned int frames;
 
@@ -186,7 +188,19 @@ static void figures_apply(unsigned int change)
 
 void scene_show(unsigned int change)
 {
-    unsigned char top, bottom;
+    unsigned char top, bottom, effect = change >> 13;    /* msx_figures.pack: SHOW's top bits */
+    if (change == SCENE_NO_MASK)
+        return;
+    if (effect >= 2) {
+        wait_fade();
+        if (effect == 4) {
+            tones_white(levels);
+            return;
+        }
+    }
+    change &= 0x1FFF;
+    if (change == 0x1FFF)
+        change = SCENE_NO_MASK;
     wait_flash();
     top = text_top;
     bottom = text_bottom;
@@ -206,26 +220,13 @@ void scene_show(unsigned int change)
     figures_apply(change);
     back_dirty(fig_top, fig_end);
     back_clean();
-    if (top < bottom) {
-        unsigned char from = top, to = bottom;
-        if (fig_top < fig_end) {
-            if (from < fig_top)
-                from = fig_top;
-            if (to > fig_end)
-                to = fig_end;
-        }
-        if (from < to) {
-            if (top < from)
-                vdp_hmmm(0, SHOWN_Y + top, 0, BACK_Y + top, 256, from - top);
-            if (to < bottom)
-                vdp_hmmm(0, SHOWN_Y + to, 0, BACK_Y + to, 256, bottom - to);
-            vdp_lmmm_op(0, TEXT_PAGE_Y + from, 0, BACK_Y + from, 256, to - from, VDP_TIMP);
-        } else
-            vdp_hmmm(0, SHOWN_Y + top, 0, BACK_Y + top, 256, bottom - top);
-    }
-    vdp_wait();
-    if (fig_end)
+    tones_compose(top, bottom, effect);
+    if (fig_end || effect == 1)
         flip();
+    if (effect == 2) {
+        tones_red_fade();
+        picture_palette(BLACK_LOSS);  /* also black out ordinary picture entries under a later end mark */
+    }
     /* the page behind: the text rows copied (or shown), the change's rows */
     if (top < bottom)
         back_dirty(top, bottom);

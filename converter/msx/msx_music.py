@@ -222,11 +222,21 @@ def rom_plan(table, played=None):
                                                                             control=selection['control'])), None)
         where['selections'][f"{selection['logical']}:{selection['control']}"] = take(
             key, f"sound {selection['logical']} started with control {selection['control']}")
-    # A song's next part (the table's `sections`: 27 すてきな宝物 goes on to its theme at a $1047) is left
-    # out here on purpose. The MSX2's text program has no MUSIC_SECTION command (msx_text's commands are
-    # MUSIC, MUSIC_FADE and MUSIC_WAIT), so a ('section', ...) would be dropped without a word, and the
-    # theme would be a song in the ROM that nothing plays. The Mega Drive and the Game Gear do play it;
-    # giving the MSX2 the same is its own piece of work (docs/msx.md).
+    for section in table.get('sections', []):
+        logical = section['logical']
+        if logical not in sounds:
+            continue
+        # Use the trace's timing, not the table's old MIDI timings. As on GG, a sixteenth of a frame
+        # keeps successive turns of the music box aligned with the driver's change-over point.
+        key = next((k for k, e in rom.items() if e.get('section', {}).get('logical') == logical
+                    and e['section']['control'] == section['control']), None)
+        theme = take(key, f"sound {logical}'s next part")
+        timing = rom[key]['section']
+        first, period = (round(timing.get(k, 0) * FPS * 16) for k in ('first_seconds', 'period_seconds'))
+        if not (0 < first < 65536 and 0 < period < 65536):
+            raise ValueError(f'Invalid section timing for sound {logical}')
+        where['sections'][str(logical)] = dict(intro=where['bgm'][str(logical)], theme=theme,
+                                               control=section['control'], first=first, period=period)
     return order, where
 
 
@@ -354,7 +364,7 @@ def build(output, rom, cache=None, mml2vgm=None, jobs=1, played=None):
              if over else '; every song in one bank'), flush=True)
     result = dict(format='kamaitachi-msx-music', version=2, source='rom', mml2vgm=revision,
                   songs=report, bytes=len(data), bgm=where['bgm'], markers=table.get('bgm_markers', {}),
-                  screens=where['screens'], selections=where['selections'],
+                  screens=where['screens'], selections=where['selections'], sections=where['sections'],
                   controls=build_route_sfx.volume_controls(rom),
                   tempo={str(logical): rom_song.tempo_of(rom, int(logical)) for logical in where['bgm']})
     (output / 'music.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
@@ -363,7 +373,7 @@ def build(output, rom, cache=None, mml2vgm=None, jobs=1, played=None):
 
 def commands(tokens, report):
     """One entry per 'audio' token: gg_music.commands' ('play', song, fade-in frames), ('fade', level,
-    frames, stop) or None; and ('wait', frames) for a $1046 on the song that plays when it has a marker left
+    frames, stop), ('section', song, first, period) or None; and ('wait', frames) for a $1046 with a marker left
     (the report's markers: by logical sound, the frames from the song's start to each): wait until the song
     has played that long, the n-th $1046 since it started for the n-th marker."""
     out = gg_music.commands(tokens, report)

@@ -2,6 +2,9 @@
 #define TONES_H
 /* tones.c (the second code bank): $01's sepia and $1D's turning colours. */
 void tones_sepia(unsigned char *levels) __banked;
+void tones_white(const unsigned char *levels) __banked;
+void tones_red_fade(void) __banked;
+void tones_compose(unsigned char top, unsigned char bottom, unsigned char effect) __banked;
 
 #ifdef NOISE_RECORD
 #define NOISE_REPAINT 1         /* noise_frame: write the picture's palette again at its loss */
