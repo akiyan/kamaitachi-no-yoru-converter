@@ -813,8 +813,10 @@ def layout(tokens, font, names, screens=True, scene=None):
                 cleared += 1
         elif token[0] == 'lf' and model.paging and not model.fits(tokens, k + 1, to_line_feed=True):
             model.clear()               # LINE
+    # choice_cut: for every choice, whether its alternatives off the cursor are cut to a line (they do not fit a
+    # screen); a recording shows that by moving the cursor (ops' choice_tour.py)
     report = dict(waits=model.waits, added_waits=model.added, page_breaks=cleared, choices=choices,
-                  choice_waits=model.choice_waits)
+                  choice_waits=model.choice_waits, choice_cut=[cut for _, _, cut in model.choice_bases])
     if screens:
         report['pictures'] = model.pictures
         report['highlights'] = model.highlights

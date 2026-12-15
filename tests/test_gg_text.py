@@ -215,10 +215,10 @@ class LayoutTests(unittest.TestCase):
         line = [('glyph', 1)] * 5
         tokens = (line + [('para',)]) * 7 + line + line + [('para',)]
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]], screens=False)
-        self.assertEqual(report, dict(waits=8, added_waits=0, page_breaks=0, choices=0, choice_waits=[]))
+        self.assertEqual(report, dict(waits=8, added_waits=0, page_breaks=0, choices=0, choice_waits=[], choice_cut=[]))
         tokens = (line + [('para',)]) * 7 + [('glyph', 1)] * 20 + [('para',)]
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]], screens=False)
-        self.assertEqual(report, dict(waits=8, added_waits=0, page_breaks=1, choices=0, choice_waits=[]))
+        self.assertEqual(report, dict(waits=8, added_waits=0, page_breaks=1, choices=0, choice_waits=[], choice_cut=[]))
         tokens = [('glyph', 1)] * 100 + [('para',)]               # more than a screen between waits
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
         self.assertEqual(report['added_waits'], 1)
@@ -334,6 +334,7 @@ class LayoutTests(unittest.TestCase):
         tokens = [('glyph', 1), ('lf',), ('choice', 1, [one, three]), ('glyph', 1), ('para',)]
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
         self.assertEqual((report['waits'], report['added_waits'], report['choices']), (2, 0, 1))
+        self.assertEqual(report['choice_cut'], [False])
         top = gg_text.Y0 + gg_text.PITCH
         self.assertEqual(report['highlights'][0], (top, top + gg_text.GLYPH_ROWS))
         self.assertEqual(report['cursors'][0], (gg_text.CURSOR_ARROW, gg_text.CURSOR_X, 1))
@@ -342,7 +343,7 @@ class LayoutTests(unittest.TestCase):
         # 3 + 3 + 3 lines do not fit a screen: the selected one open, the others cut to a line.
         tokens = [('choice', 0, [three, three, three])]
         shots, report = gg_text.layout(tokens, self.font, [[1], [1]])
-        self.assertEqual((report['waits'], report['added_waits']), (1, 0))
+        self.assertEqual((report['waits'], report['added_waits'], report['choice_cut']), (1, 0, [True]))
         self.assertEqual(report['highlights'], [(gg_text.Y0, gg_text.Y0 + 2 * gg_text.PITCH + 14)])
         third = gg_text.Y0 + 4 * gg_text.PITCH                    # the cut ones: 8 glyphs and the ellipsis
         self.assertTrue(shots[0][third, gg_text.OPTION_X + 7 * 13])
