@@ -121,7 +121,8 @@ def convert(rom, output, target='md', jobs=2, background_art=None, title_art=Non
             title_screen(source, assets / 'title')
             logo_screen(source, assets / 'logo')
         silhouettes(route, source, assets)
-        record(source, ROOT / 'data/audio/early-solution-sfx.json')
+        # --jobs holds here too: without it the renderer took a worker for every core of a shared host.
+        record(source, ROOT / 'data/audio/early-solution-sfx.json', jobs=jobs)
         sound_effects(route, ROOT / 'data/audio/early-solution-music.json', source, assets)
         font = assets / 'font'
         font.mkdir()
