@@ -154,6 +154,13 @@ main {
   padding: 40px 0 30px;
   transform: translateX(-2%);
 }
+/* PC: the footer stays at the bottom of the column, whatever the state above. */
+@media (min-width: 741px) {
+  main { display: flex; flex-direction: column; min-height: 100vh; margin: 0 auto; padding-bottom: 0; }
+  main > section { margin: auto 0 25px; }
+  /* Pushed down by short content, held at the bottom edge over long content. */
+  main > footer { margin-top: auto; position: sticky; bottom: 0; padding-bottom: 30px; background: var(--black); z-index: 1; }
+}
 header, .step, .file, .out, footer, #help, .privacy, nav, .legal, dialog label {
   display: flex;
   align-items: center;
@@ -200,6 +207,20 @@ small, .hint, #info, .ext, .privacy, footer, #help {
   font-size: 14px;
 }
 #choose:enabled:hover { background: #282217; }
+/* Until the SFC ROM is verified, point at step 01 and keep the rest inactive. */
+#settings:not(.ready) .file { border-color: #b29564; box-shadow: 0 0 0 1px #b2956459, 0 0 24px #e5c48c1f; }
+#settings:not(.ready) #choose { background: #b29564; border-color: #c9a96d; color: #161411; font-weight: 600; }
+#settings:not(.ready) #choose:enabled:hover { background: #c9a96d; }
+#settings:not(.ready) #source-hint { color: var(--gold); }
+#settings:not(.ready) :is(.step.later, .machines, .formats) { opacity: .38; }
+#settings:not(.ready) :is(.machines, .formats) label:has(:disabled) { opacity: 1; }
+#settings.dragging .file {
+  border: 1px dashed var(--gold);
+  background: #221d14;
+  box-shadow: 0 0 0 3px #e5c48c33;
+}
+#ownership-file { margin-top: 12px; color: var(--gold); overflow-wrap: anywhere; }
+@media (hover: none) { .drop-hint { display: none; } }
 .machines, .formats { display: grid; gap: 12px; }
 .machines { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .formats { grid-template-columns: 1fr 1.08fr; }

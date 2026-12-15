@@ -66,9 +66,13 @@ function update() {
   const busy = reading || !!worker;
   const count = jobs().length;
   button('choose').disabled = busy;
-  for (const c of choices) c.disabled = busy;
+  // The SFC ROM comes first: the later steps stay inactive until it is verified.
+  byId('settings').classList.toggle('ready', !!rom);
+  byId('source-hint').textContent = rom ? 'スーパーファミコン版' : 'まずここから';
+  for (const c of choices) c.disabled = busy || !rom;
   button('go').disabled = busy || !rom || !count;
-  button('go').textContent = count ? `ROMを${count}本書き出す`
+  button('go').textContent = !rom ? 'まず元のSFC版ROMを選択してください'
+    : count ? `ROMを${count}本書き出す`
     : values('target').length ? 'ROMの種類を選択してください' : '機種を選択してください';
   byId('progress').hidden = !worker;
   button('settings-back').hidden = !!worker;
@@ -119,43 +123,93 @@ function play(job: Job) {
   else launch();
 }
 
-button('choose').onclick = () => {
+// A dropped file waits for the same ownership confirmation as the file picker.
+let dropped: File | undefined;
+const emptyInfo = byId('info').innerHTML;
+function confirmOwnership(file?: File) {
+  dropped = file;
   owned.checked = false;
   button('continue').disabled = true;
+  button('continue').textContent = file ? 'このROMを使う' : 'ROMを選択する';
+  const name = byId('ownership-file');
+  name.hidden = !file;
+  name.querySelector('span')!.textContent = file?.name ?? '';
   ownership.showModal();
-};
+}
+async function load(file: File) {
+  if (reading || worker) return;
+  reading = true;
+  error.textContent = '';
+  byId('info').textContent = '照合中…';
+  update();
+  try {
+    const data = await verify(file);
+    rom = data;
+    byId('chosen-name').textContent = file.name;
+    button('choose').textContent = '変更';
+  } catch (e) {
+    error.textContent = (e instanceof Error && e.name === 'Error' ? e.message : 'ファイルを読み込めませんでした。')
+      + (rom ? ' 変更前の選択を維持しています。' : '');
+  } finally {
+    reading = false;
+    if (rom) byId('info').textContent = 'SFC版・24 Mbit・照合済み';
+    else byId('info').innerHTML = emptyInfo;
+    update();
+  }
+}
+button('choose').onclick = () => confirmOwnership();
 owned.onchange = () => { button('continue').disabled = !owned.checked; };
 button('cancel').onclick = () => ownership.close();
 ownership.onclose = () => { owned.checked = false; button('continue').disabled = true; };
 button('continue').onclick = () => {
   if (!ownership.open || !owned.checked) return;
+  const file = dropped;
+  dropped = undefined;
   ownership.close();
+  if (file) { void load(file); return; }
   const pick = document.createElement('input');
   pick.type = 'file';
   pick.accept = '.smc,.sfc';
-  pick.onchange = async () => {
-    const file = pick.files?.[0];
-    if (!file || reading || worker) return;
-    reading = true;
-    error.textContent = '';
-    byId('info').textContent = '照合中…';
-    update();
-    try {
-      const data = await verify(file);
-      rom = data;
-      byId('chosen-name').textContent = file.name;
-      button('choose').textContent = '変更';
-    } catch (e) {
-      error.textContent = (e instanceof Error && e.name === 'Error' ? e.message : 'ファイルを読み込めませんでした。')
-        + (rom ? ' 変更前の選択を維持しています。' : '');
-    } finally {
-      reading = false;
-      byId('info').textContent = rom ? 'SFC版・24 Mbit・照合済み' : '.smc / .sfc';
-      update();
-    }
-  };
+  pick.onchange = () => { const chosen = pick.files?.[0]; if (chosen) void load(chosen); };
   pick.click();
 };
+
+// Accept a ROM dropped anywhere while the settings are shown. Never let the
+// browser open a dropped file in place of the app.
+const settings = byId('settings');
+let dragDepth = 0;
+const carriesFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+const acceptsDrop = () => !settings.hidden && !reading && !worker
+  && !document.querySelector('dialog[open]') && !document.body.classList.contains('ingame');
+function endDrag() {
+  dragDepth = 0;
+  settings.classList.remove('dragging');
+}
+document.addEventListener('dragenter', e => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  if (acceptsDrop() && ++dragDepth === 1) settings.classList.add('dragging');
+});
+document.addEventListener('dragover', e => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer!.dropEffect = acceptsDrop() ? 'copy' : 'none';
+});
+document.addEventListener('dragleave', e => {
+  if (carriesFiles(e) && dragDepth && --dragDepth === 0) settings.classList.remove('dragging');
+});
+document.addEventListener('drop', e => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  endDrag();
+  if (!acceptsDrop()) return;
+  const files = [...e.dataTransfer!.files];
+  if (files.length !== 1) {
+    error.textContent = 'ROMのファイルを1つだけドロップしてください。';
+    return;
+  }
+  confirmOwnership(files[0]);
+});
 for (const choice of choices) choice.onchange = update;
 
 function showDetail({label, done, total, unit}: Extract<Response, {type: 'detail'}>) {

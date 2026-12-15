@@ -37,19 +37,19 @@
       </header>
       <noscript>このコンバーターを使うには、JavaScriptを有効にしてください。</noscript>
       <div class="step">
-        <h2><span class="num">01</span>元のROM</h2>
-        <span class="hint">スーパーファミコン版</span>
+        <h2 id="source-title"><span class="num">01</span>元のSFC版ROM</h2>
+        <span class="hint" id="source-hint">まずここから</span>
       </div>
-      <div class="file">
+      <div class="file" role="group" aria-labelledby="source-title">
         <svg viewBox="0 0 28 32" aria-hidden="true"><path d="M3 2h15l7 7v21H3zM18 2v8h7M8 17h12M8 22h8"/></svg>
         <div class="name" role="status">
-          <span id="chosen-name" dir="auto">未選択</span>
-          <div id="info">.smc / .sfc</div>
+          <span id="chosen-name" dir="auto">スーパーファミコン版のROMを選択</span>
+          <div id="info">.smc / .sfc<span class="drop-hint">・ここへドロップもできます</span></div>
         </div>
         <button type="button" id="choose" aria-haspopup="dialog" aria-controls="ownership">ROMを選択</button>
       </div>
 
-      <div class="step">
+      <div class="step later">
         <h2 id="targets-title"><span class="num">02</span>書き出す機種</h2>
         <span class="hint">複数選択可</span>
       </div>
@@ -90,7 +90,7 @@
         </label>
       </div>
 
-      <div class="step">
+      <div class="step later">
         <h2 id="kinds-title"><span class="num">03</span>ROMの種類</h2>
         <span class="hint">複数選択可</span>
       </div>
@@ -107,7 +107,7 @@
         </label>
       </div>
 
-      <button type="button" id="go" disabled>機種を選択してください</button>
+      <button type="button" id="go" disabled>まず元のSFC版ROMを選択してください</button>
       <div class="privacy">
         <svg aria-hidden="true" viewBox="0 0 20 20"><rect x="3.5" y="8" width="13" height="10" rx="2"/><path d="M6 8V6a4 4 0 0 1 8 0v2M10 12v2"/></svg>
         変換はこの端末内で行い、ROMは送信しません。
@@ -169,6 +169,7 @@
         オリジナル版の所有確認
       </h2>
       <p id="ownership-details">ご自身で所有するスーパーファミコン版『かまいたちの夜』のカートリッジから読み出したROMを使用してください。</p>
+      <p id="ownership-file" hidden>受け取ったファイル：<span dir="auto"></span></p>
       <label><input id="owned" type="checkbox" autocomplete="off" autofocus>オリジナル版を所有しています</label>
       <div class="actions">
         <button type="button" id="cancel">キャンセル</button>
