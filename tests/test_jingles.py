@@ -3,9 +3,14 @@ from pathlib import Path
 import sys
 import unittest
 
+import json
+import tempfile
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'targets/md/engine/scripts'))
+sys.path[:0] = [str(ROOT / 'targets/md/engine/scripts'), str(ROOT / 'converter/common'), str(ROOT / 'converter/md')]
 import compile_port  # noqa: E402
+import md_music  # noqa: E402
+import rom_mml  # noqa: E402
 
 
 class Jingles(unittest.TestCase):
@@ -22,6 +27,17 @@ class Jingles(unittest.TestCase):
         for change in (dict(loop=True), dict(transition=True), dict(marker_frames=[10]), dict(ambience=True)):
             with self.assertRaisesRegex(ValueError, 'plain one-shot'):
                 compile_port.jingle_cases([dict(self.EFFECT, **change)], {'58': dict(song=203)})
+
+
+class JingleScale(unittest.TestCase):
+    def test_a_jingle_is_on_the_effects_scale_and_moves_with_their_gain(self):
+        # The song plays at the YM2612's top volume for this level on the trace's scale: the effects' gain
+        # comes off it, so a louder PCM puts the jingle's notes higher as well.
+        with tempfile.TemporaryDirectory() as work:
+            levels = Path(work) / 'pcm-levels.json'
+            for gain in (9.0, 6.0):
+                levels.write_text(json.dumps(dict(gain_db=gain, peak_ceiling=0.8)))
+                self.assertAlmostEqual(md_music.jingle_top_db(levels), rom_mml.MD_JINGLE_UNITY_DB - gain)
 
 
 if __name__ == '__main__':

@@ -31,6 +31,7 @@ import rom_mml  # noqa: E402
 import rom_song  # noqa: E402
 
 MAPPING = ROOT / 'data/audio/early-solution-music.json'
+PCM_LEVELS = ROOT / 'data/audio/pcm-levels.json'
 
 
 def plan(table):
@@ -111,14 +112,24 @@ def _traced(job):
     return events
 
 
+def jingle_top_db(levels=PCM_LEVELS):
+    """The level, on the trace's scale, that a jingle plays at the YM2612's top volume: the effects' scale.
+
+    A jingle plays in place of an effect's PCM where no BGM plays, and that PCM where one does, so the song
+    is put where the PCM puts the same sound: rom_mml.MD_JINGLE_UNITY_DB less the effects' gain
+    (data/audio/pcm-levels.json), not its own loudest note at the top. Before 2026-12-15 it was, and 58
+    疑問音 played 8.8 LU louder than its own PCM (akiyan/kamaitachi-ops#83)."""
+    return rom_mml.MD_JINGLE_UNITY_DB - float(json.loads(Path(levels).read_text())['gain_db'])
+
+
 def _song(job):
     """One song's MML and XGM2 file; in its own process, since the volume curves render the samples."""
-    rom, events, entry, output, compiler = job
+    rom, events, entry, output, compiler, top_db = job
     drums, left_out = [], []
     echo = None
     if entry.get('echo_drums'):
         echo = rom_song.echo_of(rom, entry['logical'], control=entry.get('control'))
-    text = rom_mml.gwi(events, entry, output='XGM2', drums=drums, rom=rom, left_out=left_out)
+    text = rom_mml.gwi(events, entry, output='XGM2', drums=drums, rom=rom, left_out=left_out, top_db=top_db)
     rom_mml.compile_vgm(text, output, compiler, rom, drums,
                         rate=rom_mml.FORMATS['XGM2']['rate'], echo=echo)
     check_pcm(Path(output).with_suffix('.xgm').read_bytes(), drums, rom_mml.FORMATS['XGM2']['rate'], Path(output).stem)
@@ -209,7 +220,20 @@ def build(output, rom, cache=None, mml2vgm=None, jobs=1, mapping=MAPPING):
     else:
         for k in todo:
             events[k] = _traced(jobs_[k])
-    work = [(rom, traced, entry, output / name, compiler)
+    # A jingle is on the effects' scale (jingle_top_db); every other song under its own loudest note.
+    jingles = {str(song) for song in where['jingles'].values()}
+    others = set()
+    for kind, songs in where.items():
+        for song in songs.values():
+            if kind == 'sections':
+                others |= {str(song['intro']), str(song['theme'])}
+            elif kind != 'jingles':
+                others.add(str(song))
+    if jingles & others:
+        raise ValueError(f'Songs {sorted(jingles & others)} are jingles and also play as music: a jingle is on '
+                         'the effects\' scale, so it cannot be the same song as a BGM')
+    top = jingle_top_db() if jingles else None
+    work = [(rom, traced, entry, output / name, compiler, top if name in jingles else None)
             for (name, _), entry, traced in zip(order, entries, events)]
     if len(work) > 1 and jobs > 1:
         from multiprocessing import Pool
@@ -224,6 +248,7 @@ def build(output, rom, cache=None, mml2vgm=None, jobs=1, mapping=MAPPING):
             raise ValueError(f'mml2vgm did not produce an XGM2 file for song {name}')
         tracks.append(dict(id=name, title=entry['title'], rom_logical=entry['logical'],
                            xgm_sha256=hashlib.sha256(data).hexdigest(), bytes=len(data),
+                           **({'top_db': round(top, 2)} if name in jingles else {}),
                            **({'left_out': left_out} if left_out else {})))
     manifest = dict(format='kamaitachi-md-music', version=1, source='rom', mml2vgm=revision,
                     tracks=tracks, **where)
