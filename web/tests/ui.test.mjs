@@ -100,8 +100,16 @@ async function prepareQueue(page) {
   await page.click('#go');
 }
 
+async function queueLock(page, expected) {
+  await page.waitForFunction(async expected => {
+    const {held} = await navigator.locks.query();
+    return held.filter(lock => lock.name === 'kamaitachi:conversion' && lock.mode === 'shared').length === expected;
+  }, expected, {timeout: 5000});
+}
+
 test('Queue isolates each job and keeps completed links on cancellation', () => testPage(async (page, requests, errors) => {
   await prepareQueue(page);
+  await queueLock(page, 1);
   await page.setViewportSize({width: 320, height: 800});
   const send = data => page.evaluate(data => window.instances.at(-1).onmessage({data}), data);
   const progress = {type: 'progress', label: 'GG 本編：楽曲を変換中', fraction: 0.6};
@@ -120,12 +128,14 @@ test('Queue isolates each job and keeps completed links on cancellation', () => 
   assert.equal(await page.getAttribute('#detail-bar', 'value'), null);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.evaluate(() => window.instances[0].complete());
+  await queueLock(page, 1);
   assert.ok(await page.isHidden('#detail'));
   await send({type: 'detail', label: '背景を展開中', done: 42, total: 130, unit: '枚'});
   assert.equal(await page.innerText('#detail-count'), '42 / 130 枚');
   assert.ok(await page.isDisabled('#results .launch'));
   assert.ok(await page.isVisible('#results a'));
   await page.click('#cancel-job');
+  await queueLock(page, 0);
   assert.ok(await page.isHidden('#detail'));
   await page.evaluate(() => window.instances[1].complete()); // stale message
   assert.equal(await page.locator('#results a').count(), 1);
@@ -138,6 +148,7 @@ test('Queue isolates each job and keeps completed links on cancellation', () => 
   await page.click('#go');
   assert.equal(await page.locator('#results a').count(), 0);
   await page.evaluate(() => { for (let i = 2; i < 8; ++i) window.instances[i].complete(); });
+  await queueLock(page, 0);
   assert.deepEqual(await page.locator('#results a').evaluateAll(nodes => nodes.map(a => a.download)),
     plan(['md', 'gg', 'msx'], ['main', 'playlist']).map(filename));
   assert.ok(await page.evaluate(() => window.instances.length === 8 && window.instances.every(w => w.stopped)));
@@ -147,6 +158,40 @@ test('Queue isolates each job and keeps completed links on cancellation', () => 
   for (const width of [320, 390, 768, 1360]) {
     await page.setViewportSize({width, height: 800});
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  assert.deepEqual(errors, []);
+}));
+
+test('Hidden queue advances, reports completion and tolerates unavailable locks', () => testPage(async (page, requests, errors) => {
+  const title = await page.title();
+  await prepareQueue(page);
+  await queueLock(page, 1);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', {value: true, configurable: true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.instances[0].complete();
+    window.instances[1].onmessage({data: {type: 'detail', label: '音源を解析中', done: 4, total: 10, unit: '秒'}});
+  });
+  assert.match(await page.title(), /2\/6/);
+  assert.ok(await page.isHidden('#detail'));
+  await page.evaluate(() => { for (let i = 1; i < 6; i++) window.instances[i].complete(); });
+  assert.match(await page.title(), /書き出し完了/);
+  await queueLock(page, 0);
+  await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
+  assert.equal(await page.title(), title);
+  assert.ok(await page.isHidden('#detail'));
+  for (const mode of ['normal', 'denied', 'absent']) {
+    if (mode !== 'normal') await page.evaluate(mode => {
+      Object.defineProperty(navigator, 'locks', {
+        configurable: true, value: mode === 'absent' ? undefined : {request: async () => { throw Error('denied'); }}
+      });
+    }, mode);
+    await page.click('#settings-back');
+    await page.click('#go');
+    if (mode === 'normal') await queueLock(page, 1);
+    await page.evaluate(() => window.instances.at(-1).onerror());
+    assert.match(await page.innerText('#error'), /停止/);
+    if (mode === 'normal') await queueLock(page, 0);
   }
   assert.deepEqual(errors, []);
 }));

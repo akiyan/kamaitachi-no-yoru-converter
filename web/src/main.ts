@@ -28,6 +28,39 @@ let rom: ArrayBuffer | undefined;
 let worker: Worker | undefined;
 let startup: number | undefined;
 let reading = false;
+const pageTitle = document.title;
+let releaseQueue: (() => void) | undefined;
+let pendingDetail: Extract<Response, {type: 'detail'}> | undefined;
+
+// A shared Web Lock can keep a busy background tab out of browser freezing
+// heuristics. Never block another tab or make conversion depend on this API.
+async function protectQueue() {
+  const finished = new Promise<void>(resolve => { releaseQueue = resolve; });
+  try {
+    await navigator.locks?.request('kamaitachi:conversion', {mode: 'shared', ifAvailable: true},
+      lock => lock ? finished : undefined);
+  } catch { /* Storage access may be restricted. The worker can still run. */ }
+}
+
+// A suspended tab must not time out on return before its queued ready message.
+function watchStartup(current?: Worker) {
+  window.clearTimeout(startup);
+  startup = undefined;
+  if (!current) return;
+  startup = window.setTimeout(() => {
+    if (current !== worker || document.hidden) return;
+    resultError = '変換環境の読み込みがタイムアウトしました。接続を確認して再読み込みしてください。';
+    finish();
+  }, 120000);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (!worker) document.title = pageTitle;
+  if (startup !== undefined) watchStartup(worker);
+  if (pendingDetail) showDetail(pendingDetail);
+  pendingDetail = undefined;
+});
 
 function update() {
   const busy = reading || !!worker;
@@ -47,7 +80,7 @@ function showResults(index = -1) {
   byId('library').hidden = false;
   error.textContent = resultError;
   byId('status-title').textContent = index >= 0 ? '書き出し中' : '書き出したROM';
-  byId('lead').textContent = index >= 0 ? 'このタブを開いたままお待ちください。完成したROMから保存できます。'
+  byId('lead').textContent = index >= 0 ? 'このタブを閉じずに、別のタブに切り替えられます。完成したROMから保存できます。'
     : !outputs.size ? '設定に戻って、もう一度書き出してください。'
     : queue.some(job => job.target !== 'msx' && outputs.has(filename(job)))
       ? '「起動」でこのままプレイできます。ROMを手元に残すには「保存」を選んでください。'
@@ -140,8 +173,12 @@ function showDetail({label, done, total, unit}: Extract<Response, {type: 'detail
 }
 
 function finish() {
+  releaseQueue?.();
+  releaseQueue = undefined;
+  pendingDetail = undefined;
+  document.title = document.hidden ? `${resultError ? '書き出し停止・要確認' : '書き出し完了'}｜${pageTitle}` : pageTitle;
   detail.hidden = true;
-  window.clearTimeout(startup);
+  watchStartup();
   worker?.terminate();
   worker = undefined;
   showResults();
@@ -159,6 +196,7 @@ button('go').onclick = () => {
     outputs.clear();
     resultError = '';
     queue = jobs();
+    void protectQueue();
     bar.removeAttribute('value');
     start(rom!, 0);
   }
@@ -169,29 +207,32 @@ button('go').onclick = () => {
 // A fresh worker releases the wasm32 heap and Python module caches between
 // outputs. Keep only the input and completed download links in the page.
 function start(input: ArrayBuffer, index: number) {
+  pendingDetail = undefined;
   detail.hidden = true;
   const job = queue[index];
   showResults(index);
   const prefix = queue.length > 1 ? `${index + 1}/${queue.length} ` : '';
+  document.title = `${prefix}準備中｜${pageTitle}`;
   byId('progress-label').textContent = prefix + '変換環境を読み込んでいます…';
   try {
     const current = new Worker(new URL('./worker.ts', import.meta.url), {type: 'module'});
     worker = current;
-    startup = window.setTimeout(() => {
-      if (current !== worker) return;
-      resultError = '変換環境の読み込みがタイムアウトしました。接続を確認して再読み込みしてください。';
-      finish();
-    }, 120000);
+    watchStartup(current);
     current.onmessage = ({data: msg}: MessageEvent<Response>) => {
       if (current !== worker) return;
       switch (msg.type) {
-        case 'ready': window.clearTimeout(startup); break;
+        case 'ready': watchStartup(); break;
         case 'progress':
+          pendingDetail = undefined;
           detail.hidden = true;
           byId('progress-label').textContent = prefix + msg.label;
+          document.title = `${prefix}${msg.label}｜${pageTitle}`;
           bar.value = (index + msg.fraction) / queue.length;
           break;
-        case 'detail': showDetail(msg); break;
+        case 'detail':
+          if (document.hidden) pendingDetail = msg;
+          else showDetail(msg);
+          break;
         case 'output': {
           outputs.set(filename(msg.job), new Blob([msg.data], {type: 'application/octet-stream'}));
           showResults(index);
@@ -201,7 +242,6 @@ function start(input: ArrayBuffer, index: number) {
         case 'done':
           if (index + 1 === queue.length) finish();
           else {
-            window.clearTimeout(startup);
             current.terminate();
             start(input, index + 1);
           }
@@ -244,7 +284,8 @@ function explain(id: string, title: string, lines: string[], links: Record<strin
 }
 explain('help', '使い方', [
   'ご自身のカートリッジから読み出したSFC版のROM（.smc / .sfc）を選択します。512バイトのヘッダーにも対応します。',
-  '機種と種類を選んで書き出し、完成したROMを1本ずつ保存できます。変換中はこのタブを開いたままにしてください。',
+  '機種と種類を選んで書き出し、完成したROMを1本ずつ保存できます。別のタブに切り替えても、タブ名で工程と完了を確認できます。',
+  '変換中はこのタブを閉じたり、再読み込みしたりしないでください。端末のスリープやブラウザの省電力設定で処理が休止する場合があります。',
   'MD・GGは保存しなくても「起動」で遊べます。「一覧に戻る」で1本だけ中断でき、タブを閉じると中断は終了します。MSX2はBIOSが必要なため保存のみです。',
   'MD・GG本編のしおりは機種別にこのブラウザに保存します。同じサイトで再び書き出して起動し、ゲーム内で続きを選んでください。サイトデータを消すとしおりも消えます。',
   '選択したROMと変換結果はサーバーに送信せず、ページを閉じると破棄します。保存したファイルは再配布しないでください。',
