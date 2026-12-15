@@ -303,6 +303,12 @@ def build(run, route, assets, jobs=2, title_art=None, title=True, mapper='sega',
                            env=dict(env, PORT_FIXED_ROOM=str(room), PORT_FIXED_PAGES=json.dumps(kept or {})),
                            stdout=log, stderr=subprocess.STDOUT, check=True)
 
+    return assemble(run, route, assets, title, mapper, engine, source_state)
+
+
+def assemble(run, route, assets, title, mapper, engine, source_state):
+    """Relink as space allows, then place and validate the cartridge for either build host."""
+    work = run / 'workspace'
     # What the fixed area has left over keeps sounds out of the PCM windows where that saves a page
     # (pcm_banks.spare), and only the link says how much is left: when the first link leaves room for
     # the page compile_port offers (out/fixed_sounds.json), the engine is built again with that room.
