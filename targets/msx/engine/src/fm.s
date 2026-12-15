@@ -30,8 +30,8 @@
 
 RDSLT   = 0x000C
 WRSLT   = 0x0014
-ENASLT  = 0x0024
 EXPTBL  = 0xFCC1
+SLTTBL  = 0xFCC5
 
         .area   _DATA
 _fm_kind:       .ds 1
@@ -189,12 +189,12 @@ _slot_write:
 ;; open in page 1 ($4000-$5FFD): one side is the SRAM, the other RAM (page 3). The game's code is
 ;; in page 1 too, so the copy is in RAM (msx_rom.RAM_CODE; either code bank calls it), with
 ;; interrupts off (the frame hook jumps into page 1), and gives page 1 back to the game's slot.
+;; The caller shows this code's ROM image (the bank RAMCODE_BANK) in the data window: page1 runs from there.
         .area   RAMCODE
 _sram_copy:
         di
         ld      a, (_fm_slot)
-        ld      h, #0x40
-        call    ENASLT                  ; page 1: the FM-PAC
+        call    page1                   ; page 1: the FM-PAC
         ld      a, #0x4D
         ld      (0x5FFE), a
         ld      a, #0x69
@@ -206,8 +206,66 @@ _sram_copy:
         xor     a
         ld      (0x5FFE), a             ; SRAM closed
         ld      a, (_rom_slot)
-        ld      h, #0x40
-        call    ENASLT                  ; page 1: the game again
+        call    page1                   ; page 1: the game again
         ei
+        ret
+
+;; A = a slot ID (F000SSPP): shows that slot in page 1, as the BIOS's ENASLT would. Not through ENASLT:
+;; C-BIOS 0.29a's (and its master's) gives page 3 the old page 3's primary slot ORed with the target's while
+;; it writes the secondary register, so with RAM in primary slot 3 it sets slot 3's register and cannot
+;; open subslots 1-3 of slots 1 and 2 (an FM-PAC in 2-1 kept no bookmark). Writing a slot's secondary
+;; register ($FFFF) needs that slot in page 3, which takes RAM, this code and the stack away, so slot1 runs
+;; from this code's copy in the data window (page 2 of the cartridge): it changes page 1's bits of the
+;; register only, and page 2 stays whichever slot shares the primary. Interrupts must be off.
+page1:
+        ld      hl, #slot1
+        ld      de, #s_RAMCODE          ; RAM_CODE: main.c copies $8000 of the bank RAMCODE_BANK there
+        or      a
+        sbc     hl, de
+        set     7, h                    ; HL = $8000 + slot1 - RAM_CODE (the code in RAM is below 8 KB)
+        jp      (hl)                    ; slot1 returns to page1's caller
+
+;; Position-independent (relative jumps, no address of its own): it runs at $8000 + its offset. Keeps SLTTBL
+;; (EXPTBL + 4, the BIOS's copy of each primary slot's secondary register) as ENASLT does. No stack while
+;; page 3 is not RAM.
+slot1:
+        ld      d, a                    ; D = the slot ID
+        and     #0x03
+        ld      e, a                    ; E = its primary slot
+        in      a, (0xA8)
+        ld      c, a                    ; C = the primary slot register now
+        bit     7, d
+        jr      z, 10$                  ; not expanded: the primary slot only
+        ld      a, e
+        rrca
+        rrca
+        ld      b, a                    ; B = PP000000
+        ld      a, c
+        and     #0x3F
+        or      b
+        out     (0xA8), a               ; page 3: that primary slot (no RAM, no stack)
+        ld      a, (0xFFFF)
+        cpl                             ; the secondary register reads back inverted
+        and     #0xF3                   ; pages 0, 2 and 3 keep their secondary slots
+        ld      b, a
+        ld      a, d
+        and     #0x0C                   ; page 1's: SS << 2
+        or      b
+        ld      (0xFFFF), a
+        ld      b, a
+        ld      a, c
+        out     (0xA8), a               ; page 3: RAM again
+        ld      hl, #SLTTBL
+        ld      d, #0
+        add     hl, de
+        ld      (hl), b
+10$:    ld      a, e
+        rlca
+        rlca
+        ld      b, a                    ; B = 0000PP00
+        ld      a, c
+        and     #0xF3
+        or      b
+        out     (0xA8), a               ; page 1: that primary slot
         ret
         .area   RAMCODE                 ; in RAM (msx_rom.RAM_CODE): bank 0 has no room
