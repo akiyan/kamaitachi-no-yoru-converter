@@ -76,7 +76,7 @@ aside {
 .title {
   top: 6%;
   left: 58%;
-  font: 400 min(65px, 10vh)/1.2 'Yuji Syuku', serif;
+  font: 400 min(65px, 9vh)/1.2 'Yuji Syuku', serif;
   letter-spacing: .05em;
   text-shadow: 0 1px 12px #040618, 0 0 16px #03081b;
 }
@@ -106,8 +106,8 @@ aside {
   left: calc(58% - 56px);
   display: flex;
   align-items: center;
-  gap: 15px;
-  font: 600 min(23px, 3.5vh)/1.1 var(--serif);
+  gap: min(15px, 2vh);
+  font: 600 min(23px, 3.2vh)/1.1 var(--serif);
   color: #ffe3ae;
   letter-spacing: .2em;
   text-shadow: 0 1px 4px #030410, 0 0 9px #050714, 0 0 18px #010415;
@@ -126,6 +126,26 @@ aside {
   box-shadow: 0 0 6px #101834;
 }
 .product::after { transform: rotate(180deg); margin-top: -4px; }
+.videos {
+  position: absolute;
+  bottom: 5%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(90%, 720px, 88vh);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(6px, 1vw, 14px);
+}
+[data-video] {
+  aspect-ratio: 16 / 9;
+  display: grid;
+  place-items: center;
+  border: 1px solid #d6b77d70;
+  background: #070911ba;
+  color: #e0dcd5;
+  font: 500 clamp(12px, 1.1vw, 16px) var(--serif);
+  letter-spacing: .1em;
+}
 
 /* Source and combinations. */
 main {
@@ -307,6 +327,7 @@ footer a svg { width: 22px; height: 22px; fill: currentColor; stroke: none; }
   margin-right: 9px;
   letter-spacing: .02em;
 }
+.credit a { display: inline; text-decoration-color: #d6b77d80; }
 .legal { gap: 18px; }
 .legal span { color: #aaaab4; }
 
@@ -373,8 +394,8 @@ dialog button:hover { background: #292932; }
   body { grid-template-columns: 36% minmax(0, 1fr); }
   main { width: 92%; transform: none; }
   aside { background-position: center, 36% center; }
-  .title { font-size: min(48px, 10vh); left: 61%; }
-  .product { font-size: min(18px, 3.5vh); left: calc(61% - 35px); }
+  .title { font-size: min(48px, 9vh); left: 61%; }
+  .product { font-size: min(18px, 3.2vh); left: calc(61% - 35px); }
   .machine svg { width: min(94px, 62%); }
   .out { padding: 12px 9px; gap: 6px; }
   .out strong { font-size: 14px; }
@@ -386,15 +407,16 @@ dialog button:hover { background: #292932; }
   body { display: block; }
   aside {
     position: relative;
-    height: 160px;
+    height: calc(150px + 17vw);
     background: linear-gradient(0deg, var(--black), transparent 30%),
       linear-gradient(90deg, transparent, #0607137d 55%, #07070fc4),
       url('/art/winter.webp') center 49% / 100% auto;
   }
   .title, .product { writing-mode: horizontal-tb; left: auto; }
-  .title { top: 20%; right: 6%; font-size: clamp(26px, 8.8vw, 39px); letter-spacing: .03em; }
+  .title { top: 24px; right: 6%; font-size: clamp(26px, 8.8vw, 39px); letter-spacing: .03em; }
   .title b::after, .title b::before { display: none; }
-  .product { top: 59%; right: 7.5%; font-size: clamp(14px, 4vw, 18px); letter-spacing: .16em; gap: 8px; }
+  .product { top: 84px; right: 7.5%; font-size: clamp(14px, 4vw, 18px); letter-spacing: .16em; gap: 8px; }
+  .videos { bottom: 18px; width: calc(100% - 40px); }
   .product span { margin: 0 -6px 0 0; letter-spacing: .08em; font-size: 1em; }
   .product::before, .product::after { height: 1px; width: 8vw; margin: 0; background: linear-gradient(90deg, transparent, #ebc994); }
   main { width: auto; margin: 0 20px; padding: 0 0 22px; transform: none; }
