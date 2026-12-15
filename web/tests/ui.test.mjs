@@ -21,11 +21,23 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
   assert.ok(await disabled('go'));
   assert.equal(await page.locator('[name=target]:checked').count(), 0);
   assert.equal(await page.locator('[name=kind]:checked').count(), 2);
+  assert.equal(await page.innerText('.credit a'), 'akiyan.com');
+  assert.equal(await page.getAttribute('.credit a', 'href'), 'https://www.akiyan.com/');
+  assert.deepEqual(await page.locator('aside [data-video]').allInnerTexts(), ['MD', 'GG', 'MSX2']);
+  assert.equal(await page.locator('aside iframe').count(), 0);
   assert.deepEqual(await page.locator('.machine .coverage').allInnerTexts(), [
     '全シナリオ\n全27結末', 'メインシナリオ\n全13結末', 'メインシナリオ\n全13結末',
   ]);
-  for (const width of [320, 390, 768, 1360]) {
-    await page.setViewportSize({width, height: 800});
+  for (const [width, height] of [[320, 800], [390, 800], [768, 800], [850, 390], [1360, 650]]) {
+    await page.setViewportSize({width, height});
+    assert.ok(await page.locator('aside [data-video]').evaluateAll(nodes => {
+      const bottom = Math.max(...['.title', '.product'].map(s => document.querySelector(s).getBoundingClientRect().bottom));
+      return nodes.every(el => {
+        const box = el.getBoundingClientRect();
+        return box.top > bottom && box.bottom <= el.closest('aside').getBoundingClientRect().bottom &&
+          Math.abs(box.width / box.height - 16 / 9) < 0.01;
+      });
+    }));
     assert.ok(await page.locator('.coverage').evaluateAll(nodes => nodes.every(el =>
       el.scrollWidth <= el.clientWidth && el.clientHeight <= 2 * parseFloat(getComputedStyle(el).lineHeight) + 8)));
     await page.click('#choose');
