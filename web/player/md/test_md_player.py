@@ -23,12 +23,14 @@ def xgm(commands):
 
 class TestXGC(unittest.TestCase):
     def test_fm_state_and_psg(self):
-        compiled = md._xgc(xgm(FM), True)
+        compiled, duration, loop = md._xgc(xgm(FM), True)
+        self.assertEqual((duration, loop), (4, 0))
         self.assertEqual(compiled[772:], bytes.fromhex(
             '01 01 01 19 309f 220190 84010203 42807788f2 600055 c444774af260ff 01 01 01 02fe'))
 
     def test_loop_address_and_pcm_prefetch(self):
-        compiled = md._xgc(xgm(PCM_LOOP), False)
+        compiled, duration, loop = md._xgc(xgm(PCM_LOOP), False)
+        self.assertEqual((duration, loop), (8, 6))
         self.assertEqual(compiled[256:768], bytes(range(256)) * 2)
         self.assertEqual(compiled[772:], bytes.fromhex(
             '01 01 05a201a001 01 01 01 01 01 01 05a001a201 01 07fafc090000fe'))
@@ -50,7 +52,7 @@ class TestXGC(unittest.TestCase):
                 data = xgm(commands)
                 (Path(temp) / 'tone.xgm').write_bytes(data)
                 subprocess.run([TOOL, 'tone.xgm', 'tone.bin', '-s'], cwd=temp, check=True)
-                self.assertEqual(md._xgc(data, commands != PCM_LOOP), (Path(temp) / 'tone.bin').read_bytes())
+                self.assertEqual(md._xgc(data, commands != PCM_LOOP)[0], (Path(temp) / 'tone.bin').read_bytes())
 
 
 @unittest.skipUnless((md.OUT / 'player.dat').is_file(), 'run build.py first')
@@ -66,10 +68,12 @@ class TestPlayer(unittest.TestCase):
         self.assertIn(b'Stephane Dallongeville', image)
         at = (md.OUT / 'player.dat').stat().st_size + 256
         self.assertEqual(struct.unpack_from('>H', image, at)[0], 2)
-        for i, (song, content) in enumerate(((2, PSG), (9, PCM_LOOP))):
-            address, number = struct.unpack_from('>IH', image, at + 2 + i * 40)
-            self.assertEqual((address % 256, number), (0, song))
-            self.assertTrue(image.startswith(md._xgc(xgm(content), i == 0), address))
+        for i, (name, content) in enumerate(((b'TONE', PSG), (b'SAMPLE', PCM_LOOP))):
+            address, duration, loop, title = md.TRACK.unpack_from(image, at + 2 + i * 40)
+            self.assertEqual((address % 256, title.rstrip(b'\0')), (0, name))
+            expected, ticks, repeated = md._xgc(xgm(content), i == 0)
+            self.assertEqual((duration, loop), (ticks, repeated))
+            self.assertTrue(image.startswith(expected, address))
 
     def test_address_limit(self):
         track = dict(song=2, display='LARGE', ends=True, data=xgm(PSG), seconds=1)

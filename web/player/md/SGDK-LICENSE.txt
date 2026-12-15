@@ -1,4 +1,4 @@
-SGDK (https://github.com/Stephane-D/SGDK), including the XGM driver and
+SGDK (https://github.com/Stephane-D/SGDK), including XGM Player V3, the XGM driver and
 xgmtool (XGC conversion adapted to Python).
 
 MIT License - Copyright (c) 2025 Stephane Dallongeville

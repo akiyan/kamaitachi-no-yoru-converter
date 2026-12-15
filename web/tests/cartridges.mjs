@@ -85,7 +85,8 @@ try {
         const other = boot();
         let changed = false, newAudio = false;
         for (let f = 1; f <= 540; f++) {
-          const keys = f >= 180 && f < 186 ? 2 : gg && f >= 210 && f < 216 ? 16 : 0;
+          // XGM Player: Right. GG: Down to select, then 1 to play.
+          const keys = f >= 180 && f < 186 ? (gg ? 2 : 8) : gg && f >= 210 && f < 216 ? 16 : 0;
           advance(core, keys);
           other.step(0);
           if (f > 240 && f % 30 === 0) {

@@ -273,7 +273,7 @@ export function createStage(actions: Actions) {
     let help = `方向キーで選び、${first}で決定します。`;
     if (kind === 'playlist') help = gg
       ? '上下で選曲、左右でページ移動。1で再生、2で停止します。'
-      : '上下で選曲、左右で8曲移動。AまたはSTARTで一時停止・再開、Bで停止、Cでリピートします。';
+      : '左右で前後の曲へ。Aで一時停止・再開、C長押しで早送り。Bで停止し、上下で選んでAで再生します。';
     get('#guide-summary').textContent = `${help} 画面をタップすると${first}ボタンを押せます。`;
 
     lastScroll = window.scrollY;
