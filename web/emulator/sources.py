@@ -19,7 +19,7 @@ TEXT = set('.c .cs .csproj .css .h .hpp .html .js .json .lua .md .mjs .mts .patc
 ASSETS = {
     'web/public/art/noto-serif-jp.woff2': '4e394599b5689e7beac85e6227161eb6b3f092b88d393fa53d7e941f45ee5f24',
     'web/public/art/yuji-syuku.woff2': 'c5625f3513b5f9a4707476d992d7e8a0d0109f9e9418780fadbd65a5b28b434c',
-    'web/public/art/winter.webp': '934baecae26c4f6df7284e16a83a85038d2937a88d642563e059756a89f63ed6',
+    'web/public/art/winter.webp': '8613ab147a2106a756371cdbc70f065b446b421d39afe92f23c122b1904c6871',  # tools/keyvisual.py
     'web/public/icons/favicon.ico': 'c44a22ce277b741c6f5d82f29647f5f1e817bc20ad13d17fe22d4e47bcbd6182',
 }
 SENSITIVE = re.compile(
