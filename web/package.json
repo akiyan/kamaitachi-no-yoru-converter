@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "npm run build && vite preview",
     "build": "tsc --noEmit && vite build && node tools/cache.mjs",
     "preview": "vite preview",
     "runtime": "python3 tools/runtime.py && node tools/icons.mjs",
