@@ -36,14 +36,18 @@ static unsigned long crc_table[256];   /* made at the first use: 1 KB of RAM rat
 static unsigned char zeros[4];
 static unsigned char check[SIZE];
 
-/* Copy n bytes between the SRAM (offset) and RAM; to_sram picks the way (fm.s's sram_copy). */
+/* Copy n bytes between the SRAM (offset) and RAM; to_sram picks the way (fm.s's sram_copy, which switches
+   page 1's slot from the code in RAM's copy in the data window: RAMCODE_BANK there for the copy). */
 static void copy(unsigned int offset, unsigned char *ram, unsigned char n, unsigned char to_sram)
 {
+    unsigned int window = data_bank_now;
     offset += (unsigned int)save_bookmark << 8;
     copy_src = to_sram ? (unsigned int)ram : SRAM + offset;
     copy_dst = to_sram ? SRAM + offset : (unsigned int)ram;
     copy_len = n;
+    data_bank(RAMCODE_BANK);
     sram_copy();
+    data_bank(window);
 }
 
 /* The CRC-32/ISO-HDLC table (reflected 0xEDB88320; msx_save.crc_table). */

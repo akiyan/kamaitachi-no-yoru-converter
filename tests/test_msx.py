@@ -1,5 +1,6 @@
 """MSX target, stage M0: SCREEN5 packing, glyph cells and the ASCII16 ROM layout (synthetic data)."""
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -1056,6 +1057,23 @@ class SaveTest(unittest.TestCase):
         for b in b'KMSV-test':
             crc = table[(crc ^ b) & 0xFF] ^ (crc >> 8)
         self.assertEqual(crc ^ 0xFFFFFFFF, zlib.crc32(b'KMSV-test'))
+
+    def test_sram_copy_switches_page_1_from_the_window(self):
+        # C-BIOS 0.29a's ENASLT writes the wrong secondary register: fm.s sets it itself, from the copy of the RAM
+        # code in the data window (page 2), so that copy must run at any address and be there for the copy
+        text = (msx_rom.ENGINE / 'src/fm.s').read_text()
+        code = [line.split(';')[0].strip() for line in text.splitlines()]
+        self.assertNotIn('ENASLT', ' '.join(code))
+        body = code[code.index('slot1:') + 1:]
+        body = body[:body.index('ret') + 1]
+        constants = set(re.findall(r'^([A-Z_]+)\s*=', text, re.M))
+        for line in body:
+            self.assertNotRegex(line, r'^(jp|call)\b', line)                    # only relative jumps
+            for name in re.findall(r'#([A-Za-z_]\w*)', line):
+                self.assertIn(name, constants, line)                            # no address of its own
+        self.assertLessEqual(msx_rom.RAM_CODE_BYTES, 0x4000)                      # its copy fits the window
+        save = (msx_rom.ENGINE / 'src/save.c').read_text()
+        self.assertRegex(save, r'data_bank\(RAMCODE_BANK\);\s*sram_copy\(\);\s*data_bank\(window\);')
 
     def test_program_marks_pages(self):
         tokens = [('clear',), ('glyph', 1), ('para',), ('clear',)]
