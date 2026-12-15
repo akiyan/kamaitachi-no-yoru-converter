@@ -1,4 +1,4 @@
-"""Build just the music player, with no cartridge, track list or samples.
+"""Build SGDK XGM Player V3 without the example music or PCM effects.
 
 Use the converter's setup-sgdk-linux.sh and m68k-elf toolchain (MARSDEV).
 The browser needs md_player.py and the two files in out/, not a compiler.
@@ -7,6 +7,7 @@ The browser needs md_player.py and the two files in out/, not a compiler.
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -15,6 +16,44 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ENGINE = HERE.parents[2] / 'targets/md/engine'
 SGDK = ENGINE / 'vendor/sgdk'
+
+
+def prepare_player(work):
+    sample = SGDK / 'sample/snd/xgm-player'
+    for folder in ('src', 'inc'):
+        shutil.copytree(sample / folder, work / folder)
+    res = work / 'res'
+    res.mkdir()
+    gfx = sample / 'res/gfx.res'
+    shutil.copy(gfx, res)
+    for name in re.findall(r'^(?:IMAGE|SPRITE) \w+ "(\w+\.png)"', gfx.read_text(), re.M):
+        shutil.copy(gfx.parent / name, res)
+    shutil.copyfile(HERE / 'tracklist.c', work / 'src/tracklist.c')
+    header = work / 'inc/tracklist.h'
+    header.write_text(header.read_text().replace('extern const ', 'extern '))
+
+    main = work / 'src/main.c'
+    text = main.read_text()
+    # Remove the six-button demo sample triggers, not the music's PCM channels.
+    buttons = text.index('if (changed & BUTTON_START)')
+    start = text.index('    if (Z80_getLoadedDriver() == Z80_DRIVER_XGM2)', buttons)
+    text = text[:start] + text[text.index('\n}', start):]
+    # Album layout: use the full row for the title, as on the recorded player.
+    start = text.index('    // Draw the playlist position')
+    end = text.index('    // The tilemap line', start)
+    text = text[:start] + '    src = info->trackName;\n    dst = str;\n\n' + text[end:]
+    for before, after in [
+        ('#include "music.h"', 'void loadAlbum(XD3 *infos);'),
+        ('memset(trackInfos, 0, sizeof(trackInfos));', 'loadAlbum(trackInfos);'),
+        ('    loop = 2;', '    loop = 0;'),
+        ('    PAL_fadeAll(palette_black, palette, 30, FALSE);',
+         '    PAL_fadeAll(palette_black, palette, 30, FALSE);\n'
+         '    trackPlayedRawIndex = trackPlayed = 0;\n    startPlay();'),
+    ]:
+        if text.count(before) != 1:
+            raise ValueError(f'Unexpected SGDK XGM Player source: {before}')
+        text = text.replace(before, after)
+    main.write_text(text)
 
 
 def main():
@@ -27,8 +66,7 @@ def main():
     prefix = os.environ.get('PREFIX', 'm68k-elf-')
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp).resolve()
-        (work / 'src').mkdir()
-        shutil.copyfile(HERE / 'main.c', work / 'src/main.c')
+        prepare_player(work)
         # Do not pad: the catalog is appended exactly at the linker's ROM_END.
         subprocess.run(['make', '-j1', '-f', SGDK / 'makefile.gen', f'GDK={SGDK}',
                         f'PREFIX={prefix}', f'LIBGCC={SGDK}/lib/libgcc.a -lgcc',

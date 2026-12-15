@@ -11,7 +11,7 @@ import struct
 
 
 OUT = Path(__file__).resolve().parent / 'out'
-TRACK = struct.Struct('>IHH32s')  # address, song ID, seconds, NUL-padded title
+TRACK = struct.Struct('>IHH32s')  # address, first pass and loop in ticks, title
 MBIT = 128 * 1024
 MAX_SIZE = 32 * MBIT  # direct addresses, no bank switching
 EMPTY_SAMPLE = b'\xff\xff\x01\x00'
@@ -120,9 +120,13 @@ def _music(music, ends, samples):
     frames = [bytearray(1) for _ in range(3)]
     restore = []
     loop = None
-    for loop_start, commands in _frames(music, ends, samples):
+    loop_tick = None
+    # Count real NTSC frames, not the prefetch or continuation blocks. The
+    # last block carries the end/loop command, not another wait.
+    for tick, (loop_start, commands) in enumerate(_frames(music, ends, samples)):
         if loop_start:
             loop = len(frames)
+            loop_tick = tick
         frame = bytearray(1)
         size = 1
         pcm_at = len(frames[-3])
@@ -158,7 +162,7 @@ def _music(music, ends, samples):
         result.extend(frame)
     if not ends:
         result[-4:-1] = loop_address.to_bytes(3, 'little')
-    return result
+    return result, tick, 0 if ends else tick - loop_tick
 
 
 def _xgc(data, ends):
@@ -180,8 +184,8 @@ def _xgc(data, ends):
             raise ValueError(f'Invalid XGM sample range {i}')
         samples.add(i)
         struct.pack_into('<HH', header, (i - 1) * 4, start, length)
-    commands = _music(data[size_at + 4:size_at + 4 + size], ends, samples)
-    return header + data[260:size_at] + struct.pack('<I', len(commands)) + commands
+    commands, duration, loop = _music(data[size_at + 4:size_at + 4 + size], ends, samples)
+    return header + data[260:size_at] + struct.pack('<I', len(commands)) + commands, duration, loop
 
 
 def build(tracks):
@@ -198,13 +202,12 @@ def build(tracks):
         name = track['display']
         if not name.isascii() or not name.isprintable() or not 1 <= len(name) <= 31:
             raise ValueError(f'Invalid MD track title: {name!r}')
-        song = int(track['song'])
-        seconds = round(track['seconds'])
-        if not 0 <= song <= 999 or not 0 <= seconds < 6000:
-            raise ValueError('Invalid MD song number or duration')
+        data, duration, loop = _xgc(track['data'], track['ends'])
+        if not 0 < duration <= 65535:
+            raise ValueError('Invalid MD song duration')
         rom.extend(bytes(-len(rom) % 256))  # Z80 sample addresses are in pages
-        TRACK.pack_into(rom, catalog + 2 + i * TRACK.size, len(rom), song, seconds, name.encode('ascii'))
-        rom.extend(_xgc(track['data'], track['ends']))
+        TRACK.pack_into(rom, catalog + 2 + i * TRACK.size, len(rom), duration, loop, name.encode('ascii'))
+        rom.extend(data)
         if len(rom) > MAX_SIZE:
             raise ValueError('MD playlist exceeds 32 Mbit')
     rom.extend(bytes(-len(rom) % MBIT))
@@ -213,7 +216,7 @@ def build(tracks):
     # words after the header, including padding (avoid Python per-word loops).
     rom[0x100:0x110] = b'SEGA MEGA DRIVE '
     rom[0x110:0x120] = b'(C)SGDK         '
-    rom[0x120:0x180] = b'XGM PLAYLIST'.ljust(48) * 2
+    rom[0x120:0x180] = b'XGM PLAYER V3'.ljust(48) * 2
     rom[0x180:0x18e] = b'GM 00000000-00'
     rom[0x190] = ord('J')
     struct.pack_into('>IIII', rom, 0x1a0, 0, len(rom) - 1, 0xff0000, 0xffffff)
