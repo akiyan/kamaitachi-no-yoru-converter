@@ -59,7 +59,6 @@ def python():
 
 
 def sources():
-    sys.path.insert(0, str(WEB))
     from z80.sources import sources as z80_sources
     # Never walk a decoder workspace, inputs, caches, engine vendor trees, etc.
     names = subprocess.check_output(['git', 'ls-files', '-z', '--', 'convert.py', 'converter/*/*.py',
@@ -89,6 +88,9 @@ def sources():
 
 
 def main():
+    sys.path.insert(0, str(WEB))
+    from player.msx.build import check_layout
+    check_layout(json.loads((WEB / 'player/msx/out/layout.json').read_text()))
     python()
     with zipfile.ZipFile(RUNTIME / 'conversion.zip', 'w') as archive:
         for path, name in sources():
