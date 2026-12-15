@@ -14,7 +14,7 @@ ROMを生成する変換環境です。メガドライブ、[ゲームギア](do
 [全シナリオの分岐と結末](docs/branches.md) を収録します。
 本文、背景、人物、効果音、フェードなどの演出はSFC ROMから変換します。BGMもSFC ROMの曲データを
 FM音源（YM2612）へ変換したもので、ドラムはSFC ROMの打楽器サンプルをPCMとノイズで鳴らします
-（2026-11-28にファンメイドMIDIからの変換を廃止しました。[docs/music.md](docs/music.md)）。起動時は原典と同じフレームでチュンソフトのロゴと
+（[docs/music.md](docs/music.md)）。起動時は原典と同じフレームでチュンソフトのロゴと
 著作権表示を出し、タイトルへ進みます。原典と同じくタイトルの後に
 しおり（3つ）を選び、名前を確かめたり入力したりしてから始めます。進行はしおりごとにメガドライブのSRAMへ保存し、
 変換し直したROMでも同じ場面から再開できます。
@@ -71,7 +71,7 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 - `--no-title` / `--title-art DIR`: タイトル演出を省く、または自作画像に差し替える
 - `--md-mapper everdrive-ssf`: Extended-SSF 対応の Mega EverDrive 用。既定は標準セガマッパー（[ROMの配置と対応環境](docs/rom-layout.md#ヘッダーと対応環境)）
 - `--target gg`: ゲームギア用ROM（`build/rom.gg`）を作る。SDCC（`sdcc`、`sdasz80`）が必要で、SGDKは使わない。曲はSFC ROMの曲データからmml2vgm（`--mml2vgm` に `mvcx64` の場所、または `$MML2VGM`）でPSGだけの曲にする
-- `--target msx`: MSX2（VRAM 128 KiB、MSX-MUSIC前提）用ROM（`build/rom.rom`、ASCII16）を作る。今は起動時のロゴ、著作権表示、タイトル、しおりと名前の確認（名前の入力はまだ）の後、固定ルートの本文を原典の組版で背景とフェードの上に出し、BGMをMSX-MUSICとPSGで、効果音を原典の記録からPSG向けに組み立てて鳴らし、しおりをFM-PACのSRAMに保存するまで（MSX-MIDI版はブランチ `msx-midi`。[docs/msx.md](docs/msx.md)）
+- `--target msx`: MSX2（VRAM 128 KiB、MSX-MUSIC前提）用ROM（`build/rom.rom`、ASCII16-X）を作る。最初の周回の分岐と結末を収録し、起動時のロゴ、著作権表示、タイトル、しおりと名前の確認の後、本文を原典の組版で背景とフェードの上に出す。BGMはMSX-MUSICとPSG、効果音はPSGで鳴らし、しおりはFM-PACのSRAMに保存する（[docs/msx.md](docs/msx.md)）
 
 生成物はROM由来の内容を含むため、`out/` など管理外の場所に置き、公開しないでください。
 
@@ -79,8 +79,7 @@ MARSDEV=$HOME/toolchains/mars .venv/bin/python convert.py /path/to/original.smc 
 
 **BGMは全機種、SFC ROMの曲データから変換します。** 原典のサウンドドライバのシーケンスをトレースし、機種ごとに
 MMLを書いて [mml2vgm](https://github.com/kuma4649/mml2vgm) でVGMにします（MDはXGM2、GGはPSGだけ、MSXはMSX-MUSIC
-＝YM2413とPSG）。GG版が2026-11-27、MD版が2026-11-28、MSX版が2026-11-29にこの方式になり、
-**ファンメイドMIDIからの変換は廃止しました**（取得も変換も行いません）。
+＝YM2413とPSG）。曲の素材を外部から取得することはありません。
 
 曲ごとの割り当て（どの声部をどのチャンネルに、どの音色で、どの音量で）は
 [data/audio/early-solution-music.json](data/audio/early-solution-music.json) で管理します。
@@ -91,11 +90,11 @@ MMLを書いて [mml2vgm](https://github.com/kuma4649/mml2vgm) でVGMにしま�
 | パス | 内容 |
 |---|---|
 | `convert.py` | ROMから対象機種のROMまでを一括で行う入口 |
-| `converter/common/` | 機種に依存しない処理（ROM検証、ルート解決、効果音合成、LHA展開） |
+| `converter/common/` | 機種に依存しない処理（ROM検証、ルート解決、効果音合成、曲データのトレース） |
 | `converter/md/` | メガドライブ向けの素材変換とビルド |
 | `targets/md/engine/` | メガドライブ側のランタイム（SGDK） |
 | `converter/gg/`、`targets/gg/engine/` | ゲームギア向けの変換とランタイム（SDCC） |
-| `converter/msx/`、`targets/msx/engine/` | MSX2向けの変換とランタイム（SDCC、Z80）。作り始めの段階（[docs/msx.md](docs/msx.md)） |
+| `converter/msx/`、`targets/msx/engine/` | MSX2向けの変換とランタイム（SDCC、Z80） |
 | `decoder/` | SFC ROMの解析ツールと解析文書。SPC700/S-DSPの再現もここにある |
 | `data/` | ルート定義、音楽対応表、効果音のループ位置などの手作業データ |
 | `docs/` | 変換の仕組みと形式の説明 |
@@ -126,6 +125,7 @@ python3 -m unittest discover -s tests
 - [ROMの配置とマッパー](docs/rom-layout.md)
 - [実行確認](docs/verification.md)
 - [ゲームギア版](docs/gg.md)
+- [MSX2版](docs/msx.md)
 
 ## ライセンス
 
