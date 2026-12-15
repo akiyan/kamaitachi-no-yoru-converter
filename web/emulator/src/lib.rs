@@ -26,8 +26,11 @@ impl Renderer for Screen {
         self.width = size.width;
         self.height = size.height;
         self.pixels.clear();
+        // Genesis uses alpha as a 32X priority flag (0/1). ImageData needs
+        // opaque RGBA for both background and foreground, even on RGB canvases.
+        let frame = &pixels[..(size.width * size.height) as usize];
         self.pixels
-            .extend_from_slice(&pixels[..(size.width * size.height) as usize]);
+            .extend(frame.iter().map(|p| Color::rgb(p.r, p.g, p.b)));
         Ok(())
     }
 }

@@ -20,6 +20,8 @@ for (const target of ['md', 'gg']) test(`${target}: standalone WASM and battery 
     assert.equal(save[0], expected);
     assert.equal(core.step(0), 0);
     assert.ok(core.width() >= 160 && core.height() >= 144);
+    const rgba = new Uint8Array(core.memory.buffer, core.pixels(), core.width() * core.height() * 4);
+    assert.ok(rgba.every((value, i) => i % 4 !== 3 || value === 255), 'ImageData must be opaque');
     assert.ok(core.samples() > 750 && core.samples() < 850);
     if (target === 'gg') {
       assert.equal(save[1], 63);
