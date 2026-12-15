@@ -23,8 +23,11 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
   assert.equal(await page.locator('[name=kind]:checked').count(), 2);
   assert.equal(await page.innerText('.credit a'), 'akiyan.com');
   assert.equal(await page.getAttribute('.credit a', 'href'), 'https://www.akiyan.com/');
-  assert.deepEqual(await page.locator('aside [data-video]').allInnerTexts(), ['MD', 'GG', 'MSX2']);
-  assert.equal(await page.locator('aside iframe').count(), 0);
+  assert.deepEqual(await page.locator('aside iframe[data-video]').evaluateAll(nodes => nodes.map(el => [el.dataset.video, el.src])), [
+    ['md', 'https://www.youtube-nocookie.com/embed/6roX-d8pgVI?rel=0'],
+    ['gg', 'https://www.youtube-nocookie.com/embed/w7l3mVpWIxA?rel=0'],
+    ['msx', 'https://www.youtube-nocookie.com/embed/FA0VRiWBoc0?rel=0'],
+  ]);
   assert.deepEqual(await page.locator('.machine .coverage').allInnerTexts(), [
     '全シナリオ\n全27結末', 'メインシナリオ\n全13結末', 'メインシナリオ\n全13結末',
   ]);
@@ -68,25 +71,6 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
   assert.equal(requests.length, count);
   assert.deepEqual(errors, []);
   assert.ok(requests.every(([method]) => method === 'GET'));
-}));
-
-test('A video slot loads its YouTube player only when pressed', () => testPage(async (page, requests, errors) => {
-  const external = [];
-  page.on('request', req => { if (/^https:/.test(req.url())) external.push(req.url()); });
-  await page.route('https://www.youtube-nocookie.com/**', route => route.fulfill({contentType: 'text/html', body: ''}));
-  assert.deepEqual(await page.locator('aside button[data-youtube]').evaluateAll(nodes => nodes.map(el => el.dataset.youtube)),
-    ['6roX-d8pgVI', 'w7l3mVpWIxA', 'FA0VRiWBoc0']);
-  assert.deepEqual(external, []);
-  await page.click('aside button[data-video=msx]');
-  const frame = page.locator('aside iframe[data-video=msx]');
-  assert.equal(await frame.getAttribute('src'), 'https://www.youtube-nocookie.com/embed/FA0VRiWBoc0?autoplay=1&rel=0');
-  assert.deepEqual(await page.locator('aside [data-video]').evaluateAll(nodes => nodes.map(el => el.tagName)),
-    ['BUTTON', 'BUTTON', 'IFRAME']);
-  const [box, slot] = await Promise.all(['iframe', 'button'].map(tag =>
-    page.locator(`aside ${tag}[data-video]`).first().boundingBox()));
-  assert.ok(Math.abs(box.width - slot.width) < 1 && Math.abs(box.height - slot.height) < 1);
-  assert.deepEqual(external, ['https://www.youtube-nocookie.com/embed/FA0VRiWBoc0?autoplay=1&rel=0']);
-  assert.deepEqual(errors.filter(error => error !== 'External URL'), []);
 }));
 
 async function prepareQueue(page) {
