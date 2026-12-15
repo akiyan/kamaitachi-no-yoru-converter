@@ -116,6 +116,7 @@ body.ingame > :is(aside, main) { display: none; }
 }
 
 #theater .tray {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   gap: 15px;
@@ -124,7 +125,9 @@ body.ingame > :is(aside, main) { display: none; }
 #theater .tray button { min-width: 44px; }
 #theater .tray svg { width: 23px; height: 23px; }
 #theater .tray button:hover { background: #ffffff10; }
-#theater [data-act='keys'] { margin-left: auto; padding: 0 8px; }
+#theater [data-act='reset'], #theater [data-act='keys'] { padding: 0 8px; }
+#theater [data-act='reset'] { margin-left: auto; }
+#theater [data-act='reset'] svg { color: var(--sand); }
 #theater [data-act='keys'] svg { width: 26px; height: 26px; color: var(--sand); }
 #volume { width: 108px; accent-color: var(--sand); margin: 0 0 0 -11px; }
 #theater .pad { display: none; }
@@ -145,6 +148,9 @@ body.ingame > :is(aside, main) { display: none; }
   font: 500 14px sans-serif;
 }
 #stage-guide button { width: 100%; }
+#reset-summary { margin-top: 18px; }
+#confirm-reset { background: linear-gradient(100deg, #a30f17, #c81d24); border-color: #df393c; }
+#confirm-reset:hover { filter: brightness(1.12); }
 
 /* Phones and touch tablets: keep the controller outside the game image. */
 @media (max-width: 740px), (max-height: 570px), (pointer: coarse) {
@@ -223,9 +229,14 @@ body.ingame > :is(aside, main) { display: none; }
   }
 }
 @media (max-width: 365px) {
-  #theater .tray [data-act='keys'] { font-size: 12px; padding: 0 4px; gap: 4px; }
   #theater .topbar { grid-template-columns: auto 1fr auto; }
   #playing { justify-content: center; }
+}
+@container (width < 520px) {
+  #theater .tray [data-act='reset'] { font-size: 0; padding: 0; gap: 0; }
+}
+@container (width < 350px) {
+  #theater .tray [data-act='keys'] { font-size: 0; padding: 0; gap: 0; }
 }
 
 /* Landscape: reserve a wing on each side for the thumb controls. */
@@ -250,7 +261,7 @@ body.ingame > :is(aside, main) { display: none; }
     padding: 0;
   }
   #theater .topbar { inset: 0 100% auto auto; }
-  #theater .topbar button, #theater .tray button, #theater .tray [data-act='keys'] {
+  #theater .topbar button, #theater .tray button {
     font-size: 0;
     gap: 0;
     width: 42%;
@@ -259,6 +270,8 @@ body.ingame > :is(aside, main) { display: none; }
     margin: 0;
     min-height: 40px;
   }
+  /* Three icons above two leave the thumb buttons clear even on short screens. */
+  #theater .tray button { width: 33.33%; min-width: 0; }
   #playing {
     order: -1;
     width: 100%;
