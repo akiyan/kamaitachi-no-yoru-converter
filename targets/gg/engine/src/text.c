@@ -815,18 +815,25 @@ static void flash(void)
     fade_colors(0);
 }
 
-/* $01: the picture in gray (its luma) until the next picture. */
+static const unsigned char sepia_tones[32][3] = SEPIA_TONES;
+
+/* $01: the picture in the source's old-photograph tones until the next picture, as its $03:C2F6 does: each
+ * colour's entry (5R + 10G + 2B) >> 4 in its tone table ($5F:E9DC, converter/common/luma_tone.py), warm browns,
+ * not a grey. Entry 32 (near white only) is taken as 31, as the MD and the MSX2 take it. */
 static void gray(void)
 {
     unsigned char s, *level = pic_levels;
     for (s = 0; s < 32; s++, level += 3) {
-        unsigned char v, n;
+        unsigned int e;
+        const unsigned char *tone;
         if ((s & 15) >= 13) continue;
-        v = (unsigned char)(((unsigned int)level[0] * 77 + (unsigned int)level[1] * 150 + (unsigned int)level[2] * 29) >> 8);
-        level[0] = level[1] = level[2] = v;
-        n = nearest[v];
-        pic_cram[s * 2] = n | (n << 4);
-        pic_cram[s * 2 + 1] = n;
+        e = ((unsigned int)level[0] * 5 + (unsigned int)level[1] * 10 + (unsigned int)level[2] * 2) >> 4;
+        tone = sepia_tones[e > 31 ? 31 : e];
+        level[0] = tone[0];
+        level[1] = tone[1];
+        level[2] = tone[2];
+        pic_cram[s * 2] = nearest[tone[0]] | (nearest[tone[1]] << 4);
+        pic_cram[s * 2 + 1] = nearest[tone[2]];
     }
     if (!black && !fade_active) fade_colors(0);
 }

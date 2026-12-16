@@ -186,7 +186,9 @@ def convert_gg(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
         defines = {**gg_rom.text_defines(text), **gg_profile.defines(profile, boot['last_frame']),
                    **gg_scene.defines(scene), **gg_music.defines(music, boot['title']['first'], boot['title']['black']),
                    **gg_sfx.defines(sfx), **gg_credits.defines(credits),
-                   **gg_snow.defines(snow)}
+                   **gg_snow.defines(snow),
+                   # $01: the source's old-photograph tones, not a grey (luma_tone; as the MD's and the MSX2's)
+                   'SEPIA_TONES': luma_tone.define((source / 'original.smc').read_bytes())}
         report['result'] = gg_rom.build(output / 'build', streams, defines=defines)
         report['status'] = 'passed'
     except BaseException as exc:
@@ -273,7 +275,7 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
         defines['MORPH_MAPS'] = '{' + ','.join('{' + ','.join(map(str, row)) + '}'
                                                for row in gg_text.morph_maps(rom, morphs) or [list(range(32))]) + '}'
         # $01: the source's old-photograph tones, not a grey (luma_tone; the Mega Drive's since 2026-12-10)
-        defines['SEPIA_TONES'] = '{' + ','.join('{%d,%d,%d}' % t for t in luma_tone.levels(rom)) + '}'
+        defines['SEPIA_TONES'] = luma_tone.define(rom)
         for key in sorted(unmeasured):
             print(f'Unmeasured: the darkening at {key} has no from_input in the timing table: it starts when reached')
         report['unmeasured_effects'] = sorted(unmeasured)

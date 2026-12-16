@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
 import gg_picture as picture  # noqa: E402
 import gg_profile  # noqa: E402
 import gg_video as video  # noqa: E402
+import luma_tone  # noqa: E402
 import noise_texture  # noqa: E402
 import route_text  # noqa: E402
 
@@ -936,8 +937,9 @@ def build(source, output, rom, tokens=None, jobs=None, low=None):
                 image = render(source, found, sets, scene, rom)
                 images.append(lowered(image, layout['y'], layout['rows']) if layout else picture.shrink(image))
             if background in single and background in gray:
-                # Shown gray at once: its one palette from the gray picture (the runtime's luma).
-                images = [np.repeat((i @ [77, 150, 29] / 256)[..., None], 3, axis=-1) for i in images]
+                # Turned by $01 at once: its one palette from the picture in the source's tones, as the runtime
+                # turns the palette (text.c's gray, luma_tone.image).
+                images = [luma_tone.image(i, rom) for i in images]
             waiting.append((members, executor.submit(fit, images[:own], largest(background, rom, found),
                                                      reference, background in snowy, images[own:],
                                                      background in single,
