@@ -293,7 +293,7 @@ def convert_msx(source, output, report, trace_cache=None, mml2vgm=None, jobs=2):
         defines.update(msx_wave.defines())
         streams['shutter'] = msx_shutter.build()
         defines.update(msx_shutter.defines())
-        defines.update(msx_blades.defines())
+        defines.update(msx_blades.defines(rom))
         streams['credits'], credits_defines, report['credits'] = msx_credits.build(source)
         defines.update(credits_defines)
         streams['pages'] = msx_save.table(pages, text['page_positions'])

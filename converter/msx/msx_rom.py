@@ -33,7 +33,7 @@ FIRST_DATA_BANK = 1
 ASM_SOURCES = ('crt0.s', 'far.s', 'blit.s', 'fm.s', 'out.s', 'figure.s', 'flakes.s', 'particles_s.s', 'wave.s')
 C_SOURCES = ('main.c', 'vdp.c', 'text.c', 'scene.c', 'music.c', 'save.c', 'front.c', 'profile.c', 'snow.c', 'tones.c',
              'credits.c', 'particles.c', 'shutter.c', 'stretch.c', 'wave_c.c', 'culprit.c', 'music_turn.c', 'story.c',
-             'names.c')
+             'names.c', 'blades.c')
 # The culprit's name check is the Mega Drive runtime's culprit.c (with the Game Gear's), from there.
 SHARED_SOURCES = ROOT / 'targets/md/engine/src'
 # Code that runs only before the story (the screens before it), rarely (the staff roll, the curtains' snow, the
@@ -57,7 +57,7 @@ BANK1_C_SOURCES = ('front.c', 'profile.c', 'credits.c', 'particles.c', 'stretch.
 # The third (2026-12-15, bank 1 had about 3 KB left): the name entry (names.c), area CODE2 in the ROM's bank 2,
 # under the same rules as the second's (a code bank may call its own code, RAM and the other banks' __banked
 # functions only).
-BANK2_C_SOURCES = ('names.c',)
+BANK2_C_SOURCES = ('names.c', 'blades.c')    # the blades and the iris (2026-12-16: bank 0 had no room)
 CODE_BANKS = {1: BANK1_C_SOURCES, 2: BANK2_C_SOURCES}     # the ROM's bank: its sources (area CODE<bank>)
 CODE1_BANK = 1
 CODE1_BASE = CODE1_BANK << 16 | CODE_START
