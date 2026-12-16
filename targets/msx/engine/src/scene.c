@@ -25,6 +25,7 @@
  * (8 steps of the rows y % 8 == step, BLIND_STEP_FRAMES apart). */
 #include <string.h>
 #include "layout.h"
+#include "blades.h"
 #include "bank.h"
 #include "scene.h"
 #include "shutter.h"
@@ -67,7 +68,7 @@ static unsigned int shown_loss = BLACK_LOSS;  /* the picture's palette now (pict
 static unsigned char dark;                    /* a blackout: picture and text black until the next picture */
 static unsigned char inks_from = LEVELS;      /* the picture's first figure ink (LEVELS: none) */
 static unsigned char blades_opening, blades_pending;   /* $14 (scene_blades_open) */
-static unsigned int blades_start, blades_next;
+static unsigned int blades_start;
 
 static unsigned char flash_frame(void);
 static void wait_fade(void);
@@ -207,10 +208,13 @@ void scene_show(unsigned int change)
     fig_phase = 0xFF;
     fig_clean = 1;
     if (closed || blades_opening) {
-        /* the blades show: in place (page 1 and the shown page) */
+        /* the blades show: in place (page 1 and the shown page); an opening's source, the back page, follows */
         fig_shown = shown_page;
         figures_apply(change);
-        back_dirty(fig_top, fig_end);
+        if (blades_opening)
+            blade_rows(fig_top, fig_end);
+        else
+            back_dirty(fig_top, fig_end);
         return;
     }
     /* the change into page 1 alone, then page 1 into the back page by one copy of its rows and the last
@@ -267,8 +271,10 @@ void scene_clear(unsigned char top, unsigned char bottom)
         return;
     }
     if (blades_opening) {
+        back_dirty(top, bottom);    /* the text laid over the back page for the blades goes before it shows */
         top = 0;                    /* the page left behind is the blades' */
         bottom = VDP_LINES;
+        blades_opening = scene_text_both = 0;
     }
     if (top >= bottom)
         return;                     /* the shown page is the picture alone */
@@ -333,7 +339,6 @@ static void start_fade(unsigned char in, unsigned char speed)
 
 static void curtain_frame(void);
 static void blades_frame(void);
-static void blade_use(unsigned char table);
 
 void wave_frame(void);              /* wave_c.c */
 
@@ -440,7 +445,8 @@ void scene_picture(unsigned char record, unsigned char speed, unsigned int chang
         closed = 0;                 /* a picture loaded the usual way shows over the closed page */
     if (blades_pending) {
         /* $14 / $0D: the shown page black with the text, the blades or the iris open the picture (blades_frame) */
-        blade_use(blades_pending == 1 ? 0 : 2);
+        blade_use(blades_pending == 1 ? 0 : 2, 1);   /* the back page has the picture: the text over it */
+        scene_text_both = 1;        /* text written meanwhile goes there too, for the rectangles still to come */
         blades_start = frame_now() + (blades_pending == 1 ? BLADE_OPEN_LEAD : IRIS_OPEN_LEAD);
         blades_pending = 0;
         closed = 0;
@@ -742,65 +748,24 @@ void scene_stretch(unsigned char shutter)
     vdp_wait();
 }
 
-/* $1E: two blades close the picture; $14: the next picture opens with them (msx_blades: the cells of 8x8
-   pixels in the order the source's blades pass them: the cell (2 bytes), the frame). A closing cell turns black
-   (entry 14) on page 0, an opening cell comes from page 1; page 2's text goes over both. The closing
-   starts BLADE_CLOSE_LEAD frames after the command (or the source's measure from the input) and holds the
-   text until it ends; the opening starts BLADE_OPEN_LEAD frames after the picture's command and goes on
-   in scene_frame while the text waits. */
-
-/* The tables of msx_blades: the blades', the round iris's closing ($0C) and its opening ($0D). */
-static const unsigned char blade_frames[3] = {BLADE_FRAMES, IRIS_FRAMES, IRIS_FRAMES};
-static const unsigned char *blade_table;    /* the table in use, in the window */
-static unsigned char blade_last;            /* its frames */
-
-static void blade_use(unsigned char table)
-{
-    blade_table = (const unsigned char *)(DATA_WINDOW + 3U * BLADE_CELLS * table);
-    blade_last = blade_frames[table];
-    blades_next = 0;
-}
-
-/* The cells due by `frame` from entry blades_next on: closed (black) or opened (the picture). */
-static void blade_cells(unsigned int frame, unsigned char open)
-{
-    unsigned int before = data_bank_now;
-    if (frame > blade_last)
-        frame = blade_last;
-    data_bank(BLADES_BANK);
-    for (; blades_next < BLADE_CELLS; blades_next++) {
-        const unsigned char *p = blade_table + 3U * blades_next;
-        unsigned int cell = p[0] | (p[1] << 8), x, y, rows;
-        if (p[2] > frame)
-            break;
-        x = (cell & 31) * 8;
-        y = (cell >> 5) * 8;
-        rows = y + 8 > VDP_LINES ? VDP_LINES - y : 8;
-        if (open)
-            vdp_hmmm(x, PICTURE_Y + y, x, SHOWN_Y + y, 8, rows);
-        else
-            vdp_hmmv(x, SHOWN_Y + y, 8, rows, 0xEE);
-        vdp_lmmm_op(x, TEXT_PAGE_Y + y, x, SHOWN_Y + y, 8, rows, VDP_TIMP);
-    }
-    vdp_wait();
-    data_bank(before);
-}
-
+/* $1E: two blades close the picture; $14: the next picture opens with them (blades.c, the third code bank). The
+   closing starts BLADE_CLOSE_LEAD frames after the command (or the source's measure from the input) and holds
+   the text until it ends; the opening starts BLADE_OPEN_LEAD frames after the picture's command and goes on in
+   scene_frame while the text waits. */
 void scene_blades_close(unsigned int after, unsigned char table)
 {
     unsigned int start;
     wait_fade();
+    blade_use(table, 0);            /* the closed screen made behind while the lead runs */
     while ((unsigned int)(frame_now() - text_input_at) < after)
         text_frame();
     start = frame_now();
-    blade_use(table);
     for (;;) {
-        blade_cells(frame_now() - start, 0);
-        if (blades_next >= BLADE_CELLS)
+        if (blade_steps(frame_now() - start))
             break;
         text_frame();
     }
-    closed = 1;
+    closed = 1;                     /* the back page (black for the blades) is not shown before the next picture */
 }
 
 void scene_blades_open(unsigned char table)
@@ -816,7 +781,8 @@ static void blades_frame(void)
     elapsed = frame_now() - blades_start;
     if ((int)elapsed < 0)
         return;
-    blade_cells(elapsed, 1);
-    if (blades_next >= BLADE_CELLS)
-        blades_opening = 0;
+    if (blade_steps(elapsed)) {
+        blades_opening = scene_text_both = 0;
+        back_dirty(text_top, text_bottom);  /* the text laid over the back page for the blades */
+    }
 }

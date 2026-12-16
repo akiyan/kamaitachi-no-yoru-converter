@@ -554,14 +554,37 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(code, bytes([msx_text.CREDITS, msx_text.END]))
         self.assertEqual(msx_text.program([('credits',)], msx_text.Font({}, set())), bytes([msx_text.END]))
 
+    @staticmethod
+    def blade_rects(data):
+        """{frame: [(band, first byte, bytes)]} read back from a table of msx_blades."""
+        out, at = {}, 0
+        while data[at] != msx_blades.END:
+            frame, count = data[at], data[at + 1]
+            out[frame] = [tuple(data[at + 2 + 3 * k:at + 5 + 3 * k]) for k in range(count)]
+            at += 2 + 3 * count
+        return out
+
     def test_blades(self):
-        order = msx_blades.order()
-        self.assertEqual(len(order), msx_blades.COLUMNS * msx_blades.ROWS)
-        self.assertEqual(sorted(c for _, c in order), list(range(len(order))))
-        self.assertTrue(all(0 <= f < msx_blades.BLADE_FRAMES for f, _ in order))
-        # the cell up and right of the middle goes first, its opposite with it
-        first = [c for f, c in order if f == 0]
-        self.assertIn(13 * 32 + 16 + 2 - 3 * 32, first + [c for f, c in order if f <= 1])
+        frames = msx_blades.blade_frames()
+        self.assertEqual((len(frames), len(frames[0])), (msx_blades.BANDS, msx_blades.BYTES))
+        self.assertTrue(all(0 <= f < msx_blades.BLADE_FRAMES for row in frames for f in row))
+        # just above the ray up and right of the middle goes first (41 right, 44 up: band 15's middle line 62 is the
+        # source's 68), its opposite with it (41 left, 44 down: band 37's 150, the source's 156); just below the ray
+        # goes last
+        self.assertLessEqual(frames[15][84], 1)
+        self.assertLessEqual(frames[37][43], 1)
+        self.assertGreaterEqual(frames[16][84], msx_blades.BLADE_FRAMES - 2)
+        # the table covers every byte of every band once, in steps of STEP frames, each step's runs as one rectangle
+        rects = self.blade_rects(msx_blades.table(frames))
+        covered = np.zeros((msx_blades.BANDS, msx_blades.BYTES), int)
+        for frame, runs in rects.items():
+            self.assertEqual(frame % msx_blades.STEP, 0)
+            for band, first, count in runs:
+                covered[band, first:first + count] += 1
+                self.assertTrue(all(f // msx_blades.STEP * msx_blades.STEP == frame
+                                    for f in frames[band][first:first + count]))
+        self.assertTrue((covered == 1).all())
+        self.assertLessEqual(max(len(runs) for runs in rects.values()), 60)       # the VDP keeps up (docs/msx.md)
         tokens = [('effect', 0x1E), ('effect', 0x14)]
         code = msx_text.program(tokens, msx_text.Font({}, set()), {}, delays={0: 10})
         self.assertEqual(code, bytes([msx_text.BLADES_CLOSE, 0, 10, msx_text.BLADES_OPEN, msx_text.END]))
@@ -616,18 +639,20 @@ class SceneTest(unittest.TestCase):
         # circles around (128, 112) of radius 10 f: a closing iris shows less each frame, an opening one more
         def circle(radius):
             return [(128 - radius, 128 + radius) if abs(y - 112) <= radius else (1, 0) for y in range(224)]
-        closing = msx_blades.iris([circle(120 - 10 * f) for f in range(13)], False)
-        opening = msx_blades.iris([circle(10 * f) for f in range(13)], True)
-        cells = msx_blades.COLUMNS * msx_blades.ROWS
-        middle = 13 * 32 + 16                   # the cell at (128..135, 104..111): source y 114
-        for table in (closing, opening):
-            self.assertEqual(sorted(c for _, c in table), list(range(cells)))
-            self.assertEqual(table, sorted(table))
-        self.assertEqual(dict((c, f) for f, c in opening)[middle], 1)
-        self.assertEqual(dict((c, f) for f, c in closing)[middle], 12)
-        self.assertEqual(dict((c, f) for f, c in closing)[0], 0)                    # a corner: gone at once
-        self.assertEqual(dict((c, f) for f, c in opening)[0], msx_blades.IRIS_FRAMES)   # never passed
-        self.assertEqual(len(msx_blades.build()), 3 * 3 * cells)
+        closing = msx_blades.iris_frames([circle(120 - 10 * f) for f in range(13)], False)
+        opening = msx_blades.iris_frames([circle(10 * f) for f in range(13)], True)
+        band = 108 // msx_blades.BAND           # the band of lines 108..111: its middle line 110, source y 116
+        self.assertEqual(opening[band][64], 1)  # the byte at x 128..129 (middle 129): within 4 of the centre
+        self.assertEqual(closing[band][64], 12)
+        self.assertEqual(closing[0][0], 0)                       # a corner: gone at once
+        self.assertEqual(opening[0][0], msx_blades.IRIS_FRAMES)  # never passed: it goes at the end
+        for frames in (closing, opening):
+            rects = self.blade_rects(msx_blades.table(frames))
+            self.assertEqual(sum(count for runs in rects.values() for _, _, count in runs),
+                             msx_blades.BANDS * msx_blades.BYTES)
+        blades = msx_blades.table(msx_blades.blade_frames())
+        self.assertEqual(msx_blades.build(), 3 * blades)
+        self.assertEqual(msx_blades.defines()['BLADE_TABLES'], '{0,%d,%d}' % (len(blades), 2 * len(blades)))
         tokens = [('effect', 0x0C), ('effect', 0x0D), ('effect', 0x07), ('effect', 0x06)]
         code = msx_text.program(tokens, msx_text.Font({}, set()), {})
         self.assertEqual(code, bytes([msx_text.IRIS_CLOSE, 0, msx_text.IRIS_CLOSE_LEAD, msx_text.IRIS_OPEN,
