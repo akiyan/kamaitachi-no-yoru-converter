@@ -27,7 +27,7 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
     ['md', 'https://www.youtube-nocookie.com/embed/6roX-d8pgVI?rel=0'],
     ['md-bgm', 'https://www.youtube-nocookie.com/embed/t_b8wDnSQQ4?rel=0'],
     ['gg', 'https://www.youtube-nocookie.com/embed/w7l3mVpWIxA?rel=0'],
-    ['gg-bgm', 'https://www.youtube-nocookie.com/embed/gYbERmQWGKU?rel=0'],
+    ['gg-bgm', 'https://www.youtube-nocookie.com/embed/H-2ifboKXzg?rel=0'],
     ['msx', 'https://www.youtube-nocookie.com/embed/FA0VRiWBoc0?rel=0'],
     ['msx-bgm', 'https://www.youtube-nocookie.com/embed/z8Jr0cZtMxE?rel=0'],
   ]);
