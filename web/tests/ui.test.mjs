@@ -34,17 +34,20 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
   for (const [width, height] of [[320, 800], [390, 800], [768, 800], [850, 390], [1360, 650], [1280, 1024], [1920, 1080]]) {
     await page.setViewportSize({width, height});
     // Phones: the videos in a row under the masthead. PC: in a column right of the vertical title, the title
-    // ending above the middle (the cabin's lights below it), each video with its machine's name.
+    // ending above the middle (the cabin's lights below it). Each video has its machine's name above it,
+    // shown in full on one line and inside the masthead.
     assert.ok(await page.locator('aside [data-video]').evaluateAll(nodes => {
       const masthead = ['.title', '.product'].map(s => document.querySelector(s).getBoundingClientRect());
       const aside = nodes[0].closest('aside').getBoundingClientRect();
       const phone = innerWidth <= 740;
       return nodes.every(el => {
         const box = el.getBoundingClientRect();
-        const clear = phone ? box.top > Math.max(...masthead.map(b => b.bottom))
-          : box.left > Math.max(...masthead.map(b => b.right)) && masthead[0].bottom < aside.top + aside.height * .55 &&
-            el.closest('figure').querySelector('figcaption').getBoundingClientRect().bottom <= box.top;
-        return clear && box.top >= aside.top && box.bottom <= aside.bottom && box.right <= aside.right &&
+        const caption = el.closest('figure').querySelector('figcaption');
+        const name = caption.getBoundingClientRect();
+        const clear = phone ? name.top > Math.max(...masthead.map(b => b.bottom))
+          : box.left > Math.max(...masthead.map(b => b.right)) && masthead[0].bottom < aside.top + aside.height * .55;
+        return clear && name.height > 0 && name.bottom <= box.top && caption.scrollWidth <= caption.clientWidth &&
+          name.left >= aside.left && name.right <= aside.right && box.top >= aside.top && box.bottom <= aside.bottom && box.right <= aside.right &&
           Math.abs(box.width / box.height - 16 / 9) < 0.01;
       });
     }), `video slots at ${width}x${height}`);
