@@ -10,8 +10,11 @@ leaves alone - and writes each colour's tone to the palette the screen takes nex
   (offset 64) lies past it and reads as black; only colours near white reach it.
 
 Each port maps the source's colours to its own: the Mega Drive's runtime finds a colour's entry from
-its own levels and takes the table's colour in its levels (converter/md/build_profile.py).
+its own levels and takes the table's colour in its levels (converter/md/build_profile.py); the MSX2's and
+the Game Gear's runtimes find it from their pictures' 5-bit levels in the table of `levels` (layout.h's
+SEPIA_TONES, `define`).
 """
+import numpy as np
 
 TABLE = 0x5FE9DC                # the tone table, a 15-bit colour an entry ($03:C310)
 ENTRIES = 33                    # offsets 0 to 64 ($03:C349 makes them even)
@@ -39,6 +42,19 @@ def tone(rom, color):
 
 def levels(rom):
     """(r, g, b) 5-bit levels of entries 0 to 31, for a port whose runtime finds the entry from its own
-    5-bit levels (the MSX2's scene_gray): entry 32, past the table, is taken as 31, as the Mega Drive
-    takes it (only colours near white reach it, and the pictures turned are dark)."""
+    5-bit levels (the MSX2's tones_sepia, the Game Gear's gray): entry 32, past the table, is taken as 31, as
+    the Mega Drive takes it (only colours near white reach it, and the pictures turned are dark)."""
     return [(c & 31, c >> 5 & 31, c >> 10 & 31) for c in extract(rom)[:ENTRIES - 1]]
+
+
+def define(rom):
+    """layout.h's SEPIA_TONES: `levels` as a C initialiser of 32 {r, g, b}."""
+    return '{' + ','.join('{%d,%d,%d}' % t for t in levels(rom)) + '}'
+
+
+def image(rgb, rom):
+    """An 8-bit RGB picture (H x W x 3, any number type) in the tones, as a runtime turns its 5-bit levels:
+    each pixel's levels, its entry (entry 32 as 31), the entry's colour."""
+    five = np.rint(np.asarray(rgb, float) * 31 / 255).astype(int)
+    entries = np.minimum((5 * five[..., 0] + 10 * five[..., 1] + 2 * five[..., 2]) >> 4, ENTRIES - 2)
+    return np.asarray(levels(rom), float)[entries] * 255 / 31

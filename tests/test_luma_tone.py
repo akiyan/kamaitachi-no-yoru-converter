@@ -34,6 +34,18 @@ class LumaTone(unittest.TestCase):
         self.assertEqual(luma_tone.extract(rom), table)
         self.assertEqual(luma_tone.tone(rom, bgr(0, 9, 0)), table[5])
 
+    def test_define_and_image_take_entry_32_as_31(self):
+        table = [bgr(n, max(n - 1, 0), n * 3 // 4) for n in range(32)] + [0]
+        rom = self.rom(table)
+        self.assertTrue(luma_tone.define(rom).startswith('{{0,0,0},{1,0,0},{2,1,1},'))
+        self.assertEqual(luma_tone.define(rom).count('{'), 33)
+        # white reaches entry 32, past the tones: taken as 31, not as the black past the table
+        picture = [[[255, 255, 255], [0, 0, 0], [0, 255 * 9 / 31, 0]]]
+        toned = luma_tone.image(picture, rom)
+        self.assertEqual([round(v * 31 / 255) for v in toned[0][0]], [31, 30, 23])
+        self.assertEqual([round(v * 31 / 255) for v in toned[0][1]], [0, 0, 0])
+        self.assertEqual([round(v * 31 / 255) for v in toned[0][2]], [5, 4, 3])     # green 9: entry 5
+
     def test_a_short_rom_stops(self):
         with self.assertRaises(ValueError):
             luma_tone.extract(bytes(0x1000))
