@@ -27,7 +27,7 @@
 [hidden] { display: none !important; }
 body {
   display: grid;
-  grid-template-columns: 44% minmax(0, 1fr);
+  grid-template-columns: 46% minmax(0, 1fr);
   margin: 0;
   min-height: 100vh;
 }
@@ -60,13 +60,18 @@ svg {
   stroke-linecap: round;
 }
 
-/* Winter scene and vertical masthead. */
+/* Winter scene and vertical masthead (PC): the scene is laid from its top at least 1.25 screens tall, so the
+   cabin (42-58% of the picture) comes below the middle and the vertical title stays in the sky above it; the
+   comparison videos stand in a column on the right, over the trees, which a dark band covers. */
 aside {
+  --aside: 46vw;
+  /* three videos in the height, right of the title (21% + its 6vh line) in the column */
+  --vw: min(440px, calc((100vh - 170px) / 3 * 16 / 9), calc(var(--aside) * .74 - 6vh - 28px));
   position: sticky;
   top: 0;
   height: 100vh;
-  background: linear-gradient(to right, transparent 83%, var(--black)),
-    url('/art/winter.webp') center / cover;
+  background: linear-gradient(to right, transparent 30%, #05060cb8 60%, var(--black)),
+    url('/art/winter.webp') left top / max(100%, 83.4vh) auto no-repeat, var(--black);
 }
 .title, .product {
   position: absolute;
@@ -74,9 +79,9 @@ aside {
   white-space: nowrap;
 }
 .title {
-  top: 6%;
-  left: 58%;
-  font: 400 min(65px, 9vh)/1.2 'Yuji Syuku', serif;
+  top: 5vh;
+  left: 21%;
+  font: 400 6vh/1.2 'Yuji Syuku', serif;
   letter-spacing: .05em;
   text-shadow: 0 1px 12px #040618, 0 0 16px #03081b;
 }
@@ -102,12 +107,12 @@ aside {
 }
 .title b::before { filter: blur(5px); }
 .product {
-  top: 12%;
-  left: calc(58% - 56px);
+  top: 10vh;
+  left: calc(21% - .85 * 6vh);
   display: flex;
   align-items: center;
   gap: min(15px, 2vh);
-  font: 600 min(23px, 3.2vh)/1.1 var(--serif);
+  font: 600 min(21px, 2.6vh)/1.1 var(--serif);
   color: #ffe3ae;
   letter-spacing: .2em;
   text-shadow: 0 1px 4px #030410, 0 0 9px #050714, 0 0 18px #010415;
@@ -120,7 +125,7 @@ aside {
 }
 .product::before, .product::after {
   content: '';
-  height: min(57px, 7vh);
+  height: 5vh;
   width: 1px;
   background: linear-gradient(transparent, #ebc994);
   box-shadow: 0 0 6px #101834;
@@ -128,21 +133,34 @@ aside {
 .product::after { transform: rotate(180deg); margin-top: -4px; }
 .videos {
   position: absolute;
-  bottom: 5%;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(90%, 720px, 88vh);
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(6px, 1vw, 14px);
+  top: 50%;
+  right: 5%;
+  transform: translateY(-50%);
+  width: var(--vw);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
+.videos-head { font: 500 12px/1.4 var(--serif); color: var(--gold); letter-spacing: .25em; margin-bottom: -4px; }
+.clip { margin: 0; }
+.clip figcaption {
+  display: flex;
+  align-items: baseline;
+  gap: .55em;
+  margin: 0 0 5px;
+  font: 500 13px/1.3 var(--serif);
+  color: #cfc9bf;
+  letter-spacing: .06em;
+}
+.clip figcaption b { font: 600 17px/1.3 var(--serif); color: #ffe3ae; letter-spacing: .1em; }
 [data-video] {
   aspect-ratio: 16 / 9;
   width: 100%;
   display: block;
   margin: 0;
-  border: 1px solid #d6b77d70;
+  border: 1px solid #d6b77d99;
   background: #070911ba;
+  box-shadow: 0 6px 22px #000a;
 }
 
 /* Source and combinations. */
@@ -410,11 +428,10 @@ dialog button:hover { background: #292932; }
   .machine input { top: 7px; right: 7px; }
 }
 @media (min-width: 741px) and (max-width: 1030px) {
-  body { grid-template-columns: 36% minmax(0, 1fr); }
+  body { grid-template-columns: 40% minmax(0, 1fr); }
   main { width: 92%; transform: none; }
-  aside { background-position: center, 36% center; }
-  .title { font-size: min(48px, 9vh); left: 61%; }
-  .product { font-size: min(18px, 3.2vh); left: calc(61% - 35px); }
+  aside { --aside: 40vw; }
+  .videos-head { font-size: 11px; letter-spacing: .04em; white-space: nowrap; }
   .machine svg { width: min(94px, 62%); }
   .out { padding: 12px 9px; gap: 6px; }
   .out strong { font-size: 14px; }
@@ -435,7 +452,9 @@ dialog button:hover { background: #292932; }
   .title { top: 24px; right: 6%; font-size: clamp(26px, 8.8vw, 39px); letter-spacing: .03em; }
   .title b::after, .title b::before { display: none; }
   .product { top: 84px; right: 7.5%; font-size: clamp(14px, 4vw, 18px); letter-spacing: .16em; gap: 8px; }
-  .videos { bottom: 18px; width: calc(100% - 40px); }
+  .videos { top: auto; right: auto; bottom: 18px; left: 50%; transform: translateX(-50%); width: calc(100% - 40px);
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(6px, 1vw, 14px); }
+  .videos-head, .clip figcaption { display: none; }
   .product span { margin: 0 -6px 0 0; letter-spacing: .08em; font-size: 1em; }
   .product::before, .product::after { height: 1px; width: 8vw; margin: 0; background: linear-gradient(90deg, transparent, #ebc994); }
   main { width: auto; margin: 0 20px; padding: 0 0 22px; transform: none; }
