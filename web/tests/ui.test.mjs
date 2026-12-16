@@ -25,32 +25,38 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
   assert.equal(await page.getAttribute('.credit a', 'href'), 'https://www.akiyan.com/');
   assert.deepEqual(await page.locator('aside iframe[data-video]').evaluateAll(nodes => nodes.map(el => [el.dataset.video, el.src])), [
     ['md', 'https://www.youtube-nocookie.com/embed/6roX-d8pgVI?rel=0'],
+    ['md-bgm', 'https://www.youtube-nocookie.com/embed/t_b8wDnSQQ4?rel=0'],
     ['gg', 'https://www.youtube-nocookie.com/embed/w7l3mVpWIxA?rel=0'],
+    ['gg-bgm', 'https://www.youtube-nocookie.com/embed/gYbERmQWGKU?rel=0'],
     ['msx', 'https://www.youtube-nocookie.com/embed/FA0VRiWBoc0?rel=0'],
+    ['msx-bgm', 'https://www.youtube-nocookie.com/embed/z8Jr0cZtMxE?rel=0'],
   ]);
   assert.deepEqual(await page.locator('.machine .coverage').allInnerTexts(), [
     '全シナリオ\n全27結末', 'メインシナリオ\n全13結末', 'メインシナリオ\n全13結末',
   ]);
   for (const [width, height] of [[320, 800], [390, 800], [768, 800], [850, 390], [1360, 650], [1280, 1024], [1920, 1080]]) {
     await page.setViewportSize({width, height});
-    // Phones: the videos one under another below the masthead, at the page's width. PC: in a column right of the vertical title, the title
-    // ending above the middle (the cabin's lights below it). Each video has its machine's name above it,
-    // shown in full on one line and inside the masthead.
+    // Phones: each machine's name, then its play-through and BGM album one under another at the page's width.
+    // PC: a row per machine right of the vertical title, the title ending above the middle (the cabin's lights
+    // below it), both videos of a row at one height; up to 1030 px wide, the rows below the title across the top. The machine's name is above its row, in full on one line.
     assert.ok(await page.locator('aside [data-video]').evaluateAll(nodes => {
       const masthead = ['.title', '.product'].map(s => document.querySelector(s).getBoundingClientRect());
       const aside = nodes[0].closest('aside').getBoundingClientRect();
       const phone = innerWidth <= 740;
-      return nodes.every(el => {
+      return nodes.every((el, i) => {
         const box = el.getBoundingClientRect();
+        const before = i ? nodes[i - 1].getBoundingClientRect() : null;
         const caption = el.closest('figure').querySelector('figcaption');
         const name = caption.getBoundingClientRect();
-        const first = nodes[0].getBoundingClientRect();
-        const clear = phone ? name.top > Math.max(...masthead.map(b => b.bottom)) && box.left === first.left &&
-            box.width >= aside.width - 41 && (el === nodes[0] || box.top > first.bottom)
-          : box.left > Math.max(...masthead.map(b => b.right)) && masthead[0].bottom < aside.top + aside.height * .55;
+        const bgm = el.dataset.video.endsWith('-bgm');
+        const clear = phone ? name.top > Math.max(...masthead.map(b => b.bottom)) && box.width >= aside.width - 41 &&
+            (!before || box.top > before.bottom)
+          : (innerWidth <= 1030 ? name.top > Math.max(...masthead.map(b => b.bottom))
+            : box.left > Math.max(...masthead.map(b => b.right)) && masthead[0].bottom < aside.top + aside.height * .55) &&
+            (!bgm || (Math.abs(box.top - before.top) < .5 && Math.abs(box.height - before.height) < .5 && box.left > before.right));
         return clear && name.height > 0 && name.bottom <= box.top && caption.scrollWidth <= caption.clientWidth &&
-          name.left >= aside.left && name.right <= aside.right && box.top >= aside.top && box.bottom <= aside.bottom && box.right <= aside.right &&
-          Math.abs(box.width / box.height - 16 / 9) < 0.01;
+          name.left >= aside.left && name.right <= aside.right && box.top >= aside.top && box.bottom <= aside.bottom &&
+          box.left >= aside.left && box.right <= aside.right && Math.abs(box.width / box.height - (bgm ? 4 / 3 : 16 / 9)) < 0.01;
       });
     }), `video slots at ${width}x${height}`);
     assert.ok(await page.locator('.coverage').evaluateAll(nodes => nodes.every(el =>

@@ -27,7 +27,7 @@
 [hidden] { display: none !important; }
 body {
   display: grid;
-  grid-template-columns: 46% minmax(0, 1fr);
+  grid-template-columns: 60% minmax(0, 1fr);
   margin: 0;
   min-height: 100vh;
 }
@@ -61,16 +61,19 @@ svg {
 }
 
 /* Winter scene and vertical masthead (PC): the scene is laid from its top at least 1.25 screens tall, so the
-   cabin (42-58% of the picture) comes below the middle and the vertical title stays in the sky above it; the
-   comparison videos stand in a column on the right, over the trees, which a dark band covers. */
+   cabin (42-58% of the picture) comes below the middle and the vertical title stays in the sky at the left;
+   right of it a shelf of three rows, one per machine: its play-through (16:9) and BGM album (4:3) at one height,
+   over the trees, which a dark band covers. */
 aside {
-  --aside: 46vw;
-  /* three videos in the height, right of the title (21% + its 6vh line) in the column */
-  --vw: min(440px, calc((100vh - 170px) / 3 * 16 / 9), calc(var(--aside) * .74 - 6vh - 28px));
+  --aside: 60vw;
+  /* the vertical title near the left edge, with room for the product line left of it */
+  --title-left: max(calc(var(--aside) * .07), calc(.85 * 6vh + 14px));
+  /* the row's height: three rows in the screen, and both videos right of the title (7% + its 6vh line) */
+  --h: min(calc((100vh - 150px) / 3 - 30px), calc((var(--aside) * .96 - var(--title-left) - 6vh - 64px) / (16 / 9 + 4 / 3)));
   position: sticky;
   top: 0;
   height: 100vh;
-  background: linear-gradient(to right, transparent 30%, #05060cb8 60%, var(--black)),
+  background: linear-gradient(to right, transparent 12%, #05060cc8 34%, var(--black)),
     url('/art/winter.webp') left top / max(100%, 83.4vh) auto no-repeat, var(--black);
 }
 .title, .product {
@@ -80,7 +83,7 @@ aside {
 }
 .title {
   top: 5vh;
-  left: 21%;
+  left: var(--title-left);
   font: 400 6vh/1.2 'Yuji Syuku', serif;
   letter-spacing: .05em;
   text-shadow: 0 1px 12px #040618, 0 0 16px #03081b;
@@ -108,7 +111,7 @@ aside {
 .title b::before { filter: blur(5px); }
 .product {
   top: 10vh;
-  left: calc(21% - .85 * 6vh);
+  left: calc(var(--title-left) - .85 * 6vh);
   display: flex;
   align-items: center;
   gap: min(15px, 2vh);
@@ -134,14 +137,13 @@ aside {
 .videos {
   position: absolute;
   top: 50%;
-  right: 5%;
+  right: 4%;
   transform: translateY(-50%);
-  width: var(--vw);
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 14px;
 }
-.videos-head { font: 500 12px/1.4 var(--serif); color: var(--gold); letter-spacing: .25em; margin-bottom: -4px; }
+.videos-head, .pair { display: grid; grid-template-columns: calc(var(--h) * 16 / 9) calc(var(--h) * 4 / 3); gap: 12px; }
+.videos-head { font: 500 12px/1.4 var(--serif); color: var(--gold); letter-spacing: .2em; margin-bottom: -6px; white-space: nowrap; }
 .clip { margin: 0; }
 .clip figcaption {
   display: flex;
@@ -162,6 +164,7 @@ aside {
   background: #070911ba;
   box-shadow: 0 6px 22px #000a;
 }
+[data-video$='-bgm'] { aspect-ratio: 4 / 3; }
 
 /* Source and combinations. */
 main {
@@ -428,16 +431,29 @@ dialog button:hover { background: #292932; }
   .machine input { top: 7px; right: 7px; }
 }
 @media (min-width: 741px) and (max-width: 1030px) {
-  body { grid-template-columns: 40% minmax(0, 1fr); }
+  body { grid-template-columns: 50% minmax(0, 1fr); }
   main { width: 92%; transform: none; }
-  aside { --aside: 40vw; }
-  .videos-head { font-size: 11px; letter-spacing: .04em; white-space: nowrap; }
+  /* the title across the top, so the shelf below it has the column's whole width */
+  aside { --aside: 50vw; --h: min(calc((100vh - 230px) / 3 - 30px), calc((var(--aside) * .92 - 12px) / (16 / 9 + 4 / 3))); }
+  .title, .product { writing-mode: horizontal-tb; left: 4%; }
+  .title { top: 22px; font-size: clamp(26px, 3.9vw, 38px); letter-spacing: .03em; }
+  .title b::after, .title b::before { display: none; }
+  .product { top: calc(30px + clamp(26px, 3.9vw, 38px) * 1.4); font-size: 15px; letter-spacing: .16em; gap: 8px; }
+  .product span { text-orientation: mixed; margin: 0; }
+  .product::before, .product::after { display: none; }
+  .videos { top: auto; bottom: max(18px, calc((100vh - 140px - 3 * (var(--h) + 30px)) / 2)); right: 4%; transform: none; }
+  .videos-head { font-size: 11px; letter-spacing: .04em; }
   .machine svg { width: min(94px, 62%); }
   .out { padding: 12px 9px; gap: 6px; }
   .out strong { font-size: 14px; }
   .out small { font-size: 11px; }
   .out svg { width: 20px; }
   .out input[type='checkbox'] { width: 15px; height: 15px; }
+}
+/* Short screens (a phone on its side): the column grows with the shelf under the title and scrolls with the page. */
+@media (min-width: 741px) and (max-width: 1030px) and (max-height: 560px) {
+  aside { position: relative; height: auto; padding: 118px 4% 24px; --h: calc((var(--aside) * .92 - 12px) / (16 / 9 + 4 / 3)); }
+  .videos { position: static; }
 }
 @media (max-width: 740px) {
   body { display: block; }
@@ -456,8 +472,11 @@ dialog button:hover { background: #292932; }
   .title { top: 24px; right: 6%; font-size: clamp(26px, 8.8vw, 39px); letter-spacing: .03em; }
   .title b::after, .title b::before { display: none; }
   .product { top: 84px; right: 7.5%; font-size: clamp(14px, 4vw, 18px); letter-spacing: .16em; gap: 8px; }
-  .videos { position: static; transform: none; width: auto; gap: 18px; padding: 4px 0 6px; }
-  .videos-head { margin: 0; font-size: 13px; letter-spacing: .16em; }
+  /* each machine: its name, the play-through, the BGM album */
+  .videos { position: static; transform: none; gap: 26px; padding: 4px 0 6px; }
+  .videos-head { display: block; margin: 0 0 -10px; font-size: 13px; letter-spacing: .12em; white-space: normal; }
+  .videos-head span + span::before { content: '／'; margin: 0 .5em; }
+  .pair { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .product span { margin: 0 -6px 0 0; letter-spacing: .08em; font-size: 1em; }
   .product::before, .product::after { height: 1px; width: 8vw; margin: 0; background: linear-gradient(90deg, transparent, #ebc994); }
   main { width: auto; margin: 0 20px; padding: 0 0 22px; transform: none; }
