@@ -441,10 +441,14 @@ dialog button:hover { background: #292932; }
 }
 @media (max-width: 740px) {
   body { display: block; }
-  aside {
-    position: relative;
-    height: calc(186px + 17vw);
-    background: linear-gradient(0deg, var(--black), #05060ce0 calc(100% - 128px), transparent calc(100% - 96px)),
+  /* the picture and title on top; the videos below it, one under another at the phone's width */
+  aside { position: relative; height: auto; padding: calc(150px + 17vw) 20px 0; background: var(--black); }
+  aside::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: calc(150px + 17vw);
+    background: linear-gradient(0deg, var(--black), transparent 30%),
       linear-gradient(90deg, transparent, #0607137d 55%, #07070fc4),
       url('/art/winter.webp') center 49% / 100% auto;
   }
@@ -452,13 +456,8 @@ dialog button:hover { background: #292932; }
   .title { top: 24px; right: 6%; font-size: clamp(26px, 8.8vw, 39px); letter-spacing: .03em; }
   .title b::after, .title b::before { display: none; }
   .product { top: 84px; right: 7.5%; font-size: clamp(14px, 4vw, 18px); letter-spacing: .16em; gap: 8px; }
-  .videos { top: auto; right: auto; bottom: 18px; left: 50%; transform: translateX(-50%); width: calc(100% - 40px);
-    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(6px, 1vw, 14px); }
-  /* the row is small on a phone: each video keeps its machine's name above it, on one short line */
-  .videos-head { grid-column: 1 / -1; margin: 0 0 -2px; text-align: center; font-size: clamp(10px, 2.9vw, 12px); letter-spacing: .12em; }
-  .clip figcaption { justify-content: center; gap: .35em; margin: 0 0 3px; font-size: clamp(9px, 2.6vw, 12px); letter-spacing: 0; white-space: nowrap; }
-  .clip figcaption b { font-size: clamp(12px, 3.6vw, 15px); letter-spacing: .04em; }
-  .videos-head, .clip figcaption { text-shadow: 0 0 4px #000, 0 1px 2px #000; }
+  .videos { position: static; transform: none; width: auto; gap: 18px; padding: 4px 0 6px; }
+  .videos-head { margin: 0; font-size: 13px; letter-spacing: .16em; }
   .product span { margin: 0 -6px 0 0; letter-spacing: .08em; font-size: 1em; }
   .product::before, .product::after { height: 1px; width: 8vw; margin: 0; background: linear-gradient(90deg, transparent, #ebc994); }
   main { width: auto; margin: 0 20px; padding: 0 0 22px; transform: none; }
@@ -497,7 +496,6 @@ dialog button:hover { background: #292932; }
   dialog button { min-height: 46px; }
 }
 @media (max-width: 360px) {
-  .clip figcaption span { display: none; }
   .actions { grid-template-columns: 1fr; }
   dialog h2 { font-size: 16px; }
   dialog label { font-size: 13px; }

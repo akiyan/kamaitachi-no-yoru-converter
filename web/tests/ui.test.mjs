@@ -33,7 +33,7 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
   ]);
   for (const [width, height] of [[320, 800], [390, 800], [768, 800], [850, 390], [1360, 650], [1280, 1024], [1920, 1080]]) {
     await page.setViewportSize({width, height});
-    // Phones: the videos in a row under the masthead. PC: in a column right of the vertical title, the title
+    // Phones: the videos one under another below the masthead, at the page's width. PC: in a column right of the vertical title, the title
     // ending above the middle (the cabin's lights below it). Each video has its machine's name above it,
     // shown in full on one line and inside the masthead.
     assert.ok(await page.locator('aside [data-video]').evaluateAll(nodes => {
@@ -44,7 +44,9 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
         const box = el.getBoundingClientRect();
         const caption = el.closest('figure').querySelector('figcaption');
         const name = caption.getBoundingClientRect();
-        const clear = phone ? name.top > Math.max(...masthead.map(b => b.bottom))
+        const first = nodes[0].getBoundingClientRect();
+        const clear = phone ? name.top > Math.max(...masthead.map(b => b.bottom)) && box.left === first.left &&
+            box.width >= aside.width - 41 && (el === nodes[0] || box.top > first.bottom)
           : box.left > Math.max(...masthead.map(b => b.right)) && masthead[0].bottom < aside.top + aside.height * .55;
         return clear && name.height > 0 && name.bottom <= box.top && caption.scrollWidth <= caption.clientWidth &&
           name.left >= aside.left && name.right <= aside.right && box.top >= aside.top && box.bottom <= aside.bottom && box.right <= aside.right &&
