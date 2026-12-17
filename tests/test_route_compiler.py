@@ -705,6 +705,32 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual([(c['cursor'], c['count'], c['consumed'], c['results']) for c in checks],
                          [(first, 5, 0, {0: [0], 4: [5, 6]}), (second, 2, 5, {0: [5], 1: [6]})])
 
+    def test_ways_that_take_other_options_at_one_choice_get_their_own_page(self):
+        # The cursor takes only the options a page lists (main.c: choice->movable). Two ways through
+        # the same choice that take different options there must not share its page: the one placed
+        # last used to set the list for both, and the other way could not take its own option.
+        def item(op, address, **kw):
+            return dict(node='fixture', event=dict(op=op, source_ready_cursor=dict(bank=1, address=address, bit_buffer=1), **kw))
+        preview = [dict(op='text', text='o', glyph_codes=[9])]
+        def choice(address, selected, count=2):
+            return item('choice', address, token=0x1054, selected_option=selected,
+                        options=[dict(option_index=i, preview=preview) for i in range(count)])
+        def control(address, token, *args):
+            return item('control', address, token=token, arguments=[dict(value=x) for x in args])
+        events = [choice(0x9000, 0, 3), item('text', 0x9100, text='r', glyph_codes=[1]), control(0x9102, 0x1025)]
+        ways = [[choice(0xB000, picked), item('text', 0xB100 + picked, text='w', glyph_codes=[2]), control(0xB110, 0x1025)]
+                for picked in (0, 1)]
+        route = dict(names={}, events=events, branches=[
+            dict(choice=dict(node='fixture', cursor=[1, 0x9000, 1], index=0), option=1 + n, events=way, merge=None, parent=None)
+            for n, way in enumerate(ways)])
+        pages, _, program, *_ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+                                        compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        shared = [p for p in pages if p.get('choice_options') and p['source'][0]['cursor']['address'] == 0xB000]
+        self.assertEqual([[0], [1]], sorted(p['choice_movable'] for p in shared))
+        self.assertEqual(2, len({tuple(p['key']) for p in shared}))
+        route_page = next(p for p in pages if p.get('choice_options') and p['source'][0]['cursor']['address'] == 0x9000)
+        self.assertEqual([0, 1, 2], route_page['choice_movable'])
+
     def test_every_choice_writes_the_choice_log(self):
         # $00:A49F: a drawn choice and one an answer decides both write their field's log (state
         # service $1F). The port logs gChosen, or for a chained one the answer less what the choices
