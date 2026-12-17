@@ -27,7 +27,9 @@ from profile_source import (  # noqa: E402,F401
     PENSION_MORPH, STACK_OFFSET, PENSION_OFFSET, CARD_OFFSETS, BOOKMARK_BACKDROP, SHADOW_ROWS, SHADOW_FIRST,
     SHADOW_STEP, CULPRIT_CODE, CULPRIT_DROP, CULPRIT_SUFFIXES, CULPRIT_NAMES, CULPRIT_RESULTS,
     file_offset, words, word_lists, names, table, card_glyphs, strips, gfx_record, palette, culprit,
-    blend, rgb, decoded, draw, bookmark_screens, pension_screen, bookmark_colours)
+    blend, rgb, decoded, draw, bookmark_screens, pension_screen, bookmark_colours, choice_log, welcome_menus,
+    LOOPED_MENU_FLAGS, CHOICE_ITEM_BITS, CHOICE_FILL, CHOICE_FIELDS, CHOICE_GOLD_LOOP, CHOICE_UNSEEN, UNSEEN_CODE,
+    UNSEEN_OPERANDS, EFFECT_HANDLERS, WELCOME_MENUS)
 
 CARD_ROWS = (1, 13)              # tilemap rows of the bright card in tilemap 0
 CARD_COLUMNS = 30
@@ -246,7 +248,8 @@ def build(source, output):
                    ui_tiles=rom[file_offset(UI_TILES):file_offset(UI_TILES) + UI_TILE_BYTES].hex(),
                    card_offsets=CARD_OFFSETS, card=card_sprites(rom, source), stack=stack_layer(rom, source),
                    shadow_rows=SHADOW_ROWS, backgrounds=backgrounds, culprit=culprit(rom),
-                   option_rows=option_rows.extract(rom), slit_band=slit_band.extract(rom), luma=luma(rom))
+                   option_rows=option_rows.extract(rom), slit_band=slit_band.extract(rom), luma=luma(rom),
+                   choice_log=choice_log(rom), welcome_menus=welcome_menus(rom), looped_menu_flags=LOOPED_MENU_FLAGS)
     (output / 'profile.json').write_text(json.dumps(profile, separators=(',', ':')) + '\n')
     return profile
 

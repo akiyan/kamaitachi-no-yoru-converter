@@ -8189,7 +8189,7 @@ static void portBootFlags(void)
         if (!(record.persistent[62 >> 3] & (1 << (62 & 7)))) continue;
         record.persistent[62 >> 3] &= ~(1 << (62 & 7));
         record.persistent[63 >> 3] |= 1 << (63 & 7);
-        savegame_write(book, &record, FALSE);
+        savegame_write(book, &record, FALSE, NULL);
     }
 }
 
@@ -8244,7 +8244,8 @@ static u32 portBoot(void)
     return 0;
 }
 
-static void portSavePage(u16 page)
+// EDITS (or NULL): changes to the bookmark's choice log the record goes on with (save_store.h).
+static void portSaveEdits(u16 page, const SaveChoiceEdits *edits)
 {
     ResumeKey key;
     portResumeKey(page, &key);
@@ -8260,9 +8261,29 @@ static void portSavePage(u16 page)
     memcpy(record.pending, portPending, SAVE_FLAG_BYTES);
     memcpy(record.working, portWorking, SAVE_WORK_BYTES);
     record.chapter = portChapter;
-    port_save_status = savegame_write(port_book, &record, port_force_new);
+    port_save_status = savegame_write(port_book, &record, port_force_new, edits);
     if (port_save_status == SAVE_VALID) port_force_new = FALSE;
     port_save_checkpoint();
+}
+
+static void portSavePage(u16 page) { portSaveEdits(page, NULL); }
+
+// Every choice writes the option taken into the bookmark's choice log at once, as the source's state
+// service $1F writes it into the work area the battery keeps ($00:A49F, $04:9D22; docs/profile.md).
+// ARG: the field, the count of options << 8 and, for a choice a name check's answer decides, bit 15
+// and the answer the choices before it in its chain took << 11: its option is the rest of the answer,
+// the last option taking all that is left ($00:A414). A drawn choice took gChosen itself.
+static void portLogChoice(u16 arg)
+{
+    u16 count = (arg >> 8) & 7, option = gChosen;
+    if (arg & 0x8000) {
+        u16 before = (arg >> 11) & 15;
+        option = gChosen > before ? gChosen - before : 0;
+        if (option > count - 1) option = count - 1;
+    }
+    SaveChoiceEdits edits = {1, {{0}}};
+    PRF_choiceEdit(&edits.edit[0], arg & 0xFF, option, count);
+    portSaveEdits(port_resume_page, &edits);
 }
 
 // $1020 n and $1021 n with n of 64 and up write a persistent flag, and the source writes it into the
@@ -8292,7 +8313,12 @@ static void portCountEnding(void)
     if ((portPersistent[0] & 0xFE) == 0xFE && portPersistent[1] == 0xFF && (portPersistent[2] & 0x1F) == 0x1F &&
         portFlag(portPersistent, 43))
         portSetFlag(64 + 52, TRUE);
-    portSavePage(port_resume_page);
+    // It then takes back from the choice log an item only a scene seen before adds, and $04:9B4B gives
+    // 54 (the gold bookmark) when the log has every item of every choice (docs/profile.md).
+    SaveChoiceEdits edits;
+    PRF_unseenEdits(&edits, portPersistent);
+    if (savegame_choices_full(port_book, &edits)) portSetFlag(64 + 54, TRUE);
+    portSaveEdits(port_resume_page, &edits);
 }
 
 // The story is over: at its END, or when the staff roll starts.
@@ -8698,6 +8724,9 @@ int main(bool hardReset)
                 case NVL_OP_PORT_IF_FLAG: if (!portFlag(portPersistent, arg)) pc += 2; break;
                 case NVL_OP_PORT_SET_FLAG: portSetFlag(arg, TRUE); portWroteFlag(arg); break;
                 case NVL_OP_PORT_CLEAR_FLAG: portSetFlag(arg, FALSE); portWroteFlag(arg); break;
+#endif
+#ifdef NVL_OP_PORT_CHOICE_LOG
+                case NVL_OP_PORT_CHOICE_LOG: portLogChoice(arg); break;
 #endif
 #ifdef NVL_OP_PORT_IF_WORK
                 // $1012 n / $1013 n: the jump the source takes on a working flag. The instruction

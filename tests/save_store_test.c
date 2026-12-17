@@ -58,6 +58,22 @@ static void write_v2(unsigned offset, const ResumeKey *key, uint32_t sequence, u
     put32(p + size - 8, crc(p, size - 8)); put32(p + size - 4, 0x434F4D54UL);
 }
 
+/* A committed record of format 3, as a build before the choice log wrote it. */
+static void write_v3(unsigned offset, const ResumeKey *key, uint32_t sequence, uint32_t flags) {
+    unsigned char *p = storage + offset;
+    const unsigned size = 100;
+    write_v2(offset, key, sequence, flags);
+    p[7] = (unsigned char)size; p[5] = 3;
+    memset(p + 88, 0, 12);         /* format 2's CRC and marker */
+    p[88 + 2] = 0x01;              /* working flag 16 */
+    put32(p + size - 8, crc(p, size - 8)); put32(p + size - 4, 0x434F4D54UL);
+}
+
+static unsigned log_at(unsigned book, unsigned slot) { return SAVE_CHOICES_AT + (2 * book + slot) * SAVE_CHOICE_FIELDS; }
+
+/* Whether the bookmark's choice log, edits applied, has every item of every field. */
+static int full(uint16_t book, const SaveChoiceEdits *edits) { return save_store_choices_full(&io, book, title, route, edits); }
+
 /* A committed record of the single-save format 1, as older builds wrote it. */
 static void write_v1(unsigned offset, const ResumeKey *key, uint32_t sequence, uint32_t flags) {
     unsigned char *p = storage + offset;
@@ -79,7 +95,7 @@ int main(void) {
     for (uint16_t book = 0; book < SAVE_BOOKS; book++)
         assert(save_store_load(&io, book, title, route, &loaded) == SAVE_EMPTY);
     writable();
-    assert(save_store_write(&io, 1, title, route, &a, 0) == SAVE_VALID);
+    assert(save_store_write(&io, 1, title, route, &a, 0, NULL) == SAVE_VALID);
     assert(save_store_load(&io, 0, title, route, &loaded) == SAVE_EMPTY);
     assert(save_store_load(&io, 2, title, route, &loaded) == SAVE_EMPTY);
     assert(save_store_load(&io, 1, title, route, &loaded) == SAVE_VALID);
@@ -88,11 +104,11 @@ int main(void) {
     assert(loaded.working[2] == 0x01 && loaded.working[0] == 0);
     memcpy(checkpoint, storage, sizeof(storage));
     /* Interrupt every individual byte write, including commit marker writes. */
-    const unsigned total = 4 + 4 + SAVE_RECORD_SIZE;
+    const unsigned total = 4 * 4 + SAVE_CHOICE_FIELDS + SAVE_RECORD_SIZE;
     for (unsigned cut = 0; cut <= total; cut++) {
         memcpy(storage, checkpoint, sizeof(storage));
         writes = 0; limit = cut;
-        enum SaveStatus result = save_store_write(&io, 1, title, route, &b, 0);
+        enum SaveStatus result = save_store_write(&io, 1, title, route, &b, 0, NULL);
         assert(result == (cut == total ? SAVE_VALID : SAVE_WRITE_FAILED));
         assert(save_store_load(&io, 1, title, route, &loaded) == SAVE_VALID);
         assert(loaded.key.address == (cut == total ? second.address : first.address));
@@ -106,16 +122,16 @@ int main(void) {
     /* Mismatched route/title must never trigger automatic replacement. */
     memcpy(checkpoint, storage, sizeof(storage));
     writable();
-    assert(save_store_write(&io, 1, title + 1, route, &b, 0) == SAVE_INCOMPATIBLE);
+    assert(save_store_write(&io, 1, title + 1, route, &b, 0, NULL) == SAVE_INCOMPATIBLE);
     assert(!memcmp(storage, checkpoint, sizeof(storage)));
     assert(save_store_load(&io, 1, title, route + 1, &loaded) == SAVE_INCOMPATIBLE);
     /* Unknown committed format is preserved, even with a compatible other slot. */
     storage[SAVE_BOOK_SIZE + 5] = FORMAT_AHEAD;
     memcpy(checkpoint, storage, sizeof(storage));
-    assert(save_store_write(&io, 1, title, route, &b, 0) == SAVE_INCOMPATIBLE);
+    assert(save_store_write(&io, 1, title, route, &b, 0, NULL) == SAVE_INCOMPATIBLE);
     assert(!memcmp(storage, checkpoint, sizeof(storage)));
     writable();
-    assert(save_store_write(&io, 1, title, route, &b, 1) == SAVE_VALID);
+    assert(save_store_write(&io, 1, title, route, &b, 1, NULL) == SAVE_VALID);
     assert(save_store_load(&io, 1, title, route, &loaded) == SAVE_VALID);
     assert(loaded.key.address == second.address && loaded.sequence == 1);
     /* A record of format 2 still resumes; its play had no working flag set. */
@@ -126,7 +142,7 @@ int main(void) {
     for (int i = 0; i < SAVE_WORK_BYTES; i++) assert(loaded.working[i] == 0);
     /* Writing over it stores this build's format with the working flags. */
     writable();
-    assert(save_store_write(&io, 1, title, route, &a, 0) == SAVE_VALID);
+    assert(save_store_write(&io, 1, title, route, &a, 0, NULL) == SAVE_VALID);
     assert(save_store_load(&io, 1, title, route, &loaded) == SAVE_VALID);
     assert(loaded.sequence == 9 && loaded.working[2] == 0x01);
     /* Format 1 single saves are read as bookmark 0 with default names. */
@@ -140,15 +156,62 @@ int main(void) {
     assert(save_store_load(&io, 1, title, route, &loaded) == SAVE_EMPTY);
     /* The next save replaces the older format 1 slot and keeps the sequence. */
     writable();
-    assert(save_store_write(&io, 0, title, route, &a, 0) == SAVE_VALID);
+    assert(save_store_write(&io, 0, title, route, &a, 0, NULL) == SAVE_VALID);
     assert(save_store_load(&io, 0, title, route, &loaded) == SAVE_VALID);
     assert(loaded.key.address == first.address && loaded.sequence == 6 && loaded.names[0][0] == 0x100);
     /* Deleting a bookmark leaves the others. */
     writable();
-    assert(save_store_write(&io, 2, title, route, &b, 1) == SAVE_VALID);
+    assert(save_store_write(&io, 2, title, route, &b, 1, NULL) == SAVE_VALID);
     save_store_erase(&io, 0);
     assert(save_store_load(&io, 0, title, route, &loaded) == SAVE_EMPTY);
     assert(save_store_load(&io, 2, title, route, &loaded) == SAVE_VALID);
-    printf("save store: %u interruption positions, corruption, format 1 and bookmarks passed\n", total + 1);
+    /* The choice log: a write applies its edits to the bookmark's log and the next write carries
+       it on, a new game keeps it, a format 3 record reads as an empty log, and erasing clears it. */
+    {
+        SaveChoiceEdits take = {2, {{3, 0xF8, 0x01 | 0x08 | 0xE0}, {160, 0xF8, 0x02 | 0x10 | 0xC0}}};
+        SaveChoiceEdits again = {1, {{3, 0xF8, 0x02 | 0x10 | 0xE0}}};
+        SaveChoiceEdits forget = {1, {{3, (uint8_t)~0x20, 0}}};
+        SaveChoiceEdits all = {0};
+        memset(storage, 0, sizeof(storage));
+        writable();
+        assert(save_store_write(&io, 2, title, route, &a, 1, &take) == SAVE_VALID);
+        assert(storage[log_at(2, 0) + 2] == 0xE9 && storage[log_at(2, 0) + 159] == 0xD2);
+        assert(save_store_write(&io, 2, title, route, &b, 0, &again) == SAVE_VALID);
+        assert(storage[log_at(2, 1) + 2] == 0xFA && storage[log_at(2, 1) + 159] == 0xD2);
+        assert(save_store_write(&io, 2, title, route, &a, 1, &forget) == SAVE_VALID);   /* a new game */
+        assert(storage[log_at(2, 0) + 2] == 0xDA && storage[log_at(2, 0) + 159] == 0xD2);
+        assert(save_store_load(&io, 2, title, route, &loaded) == SAVE_VALID && loaded.sequence == 1);
+        assert(!full(2, NULL));
+        for (int field = 1; field <= SAVE_CHOICE_FIELDS; field++) {
+            if (field == 3 || field == 160) continue;
+            all.count = 1; all.edit[0] = (SaveChoiceEdit){(uint8_t)field, 0xF8, 0xF9};
+            assert(save_store_write(&io, 2, title, route, &a, 0, &all) == SAVE_VALID);
+        }
+        assert(!full(2, NULL));                 /* field 3's item 3, field 160's items 1 and 3 to go */
+        all.count = 2; all.edit[0] = (SaveChoiceEdit){3, 0xF8, 0x23}; all.edit[1] = (SaveChoiceEdit){160, 0xF8, 0x2B};
+        assert(full(2, &all) && !full(2, NULL));
+        assert(save_store_write(&io, 2, title, route, &a, 0, &all) == SAVE_VALID && full(2, NULL));
+        assert(!full(2, &forget) && !full(1, NULL));
+        /* A damaged log is a damaged record: the store falls back to the other slot. */
+        assert(save_store_load(&io, 2, title, route, &loaded) == SAVE_VALID);
+        uint32_t newest = loaded.sequence;
+        storage[log_at(2, newest & 1 ? 0 : 1) + 40] ^= 0x80;
+        assert(save_store_load(&io, 2, title, route, &loaded) == SAVE_VALID && loaded.sequence == newest - 1);
+        assert(!full(2, NULL));
+        save_store_erase(&io, 2);
+        assert(save_store_load(&io, 2, title, route, &loaded) == SAVE_EMPTY);
+        for (unsigned i = 0; i < 2 * SAVE_CHOICE_FIELDS; i++) assert(storage[log_at(2, 0) + i] == 0);
+        /* A format 3 record has no log of its own, whatever its slot's block holds. */
+        memset(storage, 0xFF, sizeof(storage));
+        write_v3(SAVE_BOOK_SIZE + SAVE_SLOT_SIZE, &second, 8, 9);
+        assert(save_store_load(&io, 1, title, route, &loaded) == SAVE_VALID && loaded.working[2] == 0x01);
+        assert(loaded.working[0] == 0 && loaded.working[1] == 0 && loaded.working[3] == 0);
+        assert(!full(1, NULL));
+        writable();
+        assert(save_store_write(&io, 1, title, route, &a, 0, &again) == SAVE_VALID);
+        assert(storage[log_at(1, 0) + 2] == 0xF2 && storage[log_at(1, 0) + 3] == 0);
+        assert(save_store_load(&io, 1, title, route, &loaded) == SAVE_VALID && loaded.sequence == 9);
+    }
+    printf("save store: %u interruption positions, corruption, formats 1 to 3, bookmarks and the choice log passed\n", total + 1);
     return 0;
 }

@@ -46,7 +46,7 @@
 - 項目の多くは、`converter/common/add_branches.py` が測った結果（`way_survey.py --options --back`）から
   **まとめて書き込む**（[branches.md](branches.md) の「残りの項目をまとめて足す」）。
   どこまで埋まったかは `way_survey.py --coverage`（ノード・イベント・結末を、ルート定義が持つ数／1周目から辿れる数／
-  原典の全数で）。後の周回を測るフラグは `LOOP_FLAG_CARRIES` で閉じる（52を持つ周回は51も持つ）。下の表は手で書いた代表的な分岐で、
+  原典の全数で。選択肢の欄1〜160のうち全項目を道が持つ数も出す。160そろうと金のしおりに届く：[profile.md](profile.md)）。後の周回を測るフラグは `LOOP_FLAG_CARRIES` で閉じる（52を持つ周回は51も持つ）。下の表は手で書いた代表的な分岐で、
   全部の一覧は profile の `branches` と、branches.md の分岐表（項目ごとの対応）にある。
 
 | 選択肢 | 項目 | 場面 | 戻る先 |

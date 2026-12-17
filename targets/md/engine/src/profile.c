@@ -166,17 +166,26 @@ typedef struct {
     const u16 *strips;   /* option strips, top to bottom */
     u16 count;
     u16 selected;
+    const u8 *rows;      /* the options' rows where the menu places a strip elsewhere, or NULL */
 } Menu;
+
+static u16 rowOf(const Menu *menu, u16 index)
+{
+    return menu->rows ? menu->rows[index] : PRF_STRIPS[menu->strips[index]].row;
+}
 
 static void drawOption(const Menu *menu, u16 index, bool selected)
 {
-    putStrip(menu->strips[index], -1, selected ? INK_SELECTED : INK_TEXT);
+    const PrfStrip *strip = &PRF_STRIPS[menu->strips[index]];
+    u16 row = rowOf(menu, index);
+    u8 ink = selected ? INK_SELECTED : INK_TEXT;
+    TFB_putTiles2bpp(strip->tiles, strip->count, strip->column, row, ink);
+    TFB_putTiles2bpp(strip->tiles + 16 * strip->count, strip->count, strip->column, row + 1, ink);
 }
 
 static void cursorAt(const Menu *menu, bool on)
 {
-    const PrfStrip *strip = &PRF_STRIPS[menu->strips[menu->selected]];
-    putCursor(strip->column - 2, strip->row, on);
+    putCursor(PRF_STRIPS[menu->strips[menu->selected]].column - 2, rowOf(menu, menu->selected), on);
 }
 
 /* Up/down choose, A/C/Start decide; B returns 0xFFFF when cancel is allowed. */
@@ -193,7 +202,7 @@ static u16 runMenu(Menu *menu, bool cancel)
         if ((edge & BUTTON_UP) && menu->selected > 0) menu->selected--;
         if ((edge & BUTTON_DOWN) && menu->selected + 1 < menu->count) menu->selected++;
         if (menu->selected != previous) {
-            cursorAt(&(Menu){menu->strips, menu->count, previous}, FALSE);
+            cursorAt(&(Menu){menu->strips, menu->count, previous, menu->rows}, FALSE);
             drawOption(menu, previous, FALSE);
             drawOption(menu, menu->selected, TRUE);
             blink = 0;
@@ -405,7 +414,21 @@ static u16 chooseBookmark(u16 book, enum SaveStatus status[SAVE_BOOKS], SaveReco
 
 /* ---- Welcome ----------------------------------------------------------- */
 
-enum { WELCOME_START, WELCOME_RENAME, WELCOME_ERASE };
+/* The menu under the names: start and rename for a bookmark without a save, erase too with one, and
+ * start and erase alone - the names stay - once its persistent flags have 52 or 54, the pink or the gold
+ * bookmark's ($05:FD4E: $103A $52 in place of $41; profile_source.welcome_menus). */
+static Menu welcomeMenu(enum SaveStatus status, const SaveRecord *record)
+{
+    u16 menu = PRF_MENU_FRESH;
+    if (status == SAVE_VALID) {
+        menu = PRF_MENU_SAVED;
+        for (u16 i = 0; i < sizeof(PRF_LOOPED_MENU_FLAGS); i++) {
+            u16 flag = PRF_LOOPED_MENU_FLAGS[i];
+            if (record->persistent[flag >> 3] & (1 << (flag & 7))) menu = PRF_MENU_LOOPED;
+        }
+    }
+    return (Menu){PRF_WELCOME_STRIPS[menu], PRF_WELCOME_COUNT[menu], 0, PRF_WELCOME_ROWS[menu]};
+}
 
 static void drawWelcome(void)
 {
@@ -980,7 +1003,6 @@ u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 accept, u16 showFrame
 
 void PRF_run(const PrfHost *h, PrfResult *result)
 {
-    static const u16 options[] = {PRF_START, PRF_RENAME, PRF_ERASE};
     enum SaveStatus status[SAVE_BOOKS];
     SaveRecord record[SAVE_BOOKS];
     host = h;
@@ -999,18 +1021,18 @@ bookmarks:
     bool saved = status[book] == SAVE_VALID;
     PRF_setNames(saved ? (const u16 (*)[SAVE_NAME_MAX])record[book].names : NULL);
     enterWelcome();
-    Menu menu = {options, saved ? 3 : 2, 0};
+    Menu menu = welcomeMenu(status[book], &record[book]);
     while (TRUE) {
         drawWelcome();
         port_profile_screen = SCREEN_WELCOME;
-        u16 choice = runMenu(&menu, FALSE);
+        u16 choice = menu.strips[runMenu(&menu, FALSE)];
         decided = vtimer;
-        if (choice == WELCOME_RENAME) {
+        if (choice == PRF_RENAME) {
             nameEntry();
-            menu.selected = WELCOME_START;
+            menu.selected = 0;
             continue;
         }
-        if (choice == WELCOME_ERASE) {
+        if (choice == PRF_ERASE) {
             if (confirmErase()) {
                 savegame_erase(book);
                 TFB_clear();
@@ -1063,3 +1085,44 @@ u32 PRF_culprit(const PrfHost *h, u16 tiles, u16 list, u16 accept, u16 showFrame
 }
 
 #endif
+
+/* ---- Choice log -------------------------------------------------------- */
+
+#if PRF_CHOICE_FIELDS && PRF_CHOICE_FIELDS != SAVE_CHOICE_FIELDS
+#error "The source's choice log has another count of fields than the save keeps"
+#endif
+#if PRF_CHOICE_FIELDS && PRF_CHOICE_UNSEEN_COUNT > SAVE_CHOICE_EDITS
+#error "An ending takes back more items than one save can edit"
+#endif
+
+void PRF_choiceEdit(SaveChoiceEdit *edit, u16 field, u16 option, u16 count)
+{
+#if PRF_CHOICE_FIELDS
+    if (field >= 1 && field <= PRF_CHOICE_FIELDS && count >= 2 && count <= 5 && option < count) {
+        edit->field = field;
+        edit->keep = 0xF8;
+        edit->put = (option + 1) | PRF_CHOICE_ITEM_BITS[option + 1] | PRF_CHOICE_FILL[count];
+        return;
+    }
+#else
+    (void)field; (void)option; (void)count;
+#endif
+    edit->field = 0; edit->keep = 0xFF; edit->put = 0;
+}
+
+void PRF_unseenEdits(SaveChoiceEdits *edits, const u8 persistent[SAVE_FLAG_BYTES])
+{
+    edits->count = 0;
+#if PRF_CHOICE_FIELDS
+    for (u16 i = 0; i < PRF_CHOICE_UNSEEN_COUNT; i++) {
+        u16 flag = PRF_CHOICE_UNSEEN[i][0];
+        if (persistent[flag >> 3] & (1 << (flag & 7))) continue;
+        SaveChoiceEdit *edit = &edits->edit[edits->count++];
+        edit->field = PRF_CHOICE_UNSEEN[i][1];
+        edit->keep = (u8)~PRF_CHOICE_ITEM_BITS[PRF_CHOICE_UNSEEN[i][2]];
+        edit->put = 0;
+    }
+#else
+    (void)persistent;
+#endif
+}

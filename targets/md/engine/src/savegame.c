@@ -75,10 +75,16 @@ enum SaveStatus savegame_load(uint16_t book, SaveRecord *record)
     return save_store_load(&io, book, SAVE_TITLE_ID, SAVE_ROUTE_ID, record);
 }
 
-enum SaveStatus savegame_write(uint16_t book, const SaveRecord *record, int new_game)
+enum SaveStatus savegame_write(uint16_t book, const SaveRecord *record, int new_game, const SaveChoiceEdits *edits)
 {
     if (disabled) return SAVE_DISABLED;
-    return save_store_write(&io, book, SAVE_TITLE_ID, SAVE_ROUTE_ID, record, new_game);
+    return save_store_write(&io, book, SAVE_TITLE_ID, SAVE_ROUTE_ID, record, new_game, edits);
+}
+
+bool savegame_choices_full(uint16_t book, const SaveChoiceEdits *edits)
+{
+    if (disabled) return FALSE;
+    return save_store_choices_full(&io, book, SAVE_TITLE_ID, SAVE_ROUTE_ID, edits);
 }
 
 void savegame_erase(uint16_t book)

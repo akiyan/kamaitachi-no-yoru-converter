@@ -4,8 +4,8 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'converter/common')]
 import extract_route
 from add_branches import add, asked_for
-from way_survey import (condition_ways, coverage, endpoint_of, frontier, option_ways, verdict,
-                        ways, with_carried_flags)
+from way_survey import (CHOICE_FIELDS, choice_items, condition_ways, coverage, endpoint_of, frontier, option_ways,
+                        verdict, ways, with_carried_flags)
 
 
 def event(op, index, **kwargs):
@@ -608,3 +608,25 @@ class OnlyNamesTests(unittest.TestCase):
         self.assertFalse(asked_for(self.row(), ['n_0c_c2fc_2d74:A']))
         self.assertFalse(asked_for(self.row(), ['n_0c_c2fc_2d74:0']))
         self.assertFalse(asked_for(self.row(), ['n_0d_c960_5d0f']))
+
+
+class ChoiceItems(unittest.TestCase):
+    """What the gold bookmark asks of the ways: every item of every choice field (docs/profile.md)."""
+
+    def test_items_a_way_takes_and_those_a_smaller_choice_marks(self):
+        def choice(index, field, count, selected=None):
+            options = [dict(option_index=i, target=dict(target_node_id='x')) for i in range(count)]
+            return dict(node='n', event=event('choice', index, header_values=[field], options=options,
+                                              **({} if selected is None else dict(selected_option=selected))))
+        # Field 3 has a choice of two and, in a later play, one of three; field 5 one of five.
+        ir = dict(nodes=[dict(id='n', events=[choice(1, 3, 2)['event'], choice(2, 3, 3)['event'],
+                                              choice(3, 5, 5)['event'], choice(4, 0, 2)['event']])])
+        route = dict(events=[choice(1, 3, 2, 0), choice(3, 5, 5, 1)], branches=[
+            dict(choice=dict(cursor=[1, 1, 1]), option=1, events=[]),
+            dict(choice=dict(cursor=[1, 3, 1]), option=4, events=[choice(2, 3, 3, 2)])])
+        left = choice_items(ir, route)
+        # The choice of two marks items 3-5; the later play's choice of three takes item 3 itself.
+        self.assertNotIn(3, left)
+        self.assertEqual([1, 3, 4], left[5])
+        self.assertEqual([1, 2, 3, 4, 5], left[1])     # a field with no choice at all is not complete
+        self.assertEqual(CHOICE_FIELDS - 1, len(left))  # all but field 3; field 0 (the launcher) is not counted

@@ -2,7 +2,7 @@
 
 #define MAGIC 0x4B4D5356UL /* KMSV */
 #define COMMIT 0x434F4D54UL /* COMT */
-#define FORMAT_VERSION 3
+#define FORMAT_VERSION 5   /* format 4 is the MSX2's record */
 #define SCENE_VERSION 1
 /* Format 1: 64-byte records of the single save, at the offsets of bookmark 0. */
 #define V1_RECORD_SIZE 64
@@ -11,7 +11,10 @@
 #define NAMES_AT 44
 #define FLAGS_AT 72   /* persistent flags, then those this play has set */
 #define WORK_AT 88    /* the working flags this play has set (format 3 on) */
+#define CHOICES_CRC_AT 92   /* the CRC of the slot's choice log (format 5) */
 #define V2_RECORD_SIZE 96
+#define V3_RECORD_SIZE 100
+#define CHUNK 80      /* bytes of a choice log read or written at once: each SRAM access holds the Z80 */
 
 static uint32_t read32(const uint8_t *p)
 {
@@ -95,11 +98,15 @@ static const uint32_t crc_table[256] = {
     0xB40BBE37UL, 0xC30C8EA1UL, 0x5A05DF1BUL, 0x2D02EF8DUL
 };
 
+static uint32_t crc_step(uint32_t crc, const uint8_t *p, uint16_t length)
+{
+    while (length--) crc = (crc >> 8) ^ crc_table[(uint8_t)(crc ^ *p++)];
+    return crc;
+}
+
 static uint32_t checksum(const uint8_t *p, uint16_t length)
 {
-    uint32_t crc = 0xFFFFFFFFUL;
-    while (length--) crc = (crc >> 8) ^ crc_table[(uint8_t)(crc ^ *p++)];
-    return ~crc;
+    return ~crc_step(0xFFFFFFFFUL, p, length);
 }
 
 static uint16_t slot_offset(uint16_t book, uint16_t slot)
@@ -107,12 +114,32 @@ static uint16_t slot_offset(uint16_t book, uint16_t slot)
     return (uint16_t)(book * SAVE_BOOK_SIZE + slot * SAVE_SLOT_SIZE);
 }
 
+static uint16_t log_offset(uint16_t book, uint16_t slot)
+{
+    return (uint16_t)(SAVE_CHOICES_AT + (2 * book + slot) * SAVE_CHOICE_FIELDS);
+}
+
+/* The CRC of a slot's choice log as the save memory holds it. */
+static uint32_t log_checksum(const SaveIO *io, uint16_t offset)
+{
+    uint8_t bytes[CHUNK];
+    uint32_t crc = 0xFFFFFFFFUL;
+    uint16_t at;
+    for (at = 0; at < SAVE_CHOICE_FIELDS; at += CHUNK) {
+        io->read(offset + at, bytes, CHUNK);
+        crc = crc_step(crc, bytes, CHUNK);
+    }
+    return ~crc;
+}
+
+/* has_log: the record has a choice log of its own (format 5), checked against its CRC. */
 static enum SaveStatus read_slot(const SaveIO *io, uint16_t book, uint16_t slot, uint32_t title,
-                                 uint32_t route, SaveRecord *record)
+                                 uint32_t route, SaveRecord *record, int *has_log)
 {
     uint8_t bytes[SAVE_SLOT_SIZE];
     uint16_t i, size, version;
     int all_zero = 1, all_ff = 1;
+    *has_log = 0;
     io->read(slot_offset(book, slot), bytes, SAVE_RECORD_SIZE);
     for (i = 0; i < V1_RECORD_SIZE; i++) {
         if (bytes[i]) all_zero = 0;
@@ -129,14 +156,20 @@ static enum SaveStatus read_slot(const SaveIO *io, uint16_t book, uint16_t slot,
         io->read(slot_offset(book, slot) + SAVE_RECORD_SIZE, bytes + SAVE_RECORD_SIZE, size - SAVE_RECORD_SIZE);
     if (read32(bytes + size - 4) != COMMIT) return SAVE_DAMAGED;
     /* Only bookmark 0 can hold a format 1 record. A format 2 record has no working flags; it
-       resumes with them clear, which is what every way of a build before them had. */
+       resumes with them clear, which is what every way of a build before them had. A record of
+       format 3 or older has no choice log: it reads as one with no choice taken. */
     if (!(version == FORMAT_VERSION && size == SAVE_RECORD_SIZE) &&
+        !(version == 3 && size == V3_RECORD_SIZE) &&
         !(version == 2 && size == V2_RECORD_SIZE) &&
         !(version == 1 && size == V1_RECORD_SIZE && book == 0))
         return SAVE_INCOMPATIBLE;
     if (read32(bytes + size - 8) != checksum(bytes, size - 8)) return SAVE_DAMAGED;
     if (read32(bytes + 8) != title || read32(bytes + 12) != route || read32(bytes + 40) != SCENE_VERSION)
         return SAVE_INCOMPATIBLE;
+    if (version == FORMAT_VERSION) {
+        if (read32(bytes + CHOICES_CRC_AT) != log_checksum(io, log_offset(book, slot))) return SAVE_DAMAGED;
+        *has_log = 1;
+    }
     record->sequence = read32(bytes + 16);
     record->key.context = read32(bytes + 20);
     record->key.bank = read32(bytes + 24);
@@ -157,18 +190,22 @@ static enum SaveStatus read_slot(const SaveIO *io, uint16_t book, uint16_t slot,
     return SAVE_VALID;
 }
 
+/* has_log: the selected record has a choice log of its own. */
 static enum SaveStatus select_record(const SaveIO *io, uint16_t book, uint32_t title, uint32_t route,
-                                     SaveRecord *record, uint16_t *selected)
+                                     SaveRecord *record, uint16_t *selected, int *has_log)
 {
     SaveRecord a = {0}, b = {0};
-    enum SaveStatus sa = read_slot(io, book, 0, title, route, &a);
-    enum SaveStatus sb = read_slot(io, book, 1, title, route, &b);
+    int log_a, log_b;
+    enum SaveStatus sa = read_slot(io, book, 0, title, route, &a, &log_a);
+    enum SaveStatus sb = read_slot(io, book, 1, title, route, &b, &log_b);
+    *has_log = 0;
     /* Preserve an unknown format even if an older compatible slot still exists. */
     if (sa == SAVE_INCOMPATIBLE || sb == SAVE_INCOMPATIBLE) return SAVE_INCOMPATIBLE;
     if (sa == SAVE_VALID || sb == SAVE_VALID) {
         uint32_t delta = b.sequence - a.sequence;
         *selected = sa != SAVE_VALID || (sb == SAVE_VALID && delta && delta < 0x80000000UL);
         *record = *selected ? b : a;
+        *has_log = *selected ? log_b : log_a;
         return SAVE_VALID;
     }
     return sa == SAVE_EMPTY && sb == SAVE_EMPTY ? SAVE_EMPTY : SAVE_DAMAGED;
@@ -178,34 +215,99 @@ enum SaveStatus save_store_load(const SaveIO *io, uint16_t book, uint32_t title,
                                 SaveRecord *record)
 {
     uint16_t selected;
+    int has_log;
     if (book >= SAVE_BOOKS) return SAVE_INCOMPATIBLE;
-    return select_record(io, book, title, route, record, &selected);
+    return select_record(io, book, title, route, record, &selected, &has_log);
+}
+
+static void erase_records(const SaveIO *io, uint16_t book)
+{
+    uint8_t bytes[SAVE_SLOT_SIZE] = {0};
+    uint16_t slot;
+    for (slot = 0; slot < 2; slot++) io->write(slot_offset(book, slot), bytes, sizeof(bytes));
 }
 
 void save_store_erase(const SaveIO *io, uint16_t book)
 {
-    uint8_t bytes[SAVE_SLOT_SIZE] = {0};
-    uint16_t slot;
+    uint8_t bytes[CHUNK] = {0};
+    uint16_t at;
     if (book >= SAVE_BOOKS) return;
-    for (slot = 0; slot < 2; slot++) io->write(slot_offset(book, slot), bytes, sizeof(bytes));
+    erase_records(io, book);
+    for (at = 0; at < 2 * SAVE_CHOICE_FIELDS; at += CHUNK) io->write(log_offset(book, 0) + at, bytes, CHUNK);
+}
+
+/* Bytes FIRST.. of a choice log (FIRST + 1 is the field of bytes[0]) with the edits applied. */
+static void apply_edits(const SaveChoiceEdits *edits, uint16_t first, uint8_t *bytes, uint16_t count)
+{
+    uint16_t i;
+    if (!edits) return;
+    for (i = 0; i < edits->count && i < SAVE_CHOICE_EDITS; i++) {
+        const SaveChoiceEdit *edit = &edits->edit[i];
+        uint16_t at = (uint16_t)(edit->field - 1);
+        if (edit->field && at >= first && at < first + count)
+            bytes[at - first] = (uint8_t)((bytes[at - first] & edit->keep) | edit->put);
+    }
+}
+
+/* A chunk of the log the newest record of a bookmark has (from = its offset), or of zeros (from = 0). */
+static void read_log(const SaveIO *io, uint16_t from, uint16_t at, uint8_t *bytes)
+{
+    uint16_t i;
+    if (from) io->read(from + at, bytes, CHUNK);
+    else for (i = 0; i < CHUNK; i++) bytes[i] = 0;
+}
+
+int save_store_choices_full(const SaveIO *io, uint16_t book, uint32_t title, uint32_t route,
+                            const SaveChoiceEdits *edits)
+{
+    SaveRecord record;
+    uint8_t bytes[CHUNK];
+    uint16_t selected = 0, at, i;
+    int has_log = 0;
+    if (book >= SAVE_BOOKS) return 0;
+    if (select_record(io, book, title, route, &record, &selected, &has_log) != SAVE_VALID) has_log = 0;
+    for (at = 0; at < SAVE_CHOICE_FIELDS; at += CHUNK) {
+        read_log(io, has_log ? log_offset(book, selected) : 0, at, bytes);
+        apply_edits(edits, at, bytes, CHUNK);
+        for (i = 0; i < CHUNK; i++)
+            if ((bytes[i] | 0x07) != 0xFF) return 0;
+    }
+    return 1;
 }
 
 enum SaveStatus save_store_write(const SaveIO *io, uint16_t book, uint32_t title, uint32_t route,
-                                 const SaveRecord *record, int new_game)
+                                 const SaveRecord *record, int new_game, const SaveChoiceEdits *edits)
 {
     SaveRecord previous, check;
-    uint16_t selected = 0, slot, offset, i;
+    uint16_t selected = 0, slot, offset, from, at, i;
     uint8_t bytes[SAVE_RECORD_SIZE] = {0};
+    uint8_t chunk[CHUNK];
     const uint8_t invalid_commit[4] = {0};
+    /* Where a record of each format ends, all cleared before a slot is written: a write cut short in
+       its header must not leave an older record's marker at the length it now holds. */
+    static const uint8_t commit_ends[] = {V1_RECORD_SIZE, V2_RECORD_SIZE, V3_RECORD_SIZE, SAVE_RECORD_SIZE};
     enum SaveStatus status;
-    uint32_t sequence = 1;
+    uint32_t sequence = 1, log_crc = 0xFFFFFFFFUL;
+    int has_log = 0;
     if (book >= SAVE_BOOKS) return SAVE_INCOMPATIBLE;
-    status = select_record(io, book, title, route, &previous, &selected);
+    status = select_record(io, book, title, route, &previous, &selected, &has_log);
     if (!new_game && status != SAVE_EMPTY && status != SAVE_VALID) return status;
+    /* The log the new record goes on from: the bookmark's, even on a new game (a record that is not
+       this build's to read starts a new one). */
+    from = status == SAVE_VALID && has_log ? log_offset(book, selected) : 0;
     slot = 0;
     if (!new_game && status == SAVE_VALID) { slot = 1 - selected; sequence = previous.sequence + 1; }
-    /* Explicitly discard both old records, including a newer incompatible one. */
-    if (new_game) save_store_erase(io, book);
+    /* Explicitly discard both old records, including a newer incompatible one. A new game writes
+       slot 0's log in place when that is the one it goes on from. */
+    if (new_game) erase_records(io, book);
+    offset = slot_offset(book, slot);
+    for (i = 0; i < sizeof(commit_ends); i++) io->write(offset + commit_ends[i] - 4, invalid_commit, sizeof(invalid_commit));
+    for (at = 0; at < SAVE_CHOICE_FIELDS; at += CHUNK) {
+        read_log(io, from, at, chunk);
+        apply_edits(edits, at, chunk, CHUNK);
+        io->write(log_offset(book, slot) + at, chunk, CHUNK);
+        log_crc = crc_step(log_crc, chunk, CHUNK);
+    }
     write32(bytes, MAGIC);
     write16(bytes + 4, FORMAT_VERSION);
     write16(bytes + 6, SAVE_RECORD_SIZE);
@@ -223,13 +325,11 @@ enum SaveStatus save_store_write(const SaveIO *io, uint16_t book, uint32_t title
         bytes[FLAGS_AT + SAVE_FLAG_BYTES + i] = record->pending[i];
     }
     for (i = 0; i < SAVE_WORK_BYTES; i++) bytes[WORK_AT + i] = record->working[i];
+    write32(bytes + CHOICES_CRC_AT, ~log_crc);
     write32(bytes + CRC_AT, checksum(bytes, CRC_AT)); write32(bytes + COMMIT_AT, COMMIT);
-    offset = slot_offset(book, slot);
-    /* A stale format 1 commit marker sits inside the new record; clear both. */
-    io->write(offset + V1_RECORD_SIZE - 4, invalid_commit, sizeof(invalid_commit));
-    io->write(offset + COMMIT_AT, invalid_commit, sizeof(invalid_commit));
     io->write(offset, bytes, sizeof(bytes));
-    if (read_slot(io, book, slot, title, route, &check) != SAVE_VALID || check.sequence != sequence ||
+    if (read_slot(io, book, slot, title, route, &check, &has_log) != SAVE_VALID || !has_log ||
+        check.sequence != sequence ||
         check.key.context != record->key.context || check.key.bank != record->key.bank ||
         check.key.address != record->key.address || check.key.bit_buffer != record->key.bit_buffer ||
         check.flags != record->flags || check.clears != record->clears || check.chapter != record->chapter)

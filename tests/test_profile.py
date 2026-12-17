@@ -85,6 +85,51 @@ class SourceTables(unittest.TestCase):
         spans = sorted((a, a + 32 * n) for a, n, _, _ in bp.STRIPS.values())
         self.assertTrue(all(a[1] <= b[0] for a, b in zip(spans, spans[1:])))
 
+    def test_choice_log_tables(self):
+        def put(address, data):
+            offset = bp.file_offset(address)
+            self.rom[offset:offset + len(data)] = bytes(data)
+        put(bp.CHOICE_GOLD_LOOP, bytes.fromhex('e2 30 ae 6d 8b'))
+        put(bp.CHOICE_FIELDS, [160])
+        put(bp.CHOICE_ITEM_BITS, [0x04, 0x08, 0x10, 0x20, 0x40, 0x80])
+        put(bp.CHOICE_FILL, [0x1E, 0x00, 0xE0, 0xC0, 0x80, 0x00])
+        for address, (flag, field) in zip(bp.CHOICE_UNSEEN, ((45, 3), (44, 7))):
+            code = bytearray(bp.UNSEEN_CODE)
+            for n, value in zip(bp.UNSEEN_OPERANDS, (flag, field, 3)):
+                code[n] = value
+            put(address, code)
+        self.assertEqual(bp.choice_log(bytes(self.rom)), dict(
+            fields=160, item_bits=[4, 8, 16, 32, 64, 128], fill=[30, 0, 224, 192, 128, 0],
+            unseen=[[45, 3, 3], [44, 7, 3]]))
+        # A choice's own items and the ones it lacks must make up the five bits.
+        put(bp.CHOICE_FILL + 3, [0x80])
+        with self.assertRaises(ValueError):
+            bp.choice_log(bytes(self.rom))
+        put(bp.CHOICE_FILL + 3, [0xC0])
+        put(bp.CHOICE_UNSEEN[1] + 14, [0x60])      # not a JSR $9D41
+        with self.assertRaises(ValueError):
+            bp.choice_log(bytes(self.rom))
+
+    def test_welcome_menus_from_the_picture_effects(self):
+        # Each menu's handler loads its strip list (LDX #list after JSR $83B5); the list's entries are
+        # the position (row << 8 | column * 8), the two strip rows and the length, up to a negative word.
+        lists = dict(fresh=('welcome', 'start', 'rename'), saved=('erase', 'welcome', 'start', 'rename'),
+                     looped=('welcome', 'start', 'erase'))
+        rows = dict(fresh=(3, 14, 17), saved=(20, 3, 14, 17), looped=(3, 14, 17))
+        for n, (menu, effect) in enumerate(bp.WELCOME_MENUS.items()):
+            handler, listed = 0x038035 + 0x20 * n, 0x04A700 + 0x40 * n
+            put_words(self.rom, bp.EFFECT_HANDLERS + 2 * effect, [handler & 0xFFFF])
+            offset = bp.file_offset(handler)
+            self.rom[offset:offset + 12] = bytes.fromhex('08 c2 30 48 20 b5 83 a2') + (listed & 0xFFFF).to_bytes(2, 'little') + b'\x20\x45'
+            entries = []
+            for name, row in zip(lists[menu], rows[menu]):
+                address, tiles, column, _ = bp.STRIPS[name]
+                entries += [row << 8 | column * 8, address & 0xFFFF, (address + 32 * tiles) & 0xFFFF, 32 * tiles]
+            put_words(self.rom, listed, entries + [0x8000])
+        self.assertEqual(bp.welcome_menus(bytes(self.rom)), dict(
+            fresh=[('start', 14), ('rename', 17)], saved=[('start', 14), ('rename', 17), ('erase', 20)],
+            looped=[('start', 14), ('erase', 17)]))
+
     def test_bookmark_colors_stay_warm_or_green(self):
         for color in (0x0044, 0x0886, 0x214C, 0x4A96):        # sepia ramp
             word = bp.md_bookmark(color)
