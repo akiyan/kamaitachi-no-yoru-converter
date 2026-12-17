@@ -850,6 +850,26 @@ class RouteCompiler(unittest.TestCase):
         # clear waits again after it.
         self.assertEqual(pages((0x1044,)), [[1], '。\n', '\x10'])
 
+    def test_a_key_wait_right_after_punctuation_is_the_only_wait(self):
+        """The punctuation hands its wait and its new line to a $100D straight after it ($00:A197, $A272)."""
+        def pages(quoted, between=()):
+            events = []
+            for op, kwargs in [*([('control', dict(token=0x1060))] if quoted else []),
+                               ('text', dict(text='x', glyph_codes=[1])), ('control', dict(token=0x1058)),
+                               *[('control', dict(token=token, arguments=[dict(value=0)])) for token in between],
+                               ('control', dict(token=0x100D)), ('text', dict(text='y', glyph_codes=[2]))]:
+                cursor = dict(bank=8, address=0xBD00 + len(events), bit_buffer=1)
+                events.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+            built, _, _, _, *_ = extract(dict(names={}, events=events),
+                dict(resources=[dict(sfc_id=1, md_id=0)]), compile_port.OPS, compile_port.PUNCT, compile_port.key)
+            return [page['runs'] for page in built]
+
+        # Measured on the way $06:A320=B ($08:BD02): the source waits once at each such pair.
+        self.assertEqual(pages(True), [['「', [1], '。', '\x0b', [2]]])
+        self.assertEqual(pages(False), [[[1], '。', '\x0b', [2]]])
+        # Any other command between them leaves the punctuation its own wait (and new line).
+        self.assertEqual(pages(False, (0x1044,)), [[[1], '。\n', '\x0b', [2]]])
+
     def test_fades_wait_for_the_measured_time_from_input_per_run(self):
         events = []
         def add(token, address, *values):

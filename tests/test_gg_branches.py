@@ -181,6 +181,21 @@ class WayTests(unittest.TestCase):
                          [('glyph', 1), ('delay', 3), ('glyph', 2), ('delay', 1), ('glyph', 3), ('delay', 0),
                           ('sync', 1), ('sync', 3), ('audio', 0x1048, [1, 7])])
 
+    def test_a_key_wait_right_after_punctuation_is_the_only_wait(self):
+        # The source's look-ahead returns at once for a $100D ($00:A197 -> $A1C2, $00:A272 -> $A29E): the
+        # punctuation neither waits nor breaks the line, and the $100D waits (the way $06:A320=B, $08:BD02).
+        quoted = [control(0x1060), text(1), control(0x1058), control(0x100D), text(2)]
+        self.assertEqual(route_text.tokens(dict(events=quoted), PUNCT),
+                         [('glyph', PUNCT[0x1060]), ('glyph', 1), ('glyph', PUNCT[0x1058]), ('wait',), ('glyph', 2)])
+        plain = [text(1), control(0x1058), control(0x1015), control(0x100D), text(2)]
+        self.assertEqual(route_text.tokens(dict(events=plain), PUNCT),
+                         [('glyph', 1), ('glyph', PUNCT[0x1058]), ('wait',), ('glyph', 2)])
+        # Any other command between them leaves the punctuation its own wait.
+        apart = [text(1), control(0x1058), control(0x1044, 0), control(0x100D), text(2)]
+        self.assertEqual(route_text.tokens(dict(events=apart), PUNCT),
+                         [('glyph', 1), ('glyph', PUNCT[0x1058]), ('para',), ('audio', 0x1044, [0]), ('wait',),
+                          ('glyph', 2)])
+
 
 def run(program, options):
     """The bytes' ops as the runtime takes them, choosing options[n] at the nth choice: glyph indices and ops."""
