@@ -971,7 +971,6 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             skip_echo = True
             return
         if op == 'choice':
-            choice_page = None          # the page that shows the options, where there is one
             flush()
             options = event.get('options', [])
             # A choice a check's answer decides draws nothing at all ($00:A458/$A77A read $0B9A),
@@ -1007,21 +1006,27 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                         elif token in (0x1002, 0x1003): option_suppress = True
                         elif token in NAME_MARKERS: rr.append(NAME_MARKERS[token])
                     choice_runs.append(rr)
+                # The options the cursor takes: the way's own and those with a branch from this choice.
+                # The runtime reads them from the page, so a page another way placed is shown again only
+                # with the same ones; a way that takes another option at the same choice gets a page of
+                # its own (one way through the room takes field 71's B where the others take A).
+                here = (item['node'], (cursor['bank'], cursor['address'], cursor['bit_buffer']))
+                movable = sorted({b['option'] for b in route.get('branches', ()) if not b.get('condition')
+                                  and (b['choice']['node'], tuple(b['choice']['cursor'])) == here}
+                                 | {event['selected_option']})
                 page_key, shown = place_page(event['source_ready_cursor'], dict(
-                    scene=scene, choice_options=choice_runs, choice_intro_runs=screen_runs))
+                    scene=scene, choice_options=choice_runs, choice_intro_runs=screen_runs, choice_movable=movable))
                 if shown is not None:
                     # A branch running on in other code shows the choice that is already there.
                     emit('PORT_CHOICE', shown)
-                    choice_page = shown
                 else:
                     pcs.append(len(program))
                     page_keys[page_key] = len(pages)
                     pages.append(dict(key=list(page_key), text='', runs=[],
                                       source=[dict(cursor=event['source_ready_cursor'])], scene=deepcopy(scene),
                                       continuation=False, choice_options=choice_runs, choice_intro_runs=deepcopy(screen_runs),
-                                      choice_selected=event['selected_option']))
+                                      choice_selected=event['selected_option'], choice_movable=movable))
                     emit('PORT_CHOICE', len(pages)-1)
-                    choice_page = len(pages) - 1
             elif options and not decided:
                 # Neither a menu nor a choice an answer decides: a form the build does not know, so
                 # stop rather than walk past a branch point (AGENTS.md, 2026-11-26).
@@ -1062,9 +1067,6 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                         slots[option].append(len(program) - 1)
                 if at_copy is None:
                     copies.append(dict(state=state, names=dict(name_slots), slots=[slots]))
-                    # Only a drawn menu has a cursor to move; a chained choice has no page.
-                    if choice_page is not None:
-                        pages[choice_page]['choice_movable'] = sorted(set(options) | {event['selected_option']})
                 else:
                     copies[at_copy]['slots'].append(slots)
             return
