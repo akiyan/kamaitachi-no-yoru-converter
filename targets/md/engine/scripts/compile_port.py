@@ -23,7 +23,7 @@ OPS = dict(BG=0, FADEIN=1, CUT=2, FADEOUT=3, BGM=4, BGMSTOP=5, BGMFADE=6,
            WAIT=7, TEXT=8, RESTART=9, SILHOUETTE=10, UNSILHOUETTE=11, LABEL=12,
            CLEAR=13, ONTYPED=14, SNOWSTART=15, SNOWSTOP=16, SFX=17, GOTO=18,
            TEXTCONT=19, SFX_SYNC=20, KEYWAIT=21, END=23, BGMFADEIN_FRAMES=24, BGMFADEOUT_FRAMES=25, PORT_SFX_PLAY=26, PORT_SFX_STOP=27, PORT_CURY=28, PORT_FLASH=29, PORT_LUMA=30, PORT_SFX_WAIT=31, PORT_CHOICE=32, PORT_BGM_LEVEL=33, PORT_BGM_TARGET=34, PORT_BGM_RAMP=35, PORT_BLANK=36, PORT_STRETCH=37, PORT_CREDITS=38, PORT_BG_LATENCY=39, PORT_SIL_WAIT=40, PORT_CULPRIT=41, PORT_INPUT_DELAY=42, PORT_SIL_BLIND=43, PORT_ON_CHOICE=44, PORT_RED=45, PORT_SIL_COLOR=46, PORT_LENS=47, PORT_BLADES=48, PORT_MORPH=49, PORT_SHUTTER=50, PORT_WAVE=51, PORT_NOISE=52, PORT_NOISE_SIL=53, PORT_COLLAPSE=54, PORT_COLLAPSE_SIL=55, PORT_END_GLYPH=56, PORT_IRIS=57, PORT_BGM_WAIT=60, PORT_COUNT_ENDING=61, PORT_BGM_SECTION=62, PORT_IF_FLAG=63, PORT_SET_FLAG=64, PORT_CLEAR_FLAG=65, PORT_SLIT=66, PORT_TEXT_DISSOLVE=67, PORT_WHITEOUT=68, PORT_RED_WIPE=69, PORT_BGM_FADE_WAIT=70, PORT_CHAPTER=71, PORT_SQUEEZE=72, PORT_BLINK=73, PORT_OVERLAY=74, PORT_TV_OFF=75, PORT_STATIC=76, PORT_SHAKE=77, PORT_FLASHES=78, PORT_SWIRL=79, PORT_CURTAIN=80, PORT_OPTION_ROWS=81, PORT_BAND=82, PORT_WIND=83, PORT_IF_WORK=84, PORT_IF_NOT_WORK=85, PORT_SET_WORK=86,
-           PORT_CLEAR_WORK=87)
+           PORT_CLEAR_WORK=87, PORT_CHOICE_LOG=88)
 PUNCT = dict(zip(range(0x1058, 0x1062), "。」』、！？！？「『"))
 NAME_MAX = 6  # source name entry box
 MIN_PCM_SEGMENT_GAP = 4 * 256  # keep enough silence to quantize starts to video frames
@@ -324,7 +324,7 @@ def profile_header(font, profile, chapters, numbers, banked):
               f'static const unsigned char PRF_CHAPTER_NUMBERS[] = {c_words(numbers or [0])};',
               'static const char *const PRF_CHAPTER_TITLES[] = {' + (','.join(titles) or '""') + '};']
     if data is None:
-        lines += ['#define PRF_SCREENS 0', '#endif']
+        lines += ['#define PRF_SCREENS 0', '#define PRF_CHOICE_FIELDS 0', '#endif']
         return '\n'.join(lines) + '\n'
     cards = data['card_glyphs']
     font.used.update(cards['digits'] + [cards['to'], cards['times'], cards['ordinal'], cards['chapter']])
@@ -403,8 +403,31 @@ def profile_header(font, profile, chapters, numbers, banked):
               f'#define PRF_CARD_SPRITES {len(card["sprites"])}',
               'static const PrfSprite PRF_CARD_SPRITE[] = {' +
               ','.join('{%d,%d,%d,%d,%d}' % tuple(sprite) for sprite in card['sprites']) + '};']
+    lines += choice_log_lines(data)
     lines.append('#endif')
     return '\n'.join(lines) + '\n'
+
+
+def choice_log_lines(data):
+    """The choice log and the gold bookmark (profile_source.choice_log, docs/profile.md), and the welcome
+    screen's three menus with the persistent flags that choose the looped one (profile_source.welcome_menus)."""
+    log, menus = data['choice_log'], data['welcome_menus']
+    order = ('fresh', 'saved', 'looped')
+    def row_of(menu, part):
+        return '{' + ','.join([str(part(option)) for option in menus[menu]] + ['0'] * (3 - len(menus[menu]))) + '}'
+    return [f'#define PRF_CHOICE_FIELDS {log["fields"]}',
+            f'static const unsigned char PRF_CHOICE_ITEM_BITS[6] = {{{",".join(map(str, log["item_bits"]))}}};',
+            f'static const unsigned char PRF_CHOICE_FILL[6] = {{{",".join(map(str, log["fill"]))}}};',
+            f'#define PRF_CHOICE_UNSEEN_COUNT {len(log["unseen"])}',
+            # (persistent flag, field, item): the item an ending takes back without the flag.
+            'static const unsigned char PRF_CHOICE_UNSEEN[][3] = {' +
+            ','.join('{%d,%d,%d}' % tuple(entry) for entry in log['unseen']) + '};',
+            'enum { ' + ', '.join(f'PRF_MENU_{menu.upper()}' for menu in order) + ' };',
+            'static const unsigned char PRF_WELCOME_COUNT[3] = {' + ','.join(str(len(menus[m])) for m in order) + '};',
+            'static const unsigned short PRF_WELCOME_STRIPS[3][3] = {' +
+            ','.join(row_of(m, lambda option: f'PRF_{option[0].upper()}') for m in order) + '};',
+            'static const unsigned char PRF_WELCOME_ROWS[3][3] = {' + ','.join(row_of(m, lambda option: option[1]) for m in order) + '};',
+            'static const unsigned char PRF_LOOPED_MENU_FLAGS[] = {' + ','.join(map(str, data['looped_menu_flags'])) + '};']
 
 
 def credits_header(roll):

@@ -68,6 +68,29 @@ SHADOW_FIRST, SHADOW_STEP = 6, 6  # colors 6-15 of row 2, darker by 6 per compon
 BOOKMARK_BRIGHT, BOOKMARK_DIM = 0x01E83E, 0x01E78A
 BOOKMARK_COLOURS = ('plain', 'pink', 'gold')
 
+# The choice log: a byte per choice field (SRAM +$208 + field), kept across plays. After every choice
+# ($00:A49F) state service $1F ($04:9D22) keeps the log's item bits and writes the option taken + 1 in
+# bits 0-2, the taken item's bit ($01:8B67[option + 1]) and the bits of the items a choice of that many
+# options does not have ($01:8B3F[count]). At an ending, $04:9AD2 first takes back an item only a scene
+# seen before adds (CHOICE_UNSEEN: without persistent flag 45, field 3's item 3; without 44, field 7's),
+# then $04:9B4B sets flag 54 and the gold bookmark when fields 1..$01:8B6D all have the five item bits.
+CHOICE_ITEM_BITS, CHOICE_FILL, CHOICE_FIELDS = 0x018B67, 0x018B3F, 0x018B6D
+CHOICE_GOLD_LOOP = 0x049B4B       # SEP #$30; LDX $8B6D; LDA $700208,X ...
+CHOICE_UNSEEN = (0x049B28, 0x049B39)
+# LDA #flag; BRK #$1C/$25 (flag clear?); BCS +9; LDX #field; LDA #item; JSR $9D41 (clear the item's bit)
+UNSEEN_CODE = bytes.fromhex('a9 ff 00 00 1c 25 b0 09 a2 ff 00 a9 ff 00 20 41 9d')
+UNSEEN_OPERANDS = (1, 9, 12)      # flag, field, item: the bytes 'ff' stands for above
+
+# The welcome screen's menus are picture effects ($103A, handlers from the table $03:BB53): each draws
+# a list in bank $04 of strips (position word: row << 8 | column * 8; upper and lower tiles; length)
+# that the handler loads with LDX #list after JSR $83B5. The launcher shows the one for a bookmark
+# without a save (start, rename), with one (start, rename, erase) and with persistent flag 52 or 54
+# (start, erase: $05:FD4E-$05:FD7E).
+EFFECT_HANDLERS = 0x03BB53
+WELCOME_MENUS = dict(fresh=0x46, saved=0x41, looped=0x52)
+WELCOME_OPTIONS = ('start', 'rename', 'erase')
+LOOPED_MENU_FLAGS = (52, 54)      # $1010 52 at $05:FD5C and $1010 54 at $05:FD62 go to the looped menu
+
 
 def bookmark_colours(rom):
     """(bright, dim, dark): for plain, pink and gold, the 10 BGR15 colours 6-15 of the selected
@@ -83,6 +106,52 @@ def bookmark_colours(rom):
     if bright[0] != rows[1][SHADOW_FIRST:] or dim[0] != rows[2][SHADOW_FIRST:] or dark[0] != shadow:
         raise ValueError('The bookmark colour tables do not start with the plain colours')
     return bright, dim, dark
+
+
+def choice_log(rom):
+    """What the choice log and the gold bookmark need: the number of fields the ending checks, the bit
+    of each item (by option + 1) and of the items a choice of n options lacks (by n), and the items an
+    ending takes back without the flag of the scene that adds them [(flag, field, item)]."""
+    if rom[file_offset(CHOICE_GOLD_LOOP):file_offset(CHOICE_GOLD_LOOP) + 5] != bytes.fromhex('e2 30 ae 6d 8b'):
+        raise ValueError('The gold check does not read the count of choice fields from $01:8B6D')
+    unseen = []
+    for address in CHOICE_UNSEEN:
+        code = rom[file_offset(address):file_offset(address) + len(UNSEEN_CODE)]
+        if any(a != b for n, (a, b) in enumerate(zip(code, UNSEEN_CODE)) if n not in UNSEEN_OPERANDS):
+            raise ValueError(f'No item taken back at ${address >> 16:02X}:{address & 0xFFFF:04X}')
+        unseen.append([code[n] for n in UNSEEN_OPERANDS])
+    item_bits = list(rom[file_offset(CHOICE_ITEM_BITS):file_offset(CHOICE_ITEM_BITS) + 6])
+    fill = list(rom[file_offset(CHOICE_FILL):file_offset(CHOICE_FILL) + 6])
+    # Every count a choice command holds ((token & 3) + 2) and its items must cover the five bits.
+    for count in range(2, 6):
+        if fill[count] | sum(item_bits[1:count + 1]) != 0xF8 or fill[count] & sum(item_bits[1:count + 1]):
+            raise ValueError(f'The items of a choice of {count} options do not make up its byte')
+    return dict(fields=rom[file_offset(CHOICE_FIELDS)], item_bits=item_bits, fill=fill, unseen=unseen)
+
+
+def welcome_menus(rom):
+    """{menu: [(option strip, row)]} of the welcome screen's three menus, top to bottom."""
+    by_address = {address: name for name, (address, _tiles, _column, _row) in STRIPS.items()}
+    out = {}
+    for menu, effect in WELCOME_MENUS.items():
+        handler = file_offset(0x030000 | words(rom, EFFECT_HANDLERS + 2 * effect, 1)[0])
+        at = rom.find(bytes.fromhex('20 b5 83 a2'), handler, handler + 0x20)
+        if at < 0:
+            raise ValueError(f'Picture effect ${effect:02X} loads no strip list')
+        position = file_offset(0x040000 | int.from_bytes(rom[at + 4:at + 6], 'little'))
+        options = []
+        while not rom[position + 1] & 0x80:
+            place, upper = (int.from_bytes(rom[position + 2 * i:position + 2 * i + 2], 'little') for i in range(2))
+            name = by_address.get(0x040000 | upper)
+            if name is None:
+                raise ValueError(f'Picture effect ${effect:02X} draws an unknown strip ${upper:04X}')
+            if (place & 0xFF) // 8 != STRIPS[name][2]:
+                raise ValueError(f'Picture effect ${effect:02X} draws {name} in another column')
+            if name in WELCOME_OPTIONS:
+                options.append((name, place >> 8))
+            position += 8
+        out[menu] = sorted(options, key=lambda option: option[1])
+    return out
 
 
 # The culprit's name check $04:9629 (engine services $20-$22 with list 0-2). It drops the

@@ -1027,6 +1027,16 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
                 # stop rather than walk past a branch point (AGENTS.md, 2026-11-26).
                 raise ValueError(f"Choice ${event['token']:04X} at {cursor.get('lorom', cursor)} has an "
                                  "option with no text of its own and no name check's answer reaches it")
+            if options and event.get('header_values', [0])[0]:
+                # Every choice writes the option taken into the bookmark's choice log ($00:A49F, state
+                # service $1F, docs/profile.md), a drawn one and one an answer decides alike. The
+                # latter's option is the answer less what the choices before it in the chain took,
+                # the last option taking the rest ($00:A414): the runtime works it out from gChosen.
+                field, count = event['header_values'][0], option_count(event)
+                step = answer_steps.get((cursor['bank'], cursor['address'], cursor['bit_buffer']))
+                if field > 0xFF or (step and step['consumed'] > 15):
+                    raise ValueError(f"Choice at {cursor.get('lorom', cursor)} does not fit PORT_CHOICE_LOG")
+                emit('PORT_CHOICE_LOG', field | count << 8 | (0x8000 | step['consumed'] << 11 if step else 0))
             fresh = True; screen_runs.clear(); emit('CLEAR')
             glyph_frames = 1  # the source restores its normal speed when a choice ends ($00:A4CB)
             # The options with a branch jump to its code after the route (patched below).

@@ -705,6 +705,42 @@ class RouteCompiler(unittest.TestCase):
         self.assertEqual([(c['cursor'], c['count'], c['consumed'], c['results']) for c in checks],
                          [(first, 5, 0, {0: [0], 4: [5, 6]}), (second, 2, 5, {0: [5], 1: [6]})])
 
+    def test_every_choice_writes_the_choice_log(self):
+        # $00:A49F: a drawn choice and one an answer decides both write their field's log (state
+        # service $1F). The port logs gChosen, or for a chained one the answer less what the choices
+        # before it in the chain took (bit 15, consumed << 11), with the count of options << 8.
+        events, outer = [], []
+        def add(where, op, **kwargs):
+            cursor = dict(bank=14, address=0xF680 + 16 * len(where) + len(where), bit_buffer=1)
+            where.append(dict(node='fixture', event=dict(op=op, source_ready_cursor=cursor, **kwargs)))
+        preview = [dict(op='text', text='o', glyph_codes=[9])]
+        add(events, 'choice', token=0x1054, selected_option=0, header_values=[7, 3, 4],
+            options=[dict(option_index=i, preview=preview) for i in range(2)])
+        add(events, 'text', text='w', glyph_codes=[4])
+        add(events, 'control', token=0x1025)
+        add(events, 'control', token=0x103B, arguments=[dict(value=4)])
+        add(events, 'control', token=0x103B, arguments=[dict(value=0x22)])
+        add(events, 'control', token=0x1027, arguments=[dict(value=100), dict(value=1)])
+        add(events, 'choice', token=0x1053, selected_option=0, header_values=[159] + [23] * 5,
+            options=[dict(option_index=i, preview=[]) for i in range(5)])
+        add(events, 'text', text='x', glyph_codes=[1])
+        add(events, 'control', token=0x1025)
+        add(outer, 'choice', token=0x1050, selected_option=0, header_values=[160, 23, 23],
+            options=[dict(option_index=i, preview=[]) for i in range(2)])
+        add(outer, 'text', text='y', glyph_codes=[2])
+        add(outer, 'control', token=0x1025)
+        first = [14, 0xF680 + 16 * 6 + 6, 1]
+        route = dict(names={}, events=events, branches=[
+            dict(choice=dict(node='fixture', cursor=first, index=6), option=4, events=outer, merge=None, parent=None)])
+        _, _, program, _, *_ = extract(route, dict(resources=[dict(sfc_id=1, md_id=0)]),
+                                       compile_port.OPS, compile_port.PUNCT, compile_port.key)
+        ops = {v: k for k, v in compile_port.OPS.items()}
+        pairs = [(ops[op], arg) for op, arg in zip(program[::2], program[1::2])]
+        at = pairs.index(('PORT_CHOICE', 0))
+        self.assertEqual(pairs[at + 1:at + 3], [('PORT_CHOICE_LOG', 7 | 2 << 8), ('CLEAR', 0)])
+        self.assertEqual([arg for name, arg in pairs if name == 'PORT_CHOICE_LOG'],
+                         [7 | 2 << 8, 159 | 5 << 8 | 0x8000, 160 | 2 << 8 | 0x8000 | 5 << 11])
+
     def test_a_chained_choice_whose_options_have_text_draws_no_menu(self):
         # Nothing is drawn while $0B9A is not zero ($00:A458/$A77A), whatever text the options carry
         # of their own: two of $0E:E6DA's five options have some, and the build stopped on it.

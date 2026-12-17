@@ -46,6 +46,14 @@ u32 PRF_culprit(const PrfHost *host, u16 tiles, u16 list, u16 accept, u16 showFr
 /* main.c: show a mapper page in the $380000 window (the kanji table is in one). */
 void PRF_selectBank(u8 bank);
 
+/* The source's choice log (docs/profile.md): the edit state service $1F ($04:9D22) makes for OPTION
+ * (from 0) taken at a choice of COUNT options in FIELD - the option + 1, its item's bit and the bits of the
+ * items a choice of COUNT options lacks. A build without the source's tables makes an edit of nothing. */
+void PRF_choiceEdit(SaveChoiceEdit *edit, u16 field, u16 option, u16 count);
+/* At an ending, after the play's flags have joined PERSISTENT: the edits that take back an item only a
+ * scene seen before adds, for a scene the flags say was not ($04:9AD2). */
+void PRF_unseenEdits(SaveChoiceEdits *edits, const u8 persistent[SAVE_FLAG_BYTES]);
+
 /* Bookmark selection through the start of the story. */
 void PRF_run(const PrfHost *host, PrfResult *result);
 

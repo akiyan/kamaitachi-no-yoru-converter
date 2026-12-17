@@ -22,7 +22,7 @@ on its own - unless the token's first argument is what chooses its behaviour (BY
 the profile's own ways of a later play count as carried, as the Mega Drive build has them).
 
 `--coverage` counts every way of the profile, those of later plays too, as the Mega Drive build
-carries them all.
+carries them all, and the choice fields whose every item a way takes (all 160 make the gold bookmark).
 
 usage: way_survey.py SCENARIO_IR ROUTE_PROFILE [--ending N] [--persistent FLAG] [--json OUT]
 """
@@ -213,7 +213,7 @@ def cheapest(nodes, fallthrough, profile, have_nodes, each_option=None, persiste
     return best
 
 
-def carried(ir, profile, later_plays=True):
+def carried(ir, profile, later_plays=True, out=None):
     """What the profile's ways already carry: their nodes in order, their commands, assets and states.
 
     later_plays: count the profile's ways behind a loop flag too. The Mega Drive's build has them all
@@ -224,6 +224,8 @@ def carried(ir, profile, later_plays=True):
     was reported as missing code for the way behind flag 52)."""
     states = {}
     route = extract_route.resolve(ir, profile, later_plays, states)
+    if out is not None:
+        out['route'] = route    # the resolved route itself, for choice_items
     have_nodes = set(route['nodes']) | {n for b in route['branches'] for n in b['nodes']}
     have_events = [item['event'] for item in extract_route.all_events(route)]
     have_keys = {key_of(e) for e in have_events if commanded(e)}
@@ -253,6 +255,47 @@ def ending_nodes(nodes):
     return out
 
 
+CHOICE_FIELDS = 160     # $01:8B6D: the fields the gold bookmark's check reads ($04:9B4B)
+
+
+def choice_items(ir, route):
+    """The items of the choice log the route's ways can take: what the gold bookmark asks for.
+
+    The ending turns the bookmark gold when every choice field 1-160 has every item in the log
+    (docs/profile.md). A field's items are those of its largest choice (fields 3 and 7 add an item in
+    a later play); a way takes an item where it picks that option (its own decision, or a branch from
+    there), and a choice of fewer options marks the items it lacks as well. Returns
+    {field: [items from 1 the ways cannot take]} for the fields not complete."""
+    size = {}
+    for node in ir['nodes']:
+        for event in node['events']:
+            if event['op'] == 'choice' and event.get('header_values') and event['header_values'][0]:
+                field = event['header_values'][0]
+                size[field] = max(size.get(field, 0), len(event['options']))
+    taken = {}
+    def take(event, option):
+        field, count = event['header_values'][0], len(event['options'])
+        taken.setdefault(field, set()).update({option} | set(range(count, 5)))
+    by_cursor = {}
+    for item in extract_route.all_events(route):
+        event = item['event']
+        if event['op'] == 'choice' and event.get('header_values') and event['header_values'][0]:
+            cursor = event['source_ready_cursor']
+            by_cursor[(cursor['bank'], cursor['address'], cursor['bit_buffer'])] = event
+            if event.get('selected_option') is not None:
+                take(event, event['selected_option'])
+    for branch in route['branches']:
+        event = by_cursor.get(tuple(branch['choice']['cursor'])) if branch.get('option') is not None else None
+        if event is not None:
+            take(event, branch['option'])
+    out = {}
+    for field in range(1, CHOICE_FIELDS + 1):
+        missing = [item + 1 for item in range(size.get(field, 5)) if item not in taken.get(field, ())]
+        if missing:
+            out[field] = missing
+    return out
+
+
 def coverage(ir, profile, later_plays=True):
     """How much of the scenario the profile's ways carry: nodes, events and endings.
 
@@ -263,7 +306,8 @@ def coverage(ir, profile, later_plays=True):
     bookmark and continue screens the ports draw themselves (`docs/profile.md`), so measuring
     against the total alone could never reach everything."""
     nodes = {n['id']: n for n in ir['nodes']}
-    have_nodes, _keys, _tokens, _have, _route, _states = carried(ir, profile, later_plays)
+    resolved = {}
+    have_nodes, _keys, _tokens, _have, _route, _states = carried(ir, profile, later_plays, resolved)
     fallthrough = {e['from']: e['to'] for e in ir['edges'] if e['type'] == 'fallthrough'}
 
     def after(name):
@@ -306,6 +350,10 @@ def coverage(ir, profile, later_plays=True):
                left_by_bank={bank: dict(nodes=count, events=count_events)
                              for bank, (count, count_events) in sorted(left.items())},
                off_the_root=sorted(set(nodes) - reach))
+    # The gold bookmark: the choice fields whose every item the ways can take, and what is left.
+    items_left = choice_items(ir, resolved['route'])
+    out.update(choice_fields=CHOICE_FIELDS - len(items_left), total_choice_fields=CHOICE_FIELDS,
+               choice_items_left={str(field): items for field, items in sorted(items_left.items())})
     return out
 
 
@@ -965,6 +1013,10 @@ def main():
         for bank, counts in got['left_by_bank'].items():
             print(f"  {bank}: {counts['nodes']} node(s), {counts['events']} event(s) left")
         print(f"off the root (the launcher's own paths): {len(got['off_the_root'])} node(s)")
+        print(f"choice fields with every item (the gold bookmark): {got['choice_fields']}/{got['total_choice_fields']}")
+        if got['choice_items_left']:
+            print('items no way takes: ' + ', '.join(f"field {field} item {'/'.join(map(str, items))}"
+                                                    for field, items in got['choice_items_left'].items()))
         if a.json:
             a.json.write_text(json.dumps(got, indent=2, ensure_ascii=False) + '\n')
         return
