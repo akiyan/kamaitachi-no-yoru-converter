@@ -1210,7 +1210,11 @@ def extract(route, backgrounds, ops, punctuation, key, silhouettes=None, audio=N
             if token == 0x1061: quote |= 2
             chars = punctuation[token]
             wait = ''
-            if not suppress:
+            # A $100D straight after it does the waiting: the source's look-ahead returns at once for
+            # one, with neither the punctuation's wait nor its new line ($00:A197 -> $A1C2 for 。」！？,
+            # $00:A272 -> $A29E for 。 inside quotes and 』). Four places of the ways have the pair (the
+            # way $06:A320=B: $08:BD02, $BD12, $BD24, $BD32), which waited twice before.
+            if not suppress and next_token(index) != 0x100D:
                 if token == 0x1058: wait = '\n' if not quote else '\x0b'
                 elif not quote and token in (0x1059, 0x105C, 0x105D): wait = '\n'
                 elif not quote and token == 0x105A: wait = '\x0b'

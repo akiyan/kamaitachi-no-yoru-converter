@@ -15,6 +15,10 @@ docs/runtime.md):
 - ('wait',): wait without a new line ($100D, 。 inside quotes, 』 outside). When the next event
   (past jumps) is $100E, the source breaks the line first and then waits ($00:A29F, $A1C7; the Mega
   Drive's port_route): ('para',), and that $100E is left out.
+- A punctuation token's own wait (and new line) is left to a $100D that comes straight after it: the
+  source's look-ahead returns at once for a $100D ($00:A197 -> $A1C2 for 。」！？, $00:A272 -> $A29E for
+  。 inside quotes and 』), so only the $100D waits, without a new line. The look-ahead reads the page
+  buffer, past jumps, $1002 and the markers $1015 / $1016 (`following`, as the Mega Drive's port_route).
 - ('clear',): page clear ($1025). When glyphs were drawn since the last wait (their
   punctuation kept from waiting by $1002 / $1003), the source waits first: ('wait',)
   comes before it (observed in MesenCE, 4 places on the route), unless engine service
@@ -168,6 +172,15 @@ def tokens(route, punctuation, origins=None):
     tint, skip_line_feed, skip_clear_wait = {}, False, False
     events = route['events']
 
+    def following(index):
+        """The event the source's look-ahead reads after `index`: past jumps, $1002 and the markers."""
+        for item in events[index + 1:]:
+            event = item['event']
+            if event['op'] in ('jump', 'conditional_jump') or event.get('token') in (0x1002, ECHO, ECHO_END):
+                continue
+            return event
+        return {}
+
     def wait(index):
         """A wait without a new line, or ('para',) before a $100E (which is then left out)."""
         nonlocal skip_line_feed
@@ -222,7 +235,8 @@ def tokens(route, punctuation, origins=None):
             if token == 0x1060: quote |= 1
             if token == 0x1061: quote |= 2
             out.append(('glyph', punctuation[token]))
-            if not suppress:
+            ahead = following(index)
+            if not suppress and not (ahead.get('op') == 'control' and ahead.get('token') == KEY_WAIT):
                 if token == 0x1058:
                     out.append(('para',) if not quote else wait(index))
                 elif not quote and token in (0x1059, 0x105C, 0x105D):
