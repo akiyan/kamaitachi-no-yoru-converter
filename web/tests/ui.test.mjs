@@ -29,7 +29,7 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
     ['gg', 'https://www.youtube-nocookie.com/embed/w7l3mVpWIxA?rel=0'],
     ['gg-bgm', 'https://www.youtube-nocookie.com/embed/H-2ifboKXzg?rel=0'],
     ['msx', 'https://www.youtube-nocookie.com/embed/FA0VRiWBoc0?rel=0'],
-    ['msx-bgm', 'https://www.youtube-nocookie.com/embed/z8Jr0cZtMxE?rel=0'],
+    ['msx-bgm', 'https://www.youtube-nocookie.com/embed/ImrmZF0YWOs?rel=0'],
   ]);
   assert.deepEqual(await page.locator('.machine .coverage').allInnerTexts(), [
     '全シナリオ\n全27結末', 'メインシナリオ\n全13結末', 'メインシナリオ\n全13結末',
