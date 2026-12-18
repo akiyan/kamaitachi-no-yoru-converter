@@ -1,0 +1,88 @@
+<!doctype html>
+<!-- The link card (og:image, 1200x630): the page's winter picture and vertical title on the left, what the tool
+     makes on the right. tools/icons.mjs fills in the fonts, the picture and the machines' drawings from index.html. -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: 'Card Yuji'; src: url(YUJI) format('woff2'); }
+@font-face { font-family: 'Card Serif'; src: url(SERIF) format('woff2'); font-weight: 200 900; }
+html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: #0b0b0e; }
+.card {
+  position: relative;
+  width: 1200px;
+  height: 630px;
+  color: #f6f5f2;
+  font-family: 'Card Serif';
+  background: linear-gradient(to right, transparent 30%, #05060cc8 46%, #0b0b0e 57%),
+    url(WINTER) 0 -690px / 1200px auto no-repeat, #0b0b0e;
+}
+.title, .product { position: absolute; writing-mode: vertical-rl; white-space: nowrap; }
+.title {
+  top: 36px;
+  left: 54px;
+  font: 400 70px/1.2 'Card Yuji';
+  letter-spacing: .05em;
+  text-shadow: 0 1px 12px #040618, 0 0 16px #03081b;
+}
+.title b {
+  position: relative;
+  font: inherit;
+  font-size: 1.17em;
+  color: #ef3436;
+  text-shadow: 0 0 16px #9d100b;
+}
+.title b::after, .title b::before {
+  content: '';
+  position: absolute;
+  bottom: 4px;
+  right: 6px;
+  width: 8px;
+  height: 10px;
+  border-radius: 47% 52% 46% 50%;
+  background: #cd2524;
+  transform: rotate(-29deg);
+  box-shadow: 1px 14px 0 -2px #c61a1a, 8px 21px 0 -3px #c62323,
+    -74px -43px 0 -1px #a81010, -72px -55px 0 -3px #a91313;
+}
+.title b::before { filter: blur(5px); }
+.product {
+  top: 74px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  font: 600 24px/1.1 'Card Serif';
+  color: #ffe3ae;
+  letter-spacing: .2em;
+  text-shadow: 0 1px 4px #030410, 0 0 9px #050714, 0 0 18px #010415;
+}
+.product span { font-size: .9em; text-orientation: upright; letter-spacing: .03em; margin-bottom: -7px; }
+.product::before, .product::after {
+  content: '';
+  height: 48px;
+  width: 1px;
+  background: linear-gradient(transparent, #ebc994);
+}
+.text { position: absolute; inset: 0 40px 6px 620px; display: flex; flex-direction: column; justify-content: center; }
+.tag { margin: 0; color: #d6b77d; font-size: 21px; letter-spacing: .32em; }
+.lead { margin: 22px 0 0; font-size: 31px; font-weight: 600; line-height: 1.62; letter-spacing: .04em; }
+.lead small { display: block; margin-top: 10px; color: #bcbcc5; font-size: 22px; font-weight: 400; letter-spacing: .06em; }
+.machines { display: flex; gap: 40px; margin-top: 34px; padding-top: 28px; border-top: 1px solid #39383d; }
+.machines figure { margin: 0; text-align: center; color: #cccdd6; }
+.machines svg { display: block; width: 128px; height: 74px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.machines figcaption { margin-top: 8px; color: #f6f5f2; font-size: 26px; letter-spacing: .05em; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="title">かまいたちの<b>夜</b></div>
+  <div class="product"><span>ROM</span>コンバーター</div>
+  <div class="text">
+    <p class="tag">非公式ファンツール</p>
+    <p class="lead">スーパーファミコン版のROMから<br>メガドライブ・ゲームギア・MSX2<br>向けのROMを作成<small>お手持ちのROMを端末内で変換します</small></p>
+    <div class="machines">MACHINES</div>
+  </div>
+</div>
+</body>
+</html>

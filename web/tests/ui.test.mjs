@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {testPage, select} from './serve.mjs';
 import {filename, plan, verify} from '../src/jobs.ts';
 import {probe} from './probe.mjs';
@@ -13,6 +14,22 @@ test('Cartesian queue, stable unique filenames and invalid input', async () => {
   for (const bytes of [0x300000, 0x300200]) {
     await assert.rejects(verify(new Blob([Buffer.alloc(bytes)])), /一致しません/);
   }
+});
+
+test('Link previews name the published page and a 1200x630 card that the build carries', async () => {
+  const html = await readFile('dist/index.html', 'utf8');
+  const meta = key => html.match(new RegExp(`<meta (?:property|name)="${key}" content="([^"]*)"`))?.[1];
+  const page = html.match(/<link rel="canonical" href="([^"]*)"/)[1];
+  assert.equal(meta('og:url'), page);
+  assert.equal(meta('og:title'), html.match(/<title>(.*?)<\/title>/)[1]);
+  assert.equal(meta('og:description'), meta('description'));
+  assert.equal(meta('twitter:card'), 'summary_large_image');
+  const image = new URL(meta('og:image'));
+  assert.equal(image.origin + '/', page);
+  const png = await readFile('dist' + image.pathname);
+  assert.equal(png.toString('latin1', 1, 4), 'PNG');
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [+meta('og:image:width'), +meta('og:image:height')]);
+  assert.deepEqual([+meta('og:image:width'), +meta('og:image:height')], [1200, 630]);
 });
 
 test('Offline UI, ownership, rejection, cancel, targets and documentation', () => testPage(async (page, requests, errors) => {
