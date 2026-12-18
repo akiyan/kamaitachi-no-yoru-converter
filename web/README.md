@@ -111,6 +111,8 @@ node tests/cartridges.mjs /private/test-v001 msx
 
 変換器のライセンスは原作や ROM の内容には適用されません。画面の「ライセンス」から各通知を参照できます。
 フォントは Yuji Syuku と Noto Serif JP のサブセット（OFL）、アイコンの一部は Phosphor（MIT）です。
+画面の「ライセンス」は、書き出すROM・ブラウザ内の変換・プレイヤー・このページに組み込んだ第三者のソフトウェアを、表記が必須でないものも含めて並べます（`src/main.ts` の `licenses`。試験は各通知がビルドにあることを確かめます）。
+`public/licenses/rust-std.txt` はプレイヤーをビルドした rustc の `share/doc/rust/COPYRIGHT-library.html` から作った Rust 標準ライブラリの通知で、rustc を変えたら作り直します。
 画面左の冬の絵（`public/art/winter.webp`）は `tools/keyvisual.py` がコードで描いたもので、描き直したら `emulator/sources.py` の `ASSETS` のハッシュも更新します。
 リンクのプレビュー（`index.html` の `og:`・`twitter:`）のカード `icons/og.png`（1200×630）は、`tools/icons.mjs`（`npm run runtime`）がこの絵とページのサブセットの字形で `tools/og.html` を描いたものです。
 URLは公開先の https://kamaitachi-no-yoru-converter.akiyan.com/ を指します。カードは初回のオフライン保存対象外です。
