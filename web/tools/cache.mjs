@@ -8,11 +8,16 @@ for (const entry of (await readdir('dist', {recursive: true, withFileTypes: true
   if (!entry.isFile()) continue;
   const path = `${entry.parentPath}/${entry.name}`.replaceAll('\\', '/').slice(5);
   if (/\.(smc|sfc|bin|gg|rom|srm|sav|vgm|xgm|mid|wav|bdf|pcm|mp4)$/i.test(path)) throw Error(`Unexpected file: ${path}`);
-  if (path === 'sw.js' || path.startsWith('runtime/sdcc/sources/') || /^emulator\/(msx-)?sources\.tar\.gz$/.test(path)) continue;
+  // The link card is for link previews only; the sources are fetched on request.
+  if (path === 'sw.js' || path === 'icons/og.png' || path.startsWith('runtime/sdcc/sources/')
+    || /^emulator\/(msx-)?sources\.tar\.gz$/.test(path)) continue;
   files.push(path);
 }
 for (const name of ['player.wasm', 'NOTICE.txt', 'sources.tar.gz', 'msx.wasm', 'msx-NOTICE.txt', 'msx-sources.tar.gz']) {
   if (!(await stat(`dist/emulator/${name}`).catch(() => null))?.size) throw Error('Run npm run emulator before building');
+}
+for (const name of ['app-192.png', 'app-512.png', 'apple-touch-icon.png', 'maskable-512.png', 'og.png']) {
+  if (!(await stat(`dist/icons/${name}`).catch(() => null))?.size) throw Error('Run node tools/icons.mjs (npm run runtime) before building');
 }
 for (const path of files.sort()) hash.update(path).update('\0').update(await readFile(`dist/${path}`));
 const worker = `const root = self.registration.scope;
