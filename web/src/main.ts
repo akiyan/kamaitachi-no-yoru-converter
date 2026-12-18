@@ -328,7 +328,14 @@ function explain(id: string, title: string, lines: string[], links: Record<strin
       p.textContent = line;
       body.append(p);
     }
+    // An entry without a file is the heading of the entries after it.
     for (const [label, href] of Object.entries(links)) {
+      if (!href) {
+        const h = document.createElement('h3');
+        h.textContent = label;
+        body.append(h);
+        continue;
+      }
       const a = document.createElement('a');
       a.href = href; a.textContent = label; a.target = '_blank'; a.rel = 'noopener noreferrer';
       body.append(a, document.createElement('br'));
@@ -350,17 +357,37 @@ explain('scope', '変換対応範囲', [
   'MD はメガドライブ（.bin）、GG はゲームギア（.gg）、MSX2 は MSX-MUSIC 対応環境（.rom）向けです。',
   'プレイリストROMは各機種向けに変換した曲を聴くための単体の音楽プレイヤーです。',
 ]);
-explain('licenses', 'ライセンス', ['コンバーターのライセンスは原作やROMのデータには適用されません。'], {
-  'Converter ・ GPL-3.0-only': 'licenses/converter-GPL-3.0-only.txt', 'Phosphor Icons ・ MIT': 'licenses/phosphor-MIT.txt',
-  'jgenesis ・ GPLv3 と依存ライセンス': 'emulator/NOTICE.txt',
+explain('licenses', 'ライセンス', [
+  'コンバーターのライセンスは原作やROMのデータには適用されません。',
+  '書き出すROM、ブラウザ内の変換、プレイヤー、このページに組み込んだ第三者のソフトウェアを、表記が必須でないものも含めて掲載します。',
+], {
+  'コンバーター': '',
+  'Converter ・ GPL-3.0-only': 'licenses/converter-GPL-3.0-only.txt',
   'コンバーターとプレイヤーの対応ソース（オンライン・tar.gz）': 'emulator/sources.tar.gz',
+  '書き出すROMに組み込まれるもの': '',
+  'SGDK ・ MIT（MD：起動処理・ライブラリ・XGM2サウンドドライバ）': 'runtime/megadrive/SGDK-LICENSE.txt',
+  'libgcc ・ GCC Runtime Library Exception（MD）': 'runtime/megadrive/COPYING.RUNTIME',
+  'SDCC の Z80 ライブラリ ・ GPL とリンク例外（GG・MSX2、リンクされた場合）': 'runtime/sdcc/LICENSES.txt',
+  'ブラウザ内の変換': '',
+  'Pyodide ・ MPL-2.0': 'runtime/python/pyodide-LICENSE.txt',
+  'CPython ・ PSF-2.0': 'runtime/python/cpython-LICENSE.txt',
+  'Pyodide ・ Python ・ NumPy ・ Pillow と同梱ライブラリ': 'runtime/python/LICENSES.txt',
+  'Emscripten ・ MIT / NCSA': 'runtime/python/emscripten-LICENSE.txt',
+  'mml2vgm ・ GPL-3.0': 'runtime/mml/LICENSE-mml2vgm.txt',
+  'MDSound ・ GPL-3.0、musicDriverInterface ・ MIT': 'licenses/mml2vgm-libraries.txt',
+  '.NET ・ MIT': 'runtime/mml/LICENSE.TXT', '.NET の第三者通知': 'runtime/mml/THIRD-PARTY-NOTICES.TXT',
+  'GCC ・ binutils ・ GPL-3.0': 'runtime/megadrive/COPYING',
+  'GCC ・ binutils の対応ソースと Emscripten ・ musl の通知': 'runtime/megadrive/SOURCES.txt',
+  'SDCC ・ mcpp': 'runtime/sdcc/LICENSES.txt', 'SDCC ・ mcpp ソース': 'runtime/sdcc/sources/README.md',
+  'プレイヤー': '',
+  'jgenesis ・ GPLv3 と依存ライセンス': 'emulator/NOTICE.txt',
   'msx-rust ・ MIT、C-BIOS ・ BSD-2-Clause、emu2413 ・ MIT': 'emulator/msx-NOTICE.txt',
   'MSX2プレイヤーの対応ソース（オンライン・tar.gz）': 'emulator/msx-sources.tar.gz',
+  'Rust 標準ライブラリ ・ MIT / Apache-2.0': 'licenses/rust-std.txt',
+  'このページ': '',
   'Yuji Syuku ・ OFL': 'licenses/yuji-syuku-OFL.txt', 'Noto Serif JP ・ OFL': 'licenses/noto-serif-jp-OFL.txt',
-  'Pyodide ・ Python ・ NumPy ・ Pillow': 'runtime/python/LICENSES.txt',
-  'mml2vgm ・ GPL': 'runtime/mml/LICENSE-mml2vgm.txt', '.NET': 'runtime/mml/THIRD-PARTY-NOTICES.TXT',
-  'SDCC ・ mcpp': 'runtime/sdcc/LICENSES.txt', 'SDCC ・ mcpp ソース': 'runtime/sdcc/sources/README.md',
-  'SGDK': 'runtime/megadrive/SGDK-LICENSE.txt', 'GCC ・ binutils': 'runtime/megadrive/SOURCES.txt',
+  'Phosphor Icons ・ MIT': 'licenses/phosphor-MIT.txt',
+  'Vite ・ MIT': 'licenses/vite-MIT.txt',
 });
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   const unavailable = () => {

@@ -406,6 +406,8 @@ dialog h2 svg { color: var(--gold); width: 30px; height: 30px; }
   white-space: pre-line;
 }
 #details-body :is(ul, ol) { padding-left: 1.5em; }
+#details-body h3 { margin: 14px 0 2px; font-size: 14px; font-weight: 600; line-height: 1.5; color: var(--gold); letter-spacing: .08em; }
+#details-body h3:first-of-type { margin-top: 6px; }
 #details-close { width: 100%; }
 dialog label { gap: 12px; min-height: 48px; color: #ffdfa5; font-weight: 500; }
 #owned { width: 21px; height: 21px; border-color: #c7b089; }

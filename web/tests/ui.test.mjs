@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
 import {testPage, select} from './serve.mjs';
 import {filename, plan, verify} from '../src/jobs.ts';
 import {probe} from './probe.mjs';
@@ -106,7 +107,15 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
     await page.click('#' + id);
     assert.ok(await page.isVisible('#details'));
     if (id === 'scope') assert.match(await page.innerText('#details-body'), /全27結末[\s\S]*メインシナリオの全選択肢と全13結末/);
-    if (id === 'licenses') assert.equal(await page.locator('#details a[href^="emulator/"]').count(), 4);
+    if (id === 'licenses') {
+      assert.equal(await page.locator('#details a[href^="emulator/"]').count(), 4);
+      assert.deepEqual(await page.locator('#details h3').allInnerTexts(),
+        ['コンバーター', '書き出すROMに組み込まれるもの', 'ブラウザ内の変換', 'プレイヤー', 'このページ']);
+      // Every notice is a file of the build.
+      for (const href of await page.locator('#details a').evaluateAll(nodes => nodes.map(a => a.getAttribute('href')))) {
+        assert.ok(existsSync('dist/' + href), href);
+      }
+    }
     await page.click('#details-close');
   }
   assert.equal(requests.length, count);

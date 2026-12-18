@@ -1,0 +1,13 @@
+Libraries linked into the browser's MML compiler (runtime/mml), a .NET WebAssembly build of mml2vgm
+(https://github.com/kuma4649/mml2vgm) at the revision pinned in data/audio/early-solution-music.json.
+mml2vgm itself (Corex64, mvc) is GPL-3.0: runtime/mml/LICENSE-mml2vgm.txt.
+
+MDSound (MDSound.dll) - https://github.com/kuma4649/MDSound
+  By kuma4649. GPL-3.0, as the MDSound repository states (mml2vgm's README lists it as LGPL).
+  The GPL-3.0 text is in runtime/mml/LICENSE-mml2vgm.txt. Without warranty.
+  MDSound ports the source code of these programs to C#; each keeps its authors' copyright and license:
+  VGMPlay, MAME, Gens, Ootake, fmgen, NSFPlay, X68Sound.dll, TinyMPCM, Nuked-OPN2, PMDWin,
+  and the filters and effects by Utsubokazura.
+
+musicDriverInterface (musicDriverInterface.dll) - https://github.com/kuma4649/musicDriverInterface
+  By kuma4649. MIT License, as mml2vgm's README lists it (the repository has no license file).
