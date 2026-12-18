@@ -362,8 +362,6 @@ explain('licenses', 'ライセンス', ['コンバーターのライセンスは
   'SDCC ・ mcpp': 'runtime/sdcc/LICENSES.txt', 'SDCC ・ mcpp ソース': 'runtime/sdcc/sources/README.md',
   'SGDK': 'runtime/megadrive/SGDK-LICENSE.txt', 'GCC ・ binutils': 'runtime/megadrive/SOURCES.txt',
 });
-const playlist = import.meta.env.VITE_YOUTUBE_PLAYLIST;
-if (playlist && /^https:\/\/(www\.)?youtube\.com\/playlist\?list=/.test(playlist)) byId<HTMLAnchorElement>('playlist').href = playlist;
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   const unavailable = () => {
     error.textContent += 'オフライン用の保存ができませんでした。オンラインでも変換は端末内で行います。';
