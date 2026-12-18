@@ -65,7 +65,6 @@ npm run preview
 表示された localhost の URL を開きます。`file://` からは実行できません。
 変換器、対応表、エンジンを変更したら該当する事前ビルドと `npm run runtime`、`npm run build` を再実行します。
 MSX2 は曲数と曲名の領域をコンパイル時に確保します。曲目を変更したら `python3 player/msx/build.py` からやり直してください。領域の不一致は `npm run runtime` で検出します。
-通し比較動画はビルド時の `VITE_YOUTUBE_PLAYLIST` に YouTube の再生リスト URL を指定します。
 左の欄には MD・GG・MSX2 の段ごとに、SFC版と各機種の出力を並べた通し比較プレイ動画（16:9）と、その機種の BGM を全曲鳴らしたアルバム（4:3）を、
 youtube-nocookie.com のプレイヤーで並べて埋め込んでいます（`index.html` の `iframe[data-video]`。アルバムは `data-video` が `-bgm` で終わります）。ページが外部に接続するのはこのプレイヤーだけで、オフラインでは枠が空になります。
 ブラウザ試験はこのプレイヤーの読み込みに空のページを返します（`tests/serve.mjs`）。

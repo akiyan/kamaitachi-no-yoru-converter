@@ -39,7 +39,13 @@ test('Offline UI, ownership, rejection, cancel, targets and documentation', () =
   assert.equal(await page.locator('[name=target]:checked').count(), 0);
   assert.equal(await page.locator('[name=kind]:checked').count(), 2);
   assert.equal(await page.innerText('.credit a'), 'akiyan.com');
-  assert.equal(await page.getAttribute('.credit a', 'href'), 'https://www.akiyan.com/');
+  assert.deepEqual(await page.locator('footer nav a').evaluateAll(nodes => nodes.map(a => a.href)), [
+    'https://www.akiyan.com/blog/archives/2026/12/kamaitachi-no-yoru-converter.html',
+    'https://www.akiyan.com/blog/archives/2026/12/kamaitachi-no-yoru-converter.html',
+    'https://x.com/akiyan/status/2133779605567971354',
+    'https://github.com/akiyan/kamaitachi-no-yoru-converter',
+    'https://www.youtube.com/playlist?list=PLGbniKXroyqA',
+  ]);
   assert.deepEqual(await page.locator('aside iframe[data-video]').evaluateAll(nodes => nodes.map(el => [el.dataset.video, el.src])), [
     ['md', 'https://www.youtube-nocookie.com/embed/6roX-d8pgVI?rel=0'],
     ['md-bgm', 'https://www.youtube-nocookie.com/embed/t_b8wDnSQQ4?rel=0'],
