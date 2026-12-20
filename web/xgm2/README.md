@@ -5,7 +5,7 @@ XGM2 を受け取り、MD 本編で rescomp が埋め込む XGC を返す。Pyod
 ライブラリだけを使い、ファイルの読み書きや通信はしない。入力のマルチトラック、
 圧縮済みデータ、壊れたループ位置などは `ValueError` とする。
 
-移植元は [SGDK フォークの xgm2tool](https://github.com/akiyan/SGDK/tree/6e2b0c509173a2e3302e13fa424e972038576bdf/tools/xgm2tool)。
+移植元は [SGDK フォークの xgm2tool](https://github.com/akiyan/SGDK/tree/cba52b10fd3f7094923962ac8f386116bd35f088/tools/xgm2tool)。
 符号付き PCM はそのまま保ち、FM と PSG のループ点はそれぞれ圧縮後のオフセットに
 書き換える。GD3 があればフレーム数とループ長を含む XD3 に変換する。
 MIT ライセンスの表示は配布対象の `xgc.py` に含めた。

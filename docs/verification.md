@@ -48,12 +48,12 @@ READMEの手順だけで、何も入っていない環境から利用者のROM�
 curl xz-utils sudo dotnet-sdk-10.0`）、READMEの「使い方」をそのまま実行する。Javaと `build-essential` は
 `setup-sgdk-linux.sh` が入れる。converterはこのリポジトリのcloneを使い、ROMは読み出し専用で渡す。
 
-確認の結果（converter e0885e8）：
+確認の結果（converter c26b051）：
 
 - 変換は通り、32分（`--jobs 4`、`nice -n 15`）。ROMは64 Mbit、SHA-256 `89c7b830…ab043`。
 - 開発機で同じcommitを変換したROMと**バイト単位で一致**した。`songs/` と `assets/` も一致し、違ったのはビルドログの中のパスだけ。
   開発機はトレースのキャッシュを使い、Javaは21（コンテナは25）、marsdevは別の場所に展開したもの。
-  numpy 2.5.5、Pillow 13.0.0、ffmpeg 8.0.1、m68k-elf-gcc 13.1.0、SGDKのフォーク 77a495b、mml2vgm 6ea4f62は両方で同じ。
+  numpy 2.5.5、Pillow 13.0.0、ffmpeg 8.0.1、m68k-elf-gcc 13.1.0、SGDKのフォーク b725157、mml2vgm 6ea4f62は両方で同じ。
 - テストは812件で、開発機と同じく `test_msx` の1件だけが落ちる。スキップは、rsyncとの突き合わせ、
   SDCCの要るMSXのビルド、手元の原典フォントの3件。
 

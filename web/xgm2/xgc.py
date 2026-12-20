@@ -1,7 +1,7 @@
 """Single-track mml2vgm XGM2 -> SGDK XGC, without Java or file I/O.
 
 Based on SGDK xgm2tool (XGM, XGMFMCommand, XGMPSGCommand, GD3, XD3,
-XGCPacker) at akiyan/SGDK 6e2b0c509173a2e3302e13fa424e972038576bdf.
+XGCPacker) at akiyan/SGDK cba52b10fd3f7094923962ac8f386116bd35f088.
 
 MIT License - Copyright (c) 2025 Stephane Dallongeville
 

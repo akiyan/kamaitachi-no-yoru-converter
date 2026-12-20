@@ -88,7 +88,7 @@ class MissingToolsTests(unittest.TestCase):
 
 class SongSamplesTests(unittest.TestCase):
     """build_rom.check_song_samples: a song's PCM samples go into the ROM as its XGM2 file has them
-    (rescomp's xgm2tool flipped their sign before akiyan/SGDK 6e2b0c5)."""
+    (rescomp's xgm2tool flipped their sign before akiyan/SGDK cba52b1)."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())

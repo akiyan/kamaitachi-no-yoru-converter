@@ -98,7 +98,7 @@ def check_song_samples(rom, assets):
     rescomp's XGM2 resource reads each .xgm and writes it again; SGDK's xgm2tool loaded an XGM2 file's signed
     samples without unsigning them and signed them again on output, so every song's samples went into the ROM
     sign-flipped: silence at the DAC's floor and each drum hit a loud full-scale step (akiyan/SGDK#4, fixed in
-    the fork's 6e2b0c5). A stretch of each song's first sample that is not silence must be found as it is."""
+    the fork's cba52b1). A stretch of each song's first sample that is not silence must be found as it is."""
     audio = json.loads((assets / 'audio.json').read_text())
     for entry in audio.get('bgm_files', {}).values():
         data = (assets / 'bgm' / entry['file']).read_bytes()
@@ -113,7 +113,7 @@ def check_song_samples(rom, assets):
         if probe not in rom:
             flipped = bytes(b ^ 0x80 for b in probe) in rom
             raise ValueError(f"Song {entry['file']}: its PCM samples are not in the ROM as written"
-                             + (' (sign-flipped: an SGDK without akiyan/SGDK 6e2b0c5; run '
+                             + (' (sign-flipped: an SGDK without akiyan/SGDK cba52b1; run '
                                 f'{SETUP_SGDK} again)' if flipped else ''))
 
 
